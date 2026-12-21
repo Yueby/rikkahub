@@ -1,0 +1,129 @@
+name: RikkaHub Ex Release
+
+on:
+  push:
+    tags:
+      - 'v*-ex.*'
+      - '*-ex.*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag (defaults to v followed by versionName)
+        type: string
+        required: false
+      prerelease:
+        description: Mark as a prerelease
+        type: boolean
+        default: false
+      draft:
+        description: Create a draft release
+        type: boolean
+        default: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version
+        id: version
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          version=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-ex\.[0-9]+$ ]]; then
+            echo "::error::Expected an Ex version in app/build.gradle.kts"
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="${RELEASE_TAG:-v$version}"
+          fi
+          normalized_tag="${tag#ex-}"
+          normalized_tag="${normalized_tag#v}"
+          if [[ "$normalized_tag" != "$version" ]]; then
+            echo "::error::Release tag must match versionName ($version)"
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag" && [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::Release tag already points at a different commit"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: jetbrains
+          java-version: '21'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web-ui dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+
+      - name: Prepare signing files
+        env:
+          KEY_BASE64: ${{ secrets.KEY_BASE64 }}
+          SIGNING_CONFIG: ${{ secrets.SIGNING_CONFIG }}
+        run: |
+          if [[ -z "$KEY_BASE64" || -z "$SIGNING_CONFIG" ]]; then
+            echo "::error::Set the KEY_BASE64 and SIGNING_CONFIG repository secrets"
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEY_BASE64" | base64 --decode > app/app.key
+          printf '%s\n' "$SIGNING_CONFIG" > local.properties
+
+      - name: Build GitHub APKs
+        run: ./gradlew assembleGithubRelease
+
+      - name: Prepare release assets
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/github/release/*-arm64-v8a-release.apk "dist/RikkaHub-Ex-${VERSION}-arm64-v8a.apk"
+          cp app/build/outputs/apk/github/release/*-universal-release.apk "dist/RikkaHub-Ex-${VERSION}-universal.apk"
+          zip -j "dist/mapping-${VERSION}.zip" app/build/outputs/mapping/githubRelease/mapping.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: RikkaHub Ex ${{ steps.version.outputs.version }}
+          generate_release_notes: true
+          prerelease: ${{ inputs.prerelease || false }}
+          draft: ${{ inputs.draft || false }}
+          fail_on_unmatched_files: true
+          files: dist/*

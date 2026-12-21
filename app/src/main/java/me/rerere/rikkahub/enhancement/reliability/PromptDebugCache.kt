@@ -67,7 +67,7 @@ object PromptDebugCache {
 
     private data class RecordedPrompt(
         val snapshot: PromptDebugSnapshot,
-        val fingerprints: List<List<Int>>,
+        val fingerprints: List<List<List<Int>>>,
         val tokenBreakdown: PromptTokenBreakdown,
     )
     private data class Entry(val current: RecordedPrompt, val previous: RecordedPrompt?)
@@ -77,7 +77,7 @@ object PromptDebugCache {
     }
 
     fun record(conversationId: String, modelId: String, messages: List<UIMessage>) {
-        val fingerprints = messages.map { message -> message.parts.flatMap { it.fingerprint() } }
+        val fingerprints = messages.map { message -> message.parts.map { it.fingerprint() } }
         var remaining = MAX_SNAPSHOT_CHARS
         val snapshots = messages.map { message ->
             val text = maskInlineBinary(message.parts.joinToString("\n") { it.debugText() })
@@ -95,7 +95,8 @@ object PromptDebugCache {
         val tokenBreakdown = breakdown(messages, snapshots)
         synchronized(entries) {
             val current = PromptDebugSnapshot(conversationId, modelId, Clock.System.now(), snapshots)
-            entries[conversationId] = Entry(RecordedPrompt(current, fingerprints, tokenBreakdown), entries[conversationId]?.current)
+            entries[conversationId] =
+                Entry(RecordedPrompt(current, fingerprints, tokenBreakdown), entries[conversationId]?.current)
         }
     }
 
@@ -118,28 +119,44 @@ object PromptDebugCache {
             (0 until limit).firstOrNull {
                 old[it] != new[it] || previousFingerprints[it] != entry.current.fingerprints[it]
             } ?: limit
-        } else 0
+        } else {
+            0
+        }
         val before = old.getOrNull(prefix)
         val after = new.getOrNull(prefix)
+        val beforeTruncated = before != null && before.fullText.length < before.charCount
+        val beforeFingerprints = entry.previous?.fingerprints?.getOrNull(prefix).orEmpty()
+        val afterFingerprints = entry.current.fingerprints.getOrNull(prefix).orEmpty()
+        val beforeText = before?.fullText.orEmpty()
+        val afterText = after?.fullText.orEmpty()
+        val retainedBefore = if (beforeTruncated) beforeText.removeSuffix(TRUNCATED) else beforeText
+        val retainedAfter = if (after != null && after.fullText.length < after.charCount) {
+            afterText.removeSuffix(TRUNCATED)
+        } else {
+            afterText
+        }
+        val retainedPrefixLength = minOf(retainedBefore.length, retainedAfter.length)
+        val appendedParts = beforeFingerprints.size < afterFingerprints.size &&
+            afterFingerprints.take(beforeFingerprints.size) == beforeFingerprints &&
+            retainedAfter.regionMatches(0, retainedBefore, 0, retainedPrefixLength)
         val kind = when {
             previous == null -> PrefixDivergenceKind.FIRST_REQUEST
             !sameModel -> PrefixDivergenceKind.CONTENT_CHANGED
             prefix == old.size -> PrefixDivergenceKind.APPEND_ONLY
             before != null && after != null && before.role == after.role && after.charCount > before.charCount &&
-                before.fullText.length == before.charCount &&
-                after.fullText.startsWith(before.fullText) ->
+                (appendedParts || (!beforeTruncated && after.fullText.startsWith(before.fullText))) ->
                 PrefixDivergenceKind.PREFIX_APPENDED
             old.size != new.size && (after == null ||
                 new.drop(prefix + 1).contains(before) || old.drop(prefix + 1).contains(after)) ->
                 PrefixDivergenceKind.INSERTED_OR_REMOVED
             else -> PrefixDivergenceKind.CONTENT_CHANGED
         }
-        val beforeText = before?.fullText.orEmpty()
-        val afterText = after?.fullText.orEmpty()
         val changedAt = if (sameModel && before?.role == after?.role) {
             (0 until minOf(beforeText.length, afterText.length)).firstOrNull { beforeText[it] != afterText[it] }
                 ?: minOf(beforeText.length, afterText.length)
-        } else 0
+        } else {
+            0
+        }
         val snippetStart = (changedAt - 40).coerceAtLeast(0)
         val prefixTokens = new.take(prefix).sumOf { it.estimatedTokens } +
             if (kind == PrefixDivergenceKind.PREFIX_APPENDED) (before?.estimatedTokens ?: 0) else 0
@@ -147,6 +164,7 @@ object PromptDebugCache {
         val divergenceIndex = prefix.takeUnless {
             kind == PrefixDivergenceKind.FIRST_REQUEST || kind == PrefixDivergenceKind.APPEND_ONLY
         }
+        val showSnippets = divergenceIndex != null && !(kind == PrefixDivergenceKind.PREFIX_APPENDED && beforeTruncated)
         return PromptCacheDiagnosis(
             conversationId = conversationId,
             modelId = current.modelId,
@@ -158,20 +176,28 @@ object PromptDebugCache {
             estimatedTotalTokens = new.sumOf { it.estimatedTokens },
             hitRatePercent = if (previousTokens == 0) {
                 if (kind == PrefixDivergenceKind.APPEND_ONLY) 100 else 0
-            } else (prefixTokens.toLong() * 100 / previousTokens).toInt(),
+            } else {
+                (prefixTokens.toLong() * 100 / previousTokens).toInt()
+            },
             divergenceKind = kind,
             divergenceIndex = divergenceIndex,
             divergenceSummary = when (kind) {
-                PrefixDivergenceKind.FIRST_REQUEST -> "First request"
-                PrefixDivergenceKind.APPEND_ONLY -> "Previous request is an unchanged prefix"
-                PrefixDivergenceKind.PREFIX_APPENDED -> "Content appended at message ${prefix + 1}, character $changedAt"
+                PrefixDivergenceKind.FIRST_REQUEST -> "首轮请求，已记录基准前缀"
+                PrefixDivergenceKind.APPEND_ONLY -> "上一轮请求作为完整前缀命中"
+                PrefixDivergenceKind.PREFIX_APPENDED -> if (beforeTruncated) {
+                    "第 ${prefix + 1} 条消息在原前缀（${before?.charCount} 字）后追加了新内容"
+                } else {
+                    "第 ${prefix + 1} 条消息从第 $changedAt 字起尾部追加"
+                }
                 PrefixDivergenceKind.CONTENT_CHANGED -> if (sameModel) {
-                    "Content changed at message ${prefix + 1}, character $changedAt"
-                } else "Model changed"
-                PrefixDivergenceKind.INSERTED_OR_REMOVED -> "Message inserted or removed at position ${prefix + 1}"
+                    "第 ${prefix + 1} 条消息在第 $changedAt 字处发生内容变化"
+                } else {
+                    "切换了模型，前缀缓存重新计算"
+                }
+                PrefixDivergenceKind.INSERTED_OR_REMOVED -> "第 ${prefix + 1} 条位置发生消息增删"
             },
-            beforeSnippet = beforeText.drop(snippetStart).take(120).takeIf { divergenceIndex != null && before != null },
-            afterSnippet = afterText.drop(snippetStart).take(120).takeIf { divergenceIndex != null && after != null },
+            beforeSnippet = beforeText.drop(snippetStart).take(120).takeIf { showSnippets && before != null },
+            afterSnippet = afterText.drop(snippetStart).take(120).takeIf { showSnippets && after != null },
             messages = new.mapIndexed { index, message -> DiagnosedMessage(index, message, index < prefix) },
             tokenBreakdown = entry.current.tokenBreakdown,
         )
@@ -191,13 +217,20 @@ object PromptDebugCache {
         val totals = IntArray(TokenCategory.entries.size)
         for ((index, message) in messages.withIndex()) {
             val weights = DoubleArray(totals.size)
-            val ordinaryCategory = if (message.role == MessageRole.SYSTEM) TokenCategory.SYSTEM else TokenCategory.HISTORY
+            val ordinaryCategory = if (message.role ==
+                MessageRole.SYSTEM) {
+                TokenCategory.SYSTEM
+            } else {
+                TokenCategory.HISTORY
+            }
             for (part in message.parts) {
                 val text = maskInlineBinary(part.debugText())
                 when (part) {
-                    is UIMessagePart.Tool, is UIMessagePart.ServerTool -> weights[TokenCategory.TOOL.ordinal] += tokenWeight(text)
+                    is UIMessagePart.Tool, is UIMessagePart.ServerTool -> weights[TokenCategory.TOOL.ordinal] +=
+                        tokenWeight(text)
                     is UIMessagePart.Document, is UIMessagePart.Image,
-                    is UIMessagePart.Video, is UIMessagePart.Audio -> weights[TokenCategory.DOCUMENT.ordinal] += tokenWeight(text)
+                    is UIMessagePart.Video, is UIMessagePart.Audio -> weights[TokenCategory.DOCUMENT.ordinal] +=
+                        tokenWeight(text)
                     is UIMessagePart.Reasoning -> weights[TokenCategory.HISTORY.ordinal] += tokenWeight(text)
                     is UIMessagePart.Text -> {
                         var start = 0
@@ -239,12 +272,13 @@ object PromptDebugCache {
     }
 
     // The snapshot redacts binary content. Fingerprints still let replacements break the prefix.
-    private fun UIMessagePart.fingerprint(): List<Int> = when (this) {
+    private fun UIMessagePart.fingerprint(): List<Int> = listOf(javaClass.hashCode()) + when (this) {
         is UIMessagePart.Image -> listOf(url.hashCode())
         is UIMessagePart.Video -> listOf(url.hashCode())
         is UIMessagePart.Audio -> listOf(url.hashCode())
-        is UIMessagePart.Document -> listOf(url.hashCode(), mime.hashCode())
-        is UIMessagePart.Tool -> listOf(input.hashCode()) + output.flatMap { it.fingerprint() }
+        is UIMessagePart.Document -> listOf(url.hashCode(), mime.hashCode(), fileName.hashCode())
+        is UIMessagePart.Tool -> listOf(toolName.hashCode(), toolCallId.hashCode(), input.hashCode()) +
+            output.map { it.fingerprint().hashCode() }
         else -> listOf(debugText().hashCode())
     }
 

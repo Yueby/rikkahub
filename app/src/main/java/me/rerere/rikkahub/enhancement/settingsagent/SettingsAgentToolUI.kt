@@ -47,7 +47,10 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillValidator
 import me.rerere.rikkahub.enhancement.extensions.ExtensionCapability
@@ -56,6 +59,7 @@ import org.koin.compose.koinInject
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert02
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.DatabaseRestore
 import me.rerere.hugeicons.stroke.Delete01
@@ -69,6 +73,8 @@ import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
@@ -327,16 +333,31 @@ private object SettingsPatchToolUI : ToolUIRenderer {
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        SettingsPatchBody(context = context, maxItems = MAX_INLINE_PATCH_ITEMS)
+        val navController = LocalNavController.current
+        SettingsPatchBody(
+            context = context,
+            maxItems = MAX_INLINE_PATCH_ITEMS,
+            onNavigateToSnapshot = { snapshotId ->
+                navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
+            },
+        )
     }
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        val navController = LocalNavController.current
         SettingsAgentToolPreview(
             renderer = this,
             context = context,
             structuredContent = {
-                SettingsPatchBody(context = context, maxItems = Int.MAX_VALUE)
+                SettingsPatchBody(
+                    context = context,
+                    maxItems = Int.MAX_VALUE,
+                    onNavigateToSnapshot = { snapshotId ->
+                        onDismissRequest()
+                        navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
+                    },
+                )
             },
         )
     }
@@ -358,7 +379,11 @@ private data class ExecutedPatchDiff(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsPatchBody(context: ToolUIContext, maxItems: Int) {
+private fun SettingsPatchBody(
+    context: ToolUIContext,
+    maxItems: Int,
+    onNavigateToSnapshot: (String) -> Unit,
+) {
     val error = context.content.errorText()
     if (error != null) {
         ToolErrorBanner(error)
@@ -438,11 +463,11 @@ private fun SettingsPatchBody(context: ToolUIContext, maxItems: Int) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    StatusPill(
-                        text = "快照 #${snapshotId.take(8)}",
-                        icon = HugeIcons.DatabaseRestore,
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    SnapshotJumpChip(
+                        snapshotId = snapshotId,
+                        label = "快照",
+                        actionLabel = "前往还原",
+                        onClick = { onNavigateToSnapshot(snapshotId) },
                     )
                 }
             }
@@ -554,58 +579,78 @@ private object SettingsRollbackToolUI : ToolUIRenderer {
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        val error = context.content.errorText()
-        if (error != null) {
-            ToolErrorBanner(error)
-            return
-        }
-        val appContext = LocalContext.current
-        val targetId = context.content?.jsonObjectOrNull?.strField("snapshotId")
-            ?: context.arguments.strField("snapshotId")
-        val meta = remember(appContext, targetId) {
-            targetId?.let { id ->
-                SettingsSnapshotStore.forContext(appContext).listSnapshots().find { it.id == id }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (!targetId.isNullOrBlank()) {
-                StatusPill(
-                    text = if (context.tool.isExecuted) {
-                        "已还原至快照 #${targetId.take(8)}"
-                    } else {
-                        "目标快照 #${targetId.take(8)}"
-                    },
-                    icon = HugeIcons.DatabaseRestore,
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-            }
-            if (meta != null && meta.summary.isNotBlank()) {
-                Text(
-                    text = meta.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else if (!context.tool.isExecuted) {
-                Text(
-                    text = "还原前会自动备份当前配置。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        val navController = LocalNavController.current
+        SettingsRollbackBody(
+            context = context,
+            onNavigateToSnapshot = { snapshotId ->
+                navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
+            },
+        )
     }
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        val navController = LocalNavController.current
         SettingsAgentToolPreview(
             renderer = this,
             context = context,
-            structuredContent = { Summary(context) },
+            structuredContent = {
+                SettingsRollbackBody(
+                    context = context,
+                    onNavigateToSnapshot = { snapshotId ->
+                        onDismissRequest()
+                        navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
+                    },
+                )
+            },
         )
+    }
+}
+
+@Composable
+private fun SettingsRollbackBody(
+    context: ToolUIContext,
+    onNavigateToSnapshot: (String) -> Unit,
+) {
+    val error = context.content.errorText()
+    if (error != null) {
+        ToolErrorBanner(error)
+        return
+    }
+    val appContext = LocalContext.current
+    val targetId = context.content?.jsonObjectOrNull?.strField("snapshotId")
+        ?: context.content?.jsonObjectOrNull?.strField("restoredSnapshotId")
+        ?: context.arguments.strField("snapshotId")
+    val meta = remember(appContext, targetId) {
+        targetId?.let { id ->
+            SettingsSnapshotStore.forContext(appContext).listSnapshots().find { it.id == id }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!targetId.isNullOrBlank()) {
+            SnapshotJumpChip(
+                snapshotId = targetId,
+                label = if (context.tool.isExecuted) "已还原至" else "目标快照",
+                actionLabel = "前往还原",
+                onClick = { onNavigateToSnapshot(targetId) },
+            )
+        }
+        if (meta != null && meta.summary.isNotBlank()) {
+            Text(
+                text = meta.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else if (!context.tool.isExecuted) {
+            Text(
+                text = "还原前会自动备份当前配置。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -952,6 +997,260 @@ private object SkillDeleteToolUI : ToolUIRenderer {
     }
 }
 
+// ---------- Message-Level Snapshot Rollback Strip ----------
+
+private data class SettingsSnapshotRef(
+    val id: String,
+    val isRollback: Boolean,
+)
+
+private fun extractMessageSettingsSnapshots(message: UIMessage): List<SettingsSnapshotRef> {
+    if (message.role != MessageRole.ASSISTANT) return emptyList()
+    val seen = LinkedHashMap<String, SettingsSnapshotRef>()
+    message.parts.forEach { part ->
+        if (part !is UIMessagePart.Tool || !part.isExecuted) return@forEach
+        val isRollback = when (part.toolName) {
+            SettingsAgentToolNames.SETTINGS_PATCH -> false
+            SettingsAgentToolNames.SETTINGS_ROLLBACK -> true
+            else -> return@forEach
+        }
+        val rawOutput = part.output
+            .filterIsInstance<UIMessagePart.Text>()
+            .joinToString("\n") { it.text }
+            .trim()
+        if (rawOutput.isEmpty()) return@forEach
+        val json = runCatching { JsonInstant.parseToJsonElement(rawOutput) }.getOrNull() ?: return@forEach
+        if (json.errorText() != null) return@forEach
+        val ids = listOfNotNull(
+            json.strField("snapshotId")?.takeIf { it.isNotBlank() },
+            json.strField("restoredSnapshotId")?.takeIf { it.isNotBlank() },
+        )
+        ids.forEach { id ->
+            seen.putIfAbsent(id, SettingsSnapshotRef(id = id, isRollback = isRollback))
+        }
+    }
+    return seen.values.toList()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsAgentSnapshotBar(
+    message: UIMessage,
+    modifier: Modifier = Modifier,
+) {
+    val snapshots = remember(message.role, message.parts) {
+        extractMessageSettingsSnapshots(message)
+    }
+    if (snapshots.isEmpty()) return
+
+    val navController = LocalNavController.current
+    val primarySnapshot = snapshots.last()
+    val headline = when {
+        snapshots.size > 1 -> "已备份 ${snapshots.size} 个配置快照"
+        primarySnapshot.isRollback -> "已还原配置快照"
+        else -> "已备份配置快照"
+    }
+
+    Surface(
+        onClick = { navController.navigate(Screen.SettingsAgent(highlightSnapshotId = primarySnapshot.id)) },
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CardGroupIcon(
+                    icon = HugeIcons.DatabaseRestore,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+
+                if (snapshots.size == 1) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = headline,
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "快照 #${primarySnapshot.id.take(8)}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = headline,
+                        style = MaterialTheme.typography.titleSmallEmphasized.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "查看 / 还原",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = HugeIcons.ArrowRight01,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+
+            if (snapshots.size > 1) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    snapshots.fastForEach { ref ->
+                        val isLatest = ref.id == primarySnapshot.id
+                        Surface(
+                            onClick = {
+                                navController.navigate(Screen.SettingsAgent(highlightSnapshotId = ref.id))
+                            },
+                            shape = CircleShape,
+                            color = if (isLatest) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                            contentColor = if (isLatest) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "#${ref.id.take(8)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    maxLines = 1,
+                                )
+                                Icon(
+                                    imageVector = HugeIcons.ArrowRight01,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SnapshotJumpChip(
+    snapshotId: String,
+    label: String,
+    actionLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = HugeIcons.DatabaseRestore,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Text(
+                    text = snapshotId.take(8),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+                Icon(
+                    imageVector = HugeIcons.ArrowRight01,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
 // ---------- Shared Preview & UI Primitives ----------
 
 @Composable
@@ -976,19 +1275,11 @@ private fun SettingsAgentToolPreview(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = renderer.icon(context),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
+            CardGroupIcon(
+                icon = renderer.icon(context),
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),

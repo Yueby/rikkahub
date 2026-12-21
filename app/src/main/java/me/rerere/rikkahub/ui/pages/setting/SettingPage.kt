@@ -272,7 +272,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_page_chat_storage)) },
                     )
                     item(
-                        onClick = { navController.navigate(Screen.SettingsAgent) },
+                        onClick = { navController.navigate(Screen.SettingsAgent()) },
                         leadingContent = { CardGroupIcon(HugeIcons.AiEditing, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text("权限管理与配置快照还原") },
                         headlineContent = { Text("AI 设置助手") },

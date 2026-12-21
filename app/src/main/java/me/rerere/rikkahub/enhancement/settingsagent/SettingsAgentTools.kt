@@ -80,7 +80,7 @@ object SettingsAgentTools {
                     SettingsPatchOperation(op.requireText("op"), op.requireText("path"), op["value"])
                 }
                 val (snapshot, result) = snapshots.updateWithSnapshot(
-                    settingsStore, "pre_patch", "Before applying ${operations.size} settings operations",
+                    settingsStore, "pre_patch", "修改 ${operations.size} 项设置前",
                     allowRetryOnConflict = !hasNumericArrayIndex(operations),
                 ) { before ->
                     val patch = SettingsPathEngine.applyPatch(before, operations, policy.isAllowSensitiveWrites())

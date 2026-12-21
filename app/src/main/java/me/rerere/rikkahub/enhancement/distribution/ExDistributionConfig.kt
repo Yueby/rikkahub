@@ -9,7 +9,9 @@ import me.rerere.rikkahub.BuildConfig
  * 避免伪装 IS_PLAY_STORE 导致误关 phone_use 与工作区存储挂载。
  */
 object ExDistributionConfig {
-    const val ENABLE_UPSTREAM_UPDATE_CHECK = false
+    const val ENABLE_UPDATE_CHECK = true
+    const val UPDATE_GITHUB_REPO = "Yueby/rikkahub"
+    const val UPDATE_API_URL = "https://api.github.com/repos/$UPDATE_GITHUB_REPO/releases/latest"
     const val DEFAULT_BACKUP_PREFIX = "rikkahub_ex_backups"
     const val DEFAULT_WEB_SERVER_PORT = 8081
     const val DEFAULT_NSD_SERVICE_NAME = "rikkahub-ex"

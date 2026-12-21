@@ -112,7 +112,7 @@ class PromptDebugCacheTest {
         val diagnosis = checkNotNull(PromptDebugCache.diagnose("chat"))
         assertEquals(PrefixDivergenceKind.CONTENT_CHANGED, diagnosis.divergenceKind)
         assertEquals(1, diagnosis.divergenceIndex)
-        assertEquals("Content changed at message 2, character 6", diagnosis.divergenceSummary)
+        assertEquals("第 2 条消息在第 6 字处发生内容变化", diagnosis.divergenceSummary)
         assertEquals("price 10", diagnosis.beforeSnippet)
         assertEquals("price 20", diagnosis.afterSnippet)
         assertEquals("[binary]\n[image]", diagnosis.messages.last().message.fullText)
@@ -140,5 +140,43 @@ class PromptDebugCacheTest {
         val diagnosis = checkNotNull(PromptDebugCache.diagnose("chat"))
         assertEquals(PrefixDivergenceKind.CONTENT_CHANGED, diagnosis.divergenceKind)
         assertEquals(0, diagnosis.commonPrefixMessages)
+    }
+
+    @Test
+    fun detectsToolPartAppendedToTruncatedMessage() {
+        val before = UIMessage.assistant("").copy(parts = listOf(
+            UIMessagePart.Tool("1", "settings_get", "{}", output = listOf(UIMessagePart.Text("a".repeat(20_000)))),
+        ))
+        val after = before.copy(parts = before.parts + UIMessagePart.Tool("2", "settings_update", "{}"))
+        PromptDebugCache.record("chat", "model", listOf(before))
+        val previous = checkNotNull(PromptDebugCache.diagnose("chat"))
+        PromptDebugCache.record("chat", "model", listOf(after))
+        val diagnosis = checkNotNull(PromptDebugCache.diagnose("chat"))
+        assertEquals(PrefixDivergenceKind.PREFIX_APPENDED, diagnosis.divergenceKind)
+        assertEquals(previous.estimatedTotalTokens, diagnosis.estimatedPrefixTokens)
+        assertEquals(100, diagnosis.hitRatePercent)
+        assertNull(diagnosis.beforeSnippet)
+        assertNull(diagnosis.afterSnippet)
+    }
+
+    @Test
+    fun detectsToolOutputReplacementEvenWhenNewPartsAreAppended() {
+        val tool = UIMessagePart.Tool(
+            "1",
+            "settings_get",
+            "{}",
+            output = listOf(UIMessagePart.Text("a".repeat(20_000)))
+        )
+        val before = UIMessage.assistant("").copy(parts = listOf(tool))
+        val appended = UIMessagePart.Tool("2", "settings_update", "{}")
+        PromptDebugCache.record("chat", "model", listOf(before))
+
+        for (position in listOf(10, 19_999)) {
+            val changedText = "a".repeat(position) + "b" + "a".repeat(19_999 - position)
+            val changedTool = tool.copy(output = listOf(UIMessagePart.Text(changedText)))
+            PromptDebugCache.record("chat", "model", listOf(before.copy(parts = listOf(changedTool, appended))))
+            assertEquals(PrefixDivergenceKind.CONTENT_CHANGED, PromptDebugCache.diagnose("chat")?.divergenceKind)
+            PromptDebugCache.record("chat", "model", listOf(before))
+        }
     }
 }

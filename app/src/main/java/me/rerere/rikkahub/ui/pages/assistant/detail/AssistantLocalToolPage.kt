@@ -297,7 +297,7 @@ private fun AssistantLocalToolContent(
                         Text("读写应用设置、脚本与技能（修改需确认）")
                         if (LocalToolOption.AppSettings in assistant.localTools) {
                             Surface(
-                                onClick = { navController.navigate(Screen.SettingsAgent) },
+                                onClick = { navController.navigate(Screen.SettingsAgent()) },
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,

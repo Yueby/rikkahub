@@ -91,6 +91,7 @@ import me.rerere.rikkahub.enhancement.cards.resolveHtmlCards
 import me.rerere.rikkahub.enhancement.extensions.ExtensionMessageRenderer
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRenderResult
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentSnapshotBar
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.SelectableContent
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
@@ -220,6 +221,10 @@ fun ChatMessage(
                     onClickCitation = {}
                 )
             }
+        }
+
+        if (!loading) {
+            SettingsAgentSnapshotBar(message = message)
         }
 
         val showActions = if (lastMessage) {

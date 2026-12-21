@@ -1,8 +1,6 @@
 package me.rerere.rikkahub.enhancement.extensions
 
 import android.content.ClipData
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -32,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontFamily
@@ -48,6 +46,7 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalToaster
 
@@ -69,13 +68,9 @@ internal fun ExtensionCommandResultDialog(
                 .widthIn(max = 520.dp)
                 .fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 6.dp,
-            border = BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-            ),
         ) {
             when (outcome) {
                 is ExtensionCommandOutcome.Executed -> ExecutedCommandContent(
@@ -108,18 +103,11 @@ private fun UnavailableCommandContent(outcome: ExtensionCommandOutcome.Unavailab
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier.size(40.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.errorContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = HugeIcons.Alert02,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
+            CardGroupIcon(
+                icon = HugeIcons.Alert02,
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            )
             Text("命令不可用（${outcome.target}）", style = MaterialTheme.typography.titleLargeEmphasized)
         }
         Text("${outcome.reason}\n草稿已保留在输入框中，未发送给 AI。")
@@ -160,20 +148,11 @@ private fun ExecutedCommandContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(badgeContainerColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (outcome.isError) HugeIcons.Alert02 else HugeIcons.Code,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = badgeContentColor,
-                )
-            }
+            CardGroupIcon(
+                icon = if (outcome.isError) HugeIcons.Alert02 else HugeIcons.Code,
+                containerColor = badgeContainerColor,
+                contentColor = badgeContentColor,
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -206,17 +185,17 @@ private fun ExecutedCommandContent(
                 .fillMaxWidth()
                 .weight(1f, fill = false)
                 .heightIn(min = 56.dp, max = 320.dp),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (outcome.isError) {
-                    MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                },
-            ),
+            shape = RoundedCornerShape(16.dp),
+            color = if (outcome.isError) {
+                MaterialTheme.colorScheme.errorContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+            contentColor = if (outcome.isError) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
         ) {
             SelectionContainer {
                 Box(
@@ -230,7 +209,7 @@ private fun ExecutedCommandContent(
                         style = MaterialTheme.typography.bodyMedium,
                         color = when {
                             outcome.output.isBlank() -> MaterialTheme.colorScheme.onSurfaceVariant
-                            outcome.isError -> MaterialTheme.colorScheme.error
+                            outcome.isError -> MaterialTheme.colorScheme.onErrorContainer
                             else -> MaterialTheme.colorScheme.onSurface
                         },
                     )
@@ -306,20 +285,11 @@ private fun AmbiguousCommandContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = HugeIcons.ComputerTerminal01,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
+            CardGroupIcon(
+                icon = HugeIcons.ComputerTerminal01,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -355,7 +325,7 @@ private fun AmbiguousCommandContent(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = cardGroupItemShape(index = index, count = outcome.candidates.size),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ) {
                     Row(

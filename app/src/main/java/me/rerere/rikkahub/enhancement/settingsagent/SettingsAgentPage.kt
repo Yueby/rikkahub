@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -43,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -55,6 +57,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.AlertCircle
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.ArrowTurnBackward
 import me.rerere.hugeicons.stroke.Clean
@@ -80,6 +83,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private const val MAX_VISIBLE_PATHS = 3
+private const val SNAPSHOT_LIST_HEADER_COUNT = 3
 
 private val SnapshotTimeFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
@@ -89,20 +93,40 @@ private fun formatSnapshotTime(epochMillis: Long): String =
         .getOrElse { epochMillis.toString() }
 
 @Composable
-fun SettingsAgentPage() {
+fun SettingsAgentPage(highlightSnapshotId: String? = null) {
     val context = LocalContext.current
     val navController = LocalNavController.current
     val toaster = LocalToaster.current
     val settingsStore: SettingsStore = koinInject()
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val listState = rememberLazyListState()
 
     val policy = remember(context) { SettingsAgentPolicyStore.forContext(context) }
     val snapshotStore = remember(context) { SettingsSnapshotStore.forContext(context) }
 
     val allowSensitiveWrites by policy.allowSensitiveWritesFlow.collectAsStateWithLifecycle()
     val snapshots by snapshotStore.snapshotsFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(snapshotStore) { snapshotStore.ensureLoaded() }
+    var loaded by remember(snapshotStore) { mutableStateOf(false) }
+    LaunchedEffect(snapshotStore) {
+        try {
+            snapshotStore.ensureLoaded()
+        } finally {
+            loaded = true
+        }
+    }
+
+    val normalizedHighlightId = highlightSnapshotId?.trim()?.takeIf { it.isNotEmpty() }
+    val targetIndex = remember(snapshots, normalizedHighlightId) {
+        if (normalizedHighlightId == null) -1 else snapshots.indexOfFirst { it.id == normalizedHighlightId }
+    }
+    var hasScrolledToHighlight by remember(normalizedHighlightId) { mutableStateOf(false) }
+    LaunchedEffect(loaded, normalizedHighlightId, targetIndex) {
+        if (loaded && normalizedHighlightId != null && targetIndex >= 0 && !hasScrolledToHighlight) {
+            hasScrolledToHighlight = true
+            listState.animateScrollToItem(index = SNAPSHOT_LIST_HEADER_COUNT + targetIndex)
+        }
+    }
 
     var isBusy by remember { mutableStateOf(false) }
     var restoreTarget by remember { mutableStateOf<SettingsSnapshotMeta?>(null) }
@@ -139,6 +163,7 @@ fun SettingsAgentPage() {
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(
                 start = 16.dp,
@@ -229,6 +254,15 @@ fun SettingsAgentPage() {
                 }
             }
 
+            if (loaded && normalizedHighlightId != null && targetIndex < 0) {
+                item(key = "missing_snapshot_info") {
+                    MissingSnapshotInfoCard(
+                        snapshotId = normalizedHighlightId,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+            }
+
             if (snapshots.isEmpty()) {
                 item(key = "snapshots_empty") {
                     SnapshotsEmptyCard()
@@ -242,6 +276,7 @@ fun SettingsAgentPage() {
                         meta = meta,
                         index = index,
                         count = snapshots.size,
+                        highlighted = meta.id == normalizedHighlightId,
                         busy = isBusy,
                         modifier = Modifier.animateItem(),
                         onRequestRestore = { restoreTarget = meta },
@@ -390,6 +425,37 @@ fun SettingsAgentPage() {
 }
 
 @Composable
+private fun MissingSnapshotInfoCard(
+    snapshotId: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = HugeIcons.AlertCircle,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "未找到快照 ${snapshotId.take(8)}（可能已被清空或超出 20 条保留上限）",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SnapshotsEmptyCard() {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -401,13 +467,13 @@ private fun SnapshotsEmptyCard() {
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(80.dp)
                     .background(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         shape = MaterialShapes.Cookie9Sided.toShape(),
                     ),
                 contentAlignment = Alignment.Center,
@@ -415,22 +481,27 @@ private fun SnapshotsEmptyCard() {
                 Icon(
                     imageVector = HugeIcons.DatabaseRestore,
                     contentDescription = null,
-                    modifier = Modifier.size(32.dp),
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(36.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
-            Text(
-                text = "暂无 AI 修改记录",
-                style = MaterialTheme.typography.titleMediumEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = "AI 修改设置前会自动备份，可随时一键还原",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "暂无 AI 修改记录",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "AI 修改设置前会自动备份，可随时一键还原",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -441,6 +512,7 @@ private fun SnapshotItemCard(
     meta: SettingsSnapshotMeta,
     index: Int,
     count: Int,
+    highlighted: Boolean,
     busy: Boolean,
     onRequestRestore: () -> Unit,
     onDelete: () -> Unit,
@@ -465,10 +537,18 @@ private fun SnapshotItemCard(
         )
     }
 
+    val containerColor = if (highlighted) {
+        MaterialTheme.colorScheme.primaryContainer
+            .copy(alpha = 0.45f)
+            .compositeOver(CustomColors.listItemColors.containerColor)
+    } else {
+        CustomColors.listItemColors.containerColor
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = cardGroupItemShape(index = index, count = count),
-        color = CustomColors.listItemColors.containerColor,
+        color = containerColor,
     ) {
         Column(
             modifier = Modifier
@@ -492,6 +572,20 @@ private fun SnapshotItemCard(
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
+                }
+                if (highlighted) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ) {
+                        Text(
+                            text = "定位快照",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
                 Text(
                     text = formattedTime,
@@ -530,7 +624,11 @@ private fun SnapshotItemCard(
                     visiblePaths.forEach { path ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = if (highlighted) {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ) {
                             Text(
@@ -567,13 +665,31 @@ private fun SnapshotItemCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "#${meta.id.take(8)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                )
+                if (highlighted) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ) {
+                        Text(
+                            text = "#${meta.id.take(8)}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "#${meta.id.take(8)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -589,18 +705,34 @@ private fun SnapshotItemCard(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    FilledTonalButton(
-                        onClick = onRequestRestore,
-                        enabled = !busy,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = HugeIcons.ArrowTurnBackward,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("还原")
+                    if (highlighted) {
+                        Button(
+                            onClick = onRequestRestore,
+                            enabled = !busy,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.ArrowTurnBackward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("还原此快照")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onRequestRestore,
+                            enabled = !busy,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.ArrowTurnBackward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("还原")
+                        }
                     }
                 }
             }

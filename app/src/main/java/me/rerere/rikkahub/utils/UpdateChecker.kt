@@ -2,6 +2,7 @@ package me.rerere.rikkahub.utils
 
 import android.app.DownloadManager
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.widget.Toast
 import androidx.core.net.toUri
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import me.rerere.common.http.await
@@ -26,15 +28,14 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.Locale
 
-private const val API_URL = "https://updates.rikka-ai.com/"
+private val releaseJson = Json { ignoreUnknownKeys = true }
 
 class UpdateChecker(
     private val client: OkHttpClient,
     appScope: AppScope,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     val updateState: StateFlow<UiState<UpdateInfo>> = checkUpdate().stateIn(
         scope = appScope,
         started = SharingStarted.Lazily,
@@ -46,7 +47,7 @@ class UpdateChecker(
      */
     fun visibleUpdateState(settings: Flow<Settings>): Flow<UiState<UpdateInfo>> = settings
         .map { settings ->
-            ExDistributionConfig.ENABLE_UPSTREAM_UPDATE_CHECK &&
+            ExDistributionConfig.ENABLE_UPDATE_CHECK &&
                 !BuildConfig.IS_PLAY_STORE &&
                 !settings.init &&
                 settings.displaySetting.updateCheckDisabledUntilEpochMillis <= System.currentTimeMillis()
@@ -58,29 +59,17 @@ class UpdateChecker(
 
     private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
         emit(UiState.Loading)
-        emit(
-            UiState.Success(
-                data = try {
-                    val response = client.newCall(
-                        Request.Builder()
-                            .url(API_URL)
-                            .get()
-                            .addHeader(
-                                "User-Agent",
-                                "RikkaHub ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
-                            )
-                            .build()
-                    ).await()
-                    if (response.isSuccessful) {
-                        json.decodeFromString<UpdateInfo>(response.body.string())
-                    } else {
-                        throw Exception("Failed to fetch update info")
-                    }
-                } catch (e: Exception) {
-                    throw Exception("Failed to fetch update info", e)
-                }
-            )
-        )
+        val request = Request.Builder()
+            .url(ExDistributionConfig.UPDATE_API_URL)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "RikkaHub-Ex/${BuildConfig.VERSION_NAME}")
+            .build()
+        val release = client.newCall(request).await().use { response ->
+            if (response.code == 404) return@flow
+            check(response.isSuccessful) { "Failed to fetch update info (HTTP ${response.code})" }
+            parseGitHubRelease(response.body.string())
+        }
+        if (release != null) emit(UiState.Success(release))
     }.catch {
         emit(UiState.Error(it))
     }.flowOn(Dispatchers.IO)
@@ -107,6 +96,57 @@ class UpdateChecker(
             context.openUrl(download.url) // 跳转到下载页面
         }
     }
+}
+
+@Serializable
+private data class GitHubRelease(
+    @SerialName("tag_name") val tagName: String,
+    @SerialName("published_at") val publishedAt: String? = null,
+    val body: String? = null,
+    val draft: Boolean = false,
+    val prerelease: Boolean = false,
+    val assets: List<GitHubReleaseAsset> = emptyList(),
+)
+
+@Serializable
+private data class GitHubReleaseAsset(
+    val name: String,
+    @SerialName("browser_download_url") val url: String,
+    val size: Long,
+)
+
+internal fun parseGitHubRelease(
+    jsonText: String,
+    supportedAbis: List<String> = Build.SUPPORTED_ABIS.toList(),
+): UpdateInfo? {
+    val release = releaseJson.decodeFromString<GitHubRelease>(jsonText)
+    val publishedAt = release.publishedAt ?: return null
+    if (release.draft || release.prerelease) return null
+
+    val downloads = release.assets
+        .filter { it.name.endsWith(".apk", ignoreCase = true) }
+        .sortedBy { asset ->
+            val abiIndex = supportedAbis.indexOfFirst { asset.name.contains(it, ignoreCase = true) }
+            when {
+                abiIndex >= 0 -> abiIndex
+                asset.name.contains("universal", ignoreCase = true) -> supportedAbis.size
+                else -> supportedAbis.size + 1
+            }
+        }
+        .map { asset -> UpdateDownload(asset.name, asset.url, formatAssetSize(asset.size)) }
+
+    return UpdateInfo(
+        version = release.tagName.removePrefix("ex-").removePrefix("v"),
+        publishedAt = publishedAt,
+        changelog = release.body.orEmpty(),
+        downloads = downloads,
+    )
+}
+
+private fun formatAssetSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024 -> String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))
+    bytes >= 1024L -> String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
 }
 
 @Serializable

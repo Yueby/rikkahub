@@ -485,8 +485,8 @@ class RouteActivity : ComponentActivity() {
                                 BackupPage()
                             }
 
-                            entry<Screen.SettingsAgent> {
-                                SettingsAgentPage()
+                            entry<Screen.SettingsAgent> { key ->
+                                SettingsAgentPage(highlightSnapshotId = key.highlightSnapshotId)
                             }
 
                             entry<Screen.ImageGen> {
@@ -797,7 +797,7 @@ sealed interface Screen : NavKey {
     data object Backup : Screen
 
     @Serializable
-    data object SettingsAgent : Screen
+    data class SettingsAgent(val highlightSnapshotId: String? = null) : Screen
 
     @Serializable
     data object ImageGen : Screen

@@ -75,6 +75,7 @@ import me.rerere.hugeicons.stroke.Refresh
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Wrench01
+import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -236,9 +237,9 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(88.dp)
+                                .size(96.dp)
                                 .background(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
                                     shape = MaterialShapes.Cookie9Sided.toShape(),
                                 ),
                             contentAlignment = Alignment.Center,
@@ -246,21 +247,27 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                             Icon(
                                 imageVector = HugeIcons.Code,
                                 contentDescription = null,
-                                modifier = Modifier.size(36.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(40.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                         }
-                        Text(
-                            text = "未找到该扩展",
-                            style = MaterialTheme.typography.titleLargeEmphasized,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "该扩展不存在或已删除",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "未找到该扩展",
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = "该扩展不存在或已删除",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                         FilledTonalButton(onClick = { navController.popBackStack() }) {
                             Text("返回")
                         }
@@ -1286,14 +1293,17 @@ private fun ExtensionKvTab(
         }
 
         if (entryList.isEmpty()) {
-            DetailTabEmptyState(
-                icon = HugeIcons.Database02,
-                title = "暂无 KV 数据",
-                subtitle = "调用 RikkaExt.kv.set() 写入的数据将显示在此",
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-            )
+            ) {
+                ExtensionEmptyState(
+                    message = "暂无 KV 数据",
+                    description = "调用 RikkaExt.kv.set() 写入的数据将显示在此",
+                    icon = HugeIcons.Database02,
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -1416,14 +1426,17 @@ private fun ExtensionLogsTab(
         }
 
         if (logs.isEmpty()) {
-            DetailTabEmptyState(
-                icon = HugeIcons.ComputerTerminal01,
-                title = "暂无运行日志",
-                subtitle = "调用 RikkaExt.log() 或运行报错时将记录在此",
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-            )
+            ) {
+                ExtensionEmptyState(
+                    message = "暂无运行日志",
+                    description = "调用 RikkaExt.log() 或运行报错时将记录在此",
+                    icon = HugeIcons.ComputerTerminal01,
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -1522,53 +1535,6 @@ private fun ExtensionLogsTab(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun DetailTabEmptyState(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier.padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = MaterialShapes.Cookie9Sided.toShape(),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
         }
     }
 }

@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.enhancement.reliability
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -227,13 +227,13 @@ private fun PromptDebugEmptyState(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(96.dp)
                 .background(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     shape = MaterialShapes.Cookie9Sided.toShape(),
                 ),
             contentAlignment = Alignment.Center,
@@ -241,22 +241,27 @@ private fun PromptDebugEmptyState(modifier: Modifier = Modifier) {
             Icon(
                 imageVector = HugeIcons.DashboardSpeed02,
                 contentDescription = null,
-                modifier = Modifier.size(32.dp),
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(40.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
             )
         }
-        Text(
-            text = "暂无缓存诊断记录",
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = "发送一轮消息后即可查看前缀命中情况",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "暂无缓存诊断记录",
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "发送一轮消息后即可查看前缀命中情况",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -618,18 +623,21 @@ private fun DiagnosedMessageCard(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    val containerColor = if (isDivergencePoint) {
+        MaterialTheme.colorScheme.errorContainer
+            .copy(alpha = 0.35f)
+            .compositeOver(CustomColors.listItemColors.containerColor)
+    } else {
+        CustomColors.listItemColors.containerColor
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .clickable(onClick = onToggleExpand),
         shape = shape,
-        color = CustomColors.listItemColors.containerColor,
-        border = if (isDivergencePoint) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
-        } else {
-            null
-        },
+        color = containerColor,
     ) {
         Column(
             modifier = Modifier
@@ -688,7 +696,11 @@ private fun DiagnosedMessageCard(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = if (isDivergencePoint) {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
                 ) {
                     SelectionContainer {
                         Text(
