@@ -461,6 +461,8 @@ private fun MessagePartsBlock(
                                         .padding(start = 24.dp)
                                         .animateContentSize(),
                                 ) {
+                                    val enableTextHighlight = settings.displaySetting.textHighlightConfig
+                                        .isActiveForAssistant(assistant?.id?.toString())
                                     MarkdownBlock(
                                         content = part.text.replaceRegexes(
                                             assistant = assistant,
@@ -472,6 +474,7 @@ private fun MessagePartsBlock(
                                         cardMessageKey = cardKey,
                                         cardRenderConfig = renderConfig,
                                         cardMessageDepth = messageDepth,
+                                        enableTextHighlight = enableTextHighlight,
                                     )
                                 }
                             } else {
@@ -507,6 +510,8 @@ private fun MessagePartsBlock(
                                         HtmlCardSplitter.split(content, assistantRenderConfig.autoRenderFencedHtml)
                                             .any { it is MessagePiece.HtmlCard }
                                 }
+                                val enableTextHighlight = settings.displaySetting.textHighlightConfig
+                                    .isActiveForAssistant(assistant?.id?.toString())
                                 if (settings.displaySetting.showAssistantBubble) {
                                     val splitByParagraph = settings.displaySetting.splitAssistantBubbleByParagraph
                                     // 拆成多个气泡只影响显示，消息本身还是一条
@@ -532,6 +537,7 @@ private fun MessagePartsBlock(
                                                         cardMessageKey = cardKey,
                                                         cardRenderConfig = assistantRenderConfig,
                                                         cardMessageDepth = messageDepth,
+                                                        enableTextHighlight = enableTextHighlight,
                                                     )
                                                 }
                                             }
@@ -545,6 +551,7 @@ private fun MessagePartsBlock(
                                         cardMessageKey = cardKey,
                                         cardRenderConfig = assistantRenderConfig,
                                         cardMessageDepth = messageDepth,
+                                        enableTextHighlight = enableTextHighlight,
                                         modifier = if (hasHtmlCards) Modifier else Modifier.animateContentSize()
                                     )
                                 }

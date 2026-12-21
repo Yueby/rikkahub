@@ -522,7 +522,7 @@ internal fun AssistantBasicContent(
                     Text(
                         when (assistant.htmlCardMode) {
                             AssistantHtmlCardMode.FOLLOW_GLOBAL -> "跟随全局界面设置"
-                            AssistantHtmlCardMode.RENDER_ALL -> "渲染裸 HTML 与 html 代码块"
+                            AssistantHtmlCardMode.RENDER_ALL -> "渲染裸 HTML 与 HTML 代码块"
                             AssistantHtmlCardMode.RAW_HTML_ONLY -> "仅渲染裸 HTML，代码块保持高亮"
                             AssistantHtmlCardMode.DISABLED -> "不渲染卡片，显示原文与代码"
                         }

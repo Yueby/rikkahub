@@ -256,4 +256,118 @@ class CardPoolAndScrollZonesTest {
         assertFalse(pool.isActive(bottomA))
         assertTrue(pool.isActive(scrolledBack))
     }
+
+    @Test
+    fun touchDeciderLocksCardOwnershipWhenReachingEdgeMidDrag() {
+        val decider = CardTouchGestureDecider(touchSlopPx = 24f)
+        val zones = CardScrollZones()
+        var canScrollDown = true
+
+        assertTrue(decider.onDown(20f, 20f, 100f, 500f, heightCapped = true, zones = zones))
+        assertEquals(CardTouchOwnership.UNDECIDED, decider.ownership)
+
+        // Small jitter below decision slop keeps ownership undecided and disallows parent intercept.
+        assertTrue(
+            decider.onMove(
+                20f,
+                18f,
+                100f,
+                495f,
+                heightCapped = true,
+                zones = zones,
+                canScrollHorizontally = { false },
+                canScrollVertically = { dir -> dir > 0 && canScrollDown },
+            ),
+        )
+        assertEquals(CardTouchOwnership.UNDECIDED, decider.ownership)
+
+        // Crossing decision slop while card can scroll locks gesture to CARD.
+        assertTrue(
+            decider.onMove(
+                20f,
+                10f,
+                100f,
+                485f,
+                heightCapped = true,
+                zones = zones,
+                canScrollHorizontally = { false },
+                canScrollVertically = { dir -> dir > 0 && canScrollDown },
+            ),
+        )
+        assertEquals(CardTouchOwnership.CARD, decider.ownership)
+
+        // Reaching bottom edge mid-gesture MUST stay locked to CARD so parent LazyColumn does not jump.
+        canScrollDown = false
+        assertTrue(
+            decider.onMove(
+                20f,
+                0f,
+                100f,
+                200f,
+                heightCapped = true,
+                zones = zones,
+                canScrollHorizontally = { false },
+                canScrollVertically = { dir -> dir > 0 && canScrollDown },
+            ),
+        )
+        assertEquals(CardTouchOwnership.CARD, decider.ownership)
+
+        // Lifting finger and starting a new drag at the bottom edge hands off to PARENT immediately.
+        decider.reset()
+        assertTrue(decider.onDown(20f, 20f, 100f, 500f, heightCapped = true, zones = zones))
+        assertFalse(
+            decider.onMove(
+                20f,
+                10f,
+                100f,
+                485f,
+                heightCapped = true,
+                zones = zones,
+                canScrollHorizontally = { false },
+                canScrollVertically = { dir -> dir > 0 && canScrollDown },
+            ),
+        )
+        assertEquals(CardTouchOwnership.PARENT, decider.ownership)
+    }
+
+    @Test
+    fun touchDeciderSeparatesHorizontalZoneScrollFromParentVerticalScroll() {
+        val decider = CardTouchGestureDecider(touchSlopPx = 24f)
+        val tabBar = CardScrollZones(
+            listOf(CardScrollZone(0f, 0f, 300f, 48f, false, false, canScrollLeft = false, canScrollRight = true)),
+        )
+
+        // Vertical drag over a horizontally-scrollable tab bar hands off to PARENT.
+        assertTrue(decider.onDown(50f, 20f, 150f, 300f, heightCapped = false, zones = tabBar))
+        assertFalse(
+            decider.onMove(
+                50f,
+                35f,
+                150f,
+                320f,
+                heightCapped = false,
+                zones = tabBar,
+                canScrollHorizontally = { false },
+                canScrollVertically = { false },
+            ),
+        )
+        assertEquals(CardTouchOwnership.PARENT, decider.ownership)
+
+        // Horizontal drag left over the same tab bar locks to CARD.
+        decider.reset()
+        assertTrue(decider.onDown(50f, 20f, 150f, 300f, heightCapped = false, zones = tabBar))
+        assertTrue(
+            decider.onMove(
+                35f,
+                20f,
+                130f,
+                300f,
+                heightCapped = false,
+                zones = tabBar,
+                canScrollHorizontally = { false },
+                canScrollVertically = { false },
+            ),
+        )
+        assertEquals(CardTouchOwnership.CARD, decider.ownership)
+    }
 }

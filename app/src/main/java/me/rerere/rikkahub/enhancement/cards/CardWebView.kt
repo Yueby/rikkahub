@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -157,9 +158,9 @@ internal class CardWebView(
                 return true
             }
         }
-        var lastX = 0f
-        var lastY = 0f
-        var capturedGesture = false
+        val touchDecider = CardTouchGestureDecider(
+            touchSlopPx = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat(),
+        )
         view.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) {
                 lastUserInteractionMs = SystemClock.uptimeMillis()
@@ -168,42 +169,38 @@ internal class CardWebView(
             val density = view.resources.displayMetrics.density
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    lastX = event.x
-                    lastY = event.y
                     onTouch?.invoke()
                     val x = event.x / density
                     val y = event.y / density
-                    capturedGesture = zones.capturesTouchAt(x, y)
                     parent?.requestDisallowInterceptTouchEvent(
-                        capturedGesture || heightCapped || zones.hasAnyGestureAt(x, y),
+                        touchDecider.onDown(
+                            xCss = x,
+                            yCss = y,
+                            rawX = event.rawX,
+                            rawY = event.rawY,
+                            heightCapped = heightCapped,
+                            zones = zones,
+                        ),
                     )
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (capturedGesture) {
-                        parent?.requestDisallowInterceptTouchEvent(true)
-                    } else {
-                        val dx = event.x - lastX
-                        val dy = event.y - lastY
-                        if (dx != 0f || dy != 0f) {
-                            val x = event.x / density
-                            val y = event.y / density
-                            val disallow = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                                val fingerRight = dx > 0f
-                                zones.canScrollHorizontalAt(x, y, fingerRight) ||
-                                    view.canScrollHorizontally(if (fingerRight) -1 else 1)
-                            } else {
-                                val fingerDown = dy > 0f
-                                zones.canScrollAt(x, y, fingerDown) ||
-                                    (heightCapped && view.canScrollVertically(if (fingerDown) -1 else 1))
-                            }
-                            parent?.requestDisallowInterceptTouchEvent(disallow)
-                            lastX = event.x
-                            lastY = event.y
-                        }
-                    }
+                    val x = event.x / density
+                    val y = event.y / density
+                    parent?.requestDisallowInterceptTouchEvent(
+                        touchDecider.onMove(
+                            xCss = x,
+                            yCss = y,
+                            rawX = event.rawX,
+                            rawY = event.rawY,
+                            heightCapped = heightCapped,
+                            zones = zones,
+                            canScrollHorizontally = view::canScrollHorizontally,
+                            canScrollVertically = view::canScrollVertically,
+                        ),
+                    )
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    capturedGesture = false
+                    touchDecider.reset()
                     parent?.requestDisallowInterceptTouchEvent(false)
                 }
             }
@@ -315,6 +312,80 @@ private class RikkaCardHost(
 
 internal fun isCardTouchCaptureHeightAllowed(top: Float, bottom: Float): Boolean =
     bottom - top in 1f..96f
+
+internal enum class CardTouchOwnership {
+    UNDECIDED,
+    CARD,
+    PARENT,
+}
+
+/**
+ * Decides touch ownership once per drag gesture before Compose's parent LazyColumn exceeds touch slop.
+ *
+ * Flipping `requestDisallowInterceptTouchEvent(true -> false)` mid-drag after the WebView has already
+ * scrolled causes Compose's parent scrollable to suddenly consume the accumulated delta from ACTION_DOWN,
+ * jumping the chat list. Locking ownership once decided eliminates that jump while still handing off
+ * immediately on drags that start at an edge.
+ */
+internal class CardTouchGestureDecider(touchSlopPx: Float) {
+    private val decisionSlopPx = (touchSlopPx * 0.45f).coerceAtLeast(1f)
+    private var downRawX = 0f
+    private var downRawY = 0f
+    var ownership: CardTouchOwnership = CardTouchOwnership.UNDECIDED
+        private set
+
+    fun onDown(
+        xCss: Float,
+        yCss: Float,
+        rawX: Float,
+        rawY: Float,
+        heightCapped: Boolean,
+        zones: CardScrollZones,
+    ): Boolean {
+        downRawX = rawX
+        downRawY = rawY
+        ownership = when {
+            zones.capturesTouchAt(xCss, yCss) -> CardTouchOwnership.CARD
+            heightCapped || zones.hasAnyGestureAt(xCss, yCss) -> CardTouchOwnership.UNDECIDED
+            else -> CardTouchOwnership.PARENT
+        }
+        return ownership != CardTouchOwnership.PARENT
+    }
+
+    fun onMove(
+        xCss: Float,
+        yCss: Float,
+        rawX: Float,
+        rawY: Float,
+        heightCapped: Boolean,
+        zones: CardScrollZones,
+        canScrollHorizontally: (Int) -> Boolean,
+        canScrollVertically: (Int) -> Boolean,
+    ): Boolean {
+        if (ownership == CardTouchOwnership.CARD) return true
+        if (ownership == CardTouchOwnership.PARENT) return false
+        val totalDx = rawX - downRawX
+        val totalDy = rawY - downRawY
+        if (maxOf(kotlin.math.abs(totalDx), kotlin.math.abs(totalDy)) < decisionSlopPx) {
+            return true
+        }
+        val cardCanScroll = if (kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy)) {
+            val fingerRight = totalDx > 0f
+            zones.canScrollHorizontalAt(xCss, yCss, fingerRight) ||
+                canScrollHorizontally(if (fingerRight) -1 else 1)
+        } else {
+            val fingerDown = totalDy > 0f
+            zones.canScrollAt(xCss, yCss, fingerDown) ||
+                (heightCapped && canScrollVertically(if (fingerDown) -1 else 1))
+        }
+        ownership = if (cardCanScroll) CardTouchOwnership.CARD else CardTouchOwnership.PARENT
+        return ownership == CardTouchOwnership.CARD
+    }
+
+    fun reset() {
+        ownership = CardTouchOwnership.UNDECIDED
+    }
+}
 
 private val staticClient by lazy {
     OkHttpClient.Builder()

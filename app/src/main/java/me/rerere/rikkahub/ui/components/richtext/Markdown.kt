@@ -66,10 +66,12 @@ import me.rerere.rikkahub.enhancement.cards.CardRenderConfig
 import me.rerere.rikkahub.enhancement.cards.ChatCardBlock
 import me.rerere.rikkahub.enhancement.cards.HtmlCardSplitter
 import me.rerere.rikkahub.enhancement.cards.MessagePiece
+import me.rerere.rikkahub.enhancement.highlight.MarkdownTextHighlighter
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
 import me.rerere.rikkahub.ui.modifier.onClick
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.bettertext.latex.LatexInline
 import me.rerere.bettertext.markdown.InlineDecoration
 import me.rerere.bettertext.markdown.MarkdownBlock
@@ -153,9 +155,14 @@ fun MarkdownBlock(
     cardRenderConfig: CardRenderConfig? = null,
     cardMessageKey: String = "",
     cardMessageDepth: Int = 0,
+    enableTextHighlight: Boolean = false,
 ) {
-    val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
-    val enableQuoteHighlight = LocalSettings.current.displaySetting.enableQuoteHighlight
+    val displaySetting = LocalSettings.current.displaySetting
+    val enableLatexRendering = displaySetting.enableLatexRendering
+    val textHighlightConfig = displaySetting.textHighlightConfig
+    val isDark = LocalDarkMode.current
+    val useSemanticHighlight = enableTextHighlight && textHighlightConfig.enabled
+    val enableQuoteHighlight = displaySetting.enableQuoteHighlight && !useSemanticHighlight
     val fontSize = LocalTextStyle.current.merge(style).fontSize
     val density = LocalDensity.current
     val quoteColor = MaterialTheme.colorScheme.tertiary
@@ -225,7 +232,19 @@ fun MarkdownBlock(
                 pieces.forEachIndexed { index, piece ->
                     when (piece) {
                         is MessagePiece.Markdown -> if (piece.content.isNotBlank()) {
-                            MaterialMarkdown(piece.content, style = style, theme = theme, components = components)
+                            val highlightedPiece = remember(piece.content, useSemanticHighlight, textHighlightConfig, isDark) {
+                                if (useSemanticHighlight) {
+                                    MarkdownTextHighlighter.highlight(
+                                        content = piece.content,
+                                        config = textHighlightConfig,
+                                        dark = isDark,
+                                        streaming = false,
+                                    )
+                                } else {
+                                    piece.content
+                                }
+                            }
+                            MaterialMarkdown(highlightedPiece, style = style, theme = theme, components = components)
                         }
                         is MessagePiece.HtmlCard -> {
                             val cardKey = remember(cardMessageKey, index, piece.html) {
@@ -242,8 +261,21 @@ fun MarkdownBlock(
         }
     }
 
+    val highlightedContent = remember(content, useSemanticHighlight, textHighlightConfig, isDark, streaming) {
+        if (useSemanticHighlight) {
+            MarkdownTextHighlighter.highlight(
+                content = content,
+                config = textHighlightConfig,
+                dark = isDark,
+                streaming = streaming,
+            )
+        } else {
+            content
+        }
+    }
+
     MaterialMarkdown(
-        content = content,
+        content = highlightedContent,
         modifier = modifier.padding(horizontal = 4.dp),
         style = style,
         theme = theme,
