@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.WEB_SERVER_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import me.rerere.rikkahub.web.WebServerManager
 import org.koin.android.ext.android.inject
 
@@ -26,8 +27,8 @@ private const val TAG = "WebServerService"
 class WebServerService : Service() {
 
     companion object {
-        const val ACTION_START = "me.rerere.rikkahub.action.WEB_SERVER_START"
-        const val ACTION_STOP = "me.rerere.rikkahub.action.WEB_SERVER_STOP"
+        val ACTION_START = ExDistributionConfig.ACTION_WEB_SERVER_START
+        val ACTION_STOP = ExDistributionConfig.ACTION_WEB_SERVER_STOP
         const val EXTRA_PORT = "port"
         const val EXTRA_LOCALHOST_ONLY = "localhost_only"
         const val NOTIFICATION_ID = 2001
@@ -44,7 +45,7 @@ class WebServerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                val port = intent.getIntExtra(EXTRA_PORT, 8080)
+                val port = intent.getIntExtra(EXTRA_PORT, ExDistributionConfig.DEFAULT_WEB_SERVER_PORT)
                 val localhostOnly = intent.getBooleanExtra(EXTRA_LOCALHOST_ONLY, false)
                 if (!startForegroundCompat()) {
                     stopSelf()

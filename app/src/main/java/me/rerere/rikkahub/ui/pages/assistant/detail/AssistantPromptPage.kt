@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
@@ -59,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -716,6 +718,95 @@ private fun AssistantRegexCard(
                                     )
                                 )
                             }
+                        )
+                    }
+
+                    if (regex.visualOnly) {
+                        val invalidDepthRange =
+                            regex.minDepth != null && regex.maxDepth != null && regex.minDepth > regex.maxDepth
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = regex.minDepth?.toString() ?: "",
+                                    onValueChange = { text ->
+                                        when {
+                                            text.isBlank() -> onUpdate(
+                                                assistant.copy(
+                                                    regexes = assistant.regexes.mapIndexed { i, reg ->
+                                                        if (i == index) reg.copy(minDepth = null) else reg
+                                                    }
+                                                )
+                                            )
+                                            text.all(Char::isDigit) -> text.toIntOrNull()?.let { value ->
+                                                onUpdate(
+                                                    assistant.copy(
+                                                        regexes = assistant.regexes.mapIndexed { i, reg ->
+                                                            if (i == index) reg.copy(minDepth = value) else reg
+                                                        }
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text("最小深度") },
+                                    placeholder = { Text("不限") },
+                                    singleLine = true,
+                                    isError = invalidDepthRange,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                )
+                                OutlinedTextField(
+                                    value = regex.maxDepth?.toString() ?: "",
+                                    onValueChange = { text ->
+                                        when {
+                                            text.isBlank() -> onUpdate(
+                                                assistant.copy(
+                                                    regexes = assistant.regexes.mapIndexed { i, reg ->
+                                                        if (i == index) reg.copy(maxDepth = null) else reg
+                                                    }
+                                                )
+                                            )
+                                            text.all(Char::isDigit) -> text.toIntOrNull()?.let { value ->
+                                                onUpdate(
+                                                    assistant.copy(
+                                                        regexes = assistant.regexes.mapIndexed { i, reg ->
+                                                            if (i == index) reg.copy(maxDepth = value) else reg
+                                                        }
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text("最大深度") },
+                                    placeholder = { Text("不限") },
+                                    singleLine = true,
+                                    isError = invalidDepthRange,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                )
+                            }
+                            Text(
+                                text = if (invalidDepthRange) {
+                                    "最小深度不能大于最大深度（当前范围不会生效）"
+                                } else {
+                                    "按消息倒序计数，0 为最新一条消息；留空表示不限制"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (invalidDepthRange) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "深度限制仅对视觉正则生效",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

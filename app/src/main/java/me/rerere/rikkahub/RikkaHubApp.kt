@@ -18,6 +18,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -40,6 +41,10 @@ import me.rerere.rikkahub.di.appModule
 import me.rerere.rikkahub.di.dataSourceModule
 import me.rerere.rikkahub.di.repositoryModule
 import me.rerere.rikkahub.di.viewModelModule
+import me.rerere.rikkahub.enhancement.cards.CardStateStore
+import me.rerere.rikkahub.enhancement.context.PrefixStabilizer
+import me.rerere.rikkahub.enhancement.reliability.PromptDebugCache
+import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.MediaCreationService
 import me.rerere.rikkahub.service.WebServerService
 import me.rerere.rikkahub.utils.CrashHandler
@@ -52,6 +57,7 @@ import org.koin.android.ext.koin.androidLogger
 import org.koin.androidx.workmanager.koin.workManagerFactory
 import org.koin.core.context.startKoin
 import java.io.File
+import java.io.IOException
 
 private const val TAG = "RikkaHubApp"
 
@@ -107,6 +113,7 @@ class RikkaHubApp : Application() {
 
         // 清理回不去的新会话留下的输入草稿
         pruneChatDrafts()
+        collectDeletedConversationCardStates()
 
         // Extract builtin skills from assets after install/update
         extractBuiltinSkills()
@@ -211,6 +218,21 @@ class RikkaHubApp : Application() {
                 get<ChatDraftStore>().pruneUnsaved { conversationRepo.existsConversationById(it) }
             }.onFailure {
                 Log.e(TAG, "pruneChatDrafts failed", it)
+            }
+        }
+    }
+
+    private fun collectDeletedConversationCardStates() {
+        get<AppScope>().launch(start = CoroutineStart.UNDISPATCHED) {
+            val store = CardStateStore.forContext(this@RikkaHubApp)
+            get<ChatService>().conversationDeletedFlow.collect { id ->
+                PromptDebugCache.clear(id.toString())
+                PrefixStabilizer.clear(id.toString())
+                try {
+                    store.deleteConversation(id.toString())
+                } catch (e: IOException) {
+                    Log.e(TAG, "Cannot delete conversation card state", e)
+                }
             }
         }
     }

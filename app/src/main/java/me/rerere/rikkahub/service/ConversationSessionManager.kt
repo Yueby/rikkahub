@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.model.Conversation
+import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.uuid.Uuid
 
 /** Owns runtime sessions; loading and message dispatch belong to ChatService, persistence goes through [ConversationStore]. */
@@ -25,6 +27,19 @@ class ConversationSessionManager(
 ) {
     private val lock = Any()
     private val sessions = MutableStateFlow<Map<Uuid, ConversationSession>>(emptyMap())
+
+    init {
+        managers.add(WeakReference(this))
+    }
+
+    companion object {
+        private val managers = CopyOnWriteArrayList<WeakReference<ConversationSessionManager>>()
+
+        internal fun liveSessionsSnapshot(): List<ConversationSession> {
+            managers.removeIf { it.get() == null }
+            return managers.flatMap { it.get()?.snapshot().orEmpty() }
+        }
+    }
 
     fun get(conversationId: Uuid): ConversationSession? = sessions.value[conversationId]
 

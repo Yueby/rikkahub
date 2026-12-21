@@ -1,0 +1,117 @@
+package me.rerere.rikkahub.enhancement.extensions
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import java.io.File
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+class ExtensionStorage(private val rootDir: File) {
+    private val locks = Array(32) { Mutex() }
+
+    suspend fun deleteExtension(id: String) = clearExtension(id)
+
+    suspend fun clearExtension(id: String) = withContext(Dispatchers.IO) {
+        locks.lockFor(id).withLock {
+            Files.deleteIfExists(file(id).toPath())
+            ExtensionMessageRenderer.invalidate()
+        }
+    }
+
+    suspend fun listEntries(id: String): Map<String, JsonElement> = readSnapshot(id).toSortedMap()
+
+    suspend fun removeKey(id: String, key: String): Boolean = transaction(id) {
+        it.remove(key) != null
+    }
+
+    internal suspend fun <T> transaction(
+        id: String,
+        block: suspend (MutableMap<String, JsonElement>) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        locks.lockFor(id).withLock {
+            val file = file(id)
+            val original = read(file)
+            val snapshot = original.toMutableMap()
+            val result = block(snapshot)
+            if (snapshot != original) {
+                if (snapshot.isEmpty()) {
+                    Files.deleteIfExists(file.toPath())
+                } else {
+                    file.writeAtomically(snapshot.encodeKv())
+                }
+                ExtensionMessageRenderer.invalidate()
+            }
+            result
+        }
+    }
+
+    internal suspend fun readSnapshot(id: String): JsonObject = withContext(Dispatchers.IO) {
+        locks.lockFor(id).withLock { read(file(id)) }
+    }
+
+    private fun read(file: File): JsonObject = if (file.exists()) {
+        Json.decodeFromString<JsonObject>(
+            file.inputStream().use { it.readBounded(MAX_KV_BYTES) }.decodeToString()
+        ).withoutPrototypeKeys() as JsonObject
+    } else {
+        JsonObject(emptyMap())
+    }
+
+    private fun file(id: String): File {
+        require(extensionIdPattern.matches(id))
+        return rootDir.resolve("$id.json")
+    }
+
+    private fun Array<Mutex>.lockFor(id: String): Mutex = this[(id.hashCode() and Int.MAX_VALUE) % size]
+
+    internal companion object {
+        const val MAX_KV_BYTES = 256 * 1024
+        val prototypeKeys = setOf("__proto__", "prototype", "constructor")
+
+        fun Map<String, JsonElement>.encodeKv(): ByteArray =
+            JsonObject(this).withoutPrototypeKeys(maxDepth = 16).toString().encodeToByteArray().also {
+                require(it.size <= MAX_KV_BYTES) { "Extension storage limit exceeded" }
+            }
+
+        fun JsonElement.withoutPrototypeKeys(depth: Int = 0, maxDepth: Int = 64): JsonElement {
+            require(depth <= maxDepth) { "Extension storage value is nested too deeply" }
+            return when (this) {
+                is JsonObject -> JsonObject(
+                    filterKeys { it !in prototypeKeys }.mapValues { it.value.withoutPrototypeKeys(depth + 1, maxDepth) }
+                )
+                is JsonArray -> JsonArray(map { it.withoutPrototypeKeys(depth + 1, maxDepth) })
+                else -> this
+            }
+        }
+    }
+}
+
+internal fun File.writeAtomically(bytes: ByteArray) {
+    val directory = checkNotNull(parentFile)
+    directory.mkdirs()
+    val temporary = File.createTempFile(".extension-", ".tmp", directory)
+    try {
+        temporary.writeBytes(bytes)
+        Files.move(temporary.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+        temporary.delete()
+    }
+}
+
+internal fun InputStream.readBounded(limit: Int): ByteArray {
+    val output = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (true) {
+        val count = read(buffer, 0, minOf(buffer.size, limit - output.size() + 1))
+        if (count < 0) return output.toByteArray()
+        require(output.size() + count <= limit) { "Extension data exceeds $limit bytes" }
+        output.write(buffer, 0, count)
+    }
+}

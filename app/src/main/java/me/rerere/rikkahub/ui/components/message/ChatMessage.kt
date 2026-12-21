@@ -31,9 +31,11 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -82,6 +84,13 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.replaceRegexes
+import me.rerere.rikkahub.enhancement.cards.AssistantHtmlCardMode
+import me.rerere.rikkahub.enhancement.cards.HtmlCardSplitter
+import me.rerere.rikkahub.enhancement.cards.MessagePiece
+import me.rerere.rikkahub.enhancement.cards.resolveHtmlCards
+import me.rerere.rikkahub.enhancement.extensions.ExtensionMessageRenderer
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRenderResult
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.SelectableContent
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
@@ -124,6 +133,8 @@ fun ChatMessage(
     onClearTranslation: (UIMessage) -> Unit = {},
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    conversationId: String = "",
+    messageDepth: Int = 0,
 ) {
     val message = node.messages[node.selectIndex]
     if (message.isContextCheckpoint) {
@@ -199,6 +210,8 @@ fun ChatMessage(
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
                 onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                cardMessageKey = if (conversationId.isEmpty()) "" else "$conversationId:${node.id}:${message.id}",
+                messageDepth = messageDepth,
             )
 
             message.translation?.let { translation ->
@@ -309,11 +322,15 @@ private fun MessagePartsBlock(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onUserMessageClick: (() -> Unit)? = null,
+    cardMessageKey: String,
+    messageDepth: Int,
 ) {
     val context = LocalContext.current
     // 消息输出HapticFeedback
     val hapticFeedback = LocalHapticFeedback.current
     val settings = LocalSettings.current
+    val cardConfig = settings.displaySetting.resolveHtmlCards(assistant?.htmlCardMode ?: AssistantHtmlCardMode.FOLLOW_GLOBAL)
+        .takeIf { cardMessageKey.isNotEmpty() }
     val partsState by rememberUpdatedState(parts)
 
     val handleClickCitation: (String) -> Unit = remember {
@@ -387,6 +404,7 @@ private fun MessagePartsBlock(
                                         model = model,
                                         assistant = assistant,
                                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
+                                        messageDepth = messageDepth,
                                     )
                                 }
                             }
@@ -425,6 +443,8 @@ private fun MessagePartsBlock(
                     is UIMessagePart.Text -> {
                         // 只有正在生成的最后一段文字可能停在没写完的语法上
                         val streamingText = loading && block.index == parts.lastIndex
+                        val cardKey = "$cardMessageKey:${block.index}"
+                        val renderConfig = cardConfig.takeUnless { loading }
                         val textContent = @Composable {
                             if (role == MessageRole.USER) {
                                 ChatMessageBubble(
@@ -441,21 +461,52 @@ private fun MessagePartsBlock(
                                             assistant = assistant,
                                             scope = AssistantAffectScope.USER,
                                             visual = true,
+                                            messageDepth = messageDepth,
                                         ),
-                                        onClickCitation = handleClickCitation
+                                        onClickCitation = handleClickCitation,
+                                        cardMessageKey = cardKey,
+                                        cardRenderConfig = renderConfig,
+                                        cardMessageDepth = messageDepth,
                                     )
                                 }
                             } else {
+                                val regexedText = part.text.replaceRegexes(
+                                    assistant = assistant,
+                                    scope = AssistantAffectScope.ASSISTANT,
+                                    visual = true,
+                                    messageDepth = messageDepth,
+                                )
+                                val extensionIds = assistant?.enabledExtensionIds.orEmpty()
+                                val renderResult = if (!loading && role == MessageRole.ASSISTANT && extensionIds.isNotEmpty()) {
+                                    val repository = remember(context) { ExtensionRepository.forContext(context) }
+                                    val installed by repository.extensionsFlow.collectAsState()
+                                    val revision by ExtensionMessageRenderer.revisionFlow.collectAsState()
+                                    key(repository, installed, extensionIds, regexedText) {
+                                        produceState(ExtensionRenderResult(regexedText, transformed = false), revision, messageDepth) {
+                                            value = ExtensionMessageRenderer.render(
+                                                context, extensionIds, regexedText, messageDepth, "assistant",
+                                            )
+                                        }.value
+                                    }
+                                } else {
+                                    ExtensionRenderResult(regexedText, transformed = false)
+                                }
+                                val content = renderResult.text
+                                val assistantRenderConfig = if (renderResult.transformed) {
+                                    renderConfig?.copy(allowExternalResources = false)
+                                } else {
+                                    renderConfig
+                                }
+                                val hasHtmlCards = remember(content, assistantRenderConfig) {
+                                    !streamingText && assistantRenderConfig?.enabled == true &&
+                                        HtmlCardSplitter.split(content, assistantRenderConfig.autoRenderFencedHtml)
+                                            .any { it is MessagePiece.HtmlCard }
+                                }
                                 if (settings.displaySetting.showAssistantBubble) {
-                                    val content = part.text.replaceRegexes(
-                                        assistant = assistant,
-                                        scope = AssistantAffectScope.ASSISTANT,
-                                        visual = true,
-                                    )
                                     val splitByParagraph = settings.displaySetting.splitAssistantBubbleByParagraph
                                     // 拆成多个气泡只影响显示，消息本身还是一条
-                                    val paragraphs = remember(content, splitByParagraph) {
-                                        if (splitByParagraph) {
+                                    val paragraphs = remember(content, splitByParagraph, hasHtmlCards) {
+                                        if (splitByParagraph && !hasHtmlCards) {
                                             splitMarkdownParagraphs(content).ifEmpty { listOf(content) }
                                         } else {
                                             listOf(content)
@@ -467,12 +518,15 @@ private fun MessagePartsBlock(
                                                 ChatMessageBubble(
                                                     role = role,
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    modifier = Modifier.animateContentSize(),
+                                                    modifier = if (hasHtmlCards) Modifier else Modifier.animateContentSize(),
                                                 ) {
                                                     MarkdownBlock(
                                                         content = paragraph,
                                                         streaming = streamingText && index == paragraphs.lastIndex,
                                                         onClickCitation = handleClickCitation,
+                                                        cardMessageKey = cardKey,
+                                                        cardRenderConfig = assistantRenderConfig,
+                                                        cardMessageDepth = messageDepth,
                                                     )
                                                 }
                                             }
@@ -480,15 +534,13 @@ private fun MessagePartsBlock(
                                     }
                                 } else {
                                     MarkdownBlock(
-                                        content = part.text.replaceRegexes(
-                                            assistant = assistant,
-                                            scope = AssistantAffectScope.ASSISTANT,
-                                            visual = true,
-                                        ),
+                                        content = content,
                                         streaming = streamingText,
                                         onClickCitation = handleClickCitation,
-                                        modifier = Modifier
-                                            .animateContentSize()
+                                        cardMessageKey = cardKey,
+                                        cardRenderConfig = assistantRenderConfig,
+                                        cardMessageDepth = messageDepth,
+                                        modifier = if (hasHtmlCards) Modifier else Modifier.animateContentSize()
                                     )
                                 }
                             }

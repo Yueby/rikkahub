@@ -24,6 +24,7 @@ import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.MediaCreationFiles
+import me.rerere.rikkahub.enhancement.distribution.BackupPathMigrator
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -75,8 +76,11 @@ class BackupManager(
                                 continue
                             }
                             val relative = file.relativeTo(directory).invariantSeparatorsPath
-                            PendingRestore.resolveInside(directory, relative)
-                            addFile(zip, file, "$folder/$relative")
+                            val name = "$folder/$relative"
+                            if (folder !in EX_ASSET_FOLDERS || isExBackupAttachment(folder, relative)) {
+                                PendingRestore.resolveInside(directory, relative)
+                                addFile(zip, file, name)
+                            }
                         }
                     }
                 }
@@ -130,12 +134,14 @@ class BackupManager(
                         }
                     }
                     require(restoredEntries > 0) { "No selected data found in the backup" }
+                    disableRestoredExtensions(File(payload, "files"), context.filesDir)
                     require(!stagedWal.exists() || stagedDatabase.exists()) { "Backup WAL has no matching database" }
                     if (stagedDatabase.exists()) {
                         DatabaseBackup.normalize(context, stagedDatabase)
                         // Reject unsupported schemas before publishing; run supported old migrations on the copy.
                         val room = AppDatabaseFactory.create(context, stagedDatabase.absolutePath)
                         try {
+                            BackupPathMigrator.migrateDatabase(room.openHelper.writableDatabase, context.filesDir)
                             DatabaseBackup.checkpoint(room.openHelper.writableDatabase)
                         } finally {
                             room.close()
@@ -145,7 +151,10 @@ class BackupManager(
 
                     val settingsFile = File(staging, "settings.json")
                     if (settingsFile.exists()) {
-                        val migrated = SettingsJsonMigrator.migrate(settingsFile.readText())
+                        val migrated = BackupPathMigrator.rewriteSettingsPaths(
+                            SettingsJsonMigrator.migrate(settingsFile.readText()),
+                            context.filesDir.absolutePath,
+                        )
                         val settings = json.decodeFromString<Settings>(migrated)
                         require(!settings.init) { "Backup contains uninitialized settings" }
                         // Persist the migrated value once, including generated IDs, for restart/retry consistency.
@@ -183,15 +192,6 @@ class BackupManager(
         }
     }
 
-    private fun isAttachment(name: String): Boolean {
-        val folder = name.substringBefore('/')
-        if (folder !in ATTACHMENT_FOLDERS || '/' !in name) return false
-        val relative = name.substringAfter('/')
-        require(relative.isNotBlank()) { "Invalid backup attachment: $name" }
-        require(folder in NESTED_ATTACHMENT_FOLDERS || '/' !in relative) { "Invalid backup attachment: $name" }
-        return true
-    }
-
     private fun addFile(zip: ZipOutputStream, file: File, name: String) {
         zip.putNextEntry(ZipEntry(name))
         file.inputStream().use { it.copyTo(zip) }
@@ -201,17 +201,35 @@ class BackupManager(
     companion object {
         private const val TAG = "BackupManager"
 
+        private val EX_ASSET_FOLDERS = setOf(FileFolders.EXTENSIONS, FileFolders.EXTENSIONS_KV, FileFolders.CARD_STATES)
+
         private val ATTACHMENT_FOLDERS =
-            listOf(FileFolders.UPLOAD, FileFolders.SKILLS, FileFolders.FONTS, FileFolders.MEDIA_CREATION)
+            listOf(FileFolders.UPLOAD, FileFolders.SKILLS, FileFolders.FONTS, FileFolders.MEDIA_CREATION) +
+                EX_ASSET_FOLDERS
 
         /** Backed up with their subdirectories; the other folders only contain top-level files. */
-        private val NESTED_ATTACHMENT_FOLDERS = setOf(FileFolders.SKILLS, FileFolders.MEDIA_CREATION)
+        private val NESTED_ATTACHMENT_FOLDERS = setOf(FileFolders.SKILLS, FileFolders.MEDIA_CREATION) + EX_ASSET_FOLDERS
+
+        internal fun isAttachment(name: String): Boolean {
+            val folder = name.substringBefore('/')
+            if (folder !in ATTACHMENT_FOLDERS || '/' !in name) return false
+            val relative = name.substringAfter('/')
+            require(relative.isNotBlank()) { "Invalid backup attachment: $name" }
+            val valid = if (folder in EX_ASSET_FOLDERS) {
+                isExBackupAttachment(folder, relative)
+            } else {
+                folder in NESTED_ATTACHMENT_FOLDERS || '/' !in relative
+            }
+            require(valid) { "Invalid backup attachment: $name" }
+            return true
+        }
 
         // 启动次数不在 Settings 里，备份文件里仍放在 settings.json 的这个字段，和旧备份保持一致
         private const val LAUNCH_COUNT_KEY = "launchCount"
 
         private fun Json.encodeSettings(settings: Settings, launchCount: Int): String {
-            val fields = encodeToJsonElement(settings).jsonObject + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
+            val fields = encodeToJsonElement(settings).jsonObject +
+                (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount)) + ("exDistribution" to JsonPrimitive(true))
             return encodeToString(JsonObject(fields))
         }
 

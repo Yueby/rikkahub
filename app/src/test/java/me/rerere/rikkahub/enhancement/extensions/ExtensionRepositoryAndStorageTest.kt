@@ -1,0 +1,244 @@
+package me.rerere.rikkahub.enhancement.extensions
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class ExtensionRepositoryAndStorageTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun createsAndEditsSourceWithoutLosingSettingsOrKv() = runBlocking {
+        val kv = folder.root.resolve("kv")
+        val storage = ExtensionStorage(kv)
+        val repo = ExtensionRepository(folder.root.resolve("extensions"), storage)
+        val manifest = ExtensionManifest("edit-kit", "Edit kit", commands = listOf(ExtensionCommandSpec("test")))
+        val original = repo.createExtension(manifest, "const value = 1;")
+        assertTrue(runCatching { repo.createExtension(manifest, original.scriptSource) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { repo.updateSource(manifest.id, "const = ;") }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(original, repo.listInstalled().single())
+        assertTrue(runCatching {
+            repo.createExtension(manifest.copy(id = "bad-kit"), "function missing(")
+        }.exceptionOrNull() is IllegalArgumentException)
+        for (names in listOf(listOf("test", "test"), listOf("Bad/name"))) {
+            assertTrue(runCatching {
+                repo.createExtension(manifest.copy(id = "bad-kit", commands = names.map { ExtensionCommandSpec(it) }), script)
+            }.exceptionOrNull() is IllegalArgumentException)
+        }
+        repo.setEnabled(manifest.id, false)
+        storage.transaction(manifest.id) {
+            it["z"] = JsonPrimitive(2)
+            it["a"] = JsonPrimitive(1)
+        }
+        val edited = repo.updateSource(manifest.id, "const value = 2;")
+        assertEquals(original.copy(enabled = false, scriptSource = "const value = 2;"), edited)
+        assertEquals(edited, repo.listInstalled().single())
+        assertEquals(listOf("a", "z"), storage.listEntries(manifest.id).keys.toList())
+        assertFalse(storage.removeKey(manifest.id, "missing"))
+        assertTrue(storage.removeKey(manifest.id, "z"))
+        assertEquals(mapOf("a" to JsonPrimitive(1)), storage.listEntries(manifest.id))
+        assertTrue(storage.removeKey(manifest.id, "a"))
+        assertFalse(kv.resolve("edit-kit.json").exists())
+        storage.transaction(manifest.id) { it["a"] = JsonPrimitive(1) }
+        storage.clearExtension(manifest.id)
+        assertTrue(storage.listEntries(manifest.id).isEmpty())
+    }
+
+    @Test fun importsBothScriptHeadersAndZipAndPersistsEnablement() = runBlocking {
+        val root = folder.root.resolve("extensions")
+        val storage = ExtensionStorage(folder.root.resolve("kv"))
+        val repository = ExtensionRepository(root, storage)
+        assertEquals(emptyList<InstalledExtension>(), repository.listInstalled())
+        repository.importFromBytes("single.js", "// @rikka-ext $manifest\n$script".encodeToByteArray())
+        assertEquals(script, repository.extensionsFlow.value.single().scriptSource)
+        repository.setEnabled("test-kit", false)
+        val blockManifest = manifest.replace("test-kit", "block-kit")
+        val zipManifest = manifest.replace("test-kit", "zip-kit")
+        val block = repository.importFromBytes("block.js", "/* @rikka-ext\n$blockManifest\n*/\n$script".encodeToByteArray())
+        assertTrue(block.enabled)
+        val zipped = repository.importFromBytes("kit.zip", zip("manifest.json" to zipManifest, "main.js" to script))
+        assertTrue(zipped.enabled)
+        repository.delete(block.manifest.id)
+        repository.delete(zipped.manifest.id)
+        val reopened = ExtensionRepository(root, storage)
+        assertFalse(reopened.listInstalled().single().enabled)
+        reopened.setEnabled("test-kit", true)
+        assertTrue(reopened.extensionsFlow.value.single().enabled)
+        storage.transaction("test-kit") { it["note"] = JsonPrimitive("saved") }
+        reopened.delete("test-kit")
+        assertTrue(reopened.extensionsFlow.value.isEmpty())
+        assertTrue(storage.transaction("test-kit") { it.isEmpty() })
+    }
+
+    @Test fun rejectsDuplicateIdOnReopenAndKeepsSampleInstallIdempotent() = runBlocking {
+        val root = folder.root.resolve("extensions")
+        val storage = ExtensionStorage(folder.root.resolve("kv"))
+        val initial = ExtensionRepository(root, storage)
+        val original = initial.importFromBytes("single.js", "// @rikka-ext $manifest\n$script".encodeToByteArray())
+        val sample = initial.installSampleExtension()
+        val repository = ExtensionRepository(root, storage)
+        val replacement = manifest.replace("Test Kit", "Replacement")
+        val failure = runCatching {
+            repository.importFromBytes("duplicate.zip", zip("manifest.json" to replacement, "main.js" to script))
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals("已存在同 ID 扩展「Test Kit」（test-kit），请先删除旧版本后再导入", failure?.message)
+        assertEquals(original, repository.listInstalled().single { it.manifest.id == "test-kit" })
+        assertEquals(sample, repository.installSampleExtension())
+    }
+
+    @Test fun deletionTombstoneDisablesReimportWithoutInheritingKv() = runBlocking {
+        val root = folder.root.resolve("extensions")
+        val storage = ExtensionStorage(folder.root.resolve("kv"))
+        val repository = ExtensionRepository(root, storage)
+        val bytes = "// @rikka-ext $manifest\n$script".encodeToByteArray()
+        val original = repository.importFromBytes("original.js", bytes)
+        val id = original.manifest.id
+        storage.transaction(id) { it["private"] = JsonPrimitive("old value") }
+
+        repository.delete(id)
+
+        assertEquals(setOf(id), Json.decodeFromString<Set<String>>(root.resolve("disabled_extensions.json").readText()))
+        val reopened = ExtensionRepository(root, storage)
+        assertFalse(reopened.importFromBytes("replacement.js", bytes).enabled)
+        assertTrue(reopened.selected(setOf(id), ExtensionCapability.RENDER).isEmpty())
+        assertTrue(storage.listEntries(id).isEmpty())
+
+        reopened.delete(id)
+        assertFalse(reopened.createExtension(original.manifest, script).enabled)
+        val sample = reopened.installSampleExtension()
+        reopened.delete(sample.manifest.id)
+        assertTrue(reopened.installSampleExtension().enabled)
+    }
+
+    @Test fun upsertReinstallKeepsTombstoneUnlessExplicitlyEnabled() = runBlocking {
+        val repository = ExtensionRepository(folder.root.resolve("extensions"), ExtensionStorage(folder.root.resolve("kv")))
+        val manifest = ExtensionManifest(id = "test-kit", name = "Test Kit")
+        assertTrue(repository.upsertExtension(manifest, script).enabled)
+        repository.delete(manifest.id)
+        assertFalse(repository.upsertExtension(manifest, script, enabled = null).enabled)
+        repository.delete(manifest.id)
+        assertTrue(repository.upsertExtension(manifest, script, enabled = true).enabled)
+    }
+
+    @Test fun deletionFinishesKvAndLogCleanupAfterCallerCancellation() = runBlocking {
+        val storage = ExtensionStorage(folder.root.resolve("kv"))
+        val repository = ExtensionRepository(folder.root.resolve("extensions"), storage)
+        val id = repository.importFromBytes("test.js", "// @rikka-ext $manifest\n$script".encodeToByteArray()).manifest.id
+        ExtensionLogStore.append(id, ExtensionLogLevel.INFO, "test", "old log")
+        val kvLocked = CompletableDeferred<Unit>()
+        val releaseKv = CompletableDeferred<Unit>()
+        val writer = launch {
+            storage.transaction(id) {
+                it["private"] = JsonPrimitive("old value")
+                kvLocked.complete(Unit)
+                releaseKv.await()
+            }
+        }
+        try {
+            withTimeout(5_000) { kvLocked.await() }
+            val deletion = launch { repository.delete(id) }
+            withTimeout(5_000) { repository.extensionsFlow.first { it.isEmpty() } }
+            deletion.cancel()
+            releaseKv.complete(Unit)
+            deletion.join()
+            assertTrue(deletion.isCancelled)
+        } finally {
+            releaseKv.complete(Unit)
+            writer.join()
+        }
+        assertTrue(storage.listEntries(id).isEmpty())
+        assertTrue(ExtensionLogStore.logsFor(id).isEmpty())
+    }
+
+    @Test fun rejectsUnsafeArchivesAndInvalidNames() = runBlocking {
+        val repository = ExtensionRepository(folder.root.resolve("extensions"), ExtensionStorage(folder.root.resolve("kv")))
+        val invalidArchives = listOf(
+            zip("manifest.json" to manifest, "../main.js" to script),
+            zip("manifest.json" to manifest, "/main.js" to script),
+            zip("manifest.json" to manifest, "C:\\main.js" to script),
+            zip("manifest.json" to manifest, "main.js" to "x".repeat(256 * 1024 + 1)),
+            zip("manifest.json" to manifest, "main.js" to script, *Array(31) { "extra-$it" to "x" }),
+            zip("manifest.json" to manifest, "main.js" to script, *Array(4) { "big-$it" to "x".repeat(256 * 1024) }),
+            zip("manifest.json" to manifest, "main.js" to script).apply {
+                val central = indices.first {
+                    get(it) == 0x50.toByte() && get(it + 1) == 0x4b.toByte() &&
+                        get(it + 2) == 0x01.toByte() && get(it + 3) == 0x02.toByte()
+                }
+                this[central + 41] = 0xa0.toByte()
+            },
+        )
+        for (bytes in invalidArchives) assertTrue(runCatching { repository.importFromBytes("bad.zip", bytes) }.isFailure)
+        for (badManifest in listOf(
+            """{"id":"../bad","name":"Bad"}""",
+            """{"id":"bad__kit","name":"Bad"}""",
+            """{"id":"bad_","name":"Bad"}""",
+            """{"id":"bad-kit","name":"Bad","tools":[{"name":"bad__name","description":"Bad"}]}""",
+            """{"id":"bad-kit","name":"Bad","tools":[{"name":"bad-name","description":"Bad"}]}""",
+            """{"id":"bad-kit","name":"Bad","entry":"../main.js"}""",
+        )) {
+            assertTrue(runCatching {
+                repository.importFromBytes("bad.js", "// @rikka-ext $badManifest\n$script".encodeToByteArray())
+            }.isFailure)
+        }
+        assertTrue(repository.listInstalled().isEmpty())
+    }
+
+    @Test fun serializesConcurrentKvChangesAndRollsBackFailedTransactions() = runBlocking {
+        val storage = ExtensionStorage(folder.root)
+        (1..32).map { index -> async {
+            storage.transaction("test-kit") { it["key-$index"] = JsonPrimitive(index) }
+        } }.awaitAll()
+        assertEquals(32, storage.transaction("test-kit") { it.size })
+        assertTrue(storage.transaction("other-kit") { it.isEmpty() })
+        assertTrue(runCatching {
+            storage.transaction("test-kit") { it["large"] = JsonPrimitive("x".repeat(256 * 1024)) }
+        }.isFailure)
+        assertEquals(32, storage.transaction("test-kit") { it.size })
+    }
+
+    @Test fun rejectsKvObjectDeeperThanSixteenBeforeCommitting() = runBlocking {
+        val storage = ExtensionStorage(folder.root)
+        var atLimit: JsonElement = JsonPrimitive("value")
+        repeat(15) { atLimit = JsonObject(mapOf("nested" to atLimit)) }
+        storage.transaction("test-kit") { it["note"] = atLimit }
+        val failure = runCatching {
+            storage.transaction("test-kit") { it["note"] = JsonObject(mapOf("too-deep" to atLimit)) }
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(atLimit, ExtensionStorage(folder.root).readSnapshot("test-kit")["note"])
+    }
+
+    private fun zip(vararg entries: Pair<String, String>): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            for ((name, data) in entries) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(data.encodeToByteArray())
+                zip.closeEntry()
+            }
+        }
+        return bytes.toByteArray()
+    }
+
+    private companion object {
+        const val manifest = """{"id":"test-kit","name":"Test Kit","capabilities":["render"]}"""
+        const val script = "function renderMessage(input) { return input.text; }"
+    }
+}

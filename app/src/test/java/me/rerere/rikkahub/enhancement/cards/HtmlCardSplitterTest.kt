@@ -1,0 +1,113 @@
+package me.rerere.rikkahub.enhancement.cards
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HtmlCardSplitterTest {
+    @Test
+    fun groupsTrailingScriptsAndStylesWithTheContainer() {
+        val style = "<style>.card{color:red}</style>"
+        val container = """<div class="card">A</div>"""
+        val script = "<script>document.title = 'A'</script>"
+        val html = style + container + script + style
+        assertEquals(html, (HtmlCardSplitter.split(html).single() as MessagePiece.HtmlCard).html)
+
+        val first = style + "<div>A</div>"
+        val second = style + "<div>B</div>"
+        val pieces = HtmlCardSplitter.split(first + second).filterIsInstance<MessagePiece.HtmlCard>()
+        assertEquals(listOf(first, second), pieces.map { it.html })
+    }
+
+    @Test
+    fun inlineCodeTagMentionsBeforeCardDoNotBreakStyleOrScriptIndexing() {
+        val prose = "Uses `<style>` + `<div>` + `<script>` tags:\n\n"
+        val card = "<style>.hud{color:red}</style><div class=\"hud\">OK</div><script>console.log(1)</script>"
+        val pieces = HtmlCardSplitter.split(prose + card)
+        assertEquals(
+            listOf(
+                MessagePiece.Markdown(prose),
+                MessagePiece.HtmlCard(card, "HTML 卡片"),
+            ),
+            pieces,
+        )
+    }
+
+    @Test
+    fun leavesDetailsWithMixedContentInMarkdown() {
+        val mixed = "<details><summary>Demo</summary><div class=\"box\" style=\"color:red\">hi</div>" +
+            "\n\n```html\n<div>code example</div>\n```\n</details>"
+        assertEquals(listOf(MessagePiece.Markdown(mixed)), HtmlCardSplitter.split(mixed))
+        assertEquals(listOf(MessagePiece.Markdown(mixed)), HtmlCardSplitter.split(mixed, autoRenderFencedHtml = true))
+    }
+
+    @Test(timeout = 500)
+    fun handlesRepeatedUnclosedContainersWithoutRescanning() {
+        val malformed = "<div>".repeat(2_000)
+        assertEquals(listOf(MessagePiece.Markdown(malformed)), HtmlCardSplitter.split(malformed))
+    }
+
+    @Test
+    fun splitsConsecutiveCardsAndPreservesProse() {
+        val first = "<style>.x { color: red }</style><div><h2>First</h2></div>"
+        val second = "<style>.y { color: blue }</style><section><h3>Second</h3></section>"
+        assertEquals(
+            listOf(
+                MessagePiece.Markdown("Before\n"),
+                MessagePiece.HtmlCard(first, "First"),
+                MessagePiece.HtmlCard(second, "Second"),
+                MessagePiece.Markdown("\nAfter")
+            ),
+            HtmlCardSplitter.split("Before\n$first$second\nAfter"),
+        )
+    }
+
+    @Test
+    fun keepsProgrammingExamplesInMarkdown() {
+        val examples = listOf(
+            "```xml\n<div class='example'>Example</div>\n```",
+            "```html\n<div class='example'>Example</div>\n```",
+            "A `<div class='example'>Example</div>` example",
+            "<br><span style='color:red'>Hi</span><b>bold</b>",
+            "<details><summary>Note</summary>plain text</details>",
+        )
+        examples.forEach { assertEquals(listOf(MessagePiece.Markdown(it)), HtmlCardSplitter.split(it)) }
+        assertTrue(HtmlCardSplitter.split(examples[1], autoRenderFencedHtml = true).single() is MessagePiece.HtmlCard)
+        assertTrue(HtmlCardSplitter.split(examples[1].replace("html", "html-card")).single() is MessagePiece.HtmlCard)
+    }
+
+    @Test
+    fun detailsUseTitleAndRespectFencedHtmlPolicy() {
+        val body = "```html\n<div>Example</div>\n```"
+        val wrapped = "<details><summary>Status &amp; totals</summary>\n$body\n</details>"
+        assertEquals(listOf(MessagePiece.Markdown(wrapped)), HtmlCardSplitter.split(wrapped))
+        val card = HtmlCardSplitter.split(wrapped, true).single() as MessagePiece.HtmlCard
+        assertEquals("Status & totals", card.title)
+        assertTrue(card.collapsedByDefault)
+        assertFalse((HtmlCardSplitter.split(wrapped.replace("<details>", "<details open>"), true).single()
+            as MessagePiece.HtmlCard).collapsedByDefault)
+    }
+
+    @Test
+    fun escapedDocumentsAndFragmentsRestoreHtml() {
+        val html = "<!DOCTYPE html><html><head><title>Widget</title></head><body>Hi</body></html>"
+        val escaped = html.replace("<", "&lt;").replace(">", "&gt;")
+        val pieces = HtmlCardSplitter.split("$escaped\nDone")
+        assertEquals(MessagePiece.HtmlCard(html, "Widget"), pieces.first())
+        assertEquals(MessagePiece.Markdown("\nDone"), pieces.last())
+        val fragment = "&lt;style&gt;h2 { color: red }&lt;/style&gt;&lt;div&gt;&lt;h2&gt;Status&lt;/h2&gt;&lt;/div&gt;"
+        assertEquals("Status", (HtmlCardSplitter.split(fragment).single() as MessagePiece.HtmlCard).title)
+        assertEquals(2, HtmlCardSplitter.split("$escaped$fragment").filterIsInstance<MessagePiece.HtmlCard>().size)
+    }
+
+    @Test
+    fun recognizesNestedUiAndReadsOnlyActualAttributes() {
+        val html = "<div><h2>Title</h2><ul><li>Item</li></ul></div>"
+        assertEquals(MessagePiece.HtmlCard(html, "Title"), HtmlCardSplitter.split(html).single())
+        val plain = "<div data-note='something class=sample'>Example</div>"
+        assertEquals(MessagePiece.Markdown(plain), HtmlCardSplitter.split(plain).single())
+        val wrapped = "<details data-note=' open '><summary>Status</summary>$html</details>"
+        assertTrue((HtmlCardSplitter.split(wrapped).single() as MessagePiece.HtmlCard).collapsedByDefault)
+    }
+}

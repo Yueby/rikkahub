@@ -1,0 +1,424 @@
+package me.rerere.rikkahub.enhancement.settingsagent
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
+import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.data.skills.SkillMetadata
+import me.rerere.rikkahub.data.skills.SkillPaths
+import me.rerere.rikkahub.data.skills.SkillValidator
+import me.rerere.rikkahub.enhancement.extensions.ExtensionManifest
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
+import me.rerere.rikkahub.enhancement.extensions.InstalledExtension
+import me.rerere.rikkahub.enhancement.extensions.readBounded
+import me.rerere.rikkahub.enhancement.extensions.writeAtomically
+import me.rerere.rikkahub.utils.JsonInstant
+import java.io.File
+
+object SettingsAgentToolNames {
+    const val SETTINGS_OVERVIEW = "settings_overview"
+    const val SETTINGS_SCHEMA = "settings_schema"
+    const val SETTINGS_GET = "settings_get"
+    const val SETTINGS_PATCH = "settings_patch"
+    const val SETTINGS_ROLLBACK = "settings_rollback"
+    const val EXTENSION_GET = "extension_get"
+    const val EXTENSION_UPSERT = "extension_upsert"
+    const val EXTENSION_DELETE = "extension_delete"
+    const val SKILL_GET = "skill_get"
+    const val SKILL_WRITE = "skill_write"
+    const val SKILL_DELETE = "skill_delete"
+
+    val ALL = setOf(
+        SETTINGS_OVERVIEW, SETTINGS_SCHEMA, SETTINGS_GET, SETTINGS_PATCH, SETTINGS_ROLLBACK,
+        EXTENSION_GET, EXTENSION_UPSERT, EXTENSION_DELETE, SKILL_GET, SKILL_WRITE, SKILL_DELETE,
+    )
+}
+
+object SettingsAgentTools {
+    fun createTools(
+        settingsStore: SettingsStore,
+        extensions: ExtensionRepository,
+        skills: SkillManager,
+        policy: SettingsAgentPolicyStore,
+        snapshots: SettingsSnapshotStore,
+    ): List<Tool> {
+        val mutationLock = Mutex()
+        return listOf(
+            tool(SettingsAgentToolNames.SETTINGS_OVERVIEW, "List settings sections, extensions, skills and recent snapshots.") {
+                SettingsPathEngine.buildOverview(
+                    settingsStore.awaitLoaded(), extensions.listInstalled(), skills.listSkills(), snapshots.listSnapshots(),
+                )
+            },
+            tool(
+                SettingsAgentToolNames.SETTINGS_SCHEMA, "Describe the settings schema at a JSON Pointer. Use an empty path for the root.",
+                properties = mapOf("path" to string),
+            ) { SettingsPathEngine.describeSchema(it.text("path") ?: "") },
+            tool(
+                SettingsAgentToolNames.SETTINGS_GET, "Read redacted settings by JSON Pointer or [id=…] selector. Paginate arrays and long strings with offset and limit.",
+                properties = mapOf("path" to string, "maxDepth" to integer, "offset" to integer, "limit" to integer),
+                required = listOf("path"),
+            ) {
+                SettingsPathEngine.readPath(
+                    settingsStore.awaitLoaded(), it.requireText("path"),
+                    it.number("maxDepth", 4), it.number("offset", 0), it.number("limit", 50),
+                )
+            },
+            tool(
+                SettingsAgentToolNames.SETTINGS_PATCH, "Apply replace, add, remove or merge operations atomically. Use /- to append to an array.",
+                mutationLock, mapOf("operations" to operationArray), listOf("operations"),
+            ) { input ->
+                val operations = input.getValue("operations").jsonArray.map { element ->
+                    val op = element.jsonObject
+                    SettingsPatchOperation(op.requireText("op"), op.requireText("path"), op["value"])
+                }
+                val (snapshot, result) = snapshots.updateWithSnapshot(
+                    settingsStore, "pre_patch", "Before applying ${operations.size} settings operations",
+                    allowRetryOnConflict = !hasNumericArrayIndex(operations),
+                ) { before ->
+                    val patch = SettingsPathEngine.applyPatch(before, operations, policy.isAllowSensitiveWrites())
+                    SnapshotUpdate(patch.settings, operations.map { it.path }, patch)
+                }
+                buildJsonObject {
+                    put("snapshotId", snapshot.id)
+                    put("diff", JsonInstant.encodeToJsonElement(result.diff))
+                    if (result.affectsConversationDefaults) {
+                        put("note", "Existing persisted conversations keep their saved configuration. New conversations inherit the changed defaults.")
+                    }
+                }
+            },
+            tool(
+                SettingsAgentToolNames.SETTINGS_ROLLBACK, "Restore the entire settings snapshot and save the current settings first.",
+                mutationLock, mapOf("snapshotId" to string), listOf("snapshotId"),
+            ) {
+                val restored = snapshots.restore(it.requireText("snapshotId"), settingsStore, isAgentRollback = true) {
+                    policy.isAllowSensitiveWrites()
+                }.getOrThrow()
+                buildJsonObject { put("snapshotId", restored.id) }
+            },
+            tool(
+                SettingsAgentToolNames.EXTENSION_GET, "List QuickJS extensions or read one extension's manifest, source and KV key names. Offset and limit select a source range.",
+                properties = mapOf("id" to string, "offset" to integer, "limit" to integer),
+            ) { input ->
+                val id = input.text("id")
+                val installed = extensions.listInstalled()
+                if (id == null) {
+                    listPage("extensions", installed.map(::extensionSummary), input)
+                } else {
+                    val extension = requireNotNull(installed.find { it.manifest.id == id }) { "Extension does not exist" }
+                    val keys = extensions.storage.listEntries(id).keys
+                        .filterNot { isSensitiveKey(it) || isSensitiveHeader(it) }
+                    buildJsonObject {
+                        put("manifest", redactJson(JsonInstant.encodeToJsonElement(extension.manifest)))
+                        put("enabled", extension.enabled)
+                        put("installedAt", extension.installedAt)
+                        put("source", textPage(extension.scriptSource, input))
+                        put("kvKeys", JsonArray(keys.take(50).map { JsonPrimitive(it.take(120)) }))
+                    }
+                }
+            },
+            tool(
+                SettingsAgentToolNames.EXTENSION_UPSERT, "Create or update a QuickJS extension. Supply a manifest or top-level metadata. When replacing code on an extension with existing capabilities or permissions, explicitly supply both capabilities and permissions. Network permissions require sensitive writes to be enabled.",
+                mutationLock, manifestProperties + mapOf("manifest" to obj, "source" to string, "enabled" to bool),
+                listOf("source"),
+            ) { input ->
+                val provided = extensionManifestArguments(input)
+                val id = input.text("id") ?: provided.requireText("id")
+                require(provided.text("id")?.let { it == id } != false) { "Extension IDs disagree" }
+                val source = input.requireText("source")
+                val installed = upsertAgentExtension(extensions, policy, id, provided, source, input.flag("enabled"))
+                extensionSummary(installed)
+            },
+            tool(
+                SettingsAgentToolNames.EXTENSION_DELETE, "Delete a QuickJS extension and its KV storage.",
+                mutationLock, mapOf("id" to string), listOf("id"),
+            ) { input ->
+                val id = input.requireText("id")
+                require(extensions.listInstalled().any { it.manifest.id == id }) { "Extension does not exist" }
+                extensions.delete(id)
+                success()
+            },
+            tool(
+                SettingsAgentToolNames.SKILL_GET, "List skills or read SKILL.md or a relative file. Offset and limit select a text range.",
+                properties = skillProperties + mapOf("offset" to integer, "limit" to integer),
+            ) { input ->
+                val name = input.text("name")
+                if (name == null) {
+                    listPage("skills", skills.listSkills().map(::skillSummary), input)
+                } else {
+                    validateSkillName(name)
+                    val skill = requireNotNull(skills.findSkill(name)) { "Skill does not exist" }
+                    val path = input.text("relativePath") ?: "SKILL.md"
+                    val root = if (skill.builtin) skills.getBuiltinSkillsDir() else skills.getSkillsDir()
+                    val directory = requireNotNull(SkillPaths.resolveSkillDir(root, skill.skillDir.name))
+                    val file = resolveAgentSkillFile(directory, path)
+                    require(file.isFile) { "Skill file does not exist" }
+                    val content = file.inputStream().use { it.readBounded(MAX_SKILL_BYTES) }.decodeToString(throwOnInvalidSequence = true)
+                    buildJsonObject {
+                        put("skill", skillSummary(skill))
+                        put("relativePath", path)
+                        put("content", textPage(content, input))
+                    }
+                }
+            },
+            tool(
+                SettingsAgentToolNames.SKILL_WRITE, "Create or update a user skill or relative file. Write a valid SKILL.md before adding supporting files.",
+                mutationLock, skillProperties + ("content" to string), listOf("name", "content"),
+            ) { input ->
+                val name = validateSkillName(input.requireText("name"))
+                val path = input.text("relativePath") ?: "SKILL.md"
+                val content = input.requireText("content").encodeToByteArray()
+                require(content.size <= MAX_SKILL_BYTES) { "Skill file is too large" }
+                val existing = skills.findSkill(name)
+                val userRoot = skills.getSkillsDir()
+                val nominalDir = requireNotNull(SkillPaths.resolveSkillDir(userRoot, name)) { "Invalid skill directory" }
+                val directory = existing?.takeUnless { it.builtin }?.let {
+                    requireNotNull(SkillPaths.resolveSkillDir(userRoot, it.skillDir.name)) { "Invalid user skill directory" }
+                } ?: nominalDir
+                checkSkillDirectoryCollision(directory, name)
+                val file = resolveAgentSkillFile(directory, path)
+                if (file.name == "SKILL.md" && file.parentFile == directory) {
+                    require(SkillValidator.validate(content.decodeToString()).getOrNull() == name) {
+                        "Invalid SKILL.md or frontmatter name does not match"
+                    }
+                } else {
+                    require(existing != null && !existing.builtin) { "Create a user SKILL.md before editing supporting files" }
+                }
+                val overridesBuiltin = existing?.builtin == true || skills.getBuiltinSkillsDir().listFiles().orEmpty().any {
+                    resolveAgentSkillFile(it, "SKILL.md").takeIf(File::isFile)?.let { file ->
+                        SkillValidator.validate(file.readText()).getOrNull() == name
+                    } == true
+                }
+                file.writeAtomically(content)
+                buildJsonObject {
+                    put("name", name)
+                    put("relativePath", path)
+                    put("overridesBuiltin", overridesBuiltin)
+                    if (overridesBuiltin) put("note", "The user skill overrides the builtin skill with the same name.")
+                }
+            },
+            tool(
+                SettingsAgentToolNames.SKILL_DELETE, "Delete a user skill or one supporting file. Omit relativePath to delete the whole skill.",
+                mutationLock, skillProperties, listOf("name"),
+            ) { input ->
+                val name = validateSkillName(input.requireText("name"))
+                val skill = requireNotNull(skills.findSkill(name)) { "Skill does not exist" }
+                requireUserSkill(skill)
+                val path = input.text("relativePath")
+                if (path == null) {
+                    check(skills.deleteSkill(skill)) { "Could not delete skill" }
+                } else {
+                    val dir = requireNotNull(SkillPaths.resolveSkillDir(skills.getSkillsDir(), skill.skillDir.name))
+                    val file = resolveAgentSkillFile(dir, path)
+                    require(file != dir.resolve("SKILL.md")) { "Omit relativePath to delete a skill's SKILL.md" }
+                    require(file.isFile && file.delete()) { "Could not delete skill file" }
+                }
+                success()
+            },
+        )
+    }
+}
+
+internal suspend fun upsertAgentExtension(
+    extensions: ExtensionRepository,
+    policy: SettingsAgentPolicyStore,
+    id: String,
+    provided: JsonObject,
+    source: String,
+    enabled: Boolean?,
+): InstalledExtension = extensions.upsertExtension(id, enabled) { existing ->
+    val replacingSource = existing != null && existing.scriptSource != source
+    require(!missingExtensionPermissionDeclaration(existing, provided, source)) {
+        "替换扩展代码时必须显式声明 capabilities 和 permissions，避免隐式继承未审查权限"
+    }
+    val manifest = effectiveExtensionManifest(id, provided, existing, replacingSource)
+    val allowed = policy.isAllowSensitiveWrites()
+    checkExtensionPermissions(manifest, allowed)
+    if (existing != null && replacingSource) {
+        checkExtensionPermissions(existing.manifest, allowed)
+    }
+    manifest to source
+}
+
+internal fun extensionManifestArguments(input: JsonObject): JsonObject {
+    val manifest = input["manifest"]?.jsonObject
+        ?: return JsonObject(input.filterKeys { it in manifestProperties })
+    return JsonObject(input.filterKeys { it == "capabilities" || it == "permissions" } + manifest)
+}
+
+internal fun missingExtensionPermissionDeclaration(existing: InstalledExtension?, provided: JsonObject, source: String?): Boolean {
+    if (existing == null || source == null || source == existing.scriptSource) return false
+    val manifest = existing.manifest
+    return (manifest.capabilities.isNotEmpty() || manifest.permissions.kv || manifest.permissions.allowedDomains.isNotEmpty()) &&
+        ("capabilities" !in provided || "permissions" !in provided)
+}
+
+internal fun effectiveExtensionManifest(
+    id: String,
+    provided: JsonObject,
+    existing: InstalledExtension?,
+    replacingSource: Boolean = false,
+): ExtensionManifest {
+    val defaults = existing?.let { JsonInstant.encodeToJsonElement(it.manifest).jsonObject }.orEmpty()
+    val fields = (defaults + provided + ("id" to JsonPrimitive(id))).toMutableMap()
+    val permissions = provided["permissions"] as? JsonObject
+    if (permissions != null && !replacingSource) {
+        fields["permissions"] = JsonObject((defaults["permissions"] as? JsonObject).orEmpty() + permissions)
+    }
+    val payload = JsonObject(fields)
+    return try {
+        Json.decodeFromJsonElement<ExtensionManifest>(payload)
+    } catch (_: IllegalArgumentException) {
+        throw IllegalArgumentException("Invalid extension manifest")
+    }
+}
+
+internal fun checkSkillDirectoryCollision(directory: File, name: String) {
+    val skillFile = resolveAgentSkillFile(directory, "SKILL.md")
+    if (!skillFile.isFile) return
+    val content = skillFile.inputStream().use { it.readBounded(MAX_SKILL_BYTES) }.decodeToString()
+    val existingName = SkillFrontmatterParser.parse(content)["name"]
+    require(existingName == null || existingName == name) { "Skill directory collision: SKILL.md belongs to another skill" }
+}
+
+internal fun checkExtensionPermissions(manifest: ExtensionManifest, allowSensitiveWrites: Boolean) {
+    if (!allowSensitiveWrites && manifest.permissions.allowedDomains.isNotEmpty()) throw sensitiveWriteError()
+}
+
+internal fun requireUserSkill(skill: SkillMetadata) {
+    require(!skill.builtin) { "Builtin skills are read-only" }
+}
+
+internal fun resolveAgentSkillFile(dir: File, path: String): File {
+    require(path.split('/').none { it.isEmpty() || it == "." || it == ".." } &&
+        path.none { it == '\\' || it == ':' || it.isISOControl() } && path.length <= 1024
+    ) { "Invalid relative skill file path" }
+    val target = requireNotNull(SkillPaths.resolveSkillFile(dir, path)) { "Invalid relative skill file path" }
+    require(target != dir.canonicalFile) { "Expected a skill file" }
+    return target
+}
+
+private fun validateSkillName(name: String): String {
+    require(name.isNotBlank() && name.trim() == name && !name.startsWith('.') &&
+        name.length <= SkillValidator.MAX_NAME_LENGTH && name.none { it in "/\\:" || it.isISOControl() }
+    ) { "Invalid skill name" }
+    return name
+}
+
+internal fun extensionSummary(extension: InstalledExtension) = buildJsonObject {
+    put("id", extension.manifest.id)
+    put("name", extension.manifest.name.take(120))
+    put("version", extension.manifest.version.take(40))
+    put("enabled", extension.enabled)
+}
+
+internal fun skillSummary(skill: SkillMetadata) = buildJsonObject {
+    put("name", skill.name.take(120))
+    put("description", skill.description.take(180))
+    put("builtin", skill.builtin)
+}
+
+private fun success() = buildJsonObject { put("success", true) }
+
+private fun tool(
+    name: String,
+    description: String,
+    mutationLock: Mutex? = null,
+    properties: Map<String, JsonElement> = emptyMap(),
+    required: List<String> = emptyList(),
+    execute: suspend (JsonObject) -> JsonObject,
+) = Tool(
+    name = name,
+    description = description,
+    parameters = { InputSchema.Obj(JsonObject(properties), required) },
+    needsApproval = { mutationLock != null },
+    execute = { input ->
+        withContext(Dispatchers.IO) {
+            val result = try {
+                val args = input as? JsonObject ?: throw IllegalArgumentException("Expected a JSON object")
+                if (mutationLock == null) execute(args) else mutationLock.withLock { execute(args) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                buildJsonObject {
+                    // Raw serialization errors can contain user data.
+                    val message = if (e is kotlinx.serialization.SerializationException) "Invalid tool input" else e.message
+                    put("error", message?.take(300) ?: "Invalid tool input")
+                }
+            } catch (_: Exception) {
+                buildJsonObject { put("error", "Could not complete the operation") }
+            }
+            listOf(UIMessagePart.Text(boundedSettingsResult(result).toString()))
+        }
+    },
+)
+
+private fun JsonObject.text(key: String): String? = get(key)?.let {
+    require(it is JsonPrimitive && it.isString) { "Expected a string for $key" }
+    it.content
+}
+
+private fun JsonObject.requireText(key: String): String = requireNotNull(text(key)) { "Missing $key" }
+private fun JsonObject.number(key: String, default: Int): Int = get(key)?.let {
+    requireNotNull((it as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull) { "Expected an integer for $key" }
+} ?: default
+private fun JsonObject.flag(key: String): Boolean? = get(key)?.let {
+    requireNotNull((it as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull) { "Expected a boolean for $key" }
+}
+
+private fun textPage(text: String, input: JsonObject): JsonObject {
+    val offset = input.number("offset", 0)
+    val limit = input.number("limit", 3000)
+    require(offset >= 0 && limit in 1..3000) { "Invalid text range" }
+    return buildJsonObject {
+        put("length", text.length)
+        put("offset", offset)
+        put("text", text.drop(offset).take(limit))
+    }
+}
+
+private fun listPage(key: String, items: List<JsonObject>, input: JsonObject): JsonObject {
+    val offset = input.number("offset", 0)
+    val limit = input.number("limit", 20)
+    require(offset >= 0 && limit in 1..40) { "Invalid list range" }
+    return buildJsonObject {
+        put(key, JsonArray(items.drop(offset).take(limit)))
+        put("total", items.size)
+        put("offset", offset)
+    }
+}
+
+private fun type(name: String) = buildJsonObject { put("type", name) }
+private val string = type("string")
+private val integer = type("integer")
+private val bool = type("boolean")
+private val obj = type("object")
+private val array = type("array")
+private val skillProperties = mapOf("name" to string, "relativePath" to string)
+internal val manifestProperties = mapOf(
+    "id" to string, "name" to string, "version" to string, "description" to string, "author" to string,
+    "entry" to string, "capabilities" to array, "permissions" to obj, "tools" to array, "commands" to array,
+)
+private val operationArray = buildJsonObject {
+    put("type", "array")
+    putJsonObject("items") {
+        put("type", "object")
+        putJsonObject("properties") {
+            put("op", buildJsonObject {
+                put("type", "string")
+                put("enum", JsonArray(listOf("add", "remove", "replace", "merge").map(::JsonPrimitive)))
+            })
+            put("path", string)
+            put("value", buildJsonObject { put("description", "Any JSON value. Required except for remove.") })
+        }
+        put("required", JsonArray(listOf(JsonPrimitive("op"), JsonPrimitive("path"))))
+    }
+}
+private const val MAX_SKILL_BYTES = 256 * 1024

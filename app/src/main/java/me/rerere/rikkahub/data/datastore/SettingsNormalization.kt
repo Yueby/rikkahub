@@ -1,36 +1,24 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.QuotaQuery
+
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
 internal fun Settings.normalized(): Settings =
     withBuiltInDefaults().withoutInvalidReferences().withValuesInRange()
 
-// 补齐缺失的内置提供商/助手/TTS，内置提供商和推荐提供商的描述信息始终以代码里的为准
+// 补齐缺失的默认设置，保留用户配置过的提供商。
 internal fun Settings.withBuiltInDefaults(): Settings {
-    var providers = this.providers.ifEmpty { DEFAULT_PROVIDERS }.toMutableList()
-    DEFAULT_PROVIDERS.forEach { defaultProvider ->
-        if (providers.none { it.id == defaultProvider.id }) {
-            providers.add(defaultProvider.copyProvider())
-        }
-    }
-    providers = providers.map { provider ->
-        val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
-        val recommendedProvider = RECOMMENDED_PROVIDERS.find { it.id == provider.id }
-        when {
-            defaultProvider != null -> provider.copyProvider(
-                builtIn = defaultProvider.builtIn,
-                description = defaultProvider.description,
-                shortDescription = defaultProvider.shortDescription,
+    val providers = this.providers.filterNot { it.isUnconfiguredSponsor() }
+        .ifEmpty { DEFAULT_PROVIDERS }
+        .map { provider ->
+            val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
+            provider.copyProvider(
+                builtIn = false,
+                description = defaultProvider?.description ?: provider.description,
+                shortDescription = defaultProvider?.shortDescription ?: provider.shortDescription,
             )
-
-            // 描述不落盘，从推荐列表添加的提供商读盘后按 id 补回
-            recommendedProvider != null -> provider.copyProvider(
-                description = recommendedProvider.description,
-                shortDescription = recommendedProvider.shortDescription,
-            )
-
-            else -> provider
         }
-    }.toMutableList()
     // 内置助手可以删除，只在一个都不剩时补回，不按 id 逐个补齐
     val assistants = this.assistants.ifEmpty { DEFAULT_ASSISTANTS }
     val ttsProviders = this.ttsProviders.ifEmpty { DEFAULT_TTS_PROVIDERS }.toMutableList()
@@ -44,6 +32,20 @@ internal fun Settings.withBuiltInDefaults(): Settings {
         assistants = assistants,
         ttsProviders = ttsProviders,
     )
+}
+
+private fun ProviderSetting.isUnconfiguredSponsor(): Boolean {
+    val (presetName, legacyUrl) = REMOVED_SPONSOR_PRESETS[id] ?: return false
+    val provider = this as? ProviderSetting.OpenAI ?: return false
+    val presetModels = if (id == SEAN_AI_PROVIDER_ID) SEAN_AI_MODELS else emptyList()
+    val presetUsesResponses = legacyUrl == "https://api.muteki.site/v1"
+    return (provider.apiKey.isBlank() || provider.apiKey == SEAN_AI_TRIAL_API_KEY) &&
+        provider.name == presetName &&
+        (provider.baseUrl.isBlank() || provider.baseUrl.trimEnd('/') == legacyUrl) &&
+        provider.customHeaders.isEmpty() && provider.models == presetModels &&
+        provider.quotaQuery == QuotaQuery() && provider.chatCompletionsPath == "/chat/completions" &&
+        provider.responsesPath == "/responses" && provider.includeHistoryReasoning &&
+        provider.useResponseApi == presetUsesResponses
 }
 
 // 去重并清理无效引用

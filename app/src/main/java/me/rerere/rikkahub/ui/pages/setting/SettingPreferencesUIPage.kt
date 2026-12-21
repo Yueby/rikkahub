@@ -389,6 +389,76 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     )
                 }
             }
+
+            item {
+                CardGroup(
+                    title = { Text("HTML 卡片") },
+                ) {
+                    switchItem(
+                        checked = displaySetting.enableHtmlCards,
+                        onCheckedChange = {
+                            updateDisplaySetting(displaySetting.copy(enableHtmlCards = it))
+                        },
+                        supportingContent = { Text("在对话中直接渲染 HTML 卡片") },
+                        headlineContent = { Text("消息内渲染 HTML 卡片") },
+                    )
+                    if (displaySetting.enableHtmlCards) {
+                        switchItem(
+                            checked = displaySetting.autoRenderFencedHtml,
+                            onCheckedChange = {
+                                updateDisplaySetting(displaySetting.copy(autoRenderFencedHtml = it))
+                            },
+                            supportingContent = { Text("关闭时普通 html 块保持代码高亮") },
+                            headlineContent = { Text("自动渲染 html 代码块") },
+                        )
+                        switchItem(
+                            checked = displaySetting.allowHtmlCardExternalResources,
+                            onCheckedChange = {
+                                updateDisplaySetting(displaySetting.copy(allowHtmlCardExternalResources = it))
+                            },
+                            supportingContent = { Text("允许加载 HTTPS 图片与样式") },
+                            headlineContent = { Text("允许卡片加载外部资源") },
+                        )
+                        switchItem(
+                            checked = displaySetting.enableHtmlCardInteraction,
+                            onCheckedChange = {
+                                updateDisplaySetting(displaySetting.copy(enableHtmlCardInteraction = it))
+                            },
+                            supportingContent = { Text("允许保存状态、回填输入与确认发送") },
+                            headlineContent = { Text("允许卡片交互与保存状态") },
+                        )
+                        if (displaySetting.enableHtmlCardInteraction) {
+                            switchItem(
+                                checked = displaySetting.enableHtmlCardCommunityCompat,
+                                onCheckedChange = {
+                                    updateDisplaySetting(displaySetting.copy(enableHtmlCardCommunityCompat = it))
+                                },
+                                supportingContent = { Text("兼容常见变量读写与基础斜杠命令") },
+                                headlineContent = { Text("启用社区前端卡兼容 API") },
+                            )
+                        }
+                        val activeLimit = displaySetting.maxActiveHtmlCards.coerceIn(1, 4)
+                        formItem(
+                            headlineContent = { Text("同时活跃卡片上限") },
+                            supportingContent = { Text("超出后自动休眠，滚回或点击唤醒") },
+                            trailingContent = { CardGroupValue("$activeLimit 张") },
+                        ) {
+                            ConnectedChoiceButtons(
+                                options = listOf(1, 2, 3, 4),
+                                selected = activeLimit,
+                                onSelect = { limit ->
+                                    updateDisplaySetting(displaySetting.copy(maxActiveHtmlCards = limit))
+                                },
+                            ) { count, selected ->
+                                ConnectedChoiceLabel(
+                                    text = "$count 张",
+                                    selected = selected,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

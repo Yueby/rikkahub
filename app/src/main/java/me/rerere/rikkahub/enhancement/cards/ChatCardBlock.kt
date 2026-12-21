@@ -1,0 +1,600 @@
+package me.rerere.rikkahub.enhancement.cards
+
+import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Alert02
+import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.hugeicons.stroke.ArrowUp01
+import me.rerere.hugeicons.stroke.Code
+import me.rerere.hugeicons.stroke.Eye
+import me.rerere.hugeicons.stroke.Moon02
+import me.rerere.hugeicons.stroke.Play
+import me.rerere.hugeicons.stroke.Refresh03
+import me.rerere.hugeicons.stroke.View
+import me.rerere.hugeicons.stroke.WebDesign01
+import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.utils.toCssHex
+
+private class CardRuntime {
+    val pool = CardPoolManager()
+    val scheduler = CardLoadScheduler()
+    var settledVisibleNodes by mutableStateOf<Set<String>>(emptySet())
+}
+
+private val LocalCardRuntime = staticCompositionLocalOf<CardRuntime?> { null }
+
+@Composable
+internal fun HtmlCardHost(
+    conversationId: String,
+    allowExternalResources: Boolean,
+    maxActiveCards: Int,
+    listState: LazyListState? = null,
+    content: @Composable () -> Unit,
+) {
+    val runtime = remember(conversationId, allowExternalResources) { CardRuntime() }
+    if (listState != null) {
+        LaunchedEffect(runtime, listState, maxActiveCards) {
+            snapshotFlow {
+                listState.isScrollInProgress to listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet()
+            }.collectLatest { (scrolling, visibleKeys) ->
+                if (!scrolling) {
+                    delay(180L)
+                    runtime.settledVisibleNodes = visibleKeys
+                    runtime.pool.reconcileVisible(visibleKeys, maxActiveCards)
+                }
+            }
+        }
+    }
+    CompositionLocalProvider(LocalCardRuntime provides runtime, content = content)
+}
+
+@Composable
+internal fun ChatCardBlock(
+    piece: MessagePiece.HtmlCard,
+    cardKey: CardKey,
+    config: CardRenderConfig,
+    messageDepth: Int = 0,
+) {
+    val slotKey = remember(cardKey.messagePart, cardKey.pieceIndex) { cardKey.copy(contentHash = "") }
+    var expanded by rememberSaveable(slotKey.messagePart, slotKey.pieceIndex) { mutableStateOf(!piece.collapsedByDefault) }
+    var source by rememberSaveable(slotKey.messagePart, slotKey.pieceIndex) { mutableStateOf(false) }
+    var fullscreen by rememberSaveable(slotKey.messagePart, slotKey.pieceIndex) { mutableStateOf(false) }
+    var reloadEpoch by rememberSaveable(slotKey.messagePart, slotKey.pieceIndex) { mutableIntStateOf(0) }
+    var reloadRequested by remember(slotKey) { mutableStateOf(false) }
+
+    val showBody = expanded && !fullscreen
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .clickable { expanded = !expanded }
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.WebDesign01,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = piece.title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(
+                    onClick = {
+                        reloadEpoch++
+                        reloadRequested = true
+                        source = false
+                        expanded = true
+                    },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Refresh03,
+                        contentDescription = "重新加载",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        source = !source
+                        expanded = true
+                    },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = if (source) HugeIcons.View else HugeIcons.Code,
+                        contentDescription = if (source) "返回预览" else "查看源码",
+                        modifier = Modifier.size(18.dp),
+                        tint = if (source) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                IconButton(
+                    onClick = { fullscreen = true },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Eye,
+                        contentDescription = "全屏预览",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                        contentDescription = if (expanded) "收起" else "展开",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (showBody) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
+                if (source) {
+                    CardSource(
+                        html = piece.html,
+                        modifier = Modifier.padding(8.dp),
+                    )
+                } else {
+                    CardPreview(
+                        html = piece.html,
+                        cardKey = cardKey,
+                        config = config,
+                        title = piece.title,
+                        reloadEpoch = reloadEpoch,
+                        reloadRequested = reloadRequested,
+                        onReloadHandled = { reloadRequested = false },
+                        messageDepth = messageDepth,
+                        onRequestExpand = { fullscreen = true },
+                    )
+                }
+            }
+        }
+    }
+    if (fullscreen) {
+        CardFullscreenDialog(piece, cardKey.copy(messagePart = cardKey.messagePart + ":fullscreen"), config) {
+            fullscreen = false
+        }
+    }
+}
+
+@Composable
+internal fun CardSource(html: String, modifier: Modifier = Modifier) {
+    HighlightCodeBlock(code = html, language = "html", modifier = modifier.fillMaxWidth(), allowPreview = false)
+}
+
+@Composable
+internal fun CardPreview(
+    html: String,
+    cardKey: CardKey,
+    config: CardRenderConfig,
+    fullscreen: Boolean = false,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    reloadEpoch: Int = 0,
+    reloadRequested: Boolean = false,
+    onReloadHandled: () -> Unit = {},
+    messageDepth: Int = 0,
+    onRequestExpand: () -> Unit = {},
+) {
+    val runtime = LocalCardRuntime.current ?: remember(config.allowExternalResources) { CardRuntime() }
+    val pool = runtime.pool
+    val hostActions = LocalCardHostActions.current
+    val latestHostActions by rememberUpdatedState(hostActions)
+    val latestTitle by rememberUpdatedState(title ?: "HTML 卡片")
+    val latestExpand by rememberUpdatedState(onRequestExpand)
+    val slotKey = remember(cardKey.messagePart, cardKey.pieceIndex) { cardKey.copy(contentHash = "") }
+    val webKey = CardWebViewKey(
+        card = slotKey,
+        allowExternalResources = config.allowExternalResources,
+        interaction = config.enableInteraction && hostActions != null,
+        communityCompat = config.enableInteraction && config.enableCommunityCompat,
+        conversationId = hostActions?.conversationId,
+    )
+    var crashed by remember(webKey, reloadEpoch) { mutableStateOf(false) }
+    var attempt by remember(webKey) { mutableIntStateOf(0) }
+    var height by remember(webKey, pool) { mutableIntStateOf(pool.height(slotKey) ?: pool.height(cardKey) ?: 132) }
+    val activation = pool.activationOf(slotKey)
+
+    DisposableEffect(runtime, slotKey) {
+        if (fullscreen) {
+            pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
+        } else {
+            pool.registerCandidate(slotKey, messageDepth)
+            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards)
+        }
+        onDispose {
+            pool.unregisterCandidate(slotKey)
+            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards)
+        }
+    }
+    LaunchedEffect(runtime, slotKey, messageDepth) {
+        if (!fullscreen && !crashed && pool.registerCandidate(slotKey, messageDepth)) {
+            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards)
+        }
+    }
+    var handledReloadEpoch by remember(runtime, slotKey) { mutableIntStateOf(reloadEpoch) }
+    LaunchedEffect(runtime, slotKey, reloadEpoch, reloadRequested) {
+        if (reloadRequested || (fullscreen && reloadEpoch != handledReloadEpoch)) {
+            pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
+            handledReloadEpoch = reloadEpoch
+            onReloadHandled()
+        }
+    }
+
+    if (crashed) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Alert02,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "卡片渲染进程异常退出",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            crashed = false
+                            attempt++
+                            pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
+                        },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Refresh03,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("重试", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+            CardSource(html)
+        }
+        return
+    }
+
+    if (activation == null) {
+        Surface(
+            onClick = {
+                attempt++
+                pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
+            },
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Moon02,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "历史卡片已休眠",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "点击立即唤醒并渲染内容",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Play,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "唤醒",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    var permitted by remember(activation, webKey, reloadEpoch, attempt) { mutableStateOf(false) }
+    var contentReady by remember(activation, webKey, reloadEpoch, attempt) { mutableStateOf(false) }
+    LaunchedEffect(activation, webKey, reloadEpoch, attempt) {
+        runtime.scheduler.awaitMount()
+        permitted = true
+    }
+    LaunchedEffect(permitted, activation, webKey, reloadEpoch, attempt) {
+        if (permitted && !contentReady) {
+            delay(1500)
+            contentReady = true
+        }
+    }
+
+    val cap = (LocalConfiguration.current.screenHeightDp * if (fullscreen) 0.86f else 0.65f)
+        .toInt().coerceIn(48, 800)
+    val previewModifier = when {
+        fullscreen && modifier != Modifier -> modifier.fillMaxWidth()
+        fullscreen -> Modifier.fillMaxWidth().height(cap.dp)
+        else -> modifier.fillMaxWidth().height(height.coerceIn(48, cap).dp)
+    }
+
+    val theme = currentCardTheme()
+
+    Box(modifier = previewModifier) {
+        if (permitted) {
+            key(activation, webKey, reloadEpoch, attempt) {
+                val slot = remember { MountedCard() }
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        FrameLayout(context).apply {
+                            if (!pool.mount(slotKey, activation, slot.dispose)) return@apply
+                            val bridge = if (webKey.interaction) {
+                                val messagePart = if (fullscreen) {
+                                    cardKey.messagePart.removeSuffix(":fullscreen")
+                                } else {
+                                    cardKey.messagePart
+                                }
+                                CardBridgeDispatcher(
+                                    store = CardStateStore.forContext(context),
+                                    cardStateId = "$messagePart:${slotKey.pieceIndex}",
+                                    cardTitle = { latestTitle },
+                                    enableCommunityCompat = webKey.communityCompat,
+                                    actions = {
+                                        requireNotNull(latestHostActions?.takeIf {
+                                            it.conversationId == webKey.conversationId
+                                        }) { "Card interaction is unavailable" }
+                                    },
+                                    onExpand = { latestExpand() },
+                                    allowExternalResources = config.allowExternalResources,
+                                    hasRecentUserInteraction = { slot.card?.hasRecentUserInteraction() == true },
+                                )
+                            } else {
+                                null
+                            }
+                            val card = CardWebView(
+                                context, html, theme, config.allowExternalResources, bridge, webKey.communityCompat,
+                            )
+                            slot.card = card
+                            addView(card.view, FrameLayout.LayoutParams(-1, -1))
+                            card.onResize = {
+                                height = it
+                                pool.saveHeight(slotKey, it)
+                                contentReady = true
+                            }
+                            card.onTouch = { pool.touch(slotKey) }
+                            card.onCrash = {
+                                crashed = true
+                                pool.unregisterCandidate(slotKey)
+                            }
+                        }
+                    },
+                    update = {
+                        slot.card?.let { card ->
+                            card.heightCapped = fullscreen || height >= cap
+                            card.applyTheme(theme)
+                            card.updateHtml(html)
+                        }
+                    },
+                    onRelease = {
+                        pool.unmount(slotKey, slot.dispose)
+                    },
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !permitted || !contentReady,
+            modifier = Modifier.matchParentSize(),
+            enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+            exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "正在渲染卡片…",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private class MountedCard {
+    var card: CardWebView? = null
+    val dispose: () -> Unit = {
+        card?.dispose()
+        card = null
+    }
+}
+
+@Composable
+private fun currentCardTheme(): CardTheme {
+    val scheme = MaterialTheme.colorScheme
+    val dark = LocalDarkMode.current
+    return remember(scheme, dark) {
+        CardTheme(dark, mapOf(
+            "--md-surface" to scheme.surface.toCssHex(),
+            "--md-surface-container" to scheme.surfaceContainer.toCssHex(),
+            "--md-surface-container-high" to scheme.surfaceContainerHigh.toCssHex(),
+            "--md-on-surface" to scheme.onSurface.toCssHex(),
+            "--md-on-surface-variant" to scheme.onSurfaceVariant.toCssHex(),
+            "--md-primary" to scheme.primary.toCssHex(),
+            "--md-on-primary" to scheme.onPrimary.toCssHex(),
+            "--md-primary-container" to scheme.primaryContainer.toCssHex(),
+            "--md-on-primary-container" to scheme.onPrimaryContainer.toCssHex(),
+            "--md-secondary-container" to scheme.secondaryContainer.toCssHex(),
+            "--md-outline" to scheme.outline.toCssHex(),
+            "--md-outline-variant" to scheme.outlineVariant.toCssHex(),
+            "--md-error" to scheme.error.toCssHex(),
+        ))
+    }
+}

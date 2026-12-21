@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.transformers
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.serializer
@@ -21,14 +22,20 @@ import me.rerere.rikkahub.data.ai.UsageTag
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.enhancement.context.MAX_OCR_CHARS
+import me.rerere.rikkahub.enhancement.context.TurnOcrFreeze
+import me.rerere.rikkahub.enhancement.context.isSuccessfulOcr
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 import java.io.File
 import kotlin.time.Duration.Companion.days
 
 private const val TAG = "OcrTransformer"
+internal const val MISSING_OCR_MODEL =
+    "[An image was attached, but no OCR vision model is configured in Settings -> Default Models]"
 
 object OcrTransformer : InputMessageTransformer, KoinComponent {
+    private val turnOcrFreeze = TurnOcrFreeze()
     private val cache by lazy {
         val context = get<Context>()
         val json = Json { allowStructuredMapKeys = true }
@@ -61,6 +68,7 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
         if (!hasImages) return messages
 
         return withContext(Dispatchers.IO) {
+            val turnId = messages.lastOrNull { it.role == MessageRole.USER }?.id
             try {
                 ctx.processingStatus.value = "正在识别图片..."
                 messages.map { message ->
@@ -68,7 +76,7 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
                         parts = message.parts.map { part ->
                             when {
                                 part is UIMessagePart.Image && part.url.startsWith("file:") -> {
-                                    UIMessagePart.Text(performOcr(part))
+                                    UIMessagePart.Text(turnOcrFreeze.get(turnId, part.url) { performOcr(part) })
                                 }
 
                                 else -> part
@@ -83,15 +91,15 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
     }
 
     suspend fun performOcr(part: UIMessagePart.Image): String = runCatching {
+        val settings = get<SettingsStore>().settingsFlow.value
+        val model = settings.findModelById(settings.ocrModelId) ?: return MISSING_OCR_MODEL
+        val providerSetting = model.findProvider(settings.providers) ?: return MISSING_OCR_MODEL
         // Check cache first
-        cache.get(part.url)?.let { cachedResult ->
+        cache.get(part.url)?.takeIf { it.isSuccessfulOcr() }?.let { cachedResult ->
             Log.i(TAG, "performOcr: Using cached result for ${part.url}")
-            return cachedResult
+            return cachedResult.take(MAX_OCR_CHARS)
         }
 
-        val settings = get<SettingsStore>().settingsFlow.value
-        val model = settings.findModelById(settings.ocrModelId) ?: return "[Image]"
-        val providerSetting = model.findProvider(settings.providers) ?: return "[Image]"
         val provider = get<UsageRecorder>().wrap(
             get<ProviderManager>().getProviderByType(providerSetting),
             UsageTag(UsageSource.OCR),
@@ -112,18 +120,18 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
             ),
         )
         val content = result.message.toText().ifBlank { "[ERROR, OCR failed]" }
+        if (content.trimStart().startsWith("[ERROR,") || content == MISSING_OCR_MODEL) return content
         Log.i(TAG, "performOcr: ${content.length} chars")
-        val ocrResult = """
-            <image_file_ocr>
-               $content
-            </image_file_ocr>
-            * The image_file_ocr tag contains a description of an image that the user uploaded to you, not the user's prompt.
-        """.trimIndent()
+        val opening = "<image_file_ocr>\n"
+        val closing = "\n</image_file_ocr>\n" +
+            "* The image_file_ocr tag contains a description of an image that the user uploaded to you, not the user's prompt."
+        val ocrResult = opening + content.take(MAX_OCR_CHARS - opening.length - closing.length) + closing
 
         // Cache the result
         cache.put(part.url, ocrResult)
         return ocrResult
     }.getOrElse {
+        if (it is CancellationException) throw it
         "[ERROR, OCR failed: $it]"
     }
 }

@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +61,11 @@ import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Download04
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.enhancement.cards.CardKey
+import me.rerere.rikkahub.enhancement.cards.CardRenderConfig
+import me.rerere.rikkahub.enhancement.cards.ChatCardBlock
+import me.rerere.rikkahub.enhancement.cards.HtmlCardSplitter
+import me.rerere.rikkahub.enhancement.cards.MessagePiece
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
 import me.rerere.rikkahub.ui.modifier.onClick
@@ -143,7 +149,10 @@ fun MarkdownBlock(
     modifier: Modifier = Modifier,
     style: TextStyle = LocalTextStyle.current,
     streaming: Boolean = false,
-    onClickCitation: (String) -> Unit = {}
+    onClickCitation: (String) -> Unit = {},
+    cardRenderConfig: CardRenderConfig? = null,
+    cardMessageKey: String = "",
+    cardMessageDepth: Int = 0,
 ) {
     val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
     val enableQuoteHighlight = LocalSettings.current.displaySetting.enableQuoteHighlight
@@ -205,6 +214,32 @@ fun MarkdownBlock(
                 }.toList()
             },
         )
+    }
+
+    if (!streaming && cardRenderConfig?.enabled == true) {
+        val pieces = remember(content, cardRenderConfig.autoRenderFencedHtml) {
+            HtmlCardSplitter.split(content, cardRenderConfig.autoRenderFencedHtml)
+        }
+        if (pieces.any { it is MessagePiece.HtmlCard }) {
+            Column(modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                pieces.forEachIndexed { index, piece ->
+                    when (piece) {
+                        is MessagePiece.Markdown -> if (piece.content.isNotBlank()) {
+                            MaterialMarkdown(piece.content, style = style, theme = theme, components = components)
+                        }
+                        is MessagePiece.HtmlCard -> {
+                            val cardKey = remember(cardMessageKey, index, piece.html) {
+                                CardKey.of(cardMessageKey, index, piece.html)
+                            }
+                            key(cardMessageKey, index) {
+                                ChatCardBlock(piece, cardKey, cardRenderConfig, cardMessageDepth)
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
     }
 
     MaterialMarkdown(

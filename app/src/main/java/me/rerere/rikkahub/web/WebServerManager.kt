@@ -16,6 +16,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.web.startWebServer
 import java.net.ServerSocket
@@ -27,7 +28,7 @@ private const val HOST_LOOPBACK = "127.0.0.1"
 data class WebServerState(
     val isRunning: Boolean = false,
     val isLoading: Boolean = false,
-    val port: Int = 8080,
+    val port: Int = ExDistributionConfig.DEFAULT_WEB_SERVER_PORT,
     val serviceName: String = DEFAULT_SERVICE_NAME,
     val localhostOnly: Boolean = false,
     val hostname: String? = null,
@@ -51,7 +52,7 @@ class WebServerManager(
     val state: StateFlow<WebServerState> = _state.asStateFlow()
 
     fun start(
-        port: Int = 8080,
+        port: Int = ExDistributionConfig.DEFAULT_WEB_SERVER_PORT,
         serviceName: String = DEFAULT_SERVICE_NAME,
         localhostOnly: Boolean = false
     ) {

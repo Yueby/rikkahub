@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -36,18 +37,22 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.enhancement.cards.AssistantHtmlCardMode
 import me.rerere.rikkahub.ui.components.ai.ModelField
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.TagsInput
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.switchItem
@@ -505,6 +510,43 @@ internal fun AssistantBasicContent(
                         valueRange = 0f..1f,
                         steps = 19,
                         modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        CardGroup {
+            formItem(
+                headlineContent = { Text("HTML 卡片渲染") },
+                supportingContent = {
+                    Text(
+                        when (assistant.htmlCardMode) {
+                            AssistantHtmlCardMode.FOLLOW_GLOBAL -> "跟随全局界面设置"
+                            AssistantHtmlCardMode.RENDER_ALL -> "渲染裸 HTML 与 html 代码块"
+                            AssistantHtmlCardMode.RAW_HTML_ONLY -> "仅渲染裸 HTML，代码块保持高亮"
+                            AssistantHtmlCardMode.DISABLED -> "不渲染卡片，显示原文与代码"
+                        }
+                    )
+                },
+            ) {
+                ConnectedChoiceButtons(
+                    options = AssistantHtmlCardMode.entries,
+                    selected = assistant.htmlCardMode,
+                    onSelect = { mode ->
+                        onUpdate(assistant.copy(htmlCardMode = mode))
+                    },
+                ) { mode, _ ->
+                    Text(
+                        text = when (mode) {
+                            AssistantHtmlCardMode.FOLLOW_GLOBAL -> "跟随全局"
+                            AssistantHtmlCardMode.RAW_HTML_ONLY -> "仅裸 HTML"
+                            AssistantHtmlCardMode.RENDER_ALL -> "全部渲染"
+                            AssistantHtmlCardMode.DISABLED -> "关闭"
+                        },
+                        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 13.sp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

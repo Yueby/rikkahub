@@ -48,6 +48,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -68,6 +70,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Clean
@@ -77,9 +80,16 @@ import me.rerere.hugeicons.stroke.FileAudio
 import me.rerere.hugeicons.stroke.FileVideo
 import me.rerere.hugeicons.stroke.FolderOpen
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.dao.FavoriteDAO
+import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.FilesRepository
+import me.rerere.rikkahub.enhancement.context.AttachmentCleaner
+import me.rerere.rikkahub.enhancement.context.OrphanScanResult
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -94,11 +104,20 @@ import java.util.concurrent.TimeUnit
 @Composable
 fun SettingFilesPage(
     filesManager: FilesManager = koinInject(),
+    filesRepository: FilesRepository = koinInject(),
+    conversationRepository: ConversationRepository = koinInject(),
+    settingsStore: SettingsStore = koinInject(),
+    favoriteDAO: FavoriteDAO = koinInject(),
+    messageNodeDAO: MessageNodeDAO = koinInject(),
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val gridState = rememberLazyStaggeredGridState()
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
+    val context = LocalContext.current
+    val cleaner = remember(context, filesRepository, conversationRepository, settingsStore, favoriteDAO, messageNodeDAO) {
+        AttachmentCleaner(context, filesRepository, conversationRepository, settingsStore, favoriteDAO, messageNodeDAO)
+    }
     val folders = remember { listOf(FileFolders.UPLOAD) }
 
     // 预先获取字符串资源
@@ -110,7 +129,7 @@ fun SettingFilesPage(
     var selectedFolder by remember { mutableStateOf(FileFolders.UPLOAD) }
     var pendingDelete by remember { mutableStateOf<ManagedFileEntity?>(null) }
     var showCleanSheet by remember { mutableStateOf(false) }
-    var selectedCleanRange by remember { mutableStateOf(CleanRange.DAYS_7) }
+    var selectedCleanRange by remember { mutableStateOf(CleanRange.ORPHANS) }
     val files by filesManager.observe(selectedFolder).collectAsState(initial = emptyList())
 
     if (pendingDelete != null) {
@@ -154,18 +173,35 @@ fun SettingFilesPage(
             sheetState = sheetState,
         ) {
             CleanFilesSheet(
+                folder = selectedFolder,
+                cleaner = cleaner,
                 selectedRange = selectedCleanRange,
                 onRangeSelected = { selectedCleanRange = it },
-                onClean = {
+                onClean = { orphanScan ->
+                    val range = selectedCleanRange
                     showCleanSheet = false
                     scope.launch {
-                        val ok = selectedCleanRange.days?.let { days ->
-                            filesManager.deleteOlderThan(
-                                folder = selectedFolder,
-                                cutoffMillis = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong()),
+                        if (range == CleanRange.ORPHANS) {
+                            val orphans = orphanScan?.orphans.orEmpty()
+                            if (orphans.isEmpty()) return@launch
+                            val res = cleaner.cleanOrphans(orphans)
+                            toaster.show(
+                                if (res.failedCount > 0) {
+                                    "清理完成，但有 ${res.failedCount} 个文件跳过"
+                                } else {
+                                    "已清理 ${res.deletedCount} 个未引用文件，释放 ${res.freedBytes.fileSizeToString()}"
+                                }
                             )
-                        } ?: filesManager.deleteAll(selectedFolder)
-                        toaster.show(if (ok) cleanedToast else cleanFailedToast)
+                        } else {
+                            val ok = when (range) {
+                                CleanRange.ALL -> filesManager.deleteAll(selectedFolder)
+                                else -> filesManager.deleteOlderThan(
+                                    folder = selectedFolder,
+                                    cutoffMillis = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(range.days!!.toLong()),
+                                )
+                            }
+                            toaster.show(if (ok) cleanedToast else cleanFailedToast)
+                        }
                     }
                 },
             )
@@ -179,8 +215,10 @@ fun SettingFilesPage(
                 navigationIcon = { BackButton() },
                 actions = {
                     IconButton(
-                        onClick = { showCleanSheet = true },
-                        enabled = files.isNotEmpty(),
+                        onClick = {
+                            selectedCleanRange = CleanRange.ORPHANS
+                            showCleanSheet = true
+                        },
                     ) {
                         Icon(
                             imageVector = HugeIcons.Clean,
@@ -244,6 +282,7 @@ fun SettingFilesPage(
 }
 
 private enum class CleanRange(val days: Int?) {
+    ORPHANS(null),
     DAYS_7(7),
     DAYS_14(14),
     DAYS_30(30),
@@ -252,10 +291,37 @@ private enum class CleanRange(val days: Int?) {
 
 @Composable
 private fun CleanFilesSheet(
+    folder: String,
+    cleaner: AttachmentCleaner,
     selectedRange: CleanRange,
     onRangeSelected: (CleanRange) -> Unit,
-    onClean: () -> Unit,
+    onClean: (OrphanScanResult?) -> Unit,
 ) {
+    var orphanScan by remember(folder) { mutableStateOf<OrphanScanResult?>(null) }
+    var scanningOrphans by remember(folder) { mutableStateOf(true) }
+    var scanError by remember(folder) { mutableStateOf<String?>(null) }
+    var scanAttempt by remember(folder) { mutableStateOf(0) }
+
+    LaunchedEffect(folder, cleaner, scanAttempt) {
+        scanningOrphans = true
+        orphanScan = null
+        scanError = null
+        try {
+            orphanScan = cleaner.scanOrphans(folder = folder)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            scanError = "扫描失败，点击重试"
+        } finally {
+            scanningOrphans = false
+        }
+    }
+
+    val cleanEnabled = when (selectedRange) {
+        CleanRange.ORPHANS -> scanError == null && !scanningOrphans && !orphanScan?.orphans.isNullOrEmpty()
+        else -> true
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -290,26 +356,54 @@ private fun CleanFilesSheet(
                     },
                     headlineContent = {
                         Text(
-                            range.days?.let {
-                                stringResource(R.string.setting_files_page_clean_older_than_days, it)
-                            } ?: stringResource(R.string.setting_files_page_clean_all)
+                            when (range) {
+                                CleanRange.ORPHANS -> "仅清理未引用附件（推荐）"
+                                CleanRange.ALL -> stringResource(R.string.setting_files_page_clean_all)
+                                else -> stringResource(R.string.setting_files_page_clean_older_than_days, range.days!!)
+                            }
                         )
+                    },
+                    supportingContent = if (range == CleanRange.ORPHANS) {
+                        {
+                            val scan = orphanScan
+                            Text(
+                                when {
+                                    scanError != null -> scanError.orEmpty()
+                                    scanningOrphans || scan == null -> "正在扫描未引用附件…"
+                                    scan.orphans.isEmpty() -> "暂无未引用附件"
+                                    else -> "发现 ${scan.orphans.size} 个未引用文件（${scan.totalOrphanBytes.fileSizeToString()}），不影响现有对话"
+                                }
+                            )
+                        }
+                    } else {
+                        null
                     },
                     // 点整行选中，单选圈自己不接收点击
                     leadingContent = { RadioButton(selected = selected, onClick = null) },
+                    trailingContent = if (range == CleanRange.ORPHANS && selected && scanError != null) {
+                        { TextButton(onClick = { scanAttempt++ }) { Text("重试") } }
+                    } else null,
                 )
             }
         }
 
         Button(
-            onClick = onClean,
+            onClick = { onClean(orphanScan) },
+            enabled = cleanEnabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.error,
-                contentColor = MaterialTheme.colorScheme.onError,
-            ),
+            colors = if (selectedRange == CleanRange.ORPHANS) {
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                )
+            } else {
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                )
+            },
         ) {
             Icon(
                 imageVector = HugeIcons.Clean,

@@ -23,6 +23,7 @@ import me.rerere.common.http.await
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -45,7 +46,8 @@ class UpdateChecker(
      */
     fun visibleUpdateState(settings: Flow<Settings>): Flow<UiState<UpdateInfo>> = settings
         .map { settings ->
-            !BuildConfig.IS_PLAY_STORE &&
+            ExDistributionConfig.ENABLE_UPSTREAM_UPDATE_CHECK &&
+                !BuildConfig.IS_PLAY_STORE &&
                 !settings.init &&
                 settings.displaySetting.updateCheckDisabledUntilEpochMillis <= System.currentTimeMillis()
         }

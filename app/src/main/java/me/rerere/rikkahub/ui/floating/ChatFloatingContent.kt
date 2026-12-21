@@ -81,6 +81,9 @@ import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.phoneUseActionOf
 import me.rerere.rikkahub.data.model.GenerationPhase
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
+import me.rerere.rikkahub.enhancement.settingsagent.redactToolArguments
+import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.ui.drawAppLogo
 import me.rerere.rikkahub.ui.components.ui.logoMorphShape
@@ -384,14 +387,31 @@ private fun PendingToolCard(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
+            val isSettingsAgentTool = tool.toolName in SettingsAgentToolNames.ALL
             if (!isAskUser && tool.input.isNotBlank()) {
+                val preview = remember(tool.toolName, tool.input) {
+                    if (isSettingsAgentTool) {
+                        runCatching {
+                            redactToolArguments(tool.toolName, JsonInstant.parseToJsonElement(tool.input)).toString()
+                        }.getOrDefault("")
+                    } else {
+                        tool.input
+                    }
+                }
                 Text(
-                    text = tool.input.take(300),
+                    text = preview.take(300),
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isSettingsAgentTool) {
+                Text(
+                    text = "请在应用主界面查看完整权限与变更详情后再确认",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                 )
             }
             Row(
@@ -401,6 +421,9 @@ private fun PendingToolCard(
                 if (isAskUser) {
                     // 问答有多个问题和选项，在应用里回答
                     Button(onClick = onOpenConversation) { Text(stringResource(R.string.floating_chat_answer)) }
+                } else if (isSettingsAgentTool) {
+                    OutlinedButton(onClick = { onApproval(false) }) { Text(stringResource(R.string.chat_message_tool_deny)) }
+                    Button(onClick = onOpenConversation) { Text("在应用中查看") }
                 } else {
                     OutlinedButton(onClick = { onApproval(false) }) { Text(stringResource(R.string.chat_message_tool_deny)) }
                     Button(onClick = { onApproval(true) }) { Text(stringResource(R.string.chat_message_tool_approve)) }

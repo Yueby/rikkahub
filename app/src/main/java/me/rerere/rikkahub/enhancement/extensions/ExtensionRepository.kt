@@ -1,0 +1,308 @@
+package me.rerere.rikkahub.enhancement.extensions
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipInputStream
+
+class ExtensionRepository(private val rootDir: File, val storage: ExtensionStorage) {
+    private val lock = Mutex()
+    private val installed = MutableStateFlow<List<InstalledExtension>>(emptyList())
+    val extensionsFlow = installed.asStateFlow()
+    internal val runtime = ExtensionJsRuntime(storage) { it in installed.value }
+    private var loaded = false
+
+    suspend fun listInstalled(): List<InstalledExtension> = access {
+        if (!loaded) refresh()
+        installed.value
+    }
+
+    suspend fun importFromBytes(fileName: String, bytes: ByteArray): InstalledExtension = access {
+        val (manifest, source) = when (fileName.substringAfterLast('.').lowercase(Locale.ROOT)) {
+            "zip" -> readZip(bytes)
+            "js" -> readScript(bytes)
+            else -> throw IllegalArgumentException("Expected a .zip or .js extension")
+        }
+        val existing = installedWithId(manifest.id)
+        if (existing != null) {
+            throw IllegalArgumentException("已存在同 ID 扩展「${existing.manifest.name}」（${manifest.id}），请先删除旧版本后再导入")
+        }
+        install(manifest, source)
+    }
+
+    suspend fun installSampleExtension(): InstalledExtension = access {
+        installedWithId(SampleRpgExtension.manifest.id)
+            ?: install(SampleRpgExtension.manifest, SampleRpgExtension.scriptSource, enableOnInstall = true)
+    }
+
+    suspend fun refreshSampleExtension(): InstalledExtension = access {
+        install(SampleRpgExtension.manifest, SampleRpgExtension.scriptSource)
+    }
+
+    suspend fun createExtension(manifest: ExtensionManifest, source: String): InstalledExtension = access {
+        validateManifest(manifest)
+        require(installedWithId(manifest.id) == null) { "Extension ID already exists: ${manifest.id}" }
+        validateSource(source)
+        install(manifest, source, enableOnInstall = manifest.id !in readDisabled())
+    }
+
+    suspend fun updateSource(id: String, newSource: String): InstalledExtension = access {
+        val existing = requireNotNull(installedWithId(id)) { "Unknown extension: $id" }
+        validateSource(newSource)
+        install(existing.manifest, newSource, existing.installedAt)
+    }
+
+    suspend fun upsertExtension(
+        manifest: ExtensionManifest,
+        source: String,
+        enabled: Boolean? = null,
+    ): InstalledExtension = upsertExtension(manifest.id, enabled) { manifest to source }
+
+    suspend fun upsertExtension(
+        id: String,
+        enabled: Boolean? = null,
+        build: (InstalledExtension?) -> Pair<ExtensionManifest, String>,
+    ): InstalledExtension = access {
+        val existing = installedWithId(id)
+        val (manifest, source) = build(existing)
+        require(manifest.id == id) { "Extension IDs disagree" }
+        validateManifest(manifest)
+        validateSource(source)
+        install(
+            manifest = manifest,
+            source = source,
+            installedAt = existing?.installedAt ?: System.currentTimeMillis(),
+            enabled = enabled ?: existing?.enabled ?: (id !in readDisabled()),
+        )
+    }
+
+    private suspend fun validateSource(source: String) {
+        require(source.isNotBlank()) { "Extension entry is empty" }
+        require(source.encodeToByteArray().size <= MAX_ENTRY_BYTES) { "Extension entry is too large" }
+        runtime.validateSyntax(source)?.let { throw IllegalArgumentException(it) }
+    }
+
+    suspend fun setEnabled(id: String, enabled: Boolean) = access {
+        require(extensionIdPattern.matches(id))
+        require(rootDir.resolve(id).resolve(PACKAGE_FILE).isFile) { "Unknown extension: $id" }
+        writeEnabled(id, enabled)
+        refresh()
+    }
+
+    suspend fun delete(id: String) = access {
+        withContext(NonCancellable) {
+            require(extensionIdPattern.matches(id))
+            writeEnabled(id, enabled = false)
+            val directory = rootDir.resolve(id)
+            Files.deleteIfExists(directory.resolve(PACKAGE_FILE).toPath())
+            directory.delete()
+            refresh()
+            try {
+                storage.deleteExtension(id)
+            } finally {
+                ExtensionLogStore.clear(id)
+            }
+        }
+    }
+
+    internal suspend fun selected(ids: Set<String>, capability: ExtensionCapability): List<InstalledExtension> {
+        if (ids.isEmpty()) return emptyList()
+        val extensions = try {
+            listInstalled()
+        } catch (_: IOException) {
+            return emptyList()
+        } catch (_: IllegalArgumentException) {
+            return emptyList()
+        }
+        return extensions.filter { it.enabled && it.manifest.id in ids && capability in it.manifest.capabilities }
+    }
+
+    private suspend fun <T> access(block: suspend () -> T): T = withContext(Dispatchers.IO) {
+        lock.withLock { block() }
+    }
+
+    private val disabledFile get() = rootDir.resolve("disabled_extensions.json")
+
+    private fun installedWithId(id: String): InstalledExtension? {
+        if (!loaded) refresh()
+        return installed.value.firstOrNull { it.manifest.id == id }
+    }
+
+    private fun readDisabled(): Set<String> =
+        if (disabledFile.exists()) Json.decodeFromString(disabledFile.readText()) else emptySet()
+
+    private fun writeEnabled(id: String, enabled: Boolean) {
+        val disabled = readDisabled()
+        val updated = if (enabled) disabled - id else disabled + id
+        if (updated != disabled) {
+            disabledFile.writeAtomically(Json.encodeToString(updated).encodeToByteArray())
+        }
+    }
+
+    private fun refresh() {
+        val disabled = readDisabled()
+        val directories = if (rootDir.exists()) {
+            rootDir.listFiles() ?: throw IOException("Unable to list extensions")
+        } else {
+            emptyArray()
+        }
+        val extensions = directories
+            .filter { it.isDirectory && extensionIdPattern.matches(it.name) }
+            .sortedBy { it.name }
+            .mapNotNull { directory ->
+                runCatching {
+                    val record = Json.decodeFromString<PackageRecord>(directory.resolve(PACKAGE_FILE).readText())
+                    validateManifest(record.manifest)
+                    require(record.manifest.id == directory.name)
+                    record.installed(record.manifest.id !in disabled)
+                }.getOrNull()
+            }
+        installed.value = extensions
+        loaded = true
+        ExtensionMessageRenderer.invalidate()
+    }
+
+    private fun install(
+        manifest: ExtensionManifest,
+        source: String,
+        installedAt: Long = System.currentTimeMillis(),
+        enableOnInstall: Boolean? = null,
+        enabled: Boolean? = enableOnInstall,
+    ): InstalledExtension {
+        validateManifest(manifest)
+        require(source.isNotBlank()) { "Extension entry is empty" }
+        val record = PackageRecord(manifest, source, installedAt)
+        if (enabled == false) writeEnabled(manifest.id, false)
+        rootDir.resolve(manifest.id).resolve(PACKAGE_FILE)
+            .writeAtomically(Json.encodeToString(record).encodeToByteArray())
+        if (enabled == true) writeEnabled(manifest.id, true)
+        refresh()
+        return installed.value.first { it.manifest.id == manifest.id }
+    }
+
+    @Serializable
+    private data class PackageRecord(
+        val manifest: ExtensionManifest,
+        val source: String,
+        val installedAt: Long,
+    ) {
+        fun installed(enabled: Boolean) = InstalledExtension(manifest, enabled, source, installedAt)
+    }
+
+    companion object {
+        private const val PACKAGE_FILE = "package.json"
+        private val repositories = ConcurrentHashMap<File, ExtensionRepository>()
+
+        fun forContext(context: Context): ExtensionRepository {
+            val files = context.applicationContext.filesDir
+            return repositories.computeIfAbsent(files.resolve("extensions")) {
+                ExtensionRepository(it, ExtensionStorage(files.resolve("extensions_kv")))
+            }
+        }
+    }
+}
+
+private const val MAX_ENTRY_BYTES = 256 * 1024
+private const val MAX_TOTAL_BYTES = 1024 * 1024
+private const val MAX_ENTRIES = 32
+private val lineHeader = Regex("""\A\s*//\s*@rikka-ext[ \t]+([^\r\n]+)(?:\r\n|\n|\r|\z)""")
+private val blockHeader = Regex("""\A\s*/\*\s*@rikka-ext\s+([\s\S]*?)\*/""")
+private val domainLabel = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+private fun validateManifest(manifest: ExtensionManifest) {
+    require(extensionIdPattern.matches(manifest.id)) { "Invalid extension ID" }
+    require(manifest.name.isNotBlank() && manifest.version.isNotBlank())
+    validateEntryPath(manifest.entry)
+    require(manifest.entry.endsWith(".js", ignoreCase = true))
+    require(manifest.tools.all { extensionToolNamePattern.matches(it.name) }) { "Invalid extension tool name" }
+    require(manifest.tools.map { it.name }.distinct().size == manifest.tools.size) { "Duplicate tool name" }
+    require(manifest.commands.all { extensionCommandPattern.matches(it.name) }) { "Invalid extension command name" }
+    require(manifest.commands.map { it.name }.distinct().size == manifest.commands.size) { "Duplicate command name" }
+    require(manifest.permissions.allowedDomains.all { domain ->
+        domain.length <= 253 && domain.split('.').all(domainLabel::matches)
+    }) { "Expected lowercase, exact domain names" }
+}
+
+private fun readScript(bytes: ByteArray): Pair<ExtensionManifest, String> {
+    require(bytes.size <= MAX_ENTRY_BYTES)
+    val source = bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
+    val header = lineHeader.find(source) ?: blockHeader.find(source)
+        ?: throw IllegalArgumentException("Missing @rikka-ext manifest header")
+    return Json.decodeFromString<ExtensionManifest>(header.groupValues[1]) to source.substring(header.range.last + 1)
+}
+
+private fun validateEntryPath(name: String) {
+    require('\\' !in name && ':' !in name && name.none(Char::isISOControl))
+    require(name.removeSuffix("/").split('/').none { it.isEmpty() || it == "." || it == ".." }) {
+        "Invalid extension archive path"
+    }
+}
+
+private fun readZip(bytes: ByteArray): Pair<ExtensionManifest, String> {
+    require(bytes.size <= MAX_TOTAL_BYTES + 128 * 1024) { "Extension archive is too large" }
+    val names = readCentralDirectory(bytes)
+    val entries = mutableMapOf<String, ByteArray>()
+    var total = 0
+    ZipInputStream(bytes.inputStream()).use { zip ->
+        while (true) {
+            val entry = zip.nextEntry ?: break
+            require(entry.name in names && entry.name !in entries) { "Inconsistent extension archive" }
+            val data = zip.readBounded(minOf(MAX_ENTRY_BYTES, MAX_TOTAL_BYTES - total))
+            require(!entry.isDirectory || data.isEmpty())
+            total += data.size
+            entries[entry.name] = data
+        }
+    }
+    require(entries.keys == names) { "Inconsistent extension archive" }
+    val manifest = Json.decodeFromString<ExtensionManifest>(
+        requireNotNull(
+            entries["manifest.json"]
+        ) { "Missing manifest.json" }.decodeToString(throwOnInvalidSequence = true)
+    )
+    validateManifest(manifest)
+    val source = requireNotNull(entries[manifest.entry]) { "Missing extension entry script" }
+    return manifest to source.decodeToString(throwOnInvalidSequence = true)
+}
+
+// ZipInputStream omits external file attributes, which carry the Unix file type.
+private fun readCentralDirectory(bytes: ByteArray): Set<String> {
+    val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    fun unsignedShort(offset: Int) = buffer.getShort(offset).toInt() and 0xffff
+    val end = (bytes.size - 22 downTo maxOf(0, bytes.size - 22 - 65535)).firstOrNull {
+        buffer.getInt(it) == 0x06054b50 && it + 22 + unsignedShort(it + 20) == bytes.size
+    } ?: throw IllegalArgumentException("Missing ZIP directory")
+    val count = unsignedShort(end + 10)
+    require(buffer.getInt(end + 4) == 0 && unsignedShort(end + 8) == count && count in 1..MAX_ENTRIES)
+    var offset = buffer.getInt(end + 16)
+    require(offset in 0..end && buffer.getInt(end + 12) == end - offset)
+    val names = mutableSetOf<String>()
+    repeat(count) {
+        require(offset <= end - 46 && buffer.getInt(offset) == 0x02014b50)
+        require(unsignedShort(offset + 34) == 0)
+        val fileType = unsignedShort(offset + 40) and 0xf000
+        require(fileType in setOf(0, 0x4000, 0x8000)) { "ZIP links and special files are forbidden" }
+        val nameEnd = offset + 46 + unsignedShort(offset + 28)
+        val next = nameEnd + unsignedShort(offset + 30) + unsignedShort(offset + 32)
+        require(next <= end)
+        val name = bytes.decodeToString(offset + 46, nameEnd, throwOnInvalidSequence = true)
+        validateEntryPath(name)
+        require(names.add(name)) { "Duplicate extension archive path" }
+        offset = next
+    }
+    require(offset == end)
+    return names
+}

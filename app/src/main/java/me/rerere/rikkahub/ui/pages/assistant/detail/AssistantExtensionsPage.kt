@@ -14,14 +14,20 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
+import me.rerere.rikkahub.enhancement.extensions.ScriptExtensionsContent
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.LorebooksContent
 import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
@@ -41,7 +47,19 @@ fun AssistantExtensionsPage(id: String) {
     val assistant by vm.assistant.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val skills by vm.skills.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val extensionRepository = remember(context) { ExtensionRepository.forContext(context) }
+    val scriptExtensions by extensionRepository.extensionsFlow.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
+
+    LaunchedEffect(extensionRepository) {
+        try {
+            extensionRepository.listInstalled()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pagerState = rememberPagerState { ExtensionTab.entries.size }
     val listPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
@@ -173,6 +191,30 @@ fun AssistantExtensionsPage(id: String) {
                                     vm.update(assistant.copy(enabledSkills = newSkills))
                                 },
                                 onManage = { navController.navigate(Screen.Skills) },
+                            )
+                        }
+                    }
+
+                    4 -> {
+                        if (scriptExtensions.isEmpty()) {
+                            ExtensionEmptyState(
+                                message = "暂无已安装的扩展脚本",
+                                buttonText = "管理扩展脚本",
+                                onAction = { navController.navigate(Screen.ScriptExtensions) },
+                                icon = ExtensionTab.SCRIPT_EXTENSIONS.icon,
+                            )
+                        } else {
+                            ScriptExtensionsContent(
+                                contentPadding = listPadding,
+                                colors = listColors,
+                                extensions = scriptExtensions,
+                                selectedIds = assistant.enabledExtensionIds,
+                                onToggle = { extId, checked ->
+                                    val newIds = if (checked) assistant.enabledExtensionIds + extId
+                                    else assistant.enabledExtensionIds - extId
+                                    vm.update(assistant.copy(enabledExtensionIds = newIds))
+                                },
+                                onManage = { navController.navigate(Screen.ScriptExtensions) },
                             )
                         }
                     }

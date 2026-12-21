@@ -5,6 +5,11 @@ import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentPolicyStore
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentTools
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsSnapshotStore
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
@@ -17,6 +22,7 @@ class LocalTools(
     private val settingsStore: SettingsStore,
     private val phoneUseManager: PhoneUseManager,
     private val filesManager: FilesManager,
+    private val skillManager: SkillManager,
 ) {
     val javascriptTool by lazy { buildJavascriptTool() }
 
@@ -35,6 +41,16 @@ class LocalTools(
     val calendarCreateTool by lazy { buildCalendarCreateTool(context) }
 
     val chartDisplayTool by lazy { buildChartDisplayTool() }
+
+    private val appSettingsTools by lazy {
+        SettingsAgentTools.createTools(
+            settingsStore,
+            ExtensionRepository.forContext(context),
+            skillManager,
+            SettingsAgentPolicyStore.forContext(context),
+            SettingsSnapshotStore.forContext(context),
+        )
+    }
 
     val phoneUseTool by lazy {
         buildPhoneUseTool(
@@ -78,6 +94,9 @@ class LocalTools(
         }
         if (options.contains(LocalToolOption.ChartDisplay)) {
             tools.add(chartDisplayTool)
+        }
+        if (options.contains(LocalToolOption.AppSettings)) {
+            tools.addAll(appSettingsTools)
         }
         // 不支持的渠道和系统版本上，之前在别处开过（比如导入的备份）也不提供
         if (options.contains(LocalToolOption.PhoneUse) && PhoneUseManager.isSupported) {
