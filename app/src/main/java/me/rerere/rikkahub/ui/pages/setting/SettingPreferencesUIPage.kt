@@ -47,9 +47,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.data.datastore.ChatFontFamily
 import me.rerere.rikkahub.data.datastore.DisplaySetting
@@ -62,6 +64,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
@@ -73,6 +76,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var displaySetting by remember(settings) { mutableStateOf(settings.displaySetting) }
     val context = LocalContext.current
+    val navController = LocalNavController.current
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val chatFontFamily = rememberChatFontFamily(displaySetting)
@@ -240,11 +244,48 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_enable_latex_rendering_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_enable_latex_rendering_title)) },
                     )
+                    val highlightConfig = displaySetting.textHighlightConfig
+                    val activeRuleCount = highlightConfig.rules.count { it.enabled }
+                    val highlightTakesOverAll = highlightConfig.enabled && highlightConfig.assistantIds.isEmpty()
                     switchItem(
                         checked = displaySetting.enableQuoteHighlight,
+                        enabled = !highlightTakesOverAll,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableQuoteHighlight = it)) },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_enable_quote_highlight_desc)) },
+                        supportingContent = {
+                            Text(
+                                if (highlightTakesOverAll) {
+                                    "已由下方「标点语义高亮」全局接管"
+                                } else {
+                                    stringResource(R.string.setting_display_page_enable_quote_highlight_desc)
+                                },
+                            )
+                        },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_enable_quote_highlight_title)) },
+                    )
+                    item(
+                        onClick = { navController.navigate(Screen.TextHighlightSettings) },
+                        headlineContent = { Text("标点语义高亮") },
+                        supportingContent = {
+                            val scopeDesc = if (highlightConfig.assistantIds.isEmpty()) {
+                                "全部助手"
+                            } else {
+                                "${highlightConfig.assistantIds.size} 个指定助手"
+                            }
+                            Text(
+                                if (highlightConfig.enabled) {
+                                    "已启用 · $activeRuleCount 条规则（$scopeDesc）"
+                                } else {
+                                    "自定义【】、（）、《》与台词多色亮暗自适应高亮"
+                                },
+                            )
+                        },
+                        trailingContent = {
+                            Icon(
+                                imageVector = HugeIcons.ArrowRight01,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
                     )
                 }
             }
@@ -408,8 +449,8 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             onCheckedChange = {
                                 updateDisplaySetting(displaySetting.copy(autoRenderFencedHtml = it))
                             },
-                            supportingContent = { Text("关闭时普通 html 块保持代码高亮") },
-                            headlineContent = { Text("自动渲染 html 代码块") },
+                            supportingContent = { Text("关闭时普通 HTML 代码块保持代码高亮") },
+                            headlineContent = { Text("自动渲染 HTML 代码块") },
                         )
                         switchItem(
                             checked = displaySetting.allowHtmlCardExternalResources,
