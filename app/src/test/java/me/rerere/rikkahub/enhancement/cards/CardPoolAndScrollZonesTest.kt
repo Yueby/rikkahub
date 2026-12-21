@@ -8,6 +8,64 @@ import org.junit.Test
 
 class CardPoolAndScrollZonesTest {
     @Test
+    fun scrollingWithinOneMessageWakesCardsInTheViewport() {
+        val pool = CardPoolManager()
+        val cards = List(5) { CardKey.of("conv:node:msg:0", it, "<div>Card $it</div>") }
+        cards.forEachIndexed { index, card ->
+            pool.registerCandidate(card, depth = 0)
+            pool.updateBounds(card, index * 100f, (index + 1) * 100f)
+        }
+
+        pool.reconcileVisible(setOf("node"), 2, VerticalBounds(0f, 180f))
+        assertEquals(cards.slice(0..1), cards.filter(pool::isActive))
+        pool.reconcileVisible(setOf("node"), 2, VerticalBounds(100f, 280f))
+        assertEquals(cards.slice(1..2), cards.filter(pool::isActive))
+        pool.reconcileVisible(setOf("node"), 2, VerticalBounds(300f, 480f))
+        assertEquals(cards.slice(3..4), cards.filter(pool::isActive))
+    }
+
+    @Test
+    fun centeredOlderCardReplacesAnActiveNewerCardThatBarelyPeeksIntoView() {
+        val pool = CardPoolManager()
+        val older = CardKey.of("conv:older:msg:0", 0, "<div>Older</div>")
+        val newer = CardKey.of("conv:newer:msg:0", 0, "<div>Newer</div>")
+        pool.registerCandidate(older, depth = 1)
+        pool.registerCandidate(newer, depth = 0)
+        pool.updateBounds(older, 20f, 80f)
+        pool.updateBounds(newer, 90f, 150f)
+        val nodes = setOf("older", "newer")
+
+        pool.reconcileVisible(nodes, 1, VerticalBounds(90f, 190f))
+        assertTrue(pool.isActive(newer))
+        pool.reconcileVisible(nodes, 1, VerticalBounds(0f, 100f))
+        assertTrue(pool.isActive(older))
+        assertFalse(pool.isActive(newer))
+    }
+
+    @Test
+    fun manuallyWokenCardStaysPinnedUntilItLeavesTheViewport() {
+        val pool = CardPoolManager()
+        val centered = CardKey.of("conv:node:msg:0", 0, "<div>Centered</div>")
+        val pinned = CardKey.of("conv:node:msg:0", 1, "<div>Pinned</div>")
+        pool.registerCandidate(centered, depth = 0)
+        pool.registerCandidate(pinned, depth = 0)
+        pool.updateBounds(centered, 20f, 80f)
+        pool.updateBounds(pinned, 90f, 150f)
+        val nodes = setOf("node")
+
+        pool.reconcileVisible(nodes, 1, VerticalBounds(0f, 100f))
+        assertTrue(pool.isActive(centered))
+        pool.activateManual(pinned, limit = 1, depth = 0)
+        pool.reconcileVisible(nodes, 1, VerticalBounds(-1f, 99f))
+        assertTrue(pool.isActive(pinned))
+        pool.reconcileVisible(nodes, 1, VerticalBounds(-10f, 90f))
+        assertFalse(pool.isActive(pinned))
+        assertTrue(pool.isActive(centered))
+        pool.reconcileVisible(nodes, 1, VerticalBounds(0f, 100f))
+        assertFalse(pool.isActive(pinned))
+    }
+
+    @Test
     fun touchingACardChangesEvictionOrderAndKeepsItsCachedHeight() {
         val pool = CardPoolManager()
         val first = CardKey.of("thread:node:branch1:0", 0, "<div>same</div>")

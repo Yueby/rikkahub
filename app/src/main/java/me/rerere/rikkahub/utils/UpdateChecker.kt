@@ -6,18 +6,21 @@ import android.os.Build
 import android.os.Environment
 import android.widget.Toast
 import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -28,19 +31,26 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import java.util.Locale
 
 private val releaseJson = Json { ignoreUnknownKeys = true }
+
+sealed interface ManualUpdateCheckResult {
+    data class UpdateAvailable(val info: UpdateInfo) : ManualUpdateCheckResult
+    data class UpToDate(val currentVersion: String, val latestVersion: String?) : ManualUpdateCheckResult
+    data class Failed(val message: String) : ManualUpdateCheckResult
+}
 
 class UpdateChecker(
     private val client: OkHttpClient,
     appScope: AppScope,
 ) {
-    val updateState: StateFlow<UiState<UpdateInfo>> = checkUpdate().stateIn(
-        scope = appScope,
-        started = SharingStarted.Lazily,
-        initialValue = UiState.Loading,
-    )
+    private val _updateState = MutableStateFlow<UiState<UpdateInfo>>(UiState.Loading)
+    private val backgroundCheck = appScope.launch(start = CoroutineStart.LAZY) { checkUpdate() }
+    val updateState: StateFlow<UiState<UpdateInfo>> = _updateState
+        .onSubscription { backgroundCheck.start() }
+        .stateIn(appScope, SharingStarted.Lazily, UiState.Loading)
 
     /**
      * 要展示给用户的更新状态：Play 版、设置还没加载完、用户暂时关闭了更新提醒时都不检查，保持 Loading。
@@ -57,22 +67,49 @@ class UpdateChecker(
             if (enabled) updateState else flowOf(UiState.Loading)
         }
 
-    private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
-        emit(UiState.Loading)
+    private suspend fun fetchRelease(): UpdateInfo? {
         val request = Request.Builder()
             .url(ExDistributionConfig.UPDATE_API_URL)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "RikkaHub-Ex/${BuildConfig.VERSION_NAME}")
             .build()
-        val release = client.newCall(request).await().use { response ->
-            if (response.code == 404) return@flow
-            check(response.isSuccessful) { "Failed to fetch update info (HTTP ${response.code})" }
+        return client.newCall(request).await().use { response ->
+            if (response.code == 404) return null
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             parseGitHubRelease(response.body.string())
         }
-        if (release != null) emit(UiState.Success(release))
-    }.catch {
-        emit(UiState.Error(it))
-    }.flowOn(Dispatchers.IO)
+    }
+
+    private suspend fun checkUpdate() = withContext(Dispatchers.IO) {
+        try {
+            if (_updateState.value == UiState.Loading) {
+                fetchRelease()?.let { _updateState.compareAndSet(UiState.Loading, UiState.Success(it)) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            // A failed connection or HTTP request should not show an error in the drawer.
+        } catch (e: Exception) {
+            _updateState.compareAndSet(UiState.Loading, UiState.Error(e))
+        }
+    }
+
+    suspend fun checkNow(): ManualUpdateCheckResult = withContext(Dispatchers.IO) {
+        try {
+            val current = BuildConfig.VERSION_NAME
+            val release = fetchRelease()
+            _updateState.value = release?.let { UiState.Success(it) } ?: UiState.Loading
+            if (release != null && Version(release.version) > Version(current)) {
+                ManualUpdateCheckResult.UpdateAvailable(release)
+            } else {
+                ManualUpdateCheckResult.UpToDate(current, release?.version)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ManualUpdateCheckResult.Failed(e.message ?: "未知错误")
+        }
+    }
 
     fun downloadUpdate(context: Context, download: UpdateDownload) {
         runCatching {

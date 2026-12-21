@@ -148,6 +148,7 @@ fun ChatList(
                 allowExternalResources = settings.displaySetting.allowHtmlCardExternalResources,
                 maxActiveCards = settings.displaySetting.maxActiveHtmlCards,
                 listState = state,
+                contentPadding = innerPadding,
             ) {
                 ChatListNormal(
                     innerPadding = innerPadding,

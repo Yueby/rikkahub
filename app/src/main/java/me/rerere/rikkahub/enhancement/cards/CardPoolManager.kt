@@ -5,6 +5,7 @@ import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
+import kotlin.math.abs
 
 internal data class CardKey(val messagePart: String, val pieceIndex: Int, val contentHash: String) {
     /** Message node id parsed from `$conversationId:$nodeId:$messageId:$partIndex` when present. */
@@ -28,9 +29,19 @@ internal class CardLoadScheduler {
     }
 }
 
+internal data class VerticalBounds(val top: Float, val bottom: Float) {
+    val height: Float get() = bottom - top
+    val center: Float get() = (top + bottom) / 2
+
+    fun overlapWith(other: VerticalBounds): Float =
+        (minOf(bottom, other.bottom) - maxOf(top, other.top)).coerceAtLeast(0f)
+}
+
 internal class CardPoolManager {
     private val order = LinkedHashSet<CardKey>()
     private val candidates = LinkedHashMap<CardKey, Int>()
+    private val bounds = mutableMapOf<CardKey, VerticalBounds>()
+    private val manualPins = LinkedHashSet<CardKey>()
     private val active = mutableStateMapOf<CardKey, Any>()
     private val mounted = mutableMapOf<CardKey, () -> Unit>()
     private val heights = LinkedHashMap<CardKey, Int>(32, 0.75f, true)
@@ -43,13 +54,45 @@ internal class CardPoolManager {
 
     fun unregisterCandidate(key: CardKey) {
         candidates.remove(key)
+        clearBounds(key)
+        manualPins.remove(key)
         release(key)
     }
 
-    fun reconcileVisible(visibleNodeIds: Set<String>, limit: Int) {
-        val desired = candidates.entries.toList().asReversed()
-            .filter { (key, _) -> visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds }
-            .sortedBy { it.value }
+    fun updateBounds(key: CardKey, top: Float, bottom: Float) {
+        bounds[key] = VerticalBounds(top, bottom)
+    }
+
+    fun clearBounds(key: CardKey) {
+        bounds.remove(key)
+    }
+
+    fun reconcileVisible(visibleNodeIds: Set<String>, limit: Int, viewport: VerticalBounds? = null) {
+        val ordered = candidates.entries.toList().asReversed()
+        val visible = if (viewport == null || bounds.isEmpty()) {
+            ordered.filter { (key, _) -> visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds }
+                .sortedBy { it.value }
+        } else {
+            manualPins.removeAll { key -> bounds[key]?.overlapWith(viewport) == 0f }
+            ordered.filter { (key, _) ->
+                bounds[key]?.let { it.overlapWith(viewport) > 0f }
+                    ?: (visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds)
+            }.sortedWith(
+                compareByDescending<Map.Entry<CardKey, Int>> { it.key in manualPins }
+                    .thenByDescending { (key, _) ->
+                        val card = bounds[key]
+                        card != null && isActive(key) &&
+                            card.overlapWith(viewport) >= minOf(card.height * 0.35f, viewport.height * 0.25f)
+                    }
+                    .thenBy { (key, _) ->
+                        bounds[key]?.let { abs(it.center - viewport.center) }
+                            ?: Float.POSITIVE_INFINITY
+                    }
+                    .thenByDescending { (key, _) -> bounds[key]?.overlapWith(viewport) ?: 0f }
+                    .thenBy { it.value },
+            )
+        }
+        val desired = visible
             .take(limit.coerceIn(1, 4))
             .mapTo(LinkedHashSet()) { it.key }
         order.filter { it !in desired }
@@ -61,6 +104,9 @@ internal class CardPoolManager {
     fun activateManual(key: CardKey, limit: Int, depth: Int) {
         registerCandidate(key, depth)
         val cap = limit.coerceIn(1, 4)
+        manualPins.remove(key)
+        manualPins.add(key)
+        while (manualPins.size > cap) manualPins.remove(manualPins.first())
         if (isActive(key)) touch(key) else activate(key)
         while (order.size > cap) release(order.first())
     }

@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,12 +41,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toOffset
+import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Code
+import me.rerere.hugeicons.stroke.Download01
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.Github
 import me.rerere.hugeicons.stroke.SmartPhone01
@@ -53,24 +57,37 @@ import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.UpdateReleaseSheet
 import me.rerere.rikkahub.ui.components.ui.drawAppLogo
 import me.rerere.rikkahub.ui.components.ui.logoMorphShape
 import me.rerere.rikkahub.ui.components.ui.rememberAppLogoLayers
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.utils.ManualUpdateCheckResult
 import me.rerere.rikkahub.utils.SoundEffectPlayer
+import me.rerere.rikkahub.utils.UpdateChecker
+import me.rerere.rikkahub.utils.UpdateInfo
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.easteregg.EmojiBurstHost
+import me.rerere.ui.toast.ToastType
+import org.koin.compose.koinInject
 
 @Composable
 fun SettingAboutPage() {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val context = LocalContext.current
     val navController = LocalNavController.current
+    val updateChecker = koinInject<UpdateChecker>()
+    val toaster = LocalToaster.current
+    val coroutineScope = rememberCoroutineScope()
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     val soundOptions = remember { listOf(R.raw.bingbingbing, R.raw.gangguan) }
     val soundEffectPlayer = remember(context) { SoundEffectPlayer(context) }
     DisposableEffect(soundEffectPlayer) {
@@ -205,6 +222,42 @@ fun SettingAboutPage() {
                             },
                             headlineContent = { Text(stringResource(R.string.about_page_version)) },
                         )
+                        if (ExDistributionConfig.ENABLE_UPDATE_CHECK && !BuildConfig.IS_PLAY_STORE) {
+                            item(
+                                onClick = if (checkingUpdate) null else {
+                                    {
+                                        checkingUpdate = true
+                                        coroutineScope.launch {
+                                            try {
+                                                when (val result = updateChecker.checkNow()) {
+                                                    is ManualUpdateCheckResult.UpdateAvailable -> availableUpdate = result.info
+                                                    is ManualUpdateCheckResult.UpToDate -> toaster.show(
+                                                        if (result.latestVersion == null) "当前已是最新版本（暂无已发布 Release）"
+                                                        else "当前已是最新版本",
+                                                        type = ToastType.Info,
+                                                    )
+                                                    is ManualUpdateCheckResult.Failed -> toaster.show(
+                                                        "检查更新失败：${result.message}",
+                                                        type = ToastType.Error,
+                                                    )
+                                                }
+                                            } finally {
+                                                checkingUpdate = false
+                                            }
+                                        }
+                                    }
+                                },
+                                leadingContent = { CardGroupIcon(HugeIcons.Download01, containerColor = containerColor, contentColor = contentColor) },
+                                supportingContent = {
+                                    Text(
+                                        if (checkingUpdate) "正在检查更新…" else "当前 ${BuildConfig.VERSION_NAME} · 从 GitHub 检查新版",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                headlineContent = { Text("检查更新") },
+                            )
+                        }
                         item(
                             leadingContent = { CardGroupIcon(HugeIcons.SmartPhone01, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = {
@@ -251,6 +304,13 @@ fun SettingAboutPage() {
                     }
                 }
             }
+        }
+    }
+    availableUpdate?.let { info ->
+        UpdateReleaseSheet(info, onDismiss = { availableUpdate = null }) { download ->
+            updateChecker.downloadUpdate(context, download)
+            availableUpdate = null
+            toaster.show(context.getString(R.string.update_card_downloading), type = ToastType.Info)
         }
     }
 }
