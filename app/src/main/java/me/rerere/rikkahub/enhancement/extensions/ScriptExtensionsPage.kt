@@ -183,22 +183,6 @@ fun ScriptExtensionsPage() {
         }
     }
 
-    val installSample = {
-        if (!isBusy) {
-            scope.launch {
-                isBusy = true
-                try {
-                    val installed = repository.installSampleExtension()
-                    toaster.show("已安装「${installed.manifest.name}」")
-                } catch (e: Exception) {
-                    toaster.show("安装示例扩展失败：${e.message ?: "未知错误"}")
-                } finally {
-                    isBusy = false
-                }
-            }
-        }
-    }
-
     val upgradeSample = {
         if (!isBusy) {
             scope.launch {
@@ -273,7 +257,6 @@ fun ScriptExtensionsPage() {
                     ) {
                         ScriptExtensionsEmptyState(
                             enabled = !isBusy,
-                            onInstallSample = installSample,
                             onCreate = openCreate,
                             onImport = launchImport,
                         )
@@ -284,7 +267,6 @@ fun ScriptExtensionsPage() {
             val installedSample = remember(extensions) {
                 extensions.firstOrNull { it.manifest.id == SampleRpgExtension.manifest.id }
             }
-            val hasSampleInstalled = installedSample != null
             val canUpgradeSample = installedSample != null &&
                 installedSample.manifest.version != SampleRpgExtension.manifest.version
             val enabledCount = remember(extensions) {
@@ -432,20 +414,7 @@ fun ScriptExtensionsPage() {
                             headlineContent = { Text("新建脚本") },
                             supportingContent = { Text("通过模板创建并在线编辑") },
                         )
-                        if (!hasSampleInstalled) {
-                            item(
-                                onClick = installSample,
-                                leadingContent = {
-                                    CardGroupIcon(
-                                        icon = HugeIcons.Sparkles,
-                                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    )
-                                },
-                                headlineContent = { Text("安装示例扩展") },
-                                supportingContent = { Text("体验状态卡片、斜杠命令与掷骰工具") },
-                            )
-                        } else if (canUpgradeSample) {
+                        if (canUpgradeSample) {
                             item(
                                 onClick = { showUpgradeDialog = true },
                                 leadingContent = {
@@ -566,7 +535,6 @@ internal fun ConfirmSampleExtensionUpgrade(show: Boolean, onConfirm: () -> Unit,
 @Composable
 private fun ScriptExtensionsEmptyState(
     enabled: Boolean,
-    onInstallSample: () -> Unit,
     onCreate: () -> Unit,
     onImport: () -> Unit,
 ) {
@@ -617,19 +585,6 @@ private fun ScriptExtensionsEmptyState(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Button(
-                onClick = onInstallSample,
-                enabled = enabled,
-            ) {
-                Icon(
-                    imageVector = HugeIcons.Sparkles,
-                    contentDescription = null,
-                    modifier = Modifier.size(ButtonDefaults.IconSize),
-                )
-                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text("安装示例扩展")
-            }
-
-            FilledTonalButton(
                 onClick = onCreate,
                 enabled = enabled,
             ) {
