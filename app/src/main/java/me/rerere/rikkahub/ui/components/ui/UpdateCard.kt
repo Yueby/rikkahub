@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
@@ -29,7 +30,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.utils.ManualUpdateCheckResult
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -158,6 +166,92 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                 onDismiss = { showDetail = false },
             )
         }
+    }
+}
+
+/**
+ * Global startup update prompt: when a newer version is detected, displays a confirmation dialog
+ * instead of cluttering the sidebar; confirming refreshes release metadata and opens [UpdateReleaseSheet].
+ */
+@Composable
+fun AppUpdatePromptHost(
+    settingsFlow: Flow<Settings>,
+    updateChecker: UpdateChecker = koinInject(),
+) {
+    if (BuildConfig.IS_PLAY_STORE) return
+    val updateState by remember(updateChecker, settingsFlow) {
+        updateChecker.visibleUpdateState(settingsFlow)
+    }.collectAsStateWithLifecycle(initialValue = UiState.Loading)
+    val toaster = LocalToaster.current
+    val scope = rememberCoroutineScope()
+    val currentVersion = remember { Version(BuildConfig.VERSION_NAME) }
+    var promptedVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPrompt by remember { mutableStateOf<UpdateInfo?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
+    var activeRelease by remember { mutableStateOf<UpdateInfo?>(null) }
+
+    LaunchedEffect(updateState) {
+        val info = (updateState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (Version(info.version) > currentVersion && promptedVersion != info.version) {
+            promptedVersion = info.version
+            pendingPrompt = info
+        }
+    }
+
+    pendingPrompt?.let { candidate ->
+        AlertDialog(
+            onDismissRequest = { if (!refreshing) pendingPrompt = null },
+            title = { Text("发现新版本 ${candidate.version}") },
+            text = {
+                Text("当前版本 ${BuildConfig.VERSION_NAME}，确认后将拉取最新版本详情与更新日志，并可在应用内直接下载安装。")
+            },
+            confirmButton = {
+                Button(
+                    enabled = !refreshing,
+                    onClick = {
+                        refreshing = true
+                        scope.launch {
+                            try {
+                                when (val result = updateChecker.checkNow()) {
+                                    is ManualUpdateCheckResult.UpdateAvailable -> {
+                                        pendingPrompt = null
+                                        activeRelease = result.info
+                                    }
+                                    is ManualUpdateCheckResult.UpToDate -> {
+                                        pendingPrompt = null
+                                        toaster.show("当前已是最新版本", type = ToastType.Info)
+                                    }
+                                    is ManualUpdateCheckResult.Failed -> {
+                                        pendingPrompt = null
+                                        activeRelease = candidate
+                                    }
+                                }
+                            } finally {
+                                refreshing = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (refreshing) "正在获取…" else "查看更新")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !refreshing,
+                    onClick = { pendingPrompt = null },
+                ) {
+                    Text("稍后再说")
+                }
+            },
+        )
+    }
+
+    activeRelease?.let { info ->
+        UpdateReleaseSheet(
+            info = info,
+            updateChecker = updateChecker,
+            onDismiss = { activeRelease = null },
+        )
     }
 }
 

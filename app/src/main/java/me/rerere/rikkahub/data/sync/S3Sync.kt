@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.sync.s3.S3Client
 import me.rerere.rikkahub.data.sync.s3.S3Config
-import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import me.rerere.rikkahub.utils.fileSizeToString
 import java.io.File
 import java.time.Instant
@@ -33,7 +32,7 @@ class S3Sync(
     suspend fun backupToS3(config: S3Config) = withContext(Dispatchers.IO) {
         val file = prepareBackupFile(config)
         val client = getS3Client(config)
-        val key = "${ExDistributionConfig.DEFAULT_BACKUP_PREFIX}/${file.name}"
+        val key = "${config.backupPrefix()}${file.name}"
 
         client.putObject(
             key = key,
@@ -49,14 +48,14 @@ class S3Sync(
 
     suspend fun listBackupFiles(config: S3Config): List<S3BackupItem> = withContext(Dispatchers.IO) {
         val client = getS3Client(config)
-        val backupPrefix = "${ExDistributionConfig.DEFAULT_BACKUP_PREFIX}/"
+        val prefix = config.backupPrefix()
         val result = client.listObjects(
-            prefix = backupPrefix,
+            prefix = prefix,
             maxKeys = 1000
         ).getOrThrow()
 
         result.objects
-            .filter { it.key.startsWith("${backupPrefix}backup_") && it.key.endsWith(".zip") }
+            .filter { it.key.startsWith("${prefix}backup_") && it.key.endsWith(".zip") }
             .map { obj ->
                 S3BackupItem(
                     key = obj.key,
