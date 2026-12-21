@@ -78,6 +78,7 @@ import me.rerere.rikkahub.enhancement.reliability.EnhancementSettingsPage
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentPage
 import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
+import me.rerere.rikkahub.ui.components.ui.AppUpdatePromptHost
 import me.rerere.rikkahub.ui.components.ui.TTSController
 import me.rerere.rikkahub.ui.context.LocalASRState
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -679,6 +680,7 @@ class RouteActivity : ComponentActivity() {
                         }
                     )
                     TTSController(modifier = Modifier.matchParentSize())
+                    AppUpdatePromptHost(settingsFlow = settingsStore.settingsFlow)
                     if (BuildConfig.DEBUG) {
                         Text(
                             text = "[开发模式]",
