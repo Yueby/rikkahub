@@ -139,10 +139,26 @@ jobs:
 
           tag = os.environ["TAG"]
           version = os.environ["VERSION"]
+          head = git("rev-parse", "HEAD")
           tags = git("tag", "--merged", "HEAD", "--list", "*-ex.*", "--sort=-v:refname").splitlines()
           base = next((f"refs/tags/{candidate}" for candidate in tags if candidate != tag), "")
           if not base:
-              base = git("merge-base", "HEAD", "origin/master", check=False)
+              merge_base = git("merge-base", "HEAD", "origin/master", check=False)
+              if merge_base and merge_base != head:
+                  base = merge_base
+          if not base:
+              first_ex_parents = git(
+                  "log",
+                  "--reverse",
+                  "--format=%P",
+                  "-n",
+                  "1",
+                  "--",
+                  "app/src/main/java/me/rerere/rikkahub/enhancement/distribution/ExDistributionConfig.kt",
+                  check=False,
+              ).split()
+              if first_ex_parents:
+                  base = first_ex_parents[0]
           if not base:
               base = git("rev-parse", "--verify", "HEAD~20", check=False)
           revision = f"{base}..HEAD" if base else "HEAD"

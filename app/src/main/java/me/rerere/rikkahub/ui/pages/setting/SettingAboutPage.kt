@@ -307,11 +307,11 @@ fun SettingAboutPage() {
         }
     }
     availableUpdate?.let { info ->
-        UpdateReleaseSheet(info, onDismiss = { availableUpdate = null }) { download ->
-            updateChecker.downloadUpdate(context, download)
-            availableUpdate = null
-            toaster.show(context.getString(R.string.update_card_downloading), type = ToastType.Info)
-        }
+        UpdateReleaseSheet(
+            info = info,
+            updateChecker = updateChecker,
+            onDismiss = { availableUpdate = null },
+        )
     }
 }
 

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.enhancement.cards
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -111,6 +112,9 @@ internal class CardWebView(
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             blockNetworkLoads = true
             mediaPlaybackRequiresUserGesture = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                isAlgorithmicDarkeningAllowed = false
+            }
         }
         view.setBackgroundColor(Color.TRANSPARENT)
         view.webChromeClient = WebChromeClient()

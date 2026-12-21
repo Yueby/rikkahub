@@ -55,11 +55,34 @@ class CardDocumentBuilderTest {
     fun discardsRootAttributesAndRestrictsMediaToLocalData() {
         val html = """<html lang="en" style="color:red" onload="run()"><head></head><body>Hi</body></html>"""
         val result = CardDocumentBuilder.build(html, theme, allowExternalResources = true)
-        assertTrue(result.startsWith("<!DOCTYPE html><html data-theme=\"dark\"><head><meta "))
+        assertTrue(result.startsWith("<!DOCTYPE html><html data-theme=\"dark\" class=\"dark\"><head><meta "))
         assertFalse(result.contains("onload="))
         assertFalse(result.contains("style=\"color:red\""))
         assertTrue(result.contains("media-src data: blob:;"))
         assertTrue(result.contains("font-src data: https:"))
+    }
+
+    @Test
+    fun injectsNativeDarkAndLightThemeSynchronization() {
+        val darkDoc = CardDocumentBuilder.build(
+            "<div>Dark</div>",
+            CardTheme(true, mapOf("--md-on-surface" to "#E6E1E5")),
+            false
+        )
+        assertTrue(darkDoc.contains("data-theme=\"dark\" class=\"dark\""))
+        assertTrue(darkDoc.contains("color-scheme:dark;--md-is-dark:1;"))
+        assertTrue(darkDoc.contains(":where(body)"))
+        assertTrue(darkDoc.contains("prefers-color-scheme"))
+        assertTrue(darkDoc.contains("window.RikkaCardTheme = Object.freeze"))
+        assertTrue(darkDoc.contains("rikka-theme-change"))
+
+        val lightDoc = CardDocumentBuilder.build(
+            "<div>Light</div>",
+            CardTheme(false, mapOf("--md-on-surface" to "#1C1B1F")),
+            false
+        )
+        assertTrue(lightDoc.contains("data-theme=\"light\" class=\"light\""))
+        assertTrue(lightDoc.contains("color-scheme:light;--md-is-dark:0;"))
     }
 
     @Test

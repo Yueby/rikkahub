@@ -42,14 +42,25 @@ object CardDocumentBuilder {
         val headTag = head.find(document)
         val variables = theme.colors.entries.joinToString("") { (name, color) -> "$name:$color;" }
         val scheme = theme.name
+        val isDarkFlag = if (theme.dark) "1" else "0"
         return buildString {
-            append("<!DOCTYPE html><html data-theme=\"$scheme\"><head>")
+            append("<!DOCTYPE html><html data-theme=\"$scheme\" class=\"$scheme\"><head>")
             append("<meta http-equiv=\"Content-Security-Policy\" content=\"$csp\">")
             append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
             append("<meta name=\"referrer\" content=\"no-referrer\">")
             append("<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">")
             append(
-                "<style>:root{color-scheme:$scheme;$variables}html,body{margin:0;padding:0;max-width:100%;overflow-x:auto}body{display:flow-root}</style>"
+                "<style>" +
+                    ":root{color-scheme:$scheme;--md-is-dark:$isDarkFlag;$variables}" +
+                    ":where(html){background:transparent;color:var(--md-on-surface)}" +
+                    ":where(body){margin:0;padding:0;max-width:100%;overflow-x:auto;display:flow-root;" +
+                    "background:transparent;color:var(--md-on-surface);" +
+                    "font-family:system-ui,-apple-system,Roboto,sans-serif}" +
+                    ":where(a){color:var(--md-primary)}" +
+                    ":where(hr){border:none;border-top:1px solid var(--md-outline-variant)}" +
+                    ":where(code,pre){background:var(--md-surface-container-high);color:var(--md-on-surface);border-radius:6px}" +
+                    ":where(table){border-color:var(--md-outline-variant)}" +
+                    "</style>"
             )
             append("<script>$runtime</script>")
             if (enableInteraction) {
@@ -198,10 +209,113 @@ object CardDocumentBuilder {
           }
           const host = window.RikkaCardHost;
           const root = document.documentElement;
+          let currentTheme = root.dataset.theme === 'dark' ? 'dark' : 'light';
+          let currentColors = {};
+          const originalMediaTexts = new WeakMap();
+          const schemeQueryRe = /\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi;
+          const matchMediaRecords = new Set();
+          const nativeMatchMedia = typeof window.matchMedia === 'function' ? window.matchMedia.bind(window) : null;
+
+          function rewriteSchemeQuery(query, theme) {
+            return String(query).replace(schemeQueryRe, (_, target) =>
+              target.toLowerCase() === theme ? '(min-width: 0px)' : 'not all'
+            );
+          }
+
+          function syncCssMediaRules(theme) {
+            for (const sheet of Array.from(document.styleSheets || [])) {
+              let rules;
+              try {
+                rules = sheet.cssRules;
+              } catch (_) {
+                continue;
+              }
+              if (!rules) continue;
+              const visit = list => {
+                for (const rule of Array.from(list)) {
+                  if (rule.type === 4 && rule.media) {
+                    const base = originalMediaTexts.get(rule) ?? rule.media.mediaText;
+                    if (schemeQueryRe.test(base)) {
+                      schemeQueryRe.lastIndex = 0;
+                      originalMediaTexts.set(rule, base);
+                      rule.media.mediaText = rewriteSchemeQuery(base, theme);
+                    }
+                    schemeQueryRe.lastIndex = 0;
+                  }
+                  if (rule.cssRules && rule.cssRules.length) visit(rule.cssRules);
+                }
+              };
+              visit(rules);
+            }
+          }
+
+          function notifyMatchMedia(theme) {
+            for (const rec of Array.from(matchMediaRecords)) {
+              const next = rec.evaluate(theme);
+              if (next !== rec.matches) {
+                rec.matches = next;
+                const event = { matches: next, media: rec.media, type: 'change' };
+                if (typeof rec.mql.onchange === 'function') {
+                  try { rec.mql.onchange(event); } catch (_) {}
+                }
+                for (const fn of Array.from(rec.listeners)) {
+                  try { fn(event); } catch (_) {}
+                }
+              }
+            }
+          }
+
+          if (nativeMatchMedia) {
+            window.matchMedia = query => {
+              const text = String(query);
+              if (!schemeQueryRe.test(text)) {
+                schemeQueryRe.lastIndex = 0;
+                return nativeMatchMedia(text);
+              }
+              schemeQueryRe.lastIndex = 0;
+              const listeners = new Set();
+              const evaluate = theme => nativeMatchMedia(rewriteSchemeQuery(text, theme)).matches;
+              const rec = { media: text, matches: evaluate(currentTheme), evaluate, listeners, mql: null };
+              const mql = {
+                get media() { return text; },
+                get matches() { return rec.matches; },
+                onchange: null,
+                addEventListener(type, fn) { if (type === 'change' && typeof fn === 'function') listeners.add(fn); },
+                removeEventListener(type, fn) { if (type === 'change') listeners.delete(fn); },
+                addListener(fn) { if (typeof fn === 'function') listeners.add(fn); },
+                removeListener(fn) { listeners.delete(fn); },
+                dispatchEvent() { return true; },
+              };
+              rec.mql = mql;
+              matchMediaRecords.add(rec);
+              return mql;
+            };
+          }
+
+          window.RikkaCardTheme = Object.freeze({
+            get theme() { return currentTheme; },
+            get dark() { return currentTheme === 'dark'; },
+            get colors() { return Object.assign({}, currentColors); },
+          });
+
           window.__rikkaApplyTheme = (theme, colors) => {
-            root.dataset.theme = theme;
-            root.style.colorScheme = theme;
-            for (const [name, color] of Object.entries(colors)) root.style.setProperty(name, color);
+            const nextTheme = theme === 'dark' ? 'dark' : 'light';
+            const changed = nextTheme !== currentTheme;
+            currentTheme = nextTheme;
+            currentColors = colors || {};
+            root.dataset.theme = nextTheme;
+            root.classList.toggle('dark', nextTheme === 'dark');
+            root.classList.toggle('light', nextTheme === 'light');
+            root.style.colorScheme = nextTheme;
+            root.style.setProperty('--md-is-dark', nextTheme === 'dark' ? '1' : '0');
+            for (const [name, color] of Object.entries(currentColors)) root.style.setProperty(name, color);
+            syncCssMediaRules(nextTheme);
+            if (changed) notifyMatchMedia(nextTheme);
+            try {
+              window.dispatchEvent(new CustomEvent('rikka-theme-change', {
+                detail: { theme: nextTheme, dark: nextTheme === 'dark', colors: Object.assign({}, currentColors) }
+              }));
+            } catch (_) {}
           };
           addEventListener('error', event => host.onError(String(event.message || 'Resource error').slice(0, 512)));
           addEventListener('unhandledrejection', event => host.onError(String(event.reason).slice(0, 512)));
@@ -257,6 +371,7 @@ object CardDocumentBuilder {
             });
           }
           addEventListener('DOMContentLoaded', () => {
+            syncCssMediaRules(currentTheme);
             new ResizeObserver(schedule).observe(document.body);
             new MutationObserver(schedule).observe(document.body, {
               subtree: true, childList: true, attributes: true, characterData: true

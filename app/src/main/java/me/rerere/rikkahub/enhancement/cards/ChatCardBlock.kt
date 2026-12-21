@@ -623,19 +623,34 @@ private fun currentCardTheme(): CardTheme {
     val dark = LocalDarkMode.current
     return remember(scheme, dark) {
         CardTheme(dark, mapOf(
+            "--md-background" to scheme.background.toCssHex(),
+            "--md-on-background" to scheme.onBackground.toCssHex(),
             "--md-surface" to scheme.surface.toCssHex(),
+            "--md-surface-container-lowest" to scheme.surfaceContainerLowest.toCssHex(),
+            "--md-surface-container-low" to scheme.surfaceContainerLow.toCssHex(),
             "--md-surface-container" to scheme.surfaceContainer.toCssHex(),
             "--md-surface-container-high" to scheme.surfaceContainerHigh.toCssHex(),
+            "--md-surface-container-highest" to scheme.surfaceContainerHighest.toCssHex(),
             "--md-on-surface" to scheme.onSurface.toCssHex(),
             "--md-on-surface-variant" to scheme.onSurfaceVariant.toCssHex(),
             "--md-primary" to scheme.primary.toCssHex(),
             "--md-on-primary" to scheme.onPrimary.toCssHex(),
             "--md-primary-container" to scheme.primaryContainer.toCssHex(),
             "--md-on-primary-container" to scheme.onPrimaryContainer.toCssHex(),
+            "--md-secondary" to scheme.secondary.toCssHex(),
+            "--md-on-secondary" to scheme.onSecondary.toCssHex(),
             "--md-secondary-container" to scheme.secondaryContainer.toCssHex(),
+            "--md-on-secondary-container" to scheme.onSecondaryContainer.toCssHex(),
+            "--md-tertiary" to scheme.tertiary.toCssHex(),
+            "--md-on-tertiary" to scheme.onTertiary.toCssHex(),
+            "--md-tertiary-container" to scheme.tertiaryContainer.toCssHex(),
+            "--md-on-tertiary-container" to scheme.onTertiaryContainer.toCssHex(),
             "--md-outline" to scheme.outline.toCssHex(),
             "--md-outline-variant" to scheme.outlineVariant.toCssHex(),
             "--md-error" to scheme.error.toCssHex(),
+            "--md-on-error" to scheme.onError.toCssHex(),
+            "--md-error-container" to scheme.errorContainer.toCssHex(),
+            "--md-on-error-container" to scheme.onErrorContainer.toCssHex(),
         ))
     }
 }
