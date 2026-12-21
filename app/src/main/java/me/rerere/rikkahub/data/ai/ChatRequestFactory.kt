@@ -51,6 +51,13 @@ import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.enhancement.context.MemoryPreRecall
+import me.rerere.rikkahub.enhancement.context.PrefixStabilizer
+import me.rerere.rikkahub.enhancement.context.TransientContextPruner
+import me.rerere.rikkahub.enhancement.extensions.ExtensionPromptTransformer
+import me.rerere.rikkahub.enhancement.extensions.ExtensionResponseTransformer
+import me.rerere.rikkahub.enhancement.reliability.wrapWithEnhancements
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -72,6 +79,7 @@ class ChatTurnContext(
     val workspaceCwd: String?,
     val memories: List<MemoryFile>,
     val tools: List<Tool>,
+    internal val eligibleHistoryMessageIds: AtomicReference<Set<Uuid>> = AtomicReference(emptySet()),
 )
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
@@ -87,17 +95,22 @@ class ChatRequestFactory(
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
         PromptInjectionTransformer,
+        PrefixStabilizer,
         PlaceholderTransformer,
         DocumentAsPromptTransformer,
         OcrTransformer,
         templateTransformer,
         WorkspaceReminderTransformer(workspaceRepository),
+        ExtensionPromptTransformer,
+        MemoryPreRecall,
+        TransientContextPruner,
     )
 
     private val outputTransformers: List<OutputMessageTransformer> = listOf(
         ThinkTagTransformer,
         Base64ImageToLocalFileTransformer,
         RegexOutputTransformer,
+        ExtensionResponseTransformer,
     )
 
     /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
@@ -107,6 +120,7 @@ class ChatRequestFactory(
         val model = settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
+        val eligibleHistoryMessageIds = AtomicReference<Set<Uuid>>(emptySet())
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -122,7 +136,9 @@ class ChatRequestFactory(
                 model = model,
                 conversationId = conversation.id,
                 workspaceCwd = conversation.workspaceCwd,
+                eligibleMessageIds = eligibleHistoryMessageIds::get,
             ),
+            eligibleHistoryMessageIds = eligibleHistoryMessageIds,
         )
     }
 
@@ -138,11 +154,14 @@ class ChatRequestFactory(
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
     ): Pair<AgentRequest, AgentHooks> {
+        turn.eligibleHistoryMessageIds.set(messages.mapTo(HashSet()) { it.id })
+        val conversationMessageCount =
+            messages.size + if (messages.lastOrNull()?.role == MessageRole.ASSISTANT) 0 else 1
         val request = AgentRequest(
-            provider = usageRecorder.wrap(
+            provider = wrapWithEnhancements(usageRecorder.wrap(
                 providerManager.getProviderByType(turn.providerSetting),
                 UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
-            ),
+            ), turn.conversationId, turn.settings.enhancementSetting, processingStatus),
             providerSetting = turn.providerSetting,
             messages = messages,
             tools = turn.tools,
@@ -152,7 +171,9 @@ class ChatRequestFactory(
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                 Log.i(TAG, "prepareStep: ${turn.model.id}")
-                return buildStep(turn, messages, processingStatus)
+                val step = buildStep(turn, messages, processingStatus)
+                turn.eligibleHistoryMessageIds.set(step.messages.mapTo(HashSet()) { it.id })
+                return step
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
@@ -164,7 +185,14 @@ class ChatRequestFactory(
                 message.transformNewParts(newPartsFrom) {
                     it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                         .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
-                        .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                        .onGenerationFinish(
+                            outputTransformers,
+                            context,
+                            turn.model,
+                            turn.assistant,
+                            turn.settings,
+                            conversationMessageCount,
+                        )
                 }
 
             override suspend fun pendingParts() = takePendingParts()
@@ -208,10 +236,10 @@ class ChatRequestFactory(
             policy = turn.settings.retryPolicy(),
             onRetry = { Log.w(TAG, "Compression request failed, retrying in ${it.delay}", it.cause) },
         ) {
-            usageRecorder.wrap(
+            wrapWithEnhancements(usageRecorder.wrap(
                 providerManager.getProviderByType(turn.providerSetting),
                 UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
-            ).generateText(
+            ), turn.conversationId, turn.settings.enhancementSetting).generateText(
                 providerSetting = turn.providerSetting,
                 messages = requestMessages + UIMessage.user(compressPrompt),
                 // 助手的输出上限是给聊天回复定的，结构化摘要写不完会被截断；max_tokens 不属于请求前缀，改了不影响缓存
@@ -265,6 +293,8 @@ class ChatRequestFactory(
             settings = turn.settings,
             processingStatus = processingStatus,
             workspaceCwd = turn.workspaceCwd,
+            conversationId = turn.conversationId,
+            memories = turn.memories,
         ).expandNotices()
         val params = TextGenerationParams(
             model = turn.model,

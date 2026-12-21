@@ -10,6 +10,7 @@ import me.rerere.document.DocxParser
 import me.rerere.document.EpubParser
 import me.rerere.document.PdfParser
 import me.rerere.document.PptxParser
+import me.rerere.rikkahub.enhancement.context.readBoundedCached
 import java.io.File
 
 object DocumentAsPromptTransformer : InputMessageTransformer {
@@ -27,13 +28,7 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
                                 val content = readDocumentContent(document)
                                 val path = resolveWorkspacePath(document)
                                 val pathAttr = path?.let { " path=\"$it\"" } ?: ""
-                                val prompt = """
-                                  <UploadFile name="${document.fileName}"$pathAttr>
-                                  ```
-                                  $content
-                                  ```
-                                  </UploadFile>
-                                  """.trimMargin()
+                                val prompt = "<UploadFile name=\"${document.fileName}\"$pathAttr>\n```\n$content\n```\n</UploadFile>"
                                 add(0, UIMessagePart.Text(prompt))
                             }
                         }
@@ -67,19 +62,18 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
         return "/upload/${file.name}"
     }
 
-    private fun readDocumentContent(document: UIMessagePart.Document): String {
+    internal fun readDocumentContent(document: UIMessagePart.Document): String {
         val file = runCatching { document.url.toUri().toFile() }.getOrNull()
             ?: return "[ERROR, invalid file uri: ${document.fileName}]"
-        if (!file.exists() || !file.isFile) {
-            return "[ERROR, file not found: ${document.fileName}]"
-        }
         return runCatching {
-            when (document.mime) {
-                "application/pdf" -> parsePdfAsText(file)
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> parseDocxAsText(file)
-                "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> parsePptxAsText(file)
-                "application/epub+zip" -> parseEpubAsText(file)
-                else -> file.readText()
+            readBoundedCached(file, document.mime, document.fileName) { source, mime ->
+                when (mime) {
+                    "application/pdf" -> parsePdfAsText(source)
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> parseDocxAsText(source)
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> parsePptxAsText(source)
+                    "application/epub+zip" -> parseEpubAsText(source)
+                    else -> source.readText()
+                }
             }
         }.getOrElse {
             "[ERROR, failed to read file: ${document.fileName}]"

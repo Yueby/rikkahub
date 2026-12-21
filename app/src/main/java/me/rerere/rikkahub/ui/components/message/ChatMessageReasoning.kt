@@ -136,6 +136,7 @@ private fun ReasoningContent(
     scrollState: ScrollState,
     fadeHeight: Float,
     loading: Boolean,
+    messageDepth: Int,
 ) {
     val isPreview = expandState == ReasoningCardState.Preview
     val fontSizeRatio = LocalSettings.current.displaySetting.fontSizeRatio
@@ -185,6 +186,7 @@ private fun ReasoningContent(
                     assistant = assistant,
                     scope = AssistantAffectScope.ASSISTANT,
                     visual = true,
+                    messageDepth = messageDepth,
                 ),
                 style = reasoningTextStyle,
                 streaming = loading,
@@ -205,6 +207,7 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
     assistant: Assistant?,
     fadeHeight: Float = 64f,
     collapsedAdaptiveWidth: Boolean = false,
+    messageDepth: Int = 0,
 ) {
     // 文本样式默认收起，生成中也不自动展开预览
     val previewWhileLoading = style == ChainOfThoughtStyle.CARD
@@ -267,6 +270,7 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
                 scrollState = state.scrollState,
                 fadeHeight = fadeHeight,
                 loading = loading,
+                messageDepth = messageDepth,
             )
         },
     )

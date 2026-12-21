@@ -1,0 +1,412 @@
+package me.rerere.rikkahub.enhancement.settingsagent
+
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PolymorphicKind
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.SerialKind
+import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.normalized
+import me.rerere.rikkahub.data.skills.SkillMetadata
+import me.rerere.rikkahub.enhancement.extensions.InstalledExtension
+import me.rerere.rikkahub.utils.JsonInstant
+import kotlin.uuid.Uuid
+
+private val strictJson = Json(JsonInstant) { ignoreUnknownKeys = false }
+
+fun encodeSettingsJson(settings: Settings): JsonObject = JsonInstant.encodeToJsonElement(settings).jsonObject
+
+fun decodeSettingsStrict(element: JsonElement): Settings = try {
+    strictJson.decodeFromJsonElement<Settings>(element).also { require(!it.init) }
+} catch (_: IllegalArgumentException) {
+    // Serialization errors can include excerpts of the original, unredacted JSON.
+    throw IllegalArgumentException("Invalid settings JSON: check field names, types, and required properties")
+}
+
+@Serializable
+data class SettingsPatchOperation(val op: String, val path: String, val value: JsonElement? = null)
+
+@Serializable
+data class SettingDiffItem(val path: String, val op: String, val beforeSummary: String, val afterSummary: String)
+
+data class SettingsPatchResult(
+    val settings: Settings,
+    val diff: List<SettingDiffItem>,
+    val affectsConversationDefaults: Boolean,
+)
+
+internal sealed interface PathSegment {
+    data class Key(val name: String) : PathSegment
+    data class Id(val value: String) : PathSegment
+}
+
+private val selector = Regex("""(.*)\[id=(.+)]""")
+private val invalidEscape = Regex("~(?![01])")
+private val indexPattern = Regex("0|[1-9][0-9]*")
+
+internal fun parseSettingsPath(path: String): List<PathSegment> {
+    if (path.isEmpty()) return emptyList()
+    require(path.startsWith("/") && path.length <= 2048) { "Expected a JSON Pointer" }
+    return path.drop(1).split('/').flatMap { raw ->
+        require(!invalidEscape.containsMatchIn(raw)) { "Invalid JSON Pointer escape" }
+        val key = raw.replace("~1", "/").replace("~0", "~")
+        val match = selector.matchEntire(key) ?: return@flatMap listOf(PathSegment.Key(key))
+        val (property, id) = match.destructured
+        buildList<PathSegment> {
+            if (property.isNotEmpty()) add(PathSegment.Key(property))
+            add(PathSegment.Id(id))
+        }
+    }.also { require(it.size <= 64) { "Settings path is too deep" } }
+}
+
+internal fun hasNumericArrayIndex(operations: List<SettingsPatchOperation>): Boolean =
+    operations.any { operation ->
+        parseSettingsPath(operation.path).any { it is PathSegment.Key && it.name.toIntOrNull() != null }
+    }
+
+private fun JsonArray.index(segment: PathSegment, allowEnd: Boolean = false): Int? = when (segment) {
+    is PathSegment.Key -> when {
+        segment.name == "-" && allowEnd -> size
+        indexPattern.matches(segment.name) -> segment.name.toIntOrNull()?.takeIf { it < size || allowEnd && it == size }
+        else -> null
+    }
+    is PathSegment.Id -> indices.filter {
+        ((get(it) as? JsonObject)?.get("id") as? JsonPrimitive)?.content == segment.value
+    }.singleOrNull()
+}
+
+private fun JsonElement.child(segment: PathSegment): JsonElement? = when (this) {
+    is JsonObject -> (segment as? PathSegment.Key)?.let { get(it.name) }
+    is JsonArray -> index(segment)?.let(::get)
+    else -> null
+}
+
+private fun JsonElement.at(path: List<PathSegment>): JsonElement? =
+    path.fold(this as JsonElement?) { current, segment -> current?.child(segment) }
+
+private val uuidLists = setOf(
+    "assistants", "regexes", "lorebooks", "entries", "modeInjections", "quickMessages",
+    "assistantTags", "customThemes", "mcpServers", "providers", "models", "ttsProviders",
+    "asrProviders", "mediaGenerationProviders",
+)
+private val conversationFields = setOf(
+    "chatModelId", "reasoningLevel", "enableWebSearch", "builtInSearch", "mcpServers",
+    "workspaceId", "enabledSkills", "enabledExtensionIds", "modeInjectionIds", "lorebookIds",
+)
+
+object SettingsPathEngine {
+    fun buildOverview(
+        settings: Settings,
+        extensions: List<InstalledExtension>,
+        skills: List<SkillMetadata>,
+        snapshots: List<SettingsSnapshotMeta>,
+    ): JsonObject {
+        val sections = encodeSettingsJson(settings)
+        return buildJsonObject {
+            put("sections", buildJsonObject {
+                sections.forEach { (name, value) ->
+                    put(name, when (value) {
+                        is JsonArray -> buildJsonObject { put("count", value.size) }
+                        is JsonObject -> buildJsonObject { put("fields", value.size) }
+                        else -> buildJsonObject { put("kind", "value") }
+                    })
+                }
+            })
+            for (name in listOf(
+                "assistants", "lorebooks", "modeInjections", "quickMessages",
+                "providers", "mcpServers", "customThemes",
+            )) {
+                val items = sections[name] as? JsonArray ?: continue
+                put(name, JsonArray(items.take(20).mapNotNull { item ->
+                    val obj = item as? JsonObject ?: return@mapNotNull null
+                    buildJsonObject {
+                        obj["id"]?.let { put("id", it) }
+                        val label = (obj["name"] ?: obj["title"]) as? JsonPrimitive
+                        label?.let { put("name", it.content.take(100)) }
+                        val models = obj["models"] as? JsonArray
+                        if (name == "providers" && models != null) {
+                            put("modelCount", models.size)
+                            put("models", JsonArray(models.take(8).mapNotNull {
+                                val model = it as? JsonObject
+                                (model?.get("displayName") ?: model?.get("modelId"))
+                                    ?.let { field -> (field as? JsonPrimitive)?.content }
+                                    ?.take(80)?.let(::JsonPrimitive)
+                            }))
+                        }
+                    }
+                }))
+            }
+            put("extensionCount", extensions.size)
+            put("extensions", JsonArray(extensions.take(20).map { extensionSummary(it) }))
+            put("skillCount", skills.size)
+            put("skills", JsonArray(skills.take(20).map { skillSummary(it) }))
+            put("snapshots", JsonInstant.encodeToJsonElement(snapshots.take(10).map {
+                it.copy(summary = it.summary.take(120), changedPaths = it.changedPaths.take(3).map { path -> path.take(120) })
+            }))
+        }
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    fun describeSchema(path: String): JsonObject {
+        var descriptors = listOf(Settings.serializer().descriptor)
+        val segments = parseSettingsPath(path)
+        for ((index, segment) in segments.withIndex()) {
+            if (segment == PathSegment.Key("type") && descriptors.any { it.kind == PolymorphicKind.SEALED }) {
+                require(index == segments.lastIndex) { "Invalid schema path" }
+                return buildJsonObject {
+                    put("kind", "ENUM")
+                    put("nullable", false)
+                    put("values", JsonArray(descriptors.flatMap { it.variants() }.map { JsonPrimitive(it.first) }.distinct()))
+                }
+            }
+            descriptors = descriptors.flatMap { it.descend(segment) }.distinct()
+            require(descriptors.isNotEmpty()) { "Unknown settings schema path" }
+        }
+        return if (descriptors.size == 1) descriptors.single().describe() else buildJsonObject {
+            put("anyOf", JsonArray(descriptors.map { it.describe() }))
+        }
+    }
+
+    fun readPath(settings: Settings, path: String, maxDepth: Int = 4, offset: Int = 0, limit: Int = 50): JsonObject {
+        require(maxDepth in 0..16 && offset >= 0 && limit in 1..3000) { "Invalid pagination or depth" }
+        val value = requireNotNull(redactJson(encodeSettingsJson(settings)).at(parseSettingsPath(path))) {
+            "Settings path does not exist"
+        }
+        val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val page = when {
+            value is JsonArray -> JsonArray(value.drop(offset).take(limit.coerceAtMost(250)))
+            text != null && (offset != 0 || text.length > 3000) -> JsonPrimitive(text.drop(offset).take(limit))
+            else -> value
+        }
+        return boundedSettingsResult(buildJsonObject {
+            put("path", path)
+            if (value is JsonArray) {
+                put("total", value.size)
+                put("offset", offset)
+            }
+            if (text != null && (offset != 0 || text.length > 3000)) {
+                put("length", text.length)
+                put("offset", offset)
+            }
+            put("value", page.truncate(maxDepth, limit.coerceAtMost(250)))
+        })
+    }
+
+    fun applyPatch(
+        settings: Settings,
+        operations: List<SettingsPatchOperation>,
+        allowSensitiveWrites: Boolean,
+    ): SettingsPatchResult {
+        require(!settings.init && operations.size in 1..100) { "Expected 1–100 operations on loaded settings" }
+        val original = encodeSettingsJson(settings)
+        var current = original
+        val resultPaths = operations.map { operation ->
+            require(operation.op in setOf("add", "remove", "replace", "merge")) { "Unknown patch operation" }
+            val path = parseSettingsPath(operation.path)
+            val lastKey = (path.lastOrNull() as? PathSegment.Key)?.name
+            if (operation.op == "remove" && lastKey != null) {
+                val parentPath = path.dropLast(1)
+                val parent = current.at(parentPath) as? JsonObject
+                val container = (parentPath.lastOrNull() as? PathSegment.Key)?.name.orEmpty()
+                val arrayContainer = (parentPath.getOrNull(parentPath.lastIndex - 1) as? PathSegment.Key)?.name.orEmpty()
+                require(!isSensitiveKey(lastKey) && !isSensitiveHeaderValue(parent, lastKey, container, arrayContainer)) {
+                    "不支持直接 remove 敏感密钥字段，如需清空请开启敏感写权限后使用 replace 将其置为空字符串"
+                }
+            }
+            findBlockedSensitivePath(emptyList(), listOf(operation), allowSensitiveWrites)?.let { throw sensitiveWriteError() }
+            if (path.firstOrNull() == PathSegment.Key("assistants")) {
+                if (path.size == 3 && path[2] == PathSegment.Key("id")) {
+                    throw IllegalArgumentException("不能通过通用设置补丁删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话")
+                }
+                if (path.size == 2 && operation.op in setOf("replace", "merge")) {
+                    val existingId = (current.at(path) as? JsonObject)?.get("id")
+                    val proposedId = (operation.value as? JsonObject)?.get("id")
+                    if (existingId != null && proposedId != null && proposedId != existingId) {
+                        throw IllegalArgumentException("不能通过通用设置补丁删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话")
+                    }
+                }
+            }
+            val edit = current.edit(path, operation) as? JsonObject
+                ?: throw IllegalArgumentException("Settings must remain a JSON object")
+            val next = restoreRedactedSecrets(current, edit).jsonObject
+            rejectHeaderSecretReclassification(current, next)
+            if (!allowSensitiveWrites && sensitiveSettingsChanged(current, next) != null) throw sensitiveWriteError()
+            val afterPath = if (path.lastOrNull() == PathSegment.Key("-")) {
+                path.dropLast(1) + PathSegment.Key(((next.at(path.dropLast(1)) as JsonArray).lastIndex).toString())
+            } else path
+            current = next
+            afterPath
+        }
+        val candidate = decodeSettingsStrict(current)
+        val candidateIds = candidate.assistants.mapTo(mutableSetOf()) { it.id }
+        require(settings.assistants.all { it.id in candidateIds }) {
+            "不能通过通用设置补丁删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话"
+        }
+        val decoded = candidate.normalized()
+        validateEffectiveAgentSettings(settings, decoded)
+        val final = encodeSettingsJson(decoded)
+        if (!allowSensitiveWrites && sensitiveSettingsChanged(original, final) != null) throw sensitiveWriteError()
+        val redactedBefore = redactJson(original)
+        val redactedAfter = redactJson(final)
+        val differences = operations.zip(resultPaths) { operation, afterPath ->
+            SettingDiffItem(
+                operation.path,
+                operation.op,
+                redactedBefore.at(parseSettingsPath(operation.path)).summary(),
+                redactedAfter.at(afterPath).summary(),
+            )
+        }
+        return SettingsPatchResult(decoded, differences, conversationDefaults(original) != conversationDefaults(final))
+    }
+}
+
+internal fun validateEffectiveAgentSettings(before: Settings, after: Settings) {
+    val existing = before.assistants.associateBy { it.id }
+    for (assistant in after.assistants) {
+        val oldPresets = existing[assistant.id]?.presetMessages.orEmpty().toMutableList()
+        for (message in assistant.presetMessages) {
+            if (oldPresets.remove(message)) continue
+            require(
+                (message.role == MessageRole.USER || message.role == MessageRole.ASSISTANT) &&
+                    message.parts.all { it is UIMessagePart.Text },
+            ) { "助手预设消息仅支持用户或助手角色的纯文本内容" }
+        }
+    }
+}
+
+internal fun sensitiveWriteError() =
+    IllegalArgumentException("Sensitive writes are disabled. Enable them in the app's Settings Agent controls.")
+
+private fun conversationDefaults(settings: JsonObject): Map<JsonElement, Map<String, JsonElement>> =
+    (settings["assistants"] as? JsonArray).orEmpty().mapNotNull { item ->
+        val assistant = item as? JsonObject ?: return@mapNotNull null
+        assistant["id"]?.let { it to assistant.filterKeys(conversationFields::contains) }
+    }.toMap()
+
+private fun JsonElement.edit(
+    path: List<PathSegment>,
+    operation: SettingsPatchOperation,
+    listName: String? = null,
+): JsonElement? {
+    if (path.isEmpty()) return when (operation.op) {
+        "remove" -> null
+        "merge" -> JsonObject(jsonObject + requireNotNull(operation.value as? JsonObject) { "Merge requires an object" })
+        else -> requireNotNull(operation.value) { "Patch value is required" }
+    }
+    val segment = path.first()
+    val rest = path.drop(1)
+    val add = operation.op == "add" && rest.isEmpty()
+    return when (this) {
+        is JsonObject -> {
+            val key = requireNotNull(segment as? PathSegment.Key) { "Expected an object property" }.name
+            val old = this[key] ?: if (add) JsonNull else throw IllegalArgumentException("Patch path does not exist")
+            val updated = old.edit(rest, operation, key)
+            JsonObject(toMutableMap().apply { if (updated == null) remove(key) else put(key, updated) })
+        }
+        is JsonArray -> {
+            val index = requireNotNull(index(segment, add && segment is PathSegment.Key)) { "Invalid array index or id" }
+            JsonArray(toMutableList().apply {
+                if (add && segment is PathSegment.Key) {
+                    val newItem = requireNotNull(operation.value) { "Patch value is required" }
+                    add(index, withGeneratedId(newItem, listName))
+                } else {
+                    require(!add) { "Use a numeric index or '-' to insert array items" }
+                    val existing = get(index)
+                    val rawUpdated = existing.edit(rest, operation)
+                    val updated = if (
+                        rest.isEmpty() &&
+                        operation.op == "replace" &&
+                        existing is JsonObject &&
+                        rawUpdated is JsonObject &&
+                        "id" in existing &&
+                        "id" !in rawUpdated
+                    ) {
+                        JsonObject(rawUpdated + ("id" to existing.getValue("id")))
+                    } else {
+                        rawUpdated
+                    }
+                    if (updated == null) removeAt(index) else set(index, updated)
+                }
+            })
+        }
+        else -> throw IllegalArgumentException("Patch path does not exist")
+    }
+}
+
+private fun withGeneratedId(item: JsonElement, listName: String?): JsonElement =
+    if (listName in uuidLists && item is JsonObject && "id" !in item) {
+        JsonObject(item + ("id" to JsonPrimitive(Uuid.random().toString())))
+    } else item
+
+private fun JsonElement?.summary(): String = when (this) {
+    null -> "(missing)"
+    is JsonArray -> "Array ($size items)"
+    is JsonObject -> "Object ($size fields)"
+    else -> toString().take(160)
+}
+
+private fun JsonElement.truncate(depth: Int, limit: Int): JsonElement = when (this) {
+    is JsonObject -> if (depth == 0) JsonPrimitive(summary()) else JsonObject(mapValues { it.value.truncate(depth - 1, limit) })
+    is JsonArray -> if (depth == 0) JsonPrimitive(summary()) else JsonArray(take(limit).map { it.truncate(depth - 1, limit) })
+    else -> this
+}
+
+internal fun boundedSettingsResult(result: JsonObject): JsonObject =
+    if (result.toString().encodeToByteArray().size < 24_000) result else buildJsonObject {
+        listOf("snapshotId", "note", "path", "total", "offset").forEach { key ->
+            result[key]?.let { put(key, it) }
+        }
+        put("truncated", true)
+        put("message", "Result exceeds 24 KB. Request a narrower path, fewer items, or a smaller text range.")
+    }
+
+@OptIn(ExperimentalSerializationApi::class)
+private fun SerialDescriptor.variants(): List<Pair<String, SerialDescriptor>> {
+    if (kind != PolymorphicKind.SEALED) return emptyList()
+    val choices = getElementDescriptor(1)
+    return (0 until choices.elementsCount).map { choices.getElementName(it) to choices.getElementDescriptor(it) }
+}
+
+@OptIn(ExperimentalSerializationApi::class)
+private fun SerialDescriptor.descend(segment: PathSegment): List<SerialDescriptor> = when (kind) {
+    StructureKind.LIST -> if (segment is PathSegment.Id ||
+        segment is PathSegment.Key && (indexPattern.matches(segment.name) || segment.name == "-")
+    ) listOf(getElementDescriptor(0)) else emptyList()
+    StructureKind.MAP -> if (segment is PathSegment.Key) listOf(getElementDescriptor(1)) else emptyList()
+    PolymorphicKind.SEALED -> variants().flatMap { it.second.descend(segment) }
+    StructureKind.CLASS, StructureKind.OBJECT -> {
+        val index = (segment as? PathSegment.Key)?.let { getElementIndex(it.name) } ?: -1
+        if (index in 0 until elementsCount) listOf(getElementDescriptor(index)) else emptyList()
+    }
+    else -> emptyList()
+}
+
+@OptIn(ExperimentalSerializationApi::class)
+private fun SerialDescriptor.describe(): JsonObject = buildJsonObject {
+    put("kind", kind.toString())
+    put("serialName", serialName)
+    put("nullable", isNullable)
+    when (kind) {
+        SerialKind.ENUM -> put("values", JsonArray((0 until elementsCount).map { JsonPrimitive(getElementName(it)) }))
+        StructureKind.CLASS, StructureKind.OBJECT -> put("properties", buildJsonObject {
+            for (index in 0 until elementsCount) {
+                val child = getElementDescriptor(index)
+                put(getElementName(index), buildJsonObject {
+                    put("kind", child.kind.toString())
+                    put("nullable", child.isNullable)
+                    put("optional", isElementOptional(index))
+                })
+            }
+        })
+        PolymorphicKind.SEALED -> {
+            put("discriminator", "type")
+            put("variants", buildJsonObject { variants().forEach { (name, descriptor) -> put(name, descriptor.describe()) } })
+        }
+        StructureKind.LIST -> put("items", getElementDescriptor(0).describe())
+        else -> Unit
+    }
+}

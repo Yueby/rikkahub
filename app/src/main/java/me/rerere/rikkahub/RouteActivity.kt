@@ -71,6 +71,11 @@ import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
+import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
+import me.rerere.rikkahub.enhancement.extensions.ScriptExtensionDetailPage
+import me.rerere.rikkahub.enhancement.extensions.ScriptExtensionsPage
+import me.rerere.rikkahub.enhancement.reliability.EnhancementSettingsPage
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentPage
 import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.ui.TTSController
@@ -156,8 +161,8 @@ import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 private const val TAG = "RouteActivity"
-private const val ACTION_TRANSLATE = "me.rerere.rikkahub.action.TRANSLATE"
-private const val ACTION_MEDIA_CREATION = "me.rerere.rikkahub.action.MEDIA_CREATION"
+private val ACTION_TRANSLATE = ExDistributionConfig.ACTION_TRANSLATE
+private val ACTION_MEDIA_CREATION = ExDistributionConfig.ACTION_MEDIA_CREATION
 private const val EXTRA_CONVERSATION_ID = "conversationId"
 
 /** 打开指定会话的聊天页 */
@@ -480,6 +485,10 @@ class RouteActivity : ComponentActivity() {
                                 BackupPage()
                             }
 
+                            entry<Screen.SettingsAgent> { key ->
+                                SettingsAgentPage(highlightSnapshotId = key.highlightSnapshotId)
+                            }
+
                             entry<Screen.ImageGen> {
                                 ImageGenPage()
                             }
@@ -527,6 +536,10 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.SettingPreferencesNetwork> {
                                 SettingPreferencesNetworkPage()
+                            }
+
+                            entry<Screen.EnhancementSettings> {
+                                EnhancementSettingsPage()
                             }
 
                             entry<Screen.SettingProvider> {
@@ -613,6 +626,14 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Skills> {
                                 SkillsPage()
+                            }
+
+                            entry<Screen.ScriptExtensions> {
+                                ScriptExtensionsPage()
+                            }
+
+                            entry<Screen.ScriptExtensionDetail> { key ->
+                                ScriptExtensionDetailPage(key.extensionId)
                             }
 
                             entry<Screen.Workspaces> {
@@ -776,6 +797,9 @@ sealed interface Screen : NavKey {
     data object Backup : Screen
 
     @Serializable
+    data class SettingsAgent(val highlightSnapshotId: String? = null) : Screen
+
+    @Serializable
     data object ImageGen : Screen
 
     @Serializable
@@ -807,6 +831,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingPreferencesNetwork : Screen
+
+    @Serializable
+    data object EnhancementSettings : Screen
 
     @Serializable
     data object SettingProvider : Screen
@@ -870,6 +897,12 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Skills : Screen
+
+    @Serializable
+    data object ScriptExtensions : Screen
+
+    @Serializable
+    data class ScriptExtensionDetail(val extensionId: String) : Screen
 
     @Serializable
     data object Workspaces : Screen

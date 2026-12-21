@@ -1,0 +1,236 @@
+package me.rerere.rikkahub.enhancement.extensions
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemColors
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.MagicWand01
+import me.rerere.hugeicons.stroke.Settings03
+import me.rerere.hugeicons.stroke.WebDesign01
+import me.rerere.hugeicons.stroke.Wrench01
+import me.rerere.rikkahub.ui.theme.extendColors
+
+private val orderedCapabilities = listOf(
+    ExtensionCapability.RENDER,
+    ExtensionCapability.TOOLS,
+    ExtensionCapability.PROMPT,
+)
+
+@Composable
+fun ScriptExtensionsContent(
+    extensions: List<InstalledExtension>,
+    selectedIds: Set<String>,
+    onToggle: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    colors: ListItemColors = ListItemDefaults.segmentedColors(),
+    onManage: (() -> Unit)? = null,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+    ) {
+        itemsIndexed(
+            items = extensions,
+            key = { _, ext -> "ext:${ext.manifest.id}" },
+        ) { index, extension ->
+            val manifest = extension.manifest
+            val checked = manifest.id in selectedIds
+            val capabilities = orderedCapabilities.filter { it in manifest.capabilities }
+
+            SegmentedListItem(
+                checked = checked,
+                onCheckedChange = { onToggle(manifest.id, it) },
+                shapes = ListItemDefaults.segmentedShapes(index = index, count = extensions.size),
+                colors = colors,
+                supportingContent = if (manifest.description.isNotBlank() || capabilities.isNotEmpty()) {
+                    {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (manifest.description.isNotBlank()) {
+                                Text(
+                                    text = manifest.description,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (capabilities.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    capabilities.forEach { capability ->
+                                        ExtensionCapabilityBadge(
+                                            capability = capability,
+                                            compact = true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else null,
+                trailingContent = {
+                    Switch(checked = checked, onCheckedChange = null)
+                },
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = manifest.name,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!extension.enabled) {
+                        ExtensionDisabledBadge()
+                    }
+                }
+            }
+        }
+
+        if (onManage != null) {
+            item(key = "manage_script_extensions") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FilledTonalButton(onClick = onManage) {
+                        Icon(
+                            imageVector = HugeIcons.Settings03,
+                            contentDescription = null,
+                            modifier = Modifier.size(ButtonDefaults.IconSize),
+                        )
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                        Text("管理扩展脚本")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ExtensionCapabilityBadge(
+    capability: ExtensionCapability,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val label: String
+    val icon: ImageVector
+    val containerColor: Color
+    val contentColor: Color
+
+    when (capability) {
+        ExtensionCapability.RENDER -> {
+            label = "渲染卡片"
+            icon = HugeIcons.WebDesign01
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        }
+
+        ExtensionCapability.TOOLS -> {
+            label = "AI 工具"
+            icon = HugeIcons.Wrench01
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        }
+
+        ExtensionCapability.PROMPT -> {
+            label = "动态提示词"
+            icon = HugeIcons.MagicWand01
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+        }
+
+        ExtensionCapability.AFTER_RESPONSE, ExtensionCapability.CARD_ACTIONS, ExtensionCapability.COMMANDS -> {
+            label = when (capability) {
+                ExtensionCapability.AFTER_RESPONSE -> "回复后处理"
+                ExtensionCapability.CARD_ACTIONS -> "卡片操作"
+                else -> "斜杠命令"
+            }
+            icon = HugeIcons.Wrench01
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        }
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 2.dp else 4.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(if (compact) 12.dp else 13.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ExtensionDisabledBadge(
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.extendColors.orange2,
+        contentColor = MaterialTheme.extendColors.orange8,
+    ) {
+        Text(
+            text = "已全局停用",
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+        )
+    }
+}

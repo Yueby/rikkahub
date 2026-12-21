@@ -502,7 +502,12 @@ private fun ExtensionPickerPage(
             onNavigateToSkills = {
                 onDismissAll()
                 navController.navigate(Screen.Skills)
-            })
+            },
+            onNavigateToScriptExtensions = {
+                onDismissAll()
+                navController.navigate(Screen.ScriptExtensions)
+            },
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
     }

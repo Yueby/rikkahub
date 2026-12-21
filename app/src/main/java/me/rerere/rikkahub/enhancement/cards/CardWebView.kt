@@ -1,0 +1,369 @@
+package me.rerere.rikkahub.enhancement.cards
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.serialization.json.Json
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import java.io.ByteArrayInputStream
+import java.io.FilterInputStream
+import java.net.Proxy
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal data class CardWebViewKey(
+    val card: CardKey,
+    val allowExternalResources: Boolean,
+    val interaction: Boolean,
+    val communityCompat: Boolean,
+    val conversationId: String?,
+)
+
+internal class CardWebView(
+    context: Context,
+    html: String,
+    initialTheme: CardTheme,
+    private val allowExternalResources: Boolean,
+    private val bridge: CardBridgeHandler? = null,
+    private val enableCommunityCompat: Boolean = false,
+) {
+    val view = WebView(context)
+    var onResize: ((Int) -> Unit)? = null
+    var onCrash: (() -> Unit)? = null
+    var onTouch: (() -> Unit)? = null
+    var heightCapped = false
+    var height = 0
+        private set
+
+    @Volatile
+    private var destroyed = false
+
+    @Volatile
+    private var documentGeneration = 0L
+
+    @Volatile
+    private var lastUserInteractionMs = 0L
+    private var zones = CardScrollZones()
+    private var theme = initialTheme
+    private var currentHtml = html
+    private var ready = false
+    private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val bridgeSlots = Semaphore(20)
+    init {
+        configure(allowExternalResources)
+        loadHtml(html)
+    }
+
+    private fun loadHtml(html: String) {
+        documentGeneration++
+        lastUserInteractionMs = 0L
+        zones = CardScrollZones()
+        bridgeScope.coroutineContext.cancelChildren()
+        ready = false
+        currentHtml = html
+        view.loadDataWithBaseURL(
+            CardDocumentBuilder.ORIGIN,
+            CardDocumentBuilder.build(html, theme, allowExternalResources, bridge != null, enableCommunityCompat),
+            "text/html",
+            "UTF-8",
+            null,
+        )
+    }
+
+    fun updateHtml(newHtml: String) {
+        if (destroyed || newHtml == currentHtml) return
+        loadHtml(newHtml)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    private fun configure(allowExternalResources: Boolean) {
+        view.settings.apply {
+            javaScriptEnabled = true
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(true)
+            allowFileAccess = false
+            allowContentAccess = false
+            domStorageEnabled = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            blockNetworkLoads = true
+            mediaPlaybackRequiresUserGesture = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                isAlgorithmicDarkeningAllowed = false
+            }
+        }
+        view.setBackgroundColor(Color.TRANSPARENT)
+        view.webChromeClient = WebChromeClient()
+        view.addJavascriptInterface(RikkaCardHost(
+            currentGeneration = { documentGeneration },
+            onHeight = { gen, reported ->
+                if (!destroyed && documentGeneration == gen && reported != height) {
+                    height = reported
+                    onResize?.invoke(reported)
+                }
+            },
+            onZones = { gen, nextZones ->
+                if (!destroyed && documentGeneration == gen) zones = nextZones
+            },
+            onInvoke = ::invokeBridge,
+        ), "RikkaCardHost")
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val url = request.url.toString()
+                if (request.url.scheme == "data") return null
+                if (allowExternalResources && !destroyed && !request.isForMainFrame && request.method == "GET" &&
+                    CardDocumentBuilder.isAllowedExternalResourceUrl(url)
+                ) {
+                    return staticResource(url) ?: blocked()
+                }
+                return blocked()
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                ready = true
+                view.evaluateJavascript(theme.updateScript(), null)
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                val callback = onCrash
+                dispose()
+                callback?.invoke()
+                return true
+            }
+        }
+        var lastX = 0f
+        var lastY = 0f
+        var capturedGesture = false
+        view.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) {
+                lastUserInteractionMs = SystemClock.uptimeMillis()
+            }
+            val parent = view.parent
+            val density = view.resources.displayMetrics.density
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastX = event.x
+                    lastY = event.y
+                    onTouch?.invoke()
+                    val x = event.x / density
+                    val y = event.y / density
+                    capturedGesture = zones.capturesTouchAt(x, y)
+                    parent?.requestDisallowInterceptTouchEvent(
+                        capturedGesture || heightCapped || zones.hasAnyGestureAt(x, y),
+                    )
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (capturedGesture) {
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    } else {
+                        val dx = event.x - lastX
+                        val dy = event.y - lastY
+                        if (dx != 0f || dy != 0f) {
+                            val x = event.x / density
+                            val y = event.y / density
+                            val disallow = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                                val fingerRight = dx > 0f
+                                zones.canScrollHorizontalAt(x, y, fingerRight) ||
+                                    view.canScrollHorizontally(if (fingerRight) -1 else 1)
+                            } else {
+                                val fingerDown = dy > 0f
+                                zones.canScrollAt(x, y, fingerDown) ||
+                                    (heightCapped && view.canScrollVertically(if (fingerDown) -1 else 1))
+                            }
+                            parent?.requestDisallowInterceptTouchEvent(disallow)
+                            lastX = event.x
+                            lastY = event.y
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    capturedGesture = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                }
+            }
+            false
+        }
+    }
+
+    fun hasRecentUserInteraction(windowMs: Long = 3_000L): Boolean {
+        val lastInteraction = lastUserInteractionMs
+        return lastInteraction > 0L && SystemClock.uptimeMillis() - lastInteraction <= windowMs
+    }
+
+    fun applyTheme(newTheme: CardTheme) {
+        if (destroyed || theme == newTheme) return
+        theme = newTheme
+        if (ready) view.evaluateJavascript(theme.updateScript(), null)
+    }
+
+    private fun invokeBridge(requestId: String, method: String, payloadJson: String): String? {
+        val generation = documentGeneration
+        val handler = bridge ?: return "Card interaction is unavailable"
+        if (destroyed) return "Card interaction is unavailable"
+        if (!handler.tryAcquire()) return "Too many card requests"
+        if (requestId.length !in 1..20 || requestId.any { it !in '0'..'9' } || method.length > 32) {
+            return "Invalid card request"
+        }
+        if (payloadJson.length > MAX_RPC_PAYLOAD) return "Payload is too large"
+        if (!bridgeSlots.tryAcquire()) return "Too many pending card requests"
+        bridgeScope.launch {
+            if (destroyed || documentGeneration != generation) return@launch
+            val result = handler.handle(method, payloadJson)
+            if (destroyed || documentGeneration != generation) return@launch
+            val id = Json.encodeToString(requestId)
+            val ok = Json.encodeToString(result.ok)
+            val payload = Json.encodeToString(Json.encodeToString(result.payload))
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029")
+            view.evaluateJavascript("window.__rikkaBridgeResolve?.($id, $ok, $payload)", null)
+        }.invokeOnCompletion { bridgeSlots.release() }
+        return null
+    }
+
+    fun dispose() {
+        if (destroyed) return
+        destroyed = true
+        bridgeScope.cancel()
+        (view.parent as? ViewGroup)?.removeView(view)
+        onResize = null
+        onTouch = null
+        onCrash = null
+        view.destroy()
+    }
+}
+
+private class RikkaCardHost(
+    private val currentGeneration: () -> Long,
+    private val onHeight: (Long, Int) -> Unit,
+    private val onZones: (Long, CardScrollZones) -> Unit,
+    private val onInvoke: (String, String, String) -> String?,
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private val reportedError = AtomicBoolean(false)
+
+    @JavascriptInterface
+    fun invoke(requestId: String?, method: String?, payloadJson: String?): String? {
+        if (requestId == null || method == null || payloadJson == null) return "Invalid card request"
+        return onInvoke(requestId, method, payloadJson)
+    }
+
+    @JavascriptInterface
+    fun onResize(heightCssPx: Int) {
+        val gen = currentGeneration()
+        if (heightCssPx > 0) main.post { onHeight(gen, heightCssPx.coerceAtMost(100_000)) }
+    }
+
+    @JavascriptInterface
+    fun onScrollZones(json: String) {
+        val gen = currentGeneration()
+        if (json.length > 16_384) return
+        val zones = runCatching {
+            val array = JSONArray(json)
+            List(array.length().coerceAtMost(64)) { index ->
+                val zone = array.getJSONArray(index)
+                val top = zone.getDouble(1).toFloat()
+                val bottom = zone.getDouble(3).toFloat()
+                CardScrollZone(
+                    left = zone.getDouble(0).toFloat(),
+                    top = top,
+                    right = zone.getDouble(2).toFloat(),
+                    bottom = bottom,
+                    canScrollUp = zone.getBoolean(4),
+                    canScrollDown = zone.getBoolean(5),
+                    canScrollLeft = zone.optBoolean(6, false),
+                    canScrollRight = zone.optBoolean(7, false),
+                    captureTouch = zone.optBoolean(8, false) && isCardTouchCaptureHeightAllowed(top, bottom),
+                )
+            }
+        }.getOrNull() ?: return
+        main.post { onZones(gen, CardScrollZones(zones)) }
+    }
+
+    @JavascriptInterface
+    fun onError(message: String) {
+        if (message.isNotBlank() && reportedError.compareAndSet(false, true)) {
+            android.util.Log.d("RikkaCardHost", "Card script reported an error")
+        }
+    }
+}
+
+internal fun isCardTouchCaptureHeightAllowed(top: Float, bottom: Float): Boolean =
+    bottom - top in 1f..96f
+
+private val staticClient by lazy {
+    OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .dns { host ->
+            Dns.SYSTEM.lookup(host).also { addresses ->
+                if (addresses.any { !CardDocumentBuilder.isPublicAddress(it) }) {
+                    throw UnknownHostException("Non-public card resource address")
+                }
+            }
+        }
+        .build()
+}
+
+private fun blocked() = WebResourceResponse(
+    "text/plain",
+    "UTF-8",
+    403,
+    "Blocked",
+    emptyMap(),
+    ByteArrayInputStream(byteArrayOf()),
+)
+
+private fun staticResource(url: String): WebResourceResponse? = runCatching {
+    val response = staticClient.newCall(Request.Builder().url(url).build()).execute()
+    val body = response.body
+    val type = body.contentType()
+    val mime = type?.let { it.type + "/" + it.subtype }.orEmpty()
+    val allowed = type?.type in setOf("image", "font") ||
+        mime in setOf("text/css", "application/font-woff", "application/vnd.ms-fontobject")
+    if (!response.isSuccessful || !allowed) {
+        response.close()
+        return null
+    }
+    val stream = object : FilterInputStream(body.byteStream()) {
+        override fun close() = response.close()
+    }
+    WebResourceResponse(
+        mime,
+        type?.charset()?.name(),
+        200,
+        "OK",
+        mapOf(
+            "Access-Control-Allow-Origin" to CardDocumentBuilder.ORIGIN.removeSuffix("/"),
+            "X-Content-Type-Options" to "nosniff"
+        ),
+        stream,
+    )
+}.getOrNull()

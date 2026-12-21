@@ -19,6 +19,9 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import me.rerere.ai.provider.CustomHeader
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.model.Lorebook
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -229,6 +232,55 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `normalization removes unconfigured sponsors and keeps deleted defaults gone`() {
+        assertTrue(RECOMMENDED_PROVIDERS.isEmpty())
+        assertTrue(DEFAULT_PROVIDERS.none { it.id in REMOVED_SPONSOR_PROVIDER_IDS || it.builtIn })
+
+        val sponsors = REMOVED_SPONSOR_PRESETS.map { (id, preset) ->
+            val (name, url) = preset
+            ProviderSetting.OpenAI(
+                id = id,
+                name = name,
+                builtIn = true,
+                baseUrl = url,
+                models = if (id == SEAN_AI_PROVIDER_ID) SEAN_AI_MODELS else emptyList(),
+                useResponseApi = url == "https://api.muteki.site/v1",
+                apiKey = if (id == SEAN_AI_PROVIDER_ID) SEAN_AI_TRIAL_API_KEY else "",
+            )
+        }
+        val defaultsAfterCleanup = Settings(providers = sponsors).normalized().providers
+        assertEquals(DEFAULT_PROVIDERS.map { it.id }, defaultsAfterCleanup.map { it.id })
+
+        val custom = sponsors.first { it.id != SEAN_AI_PROVIDER_ID }.copy(apiKey = "my-custom-key")
+        val retainedDefault = DEFAULT_PROVIDERS.first().copyProvider(builtIn = true)
+        val imported = Settings(providers = listOf(retainedDefault, custom) + sponsors.filter { it.id != custom.id })
+        val normalized = imported.normalized()
+        assertEquals(listOf(retainedDefault.id, custom.id), normalized.providers.map { it.id })
+        assertTrue(normalized.providers.none { it.builtIn })
+        assertEquals(custom.apiKey, (normalized.providers.last() as ProviderSetting.ApiKey).apiKey)
+
+        val deleted = normalized.copy(providers = normalized.providers.filterNot { it.id == retainedDefault.id })
+        assertEquals(listOf(custom.id), deleted.normalized().providers.map { it.id })
+    }
+
+    @Test
+    fun `normalization keeps customized sponsors with cleared keys`() {
+        val legacy = ProviderSetting.OpenAI(
+            id = SEAN_AI_PROVIDER_ID,
+            baseUrl = REMOVED_SPONSOR_PROVIDER_URLS.getValue(SEAN_AI_PROVIDER_ID),
+            models = SEAN_AI_MODELS,
+        )
+        val customized = listOf(
+            legacy.copy(baseUrl = "https://custom.example/v1"),
+            legacy.copy(models = legacy.models + Model(modelId = "custom", displayName = "Custom")),
+            legacy.copy(customHeaders = listOf(CustomHeader("X-Example", "value"))),
+        )
+        for (provider in customized) {
+            assertEquals(listOf(provider), Settings(providers = listOf(provider)).normalized().providers)
+        }
+    }
+
+    @Test
     fun `settings are normalized as soon as they are updated`() = runBlocking {
         val store = open().store
 
@@ -257,6 +309,28 @@ class SettingsStoreTest {
         update.join()
 
         assertEquals("kept", reopened().titlePrompt)
+    }
+
+    @Test
+    fun `renamed sponsor or reduced sean ai models are preserved when api key is cleared`() {
+        val renamed = ProviderSetting.OpenAI(
+            id = REMOVED_SPONSOR_PROVIDER_IDS.first { it != SEAN_AI_PROVIDER_ID },
+            name = "My Custom Gateway",
+            baseUrl = REMOVED_SPONSOR_PROVIDER_URLS.getValue(REMOVED_SPONSOR_PROVIDER_IDS.first {
+                it !=
+                    SEAN_AI_PROVIDER_ID
+            }),
+            apiKey = "",
+        )
+        val reducedSean = ProviderSetting.OpenAI(
+            id = SEAN_AI_PROVIDER_ID,
+            name = "Sean AI",
+            baseUrl = REMOVED_SPONSOR_PROVIDER_URLS.getValue(SEAN_AI_PROVIDER_ID),
+            apiKey = "",
+            models = SEAN_AI_MODELS.take(1),
+        )
+        val normalized = Settings(providers = listOf(renamed, reducedSean)).normalized()
+        assertEquals(setOf(renamed.id, reducedSean.id), normalized.providers.map { it.id }.toSet())
     }
 }
 

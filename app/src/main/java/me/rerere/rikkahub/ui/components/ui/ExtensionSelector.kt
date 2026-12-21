@@ -14,10 +14,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Book01
+import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Zap
@@ -26,6 +30,8 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
+import me.rerere.rikkahub.enhancement.extensions.ScriptExtensionsContent
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.LorebooksContent
 import me.rerere.rikkahub.ui.components.ai.ModeInjectionsContent
@@ -35,15 +41,17 @@ import org.koin.compose.koinInject
 
 internal enum class ExtensionTab(
     override val icon: ImageVector,
-    @param:StringRes private val labelRes: Int,
+    @param:StringRes private val labelRes: Int? = null,
+    private val labelText: String? = null,
 ) : PagerTab {
     QUICK_MESSAGES(HugeIcons.Zap, R.string.extension_selector_tab_quick_messages),
     MODE_INJECTIONS(HugeIcons.MagicWand01, R.string.extension_selector_tab_mode_injections),
     LOREBOOKS(HugeIcons.Book01, R.string.extension_selector_tab_lorebooks),
-    SKILLS(HugeIcons.Puzzle, R.string.extension_selector_tab_skills);
+    SKILLS(HugeIcons.Puzzle, R.string.extension_selector_tab_skills),
+    SCRIPT_EXTENSIONS(HugeIcons.Code, labelText = "脚本");
 
     override val label: String
-        @Composable get() = stringResource(labelRes)
+        @Composable get() = labelText ?: stringResource(requireNotNull(labelRes))
 }
 
 
@@ -56,14 +64,27 @@ fun ExtensionSelector(
     onNavigateToQuickMessages: () -> Unit = {},
     onNavigateToPrompts: () -> Unit = {},
     onNavigateToSkills: () -> Unit = {},
+    onNavigateToScriptExtensions: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val skillManager: SkillManager = koinInject()
     var skills by remember { mutableStateOf<List<SkillMetadata>>(emptyList()) }
+    val extensionRepository = remember(context) { ExtensionRepository.forContext(context) }
+    val scriptExtensions by extensionRepository.extensionsFlow.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         // 打开扩展面板时清理运行时被删除的技能（残留的 enabledSkills 引用），
         // prune 顺带返回现存技能列表，避免重复读盘
         skills = skillManager.pruneOrphanedEnabledSkills()
+    }
+
+    LaunchedEffect(extensionRepository) {
+        try {
+            extensionRepository.listInstalled()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
     val pagerState = rememberPagerState { ExtensionTab.entries.size }
@@ -180,6 +201,31 @@ fun ExtensionSelector(
                             message = stringResource(R.string.extension_selector_skills_empty),
                             buttonText = stringResource(R.string.extension_selector_go_to_skills),
                             onAction = onNavigateToSkills,
+                            icon = tab.icon,
+                        )
+                    }
+                }
+
+                ExtensionTab.SCRIPT_EXTENSIONS -> {
+                    if (scriptExtensions.isNotEmpty()) {
+                        ScriptExtensionsContent(
+                            extensions = scriptExtensions,
+                            selectedIds = assistant.enabledExtensionIds,
+                            onToggle = { id, checked ->
+                                val newIds = if (checked) {
+                                    assistant.enabledExtensionIds + id
+                                } else {
+                                    assistant.enabledExtensionIds - id
+                                }
+                                onUpdate(assistant.copy(enabledExtensionIds = newIds))
+                            },
+                            onManage = onNavigateToScriptExtensions,
+                        )
+                    } else {
+                        ExtensionEmptyState(
+                            message = "暂无已安装的扩展脚本",
+                            buttonText = "管理扩展脚本",
+                            onAction = onNavigateToScriptExtensions,
                             icon = tab.icon,
                         )
                     }

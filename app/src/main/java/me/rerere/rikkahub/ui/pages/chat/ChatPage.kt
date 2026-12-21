@@ -38,12 +38,14 @@ import androidx.compose.material3.adaptive.currentWindowDpSize
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -62,12 +64,19 @@ import me.rerere.ui.toast.ToastType
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.hugeicons.stroke.DashboardSpeed02
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
@@ -82,6 +91,18 @@ import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.enhancement.cards.CardChatMessageSummary
+import me.rerere.rikkahub.enhancement.cards.CardHostActions
+import me.rerere.rikkahub.enhancement.cards.CardSendConfirmDialog
+import me.rerere.rikkahub.enhancement.cards.LocalCardHostActions
+import me.rerere.rikkahub.enhancement.cards.PendingCardSend
+import me.rerere.rikkahub.enhancement.extensions.ExtensionCapability
+import me.rerere.rikkahub.enhancement.extensions.ExtensionCommandCompletionProvider
+import me.rerere.rikkahub.enhancement.extensions.ExtensionCommandOutcome
+import me.rerere.rikkahub.enhancement.extensions.ExtensionCommandResultDialog
+import me.rerere.rikkahub.enhancement.extensions.ExtensionCommandRunner
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
+import me.rerere.rikkahub.enhancement.reliability.PromptDebugSheet
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.SessionActivity
@@ -312,6 +333,7 @@ private fun ChatPageContent(
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val selectionState = rememberChatSelectionState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showPromptDebugSheet by remember { mutableStateOf(false) }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
     val attachmentPickerActions = rememberChatAttachmentPickerActions(
@@ -322,17 +344,41 @@ private fun ChatPageContent(
     val allowAudioVideoAttachments =
         currentChatModel?.findProvider(setting.providers) is ProviderSetting.Google
 
-    val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository) {
-        assistant.workspaceId?.let { workspaceId ->
-            listOf(
-                WorkspaceCompletionProvider(
-                    workspaceId = workspaceId.toString(),
-                    repository = workspaceRepository,
-                    currentCwd = conversation.workspaceCwd,
-                )
-            )
-        }.orEmpty()
+    val context = LocalContext.current
+    val extensionRepository = remember(context) { ExtensionRepository.forContext(context) }
+    val installedExtensions by extensionRepository.extensionsFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(extensionRepository) {
+        try {
+            extensionRepository.listInstalled()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Command execution reports repository failures when the user submits a command.
+        }
     }
+    val enabledExtensionIds by rememberUpdatedState(assistant.enabledExtensionIds)
+    val latestChatModel by rememberUpdatedState(currentChatModel)
+    val completionProviders = remember(
+        assistant.workspaceId, conversation.workspaceCwd, workspaceRepository,
+        extensionRepository, assistant.enabledExtensionIds, installedExtensions,
+    ) {
+        buildList {
+            assistant.workspaceId?.let { workspaceId ->
+                add(
+                    WorkspaceCompletionProvider(
+                        workspaceId = workspaceId.toString(),
+                        repository = workspaceRepository,
+                        currentCwd = conversation.workspaceCwd,
+                    )
+                )
+            }
+            if (enabledExtensionIds.isNotEmpty()) {
+                add(ExtensionCommandCompletionProvider(extensionRepository) { enabledExtensionIds })
+            }
+        }
+    }
+    var commandResult by remember(conversation.id) { mutableStateOf<ExtensionCommandOutcome?>(null) }
+    var commandJob by remember(conversation.id) { mutableStateOf<Job?>(null) }
 
     // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上
     // 概览页有自己的列表，切过去后跟着它判断
@@ -340,12 +386,90 @@ private fun ChatPageContent(
     val chatScrollAnchor = remember(setting.displaySetting.chatScrollMode) {
         ChatScrollAnchorState(followReply = setting.displaySetting.chatScrollMode == ChatScrollMode.FOLLOW_REPLY)
     }
+    var pendingCardSend by remember(conversation.id, setting.displaySetting.enableHtmlCardInteraction) {
+        mutableStateOf<PendingCardSend?>(null)
+    }
+    fun composeCardText(text: String, replace: Boolean): String? {
+        val current = inputState.textContent.text
+        val appendedLength = if (replace || current.isBlank()) {
+            0
+        } else {
+            current.length + if (current.endsWith('\n')) 0 else 1
+        }
+        val error = when {
+            inputState.isEditing() -> "正在编辑消息，请先退出编辑"
+            appendedLength > 16_000 - text.length -> "输入框内容已达上限"
+            else -> null
+        }
+        if (error != null) {
+            toaster.show(error, type = ToastType.Error)
+            return error
+        }
+        if (replace) inputState.setMessageText(text) else inputState.appendText(text)
+        toaster.show("已填入输入框")
+        return null
+    }
+    val cardHostActions = remember(
+        conversation.id, setting.displaySetting.enableHtmlCardInteraction, vm, inputState, toaster,
+        extensionRepository,
+    ) {
+        CardHostActions(
+            conversationId = conversation.id.toString(),
+            isGenerating = { vm.conversationJob.value != null },
+            onCompose = { text, replace ->
+                composeCardText(text, replace)?.let { throw IllegalArgumentException(it) }
+            },
+            onRequestSend = { text, cardTitle ->
+                if (vm.conversationJob.value != null) {
+                    toaster.show("AI 正在回复中，请稍候", type = ToastType.Error)
+                    throw IllegalArgumentException("AI 正在回复中，请稍候")
+                } else {
+                    require(pendingCardSend == null) { "已有卡片消息等待确认" }
+                    pendingCardSend = PendingCardSend(text, cardTitle)
+                }
+            },
+            onToast = { toaster.show(it) },
+            onCallExtension = { extensionId, action, payload ->
+                require(extensionId in enabledExtensionIds) { "Extension is not enabled for this chat" }
+                val extension = requireNotNull(
+                    extensionRepository.selected(setOf(extensionId), ExtensionCapability.CARD_ACTIONS).singleOrNull()
+                ) { "Extension actions are unavailable" }
+                require(extensionId in enabledExtensionIds) { "Extension is not enabled for this chat" }
+                val result = extensionRepository.runtime.runCardAction(extension, action, payload)
+                require(result.ok) { result.error ?: "Extension action failed" }
+                result.output?.let { output ->
+                    try {
+                        Json.parseToJsonElement(output)
+                    } catch (_: IllegalArgumentException) {
+                        JsonPrimitive(output)
+                    }
+                } ?: JsonNull
+            },
+            getRecentMessages = { limit ->
+                val nodes = vm.conversation.value.messageNodes
+                val start = (nodes.size - limit.coerceIn(1, 20)).coerceAtLeast(0)
+                nodes.subList(start, nodes.size).mapIndexedNotNull { offset, node ->
+                    val message = node.currentMessage
+                    if (message.role == MessageRole.TOOL) null else CardChatMessageSummary(
+                        index = start + offset,
+                        role = message.role.name.lowercase(),
+                        text = message.toText().take(2000),
+                    )
+                }
+            },
+        )
+    }
     val listScrolledUnderTopBar by remember(chatListState, previewListState) {
         derivedStateOf {
             if (previewMode) previewListState.canScrollBackward else chatListState.canScrollBackward
         }
     }
 
+    ExtensionCommandResultDialog(
+        outcome = commandResult,
+        onFillInput = inputState::setMessageText,
+        onDismiss = { commandResult = null },
+    )
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
 
     BackHandler(previewMode) {
@@ -381,6 +505,9 @@ private fun ChatPageContent(
                         previewMode = false
                         selectionState.start(conversation.messageNodes.map { it.id })
                     },
+                    onShowPromptDebug = if (setting.enhancementSetting.enablePromptCacheDiagnostics) {
+                        { showPromptDebugSheet = true }
+                    } else null,
                     onDelete = {
                         showDeleteConfirm = true
                     },
@@ -400,6 +527,54 @@ private fun ChatPageContent(
                         onStop = vm::stopBackgroundTask,
                         onDismiss = { showBackgroundTasks = false },
                     )
+                }
+                fun submitInput(answer: Boolean) {
+                    if (commandJob?.isActive == true) return
+                    val parts = inputState.getContents()
+                    val editingMessage = inputState.editingMessage.takeIf { inputState.isEditing() }
+                    fun clearSubmittedInput() {
+                        if (inputState.editingMessage == editingMessage && inputState.getContents() == parts) {
+                            inputState.clearInput()
+                        }
+                    }
+                    fun sendMessage() {
+                        if (answer && latestChatModel == null) {
+                            toaster.show("请先选择模型", type = ToastType.Error)
+                            return
+                        }
+                        if (editingMessage != null) {
+                            vm.handleMessageEdit(parts = parts, messageId = editingMessage)
+                        } else {
+                            chatScrollAnchor.anchorNextUserMessage(vm.conversation.value.messageNodes)
+                            vm.handleMessageSend(parts, answer = answer)
+                        }
+                        clearSubmittedInput()
+                    }
+                    if (editingMessage != null) {
+                        sendMessage()
+                        return
+                    }
+                    val text = inputState.textContent.text.toString()
+                    val target = ExtensionCommandRunner.parseSlashInput(text)?.first
+                    val textOnly = parts.singleOrNull() is UIMessagePart.Text
+                    val qualified = target != null && ':' in target
+                    if (qualified && !textOnly) {
+                        commandResult = ExtensionCommandOutcome.Unavailable("/$target", "扩展命令只能提交纯文本")
+                    } else if (target != null && (qualified || answer && textOnly)) {
+                        commandJob = scope.launch {
+                            val outcome = ExtensionCommandRunner.tryExecute(extensionRepository, enabledExtensionIds, text)
+                            if (vm.conversation.value.id != conversation.id) return@launch
+                            when (outcome) {
+                                ExtensionCommandOutcome.NotMatched -> sendMessage()
+                                else -> {
+                                    if (outcome is ExtensionCommandOutcome.Executed && !outcome.isError) clearSubmittedInput()
+                                    commandResult = outcome
+                                }
+                            }
+                        }
+                    } else {
+                        sendMessage()
+                    }
                 }
                 ChatInput(
                     onStartVoiceMode = onStartVoiceMode,
@@ -422,34 +597,8 @@ private fun ChatPageContent(
                     onCancelClick = {
                         vm.stopGeneration()
                     },
-                    onSendClick = {
-                        if (currentChatModel == null) {
-                            toaster.show("请先选择模型", type = ToastType.Error)
-                            return@ChatInput
-                        }
-                        if (inputState.isEditing()) {
-                            vm.handleMessageEdit(
-                                parts = inputState.getContents(),
-                                messageId = inputState.editingMessage!!,
-                            )
-                        } else {
-                            chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
-                            vm.handleMessageSend(inputState.getContents())
-                        }
-                        inputState.clearInput()
-                    },
-                    onLongSendClick = {
-                        if (inputState.isEditing()) {
-                            vm.handleMessageEdit(
-                                parts = inputState.getContents(),
-                                messageId = inputState.editingMessage!!,
-                            )
-                        } else {
-                            chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
-                            vm.handleMessageSend(content = inputState.getContents(), answer = false)
-                        }
-                        inputState.clearInput()
-                    },
+                    onSendClick = { submitInput(answer = true) },
+                    onLongSendClick = { submitInput(answer = false) },
                     onUpdateChatModel = vm::setChatModel,
                     onUpdateAssistant = vm::updateAssistant,
                     onMoreClick = {
@@ -459,77 +608,102 @@ private fun ChatPageContent(
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->
-            ChatList(
-                innerPadding = innerPadding,
-                conversation = conversation,
-                state = chatListState,
-                previewListState = previewListState,
-                selectionState = selectionState,
-                scrollAnchor = chatScrollAnchor,
-                loading = loadingJob != null,
-                compressing = sessionActivity == SessionActivity.Compressing,
-                processingStatus = processingStatus,
-                previewMode = previewMode,
-                onPreviewModeChange = { previewMode = it },
-                settings = setting,
-                hazeState = hazeState,
-                errors = errors,
-                onDismissError = onDismissError,
-                onClearAllErrors = onClearAllErrors,
-                onRegenerate = {
-                    chatScrollAnchor.anchorTurnOf(conversation.messageNodes, it.id)
-                    vm.regenerateAtMessage(it)
-                },
-                onEdit = {
-                    inputState.editingMessage = it.id
-                    inputState.setContents(it.parts)
-                },
-                onForkMessage = {
-                    scope.launch {
-                        val fork = vm.forkMessage(message = it)
-                        navigateToChatPage(navController, chatId = fork.id)
-                    }
-                },
-                onDelete = {
-                    if (loadingJob != null) {
-                        vm.showDeleteBlockedWhileGeneratingError()
-                    } else {
-                        vm.deleteMessage(it)
-                    }
-                },
-                onUpdateMessage = { newNode ->
-                    vm.selectMessageNode(newNode.id, newNode.selectIndex)
-                },
-                onClickSuggestion = { suggestion ->
-                    inputState.exitEditing()
-                    inputState.setMessageText(suggestion)
-                },
-                onTranslate = { message, locale ->
-                    vm.translateMessage(message, locale)
-                },
-                onClearTranslation = { message ->
-                    vm.clearTranslationField(message.id)
-                },
-                onJumpToMessage = { index ->
-                    previewMode = false
-                    scope.launch {
-                        chatListState.requestScrollToItem(index)
-                    }
-                },
-                onToolApproval = { toolCallId, approved, reason ->
-                    vm.handleToolApproval(toolCallId, approved, reason)
-                },
-                onToolAnswer = { toolCallId, answer ->
-                    vm.handleToolAnswer(toolCallId, answer)
-                },
-                onToggleFavorite = { node ->
-                    vm.toggleMessageFavorite(node)
-                },
-                onConversationSystemPromptChange = { newPrompt ->
-                    vm.updateConversationSystemPrompt(newPrompt)
-                },
-            )
+            CompositionLocalProvider(LocalCardHostActions provides cardHostActions) {
+                ChatList(
+                    innerPadding = innerPadding,
+                    conversation = conversation,
+                    state = chatListState,
+                    previewListState = previewListState,
+                    selectionState = selectionState,
+                    scrollAnchor = chatScrollAnchor,
+                    loading = loadingJob != null,
+                    compressing = sessionActivity == SessionActivity.Compressing,
+                    processingStatus = processingStatus,
+                    previewMode = previewMode,
+                    onPreviewModeChange = { previewMode = it },
+                    settings = setting,
+                    hazeState = hazeState,
+                    errors = errors,
+                    onDismissError = onDismissError,
+                    onClearAllErrors = onClearAllErrors,
+                    onRegenerate = {
+                        chatScrollAnchor.anchorTurnOf(conversation.messageNodes, it.id)
+                        vm.regenerateAtMessage(it)
+                    },
+                    onEdit = {
+                        inputState.editingMessage = it.id
+                        inputState.setContents(it.parts)
+                    },
+                    onForkMessage = {
+                        scope.launch {
+                            val fork = vm.forkMessage(message = it)
+                            navigateToChatPage(navController, chatId = fork.id)
+                        }
+                    },
+                    onDelete = {
+                        if (loadingJob != null) {
+                            vm.showDeleteBlockedWhileGeneratingError()
+                        } else {
+                            vm.deleteMessage(it)
+                        }
+                    },
+                    onUpdateMessage = { newNode ->
+                        vm.selectMessageNode(newNode.id, newNode.selectIndex)
+                    },
+                    onClickSuggestion = { suggestion ->
+                        inputState.exitEditing()
+                        inputState.setMessageText(suggestion)
+                    },
+                    onTranslate = { message, locale ->
+                        vm.translateMessage(message, locale)
+                    },
+                    onClearTranslation = { message ->
+                        vm.clearTranslationField(message.id)
+                    },
+                    onJumpToMessage = { index ->
+                        previewMode = false
+                        scope.launch {
+                            chatListState.requestScrollToItem(index)
+                        }
+                    },
+                    onToolApproval = { toolCallId, approved, reason ->
+                        vm.handleToolApproval(toolCallId, approved, reason)
+                    },
+                    onToolAnswer = { toolCallId, answer ->
+                        vm.handleToolAnswer(toolCallId, answer)
+                    },
+                    onToggleFavorite = { node ->
+                        vm.toggleMessageFavorite(node)
+                    },
+                    onConversationSystemPromptChange = { newPrompt ->
+                        vm.updateConversationSystemPrompt(newPrompt)
+                    },
+                )
+            }
         }
+
+        val sendToConfirm = pendingCardSend
+        CardSendConfirmDialog(
+            pending = sendToConfirm,
+            onConfirmSend = { text ->
+                if (pendingCardSend !== sendToConfirm || sendToConfirm == null) return@CardSendConfirmDialog
+                pendingCardSend = null
+                when {
+                    currentChatModel == null -> toaster.show("请先选择模型", type = ToastType.Error)
+                    loadingJob != null || vm.conversationJob.value != null ->
+                        toaster.show("AI 正在回复中，请稍候", type = ToastType.Error)
+                    else -> {
+                        chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
+                        vm.handleMessageSend(listOf(UIMessagePart.Text(text)))
+                    }
+                }
+            },
+            onFillInput = { text ->
+                if (pendingCardSend !== sendToConfirm || sendToConfirm == null) return@CardSendConfirmDialog
+                if (composeCardText(text, replace = true) == null) pendingCardSend = null
+            },
+            onDismiss = { if (pendingCardSend === sendToConfirm) pendingCardSend = null },
+        )
 
         RikkaConfirmDialog(
             show = showDeleteConfirm,
@@ -559,6 +733,13 @@ private fun ChatPageContent(
                 attachmentPickerActions = attachmentPickerActions,
                 onStartVoiceMode = onStartVoiceMode,
                 onDismiss = { showFilesSheet = false },
+            )
+        }
+
+        if (showPromptDebugSheet) {
+            PromptDebugSheet(
+                conversationId = conversation.id.toString(),
+                onDismiss = { showPromptDebugSheet = false },
             )
         }
     }
@@ -650,6 +831,7 @@ private fun TopBar(
     onNewChat: () -> Unit,
     onShowOverview: () -> Unit,
     onExport: () -> Unit,
+    onShowPromptDebug: (() -> Unit)? = null,
     onDelete: () -> Unit,
     onUpdateTitle: (String) -> Unit
 ) {
@@ -742,6 +924,7 @@ private fun TopBar(
                     enabled = conversation.messageNodes.isNotEmpty(),
                     onShowOverview = onShowOverview,
                     onExport = onExport,
+                    onShowPromptDebug = onShowPromptDebug,
                     onDelete = onDelete,
                 )
             }
@@ -791,6 +974,7 @@ private fun ChatPageMenu(
     enabled: Boolean,
     onShowOverview: () -> Unit,
     onExport: () -> Unit,
+    onShowPromptDebug: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -802,6 +986,7 @@ private fun ChatPageMenu(
         index: Int,
         count: Int,
         destructive: Boolean = false,
+        itemEnabled: Boolean = enabled,
         onClick: () -> Unit,
     ) {
         DropdownMenuItem(
@@ -812,7 +997,7 @@ private fun ChatPageMenu(
             },
             shape = MenuDefaults.itemShape(index = index, count = count).shape,
             leadingIcon = { Icon(icon, contentDescription = null) },
-            enabled = enabled,
+            enabled = itemEnabled,
             colors = if (destructive) {
                 val errorColor = MaterialTheme.colorScheme.error
                 MenuDefaults.itemColors(textColor = errorColor, leadingIconColor = errorColor)
@@ -830,21 +1015,32 @@ private fun ChatPageMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
+            val primaryCount = if (onShowPromptDebug != null) 3 else 2
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 2)) {
                 MenuItem(
                     text = stringResource(R.string.chat_page_conversation_map),
                     icon = HugeIcons.LeftToRightListBullet,
                     index = 0,
-                    count = 2,
+                    count = primaryCount,
                     onClick = onShowOverview,
                 )
                 MenuItem(
                     text = stringResource(R.string.export_title),
                     icon = HugeIcons.Share04,
                     index = 1,
-                    count = 2,
+                    count = primaryCount,
                     onClick = onExport,
                 )
+                if (onShowPromptDebug != null) {
+                    MenuItem(
+                        text = "缓存诊断",
+                        icon = HugeIcons.DashboardSpeed02,
+                        index = 2,
+                        count = primaryCount,
+                        itemEnabled = true,
+                        onClick = onShowPromptDebug,
+                    )
+                }
             }
             Spacer(Modifier.height(MenuDefaults.GroupSpacing))
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 1, count = 2)) {

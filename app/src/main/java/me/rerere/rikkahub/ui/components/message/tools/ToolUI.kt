@@ -28,6 +28,8 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.enhancement.context.ReadHistoryMessageToolUI
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolUI
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.utils.JsonInstant
@@ -110,7 +112,8 @@ object ToolUIRegistry {
         WriteFileToolUI,
         ShellToolUI,
         PhoneUseToolUI,
-    ).plus(MemoryFileToolUI.all).associateBy { it.toolName }
+        ReadHistoryMessageToolUI,
+    ).plus(MemoryFileToolUI.all).plus(SettingsAgentToolUI.all).associateBy { it.toolName }
 
     /** 查找工具对应的渲染器, 未注册时返回默认渲染器 */
     fun resolve(toolName: String): ToolUIRenderer = renderers[toolName] ?: DefaultToolUIRenderer

@@ -9,6 +9,7 @@ import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.enhancement.cards.AssistantHtmlCardMode
 import me.rerere.rikkahub.utils.SimpleCache
 import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
@@ -52,6 +53,8 @@ data class Assistant(
     val enableTimeReminder: Boolean = false, // 时间间隔提醒注入
     val timeReminderIntervalMinutes: Int = 60, // 时间提醒间隔（分钟，至少 1 分钟）
     val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
+    val htmlCardMode: AssistantHtmlCardMode = AssistantHtmlCardMode.FOLLOW_GLOBAL,
+    val enabledExtensionIds: Set<String> = emptySet(),
 )
 
 @Serializable
@@ -76,6 +79,8 @@ data class AssistantRegex(
     val replaceString: String = "", // 替换字符串
     val affectingScope: Set<AssistantAffectScope> = setOf(),
     val visualOnly: Boolean = false, // 是否仅在视觉上影响
+    val minDepth: Int? = null,
+    val maxDepth: Int? = null,
 )
 
 // 流式输出时每个chunk都会调用replaceRegexes，正则必须缓存编译结果，
@@ -94,12 +99,16 @@ private fun compileRegexCached(pattern: String): Regex? {
 fun String.replaceRegexes(
     assistant: Assistant?,
     scope: AssistantAffectScope,
-    visual: Boolean = false
+    visual: Boolean = false,
+    messageDepth: Int = 0,
 ): String {
     if (assistant == null) return this
     if (assistant.regexes.isEmpty()) return this
     return assistant.regexes.fold(this) { acc, regex ->
-        if (regex.enabled && regex.visualOnly == visual && regex.affectingScope.contains(scope)) {
+        val depthMatches = !visual ||
+            ((regex.minDepth == null || messageDepth >= regex.minDepth) &&
+                (regex.maxDepth == null || messageDepth <= regex.maxDepth))
+        if (regex.enabled && regex.visualOnly == visual && scope in regex.affectingScope && depthMatches) {
             val compiled = compileRegexCached(regex.findRegex) ?: return@fold acc
             try {
                 acc.replace(

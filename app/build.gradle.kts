@@ -9,8 +9,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.google.services)
-    alias(libs.plugins.firebase.crashlytics)
     alias(libs.plugins.baselineprofile)
 }
 
@@ -23,13 +21,19 @@ android {
     }
 
     defaultConfig {
-        applicationId = "me.rerere.rikkahub"
+        applicationId = "me.rerere.rikkahub.ex"
         minSdk = 26
         targetSdk = 37
         versionCode = 202
-        versionName = "3.4.0"
+        versionName = "3.4.0-ex.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        manifestPlaceholders["shortcutScheme"] = "rikkahub-ex"
+        resValue("string", "shortcut_target_package", "me.rerere.rikkahub.ex")
+        resValue("string", "shortcut_action_translate", "me.rerere.rikkahub.ex.action.TRANSLATE")
+        resValue("string", "shortcut_action_media_creation", "me.rerere.rikkahub.ex.action.MEDIA_CREATION")
+        resValue("string", "shortcut_camera_uri", "rikkahub-ex://shortcut")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -84,6 +88,11 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+            manifestPlaceholders["shortcutScheme"] = "rikkahub-ex-debug"
+            resValue("string", "shortcut_target_package", "me.rerere.rikkahub.ex.debug")
+            resValue("string", "shortcut_action_translate", "me.rerere.rikkahub.ex.debug.action.TRANSLATE")
+            resValue("string", "shortcut_action_media_creation", "me.rerere.rikkahub.ex.debug.action.MEDIA_CREATION")
+            resValue("string", "shortcut_camera_uri", "rikkahub-ex-debug://shortcut")
             buildConfigField("String", "VERSION_NAME", "\"${android.defaultConfig.versionName}\"")
             buildConfigField("String", "VERSION_CODE", "\"${android.defaultConfig.versionCode}\"")
         }
@@ -109,6 +118,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
     sourceSets {
         getByName("androidTest").assets.srcDirs("$projectDir/schemas")
@@ -220,11 +230,6 @@ dependencies {
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.material3.adaptive.navigation3)
-
-    // Firebase
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.analytics)
-    implementation(libs.firebase.crashlytics)
 
     // DataStore
     implementation(libs.androidx.datastore.preferences)

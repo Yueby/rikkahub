@@ -77,7 +77,7 @@ class SettingsFieldsTest {
         assertEquals(null, settings.selectedASRProviderId)
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
-        assertEquals(8080, settings.webServerPort)
+        assertEquals(8081, settings.webServerPort)
     }
 
     @Test
@@ -120,6 +120,16 @@ private val SAMPLE = Settings(
     developerMode = true,
     displaySetting = DisplaySetting(userNickname = "me"),
     networkSetting = NetworkSetting(userAgent = "agent"),
+    enhancementSetting = EnhancementSetting(
+        enablePrefixStabilization = false,
+        enableMemoryPreRecall = true,
+        enableToolResultTruncation = false,
+        enableTransientContextPruning = true,
+        enablePromptCacheDiagnostics = false,
+        enableAntiEmptyResponse = true,
+        enableProxyReplyFix = true,
+        enableSystemPromptInChat = true,
+    ),
     favoriteModels = listOf(id(30)),
     chatModelId = id(1),
     fastModelId = id(2),
@@ -177,6 +187,7 @@ private val STORED_KEYS = setOf(
     "custom_themes",
     "display_setting",
     "network_setting",
+    "enhancement_setting",
     "developer_mode",
     "favorite_models",
     "chat_model",

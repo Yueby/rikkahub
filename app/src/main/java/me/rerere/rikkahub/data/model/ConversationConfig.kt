@@ -26,6 +26,7 @@ data class ConversationConfig(
     val mcpServers: Set<Uuid> = emptySet(),
     val workspaceId: Uuid? = null,
     val enabledSkills: Set<String> = emptySet(),
+    val enabledExtensionIds: Set<String>? = null,
 )
 
 // 内置搜索是模型的开关，不在助手上，由调用方另行填入
@@ -36,6 +37,7 @@ private fun Assistant.toConversationConfig() = ConversationConfig(
     mcpServers = mcpServers,
     workspaceId = workspaceId,
     enabledSkills = enabledSkills,
+    enabledExtensionIds = enabledExtensionIds.takeIf { it.isNotEmpty() },
 )
 
 private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
@@ -45,6 +47,7 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
     mcpServers = config.mcpServers,
     workspaceId = config.workspaceId,
     enabledSkills = config.enabledSkills,
+    enabledExtensionIds = config.enabledExtensionIds ?: enabledExtensionIds,
 )
 
 /** 会话视角下的助手：会话开始后，会话持有的字段覆盖助手自身的值。 */
@@ -70,7 +73,12 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                 } else {
                     // 内置搜索是模型自身的能力，换模型后跟随新模型的开关
                     settings.findModelById(updated.chatModelId)?.tools?.contains(BuiltInTools.Search) == true
-                }
+                },
+                enabledExtensionIds = if (updated.enabledExtensionIds != previous.enabledExtensionIds) {
+                    updated.enabledExtensionIds
+                } else {
+                    config.enabledExtensionIds
+                },
             ),
             modeInjectionIds = updated.modeInjectionIds,
             lorebookIds = updated.lorebookIds,

@@ -1,0 +1,308 @@
+package me.rerere.rikkahub.enhancement.reliability
+
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.enhancement.context.maskInlineBinary
+import kotlin.math.ceil
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+data class PromptMessageSnapshot(
+    val role: String,
+    val preview: String,
+    val fullText: String,
+    val charCount: Int,
+    val estimatedTokens: Int,
+)
+
+data class PromptDebugSnapshot(
+    val conversationId: String,
+    val modelId: String,
+    val timestamp: Instant,
+    val messages: List<PromptMessageSnapshot>,
+)
+
+enum class PrefixDivergenceKind { FIRST_REQUEST, APPEND_ONLY, PREFIX_APPENDED, CONTENT_CHANGED, INSERTED_OR_REMOVED }
+
+data class DiagnosedMessage(
+    val index: Int,
+    val message: PromptMessageSnapshot,
+    val matchesPrefix: Boolean,
+)
+
+data class PromptTokenBreakdown(
+    val systemTokens: Int,
+    val memoryTokens: Int,
+    val documentTokens: Int,
+    val toolTokens: Int,
+    val historyTokens: Int,
+) {
+    val totalTokens: Int get() = systemTokens + memoryTokens + documentTokens + toolTokens + historyTokens
+}
+
+data class PromptCacheDiagnosis(
+    val conversationId: String,
+    val modelId: String,
+    val recordedAt: Instant,
+    val currentCount: Int,
+    val previousCount: Int,
+    val commonPrefixMessages: Int,
+    val estimatedPrefixTokens: Int,
+    val estimatedTotalTokens: Int,
+    val hitRatePercent: Int,
+    val divergenceKind: PrefixDivergenceKind,
+    val divergenceIndex: Int?,
+    val divergenceSummary: String,
+    val beforeSnippet: String?,
+    val afterSnippet: String?,
+    val messages: List<DiagnosedMessage>,
+    val tokenBreakdown: PromptTokenBreakdown,
+)
+
+object PromptDebugCache {
+    private const val MAX_MESSAGE_CHARS = 16_000
+    private const val MAX_SNAPSHOT_CHARS = 128_000
+    private const val TRUNCATED = "… [truncated]"
+
+    private data class RecordedPrompt(
+        val snapshot: PromptDebugSnapshot,
+        val fingerprints: List<List<List<Int>>>,
+        val tokenBreakdown: PromptTokenBreakdown,
+    )
+    private data class Entry(val current: RecordedPrompt, val previous: RecordedPrompt?)
+
+    private val entries = object : LinkedHashMap<String, Entry>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 8
+    }
+
+    fun record(conversationId: String, modelId: String, messages: List<UIMessage>) {
+        val fingerprints = messages.map { message -> message.parts.map { it.fingerprint() } }
+        var remaining = MAX_SNAPSHOT_CHARS
+        val snapshots = messages.map { message ->
+            val text = maskInlineBinary(message.parts.joinToString("\n") { it.debugText() })
+            val limit = minOf(MAX_MESSAGE_CHARS, remaining)
+            val retained = when {
+                text.length <= limit -> text
+                limit < TRUNCATED.length -> ""
+                else -> text.take(limit - TRUNCATED.length) + TRUNCATED
+            }
+            remaining -= retained.length
+            val preview = retained.take(minOf(160, remaining))
+            remaining -= preview.length
+            PromptMessageSnapshot(message.role.name, preview, retained, text.length, estimateTokens(text))
+        }
+        val tokenBreakdown = breakdown(messages, snapshots)
+        synchronized(entries) {
+            val current = PromptDebugSnapshot(conversationId, modelId, Clock.System.now(), snapshots)
+            entries[conversationId] =
+                Entry(RecordedPrompt(current, fingerprints, tokenBreakdown), entries[conversationId]?.current)
+        }
+    }
+
+    fun clear(conversationId: String? = null) {
+        synchronized(entries) {
+            if (conversationId == null) entries.clear() else entries.remove(conversationId)
+        }
+    }
+
+    fun diagnose(conversationId: String): PromptCacheDiagnosis? {
+        val entry = synchronized(entries) { entries[conversationId] } ?: return null
+        val current = entry.current.snapshot
+        val previous = entry.previous?.snapshot
+        val old = previous?.messages.orEmpty()
+        val new = current.messages
+        val sameModel = previous?.modelId == current.modelId
+        val limit = minOf(old.size, new.size)
+        val prefix = if (sameModel) {
+            val previousFingerprints = checkNotNull(entry.previous).fingerprints
+            (0 until limit).firstOrNull {
+                old[it] != new[it] || previousFingerprints[it] != entry.current.fingerprints[it]
+            } ?: limit
+        } else {
+            0
+        }
+        val before = old.getOrNull(prefix)
+        val after = new.getOrNull(prefix)
+        val beforeTruncated = before != null && before.fullText.length < before.charCount
+        val beforeFingerprints = entry.previous?.fingerprints?.getOrNull(prefix).orEmpty()
+        val afterFingerprints = entry.current.fingerprints.getOrNull(prefix).orEmpty()
+        val beforeText = before?.fullText.orEmpty()
+        val afterText = after?.fullText.orEmpty()
+        val retainedBefore = if (beforeTruncated) beforeText.removeSuffix(TRUNCATED) else beforeText
+        val retainedAfter = if (after != null && after.fullText.length < after.charCount) {
+            afterText.removeSuffix(TRUNCATED)
+        } else {
+            afterText
+        }
+        val retainedPrefixLength = minOf(retainedBefore.length, retainedAfter.length)
+        val appendedParts = beforeFingerprints.size < afterFingerprints.size &&
+            afterFingerprints.take(beforeFingerprints.size) == beforeFingerprints &&
+            retainedAfter.regionMatches(0, retainedBefore, 0, retainedPrefixLength)
+        val kind = when {
+            previous == null -> PrefixDivergenceKind.FIRST_REQUEST
+            !sameModel -> PrefixDivergenceKind.CONTENT_CHANGED
+            prefix == old.size -> PrefixDivergenceKind.APPEND_ONLY
+            before != null && after != null && before.role == after.role && after.charCount > before.charCount &&
+                (appendedParts || (!beforeTruncated && after.fullText.startsWith(before.fullText))) ->
+                PrefixDivergenceKind.PREFIX_APPENDED
+            old.size != new.size && (after == null ||
+                new.drop(prefix + 1).contains(before) || old.drop(prefix + 1).contains(after)) ->
+                PrefixDivergenceKind.INSERTED_OR_REMOVED
+            else -> PrefixDivergenceKind.CONTENT_CHANGED
+        }
+        val changedAt = if (sameModel && before?.role == after?.role) {
+            (0 until minOf(beforeText.length, afterText.length)).firstOrNull { beforeText[it] != afterText[it] }
+                ?: minOf(beforeText.length, afterText.length)
+        } else {
+            0
+        }
+        val snippetStart = (changedAt - 40).coerceAtLeast(0)
+        val prefixTokens = new.take(prefix).sumOf { it.estimatedTokens } +
+            if (kind == PrefixDivergenceKind.PREFIX_APPENDED) (before?.estimatedTokens ?: 0) else 0
+        val previousTokens = old.sumOf { it.estimatedTokens }
+        val divergenceIndex = prefix.takeUnless {
+            kind == PrefixDivergenceKind.FIRST_REQUEST || kind == PrefixDivergenceKind.APPEND_ONLY
+        }
+        val showSnippets = divergenceIndex != null && !(kind == PrefixDivergenceKind.PREFIX_APPENDED && beforeTruncated)
+        return PromptCacheDiagnosis(
+            conversationId = conversationId,
+            modelId = current.modelId,
+            recordedAt = current.timestamp,
+            currentCount = new.size,
+            previousCount = old.size,
+            commonPrefixMessages = prefix,
+            estimatedPrefixTokens = prefixTokens,
+            estimatedTotalTokens = new.sumOf { it.estimatedTokens },
+            hitRatePercent = if (previousTokens == 0) {
+                if (kind == PrefixDivergenceKind.APPEND_ONLY) 100 else 0
+            } else {
+                (prefixTokens.toLong() * 100 / previousTokens).toInt()
+            },
+            divergenceKind = kind,
+            divergenceIndex = divergenceIndex,
+            divergenceSummary = when (kind) {
+                PrefixDivergenceKind.FIRST_REQUEST -> "首轮请求，已记录基准前缀"
+                PrefixDivergenceKind.APPEND_ONLY -> "上一轮请求作为完整前缀命中"
+                PrefixDivergenceKind.PREFIX_APPENDED -> if (beforeTruncated) {
+                    "第 ${prefix + 1} 条消息在原前缀（${before?.charCount} 字）后追加了新内容"
+                } else {
+                    "第 ${prefix + 1} 条消息从第 $changedAt 字起尾部追加"
+                }
+                PrefixDivergenceKind.CONTENT_CHANGED -> if (sameModel) {
+                    "第 ${prefix + 1} 条消息在第 $changedAt 字处发生内容变化"
+                } else {
+                    "切换了模型，前缀缓存重新计算"
+                }
+                PrefixDivergenceKind.INSERTED_OR_REMOVED -> "第 ${prefix + 1} 条位置发生消息增删"
+            },
+            beforeSnippet = beforeText.drop(snippetStart).take(120).takeIf { showSnippets && before != null },
+            afterSnippet = afterText.drop(snippetStart).take(120).takeIf { showSnippets && after != null },
+            messages = new.mapIndexed { index, message -> DiagnosedMessage(index, message, index < prefix) },
+            tokenBreakdown = entry.current.tokenBreakdown,
+        )
+    }
+
+    private val attributedBlock = Regex(
+        """<(memory_system|memory_format|memory_pre_recall|UploadFile|image_file_ocr)\b[^>]*>.*?</\1>""",
+        RegexOption.DOT_MATCHES_ALL,
+    )
+
+    private enum class TokenCategory { SYSTEM, MEMORY, DOCUMENT, TOOL, HISTORY }
+
+    private fun breakdown(
+        messages: List<UIMessage>,
+        snapshots: List<PromptMessageSnapshot>,
+    ): PromptTokenBreakdown {
+        val totals = IntArray(TokenCategory.entries.size)
+        for ((index, message) in messages.withIndex()) {
+            val weights = DoubleArray(totals.size)
+            val ordinaryCategory = if (message.role ==
+                MessageRole.SYSTEM) {
+                TokenCategory.SYSTEM
+            } else {
+                TokenCategory.HISTORY
+            }
+            for (part in message.parts) {
+                val text = maskInlineBinary(part.debugText())
+                when (part) {
+                    is UIMessagePart.Tool, is UIMessagePart.ServerTool -> weights[TokenCategory.TOOL.ordinal] +=
+                        tokenWeight(text)
+                    is UIMessagePart.Document, is UIMessagePart.Image,
+                    is UIMessagePart.Video, is UIMessagePart.Audio -> weights[TokenCategory.DOCUMENT.ordinal] +=
+                        tokenWeight(text)
+                    is UIMessagePart.Reasoning -> weights[TokenCategory.HISTORY.ordinal] += tokenWeight(text)
+                    is UIMessagePart.Text -> {
+                        var start = 0
+                        var ordinary = 0.0
+                        for (match in attributedBlock.findAll(text)) {
+                            ordinary += tokenWeight(text.substring(start, match.range.first))
+                            val category = if (match.groupValues[1].startsWith("memory_")) {
+                                TokenCategory.MEMORY
+                            } else {
+                                TokenCategory.DOCUMENT
+                            }
+                            weights[category.ordinal] += tokenWeight(match.value)
+                            start = match.range.last + 1
+                        }
+                        ordinary += tokenWeight(text.substring(start))
+                        weights[ordinaryCategory.ordinal] += ordinary
+                    }
+                    else -> Unit
+                }
+            }
+            val estimatedTokens = snapshots[index].estimatedTokens
+            val totalWeight = weights.sum()
+            val dominant = if (totalWeight == 0.0) ordinaryCategory.ordinal else weights.indices.maxBy { weights[it] }
+            var allocated = 0
+            for (category in weights.indices) {
+                val tokens = if (totalWeight == 0.0) 0 else (weights[category] / totalWeight * estimatedTokens).toInt()
+                totals[category] += tokens
+                allocated += tokens
+            }
+            totals[dominant] += estimatedTokens - allocated
+        }
+        return PromptTokenBreakdown(
+            systemTokens = totals[TokenCategory.SYSTEM.ordinal],
+            memoryTokens = totals[TokenCategory.MEMORY.ordinal],
+            documentTokens = totals[TokenCategory.DOCUMENT.ordinal],
+            toolTokens = totals[TokenCategory.TOOL.ordinal],
+            historyTokens = totals[TokenCategory.HISTORY.ordinal],
+        )
+    }
+
+    // The snapshot redacts binary content. Fingerprints still let replacements break the prefix.
+    private fun UIMessagePart.fingerprint(): List<Int> = listOf(javaClass.hashCode()) + when (this) {
+        is UIMessagePart.Image -> listOf(url.hashCode())
+        is UIMessagePart.Video -> listOf(url.hashCode())
+        is UIMessagePart.Audio -> listOf(url.hashCode())
+        is UIMessagePart.Document -> listOf(url.hashCode(), mime.hashCode(), fileName.hashCode())
+        is UIMessagePart.Tool -> listOf(toolName.hashCode(), toolCallId.hashCode(), input.hashCode()) +
+            output.map { it.fingerprint().hashCode() }
+        else -> listOf(debugText().hashCode())
+    }
+
+    private fun estimateTokens(text: String): Int = ceil(tokenWeight(text)).toInt()
+
+    private fun tokenWeight(text: String): Double {
+        val cjk = text.codePoints().filter {
+            when (Character.UnicodeScript.of(it)) {
+                Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
+                Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL -> true
+                else -> false
+            }
+        }.count()
+        return cjk / 1.5 + (text.codePointCount(0, text.length) - cjk) / 4.0
+    }
+
+    private fun UIMessagePart.debugText(): String = when (this) {
+        is UIMessagePart.Text -> text
+        is UIMessagePart.Reasoning -> reasoning
+        is UIMessagePart.Image -> "[image]"
+        is UIMessagePart.Video, is UIMessagePart.Audio -> "[binary]"
+        is UIMessagePart.Document -> "[document: $fileName]"
+        is UIMessagePart.Tool -> "[$toolName:$toolCallId] $input\n" + output.joinToString("\n") { it.debugText() }
+        is UIMessagePart.ServerTool -> "[$toolName:$toolCallId] $input\n$output"
+        else -> ""
+    }
+}

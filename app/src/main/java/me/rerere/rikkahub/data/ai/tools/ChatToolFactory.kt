@@ -5,7 +5,9 @@ import android.util.Log
 import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
@@ -17,6 +19,9 @@ import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.enhancement.context.createReadHistoryMessageTool
+import me.rerere.rikkahub.enhancement.context.wrapToolWithInlineTruncation
+import me.rerere.rikkahub.enhancement.extensions.ExtensionToolProvider
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.workspace.WorkspaceShellStatus
 import java.io.File
@@ -53,6 +58,7 @@ class ChatToolFactory(
         model: Model,
         conversationId: Uuid,
         workspaceCwd: String? = null,
+        eligibleMessageIds: () -> Set<Uuid>,
     ): List<Tool> {
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
@@ -96,12 +102,28 @@ class ChatToolFactory(
                     )
                 )
             }
+            addAll(ExtensionToolProvider.createTools(context, assistant))
         }
-        // 过长的输出存成文件让模型用 shell 按需读取；没有 shell 时模型读不到文件，只能原样返回。
+        // 本地 shell 可以按需读取完整输出；其他情况可以在消息中截断过长输出。
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
-        return if (canReadToolOutputs) tools.map(::withOutputTruncation) else tools
+        val boundedTools = when {
+            canReadToolOutputs -> tools.map(::withOutputTruncation)
+            settings.enhancementSetting.enableToolResultTruncation -> tools.map { wrapToolWithInlineTruncation(it) }
+            else -> tools
+        }
+        return if (settings.enhancementSetting.enableTransientContextPruning && ModelAbility.TOOL in model.abilities) {
+            boundedTools + createReadHistoryMessageTool(
+                conversationRepository,
+                conversationId,
+                Modality.IMAGE in model.inputModalities,
+                context.filesDir,
+                eligibleMessageIds,
+            )
+        } else {
+            boundedTools
+        }
     }
 
     private fun withOutputTruncation(tool: Tool): Tool {

@@ -36,6 +36,7 @@ data class Settings(
     val developerMode: Boolean = false,
     val displaySetting: DisplaySetting = DisplaySetting(),
     val networkSetting: NetworkSetting = NetworkSetting(),
+    val enhancementSetting: EnhancementSetting = EnhancementSetting(),
     val favoriteModels: List<Uuid> = emptyList(),
     val chatModelId: Uuid = Uuid.random(),
     val fastModelId: Uuid = Uuid.random(),
@@ -80,7 +81,7 @@ data class Settings(
     val lorebooks: List<Lorebook> = emptyList(),
     val quickMessages: List<QuickMessage> = emptyList(),
     val webServerEnabled: Boolean = false,
-    val webServerPort: Int = 8080,
+    val webServerPort: Int = me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig.DEFAULT_WEB_SERVER_PORT,
     val webServerJwtEnabled: Boolean = false,
     val webServerAccessPassword: String = "",
     val webServerLocalhostOnly: Boolean = false,
@@ -204,6 +205,12 @@ data class DisplaySetting(
     val enableVolumeKeyScroll: Boolean = false,
     val volumeKeyScrollRatio: Float = 1.0f,
     val conversationSortOrder: ConversationSortOrder = ConversationSortOrder.UPDATE_TIME,
+    val enableHtmlCards: Boolean = true,
+    val autoRenderFencedHtml: Boolean = false,
+    val allowHtmlCardExternalResources: Boolean = false,
+    val maxActiveHtmlCards: Int = 2,
+    val enableHtmlCardInteraction: Boolean = true,
+    val enableHtmlCardCommunityCompat: Boolean = true,
 )
 
 @Serializable
@@ -211,7 +218,7 @@ data class WebDavConfig(
     val url: String = "",
     val username: String = "",
     val password: String = "",
-    val path: String = "rikkahub_backups",
+    val path: String = me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig.DEFAULT_BACKUP_PREFIX,
     val items: List<BackupItem> = listOf(
         BackupItem.DATABASE,
         BackupItem.FILES
