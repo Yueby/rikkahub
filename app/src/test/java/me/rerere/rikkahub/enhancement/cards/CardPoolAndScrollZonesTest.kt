@@ -66,6 +66,55 @@ class CardPoolAndScrollZonesTest {
     }
 
     @Test
+    fun scrollingToBottomWakesFullyVisibleBottomCardOverPartiallyClippedActiveCard() {
+        val pool = CardPoolManager()
+        val card4 = CardKey.of("conv:n4:m4:0", 0, "<div>Card 4</div>")
+        val card5 = CardKey.of("conv:n5:m5:0", 0, "<div>Card 5</div>")
+        val card6 = CardKey.of("conv:n6:m6:0", 0, "<div>Card 6</div>")
+        pool.registerCandidate(card4, depth = 2)
+        pool.registerCandidate(card5, depth = 1)
+        pool.registerCandidate(card6, depth = 0)
+        val viewport = VerticalBounds(300f, 1950f)
+        val nodes = setOf("n4", "n5", "n6")
+
+        // Previously scrolled past Card 4 and Card 5, so both became active.
+        pool.updateBounds(card4, 400f, 900f)
+        pool.updateBounds(card5, 960f, 1460f)
+        pool.updateBounds(card6, 1600f, 2100f)
+        pool.reconcileVisible(nodes, 2, viewport, ScrollEdge.NONE)
+        assertEquals(listOf(card4, card5), listOf(card4, card5, card6).filter(pool::isActive))
+
+        // Scroll down to bottom: Card 4 is now clipped behind top bar (~55% visible), while Card 5 & Card 6 are 100% visible.
+        pool.updateBounds(card4, 150f, 580f)
+        pool.updateBounds(card5, 660f, 1200f)
+        pool.updateBounds(card6, 1380f, 1750f)
+        pool.reconcileVisible(nodes, 2, viewport, ScrollEdge.BOTTOM)
+        assertEquals(listOf(card5, card6), listOf(card4, card5, card6).filter(pool::isActive))
+    }
+
+    @Test
+    fun scrollEdgePrefersBottomOrTopCardsWhenThreeShortCardsAllFit() {
+        val pool = CardPoolManager()
+        val topCard = CardKey.of("conv:n1:m1:0", 0, "<div>Top</div>")
+        val midCard = CardKey.of("conv:n2:m2:0", 0, "<div>Mid</div>")
+        val botCard = CardKey.of("conv:n3:m3:0", 0, "<div>Bot</div>")
+        pool.registerCandidate(topCard, depth = 2)
+        pool.registerCandidate(midCard, depth = 1)
+        pool.registerCandidate(botCard, depth = 0)
+        pool.updateBounds(topCard, 350f, 650f)
+        pool.updateBounds(midCard, 700f, 1000f)
+        pool.updateBounds(botCard, 1050f, 1350f)
+        val viewport = VerticalBounds(300f, 1950f)
+        val nodes = setOf("n1", "n2", "n3")
+
+        pool.reconcileVisible(nodes, 2, viewport, ScrollEdge.BOTTOM)
+        assertEquals(listOf(midCard, botCard), listOf(topCard, midCard, botCard).filter(pool::isActive))
+
+        pool.reconcileVisible(nodes, 2, viewport, ScrollEdge.TOP)
+        assertEquals(listOf(topCard, midCard), listOf(topCard, midCard, botCard).filter(pool::isActive))
+    }
+
+    @Test
     fun touchingACardChangesEvictionOrderAndKeepsItsCachedHeight() {
         val pool = CardPoolManager()
         val first = CardKey.of("thread:node:branch1:0", 0, "<div>same</div>")

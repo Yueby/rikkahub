@@ -37,6 +37,8 @@ internal data class VerticalBounds(val top: Float, val bottom: Float) {
         (minOf(bottom, other.bottom) - maxOf(top, other.top)).coerceAtLeast(0f)
 }
 
+internal enum class ScrollEdge { NONE, TOP, BOTTOM }
+
 internal class CardPoolManager {
     private val order = LinkedHashSet<CardKey>()
     private val candidates = LinkedHashMap<CardKey, Int>()
@@ -67,26 +69,41 @@ internal class CardPoolManager {
         bounds.remove(key)
     }
 
-    fun reconcileVisible(visibleNodeIds: Set<String>, limit: Int, viewport: VerticalBounds? = null) {
+    private fun isFullyVisible(card: VerticalBounds?, viewport: VerticalBounds): Boolean {
+        if (card == null || card.height <= 0f) return false
+        return card.overlapWith(viewport) >= minOf(card.height * 0.90f, viewport.height * 0.60f)
+    }
+
+    fun reconcileVisible(
+        visibleNodeIds: Set<String>,
+        limit: Int,
+        viewport: VerticalBounds? = null,
+        edge: ScrollEdge = ScrollEdge.NONE,
+    ) {
         val ordered = candidates.entries.toList().asReversed()
         val visible = if (viewport == null || bounds.isEmpty()) {
             ordered.filter { (key, _) -> visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds }
                 .sortedBy { it.value }
         } else {
             manualPins.removeAll { key -> bounds[key]?.overlapWith(viewport) == 0f }
+            val hysteresis = viewport.height * 0.08f
             ordered.filter { (key, _) ->
                 bounds[key]?.let { it.overlapWith(viewport) > 0f }
                     ?: (visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds)
             }.sortedWith(
                 compareByDescending<Map.Entry<CardKey, Int>> { it.key in manualPins }
-                    .thenByDescending { (key, _) ->
-                        val card = bounds[key]
-                        card != null && isActive(key) &&
-                            card.overlapWith(viewport) >= minOf(card.height * 0.35f, viewport.height * 0.25f)
-                    }
+                    .thenByDescending { (key, _) -> isFullyVisible(bounds[key], viewport) }
                     .thenBy { (key, _) ->
-                        bounds[key]?.let { abs(it.center - viewport.center) }
-                            ?: Float.POSITIVE_INFINITY
+                        val card = bounds[key]
+                        when (edge) {
+                            ScrollEdge.BOTTOM -> -(card?.bottom ?: Float.NEGATIVE_INFINITY)
+                            ScrollEdge.TOP -> card?.top ?: Float.POSITIVE_INFINITY
+                            ScrollEdge.NONE -> {
+                                val distance = card?.let { abs(it.center - viewport.center) }
+                                    ?: Float.POSITIVE_INFINITY
+                                if (isActive(key) && distance.isFinite()) distance - hysteresis else distance
+                            }
+                        }
                     }
                     .thenByDescending { (key, _) -> bounds[key]?.overlapWith(viewport) ?: 0f }
                     .thenBy { it.value },

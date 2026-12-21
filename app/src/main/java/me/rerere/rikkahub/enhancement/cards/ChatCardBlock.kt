@@ -77,7 +77,17 @@ private class CardRuntime {
     val scheduler = CardLoadScheduler()
     var settledVisibleNodes by mutableStateOf<Set<String>>(emptySet())
     var viewportBounds by mutableStateOf<VerticalBounds?>(null)
+    var settledEdge by mutableStateOf(ScrollEdge.NONE)
 }
+
+private data class ScrollReconcileSnapshot(
+    val scrolling: Boolean,
+    val firstItemIndex: Int,
+    val firstItemOffset: Int,
+    val visibleKeys: Set<String>,
+    val viewport: VerticalBounds?,
+    val edge: ScrollEdge,
+)
 
 private val LocalCardRuntime = staticCompositionLocalOf<CardRuntime?> { null }
 
@@ -104,17 +114,25 @@ internal fun HtmlCardHost(
     if (listState != null) {
         LaunchedEffect(runtime, listState, maxActiveCards) {
             snapshotFlow {
-                Triple(
-                    listState.isScrollInProgress,
-                    listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset,
-                    listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet(),
-                ) to runtime.viewportBounds
-            }.collectLatest { (scroll, viewport) ->
-                val (scrolling, _, visibleKeys) = scroll
-                if (!scrolling) {
+                val edge = when {
+                    !listState.canScrollForward -> ScrollEdge.BOTTOM
+                    !listState.canScrollBackward -> ScrollEdge.TOP
+                    else -> ScrollEdge.NONE
+                }
+                ScrollReconcileSnapshot(
+                    scrolling = listState.isScrollInProgress,
+                    firstItemIndex = listState.firstVisibleItemIndex,
+                    firstItemOffset = listState.firstVisibleItemScrollOffset,
+                    visibleKeys = listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet(),
+                    viewport = runtime.viewportBounds,
+                    edge = edge,
+                )
+            }.collectLatest { state ->
+                if (!state.scrolling) {
                     delay(180L)
-                    runtime.settledVisibleNodes = visibleKeys
-                    runtime.pool.reconcileVisible(visibleKeys, maxActiveCards, viewport)
+                    runtime.settledVisibleNodes = state.visibleKeys
+                    runtime.settledEdge = state.edge
+                    runtime.pool.reconcileVisible(state.visibleKeys, maxActiveCards, state.viewport, state.edge)
                 }
             }
         }
@@ -321,16 +339,16 @@ internal fun CardPreview(
             pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
         } else {
             pool.registerCandidate(slotKey, messageDepth)
-            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds)
+            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
         }
         onDispose {
             pool.unregisterCandidate(slotKey)
-            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds)
+            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
         }
     }
     LaunchedEffect(runtime, slotKey, messageDepth) {
         if (!fullscreen && !crashed && pool.registerCandidate(slotKey, messageDepth)) {
-            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds)
+            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
         }
     }
     var handledReloadEpoch by remember(runtime, slotKey) { mutableIntStateOf(reloadEpoch) }
