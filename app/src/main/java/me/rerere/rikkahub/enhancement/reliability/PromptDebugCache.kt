@@ -72,6 +72,7 @@ object PromptDebugCache {
         val snapshot: PromptDebugSnapshot,
         val fingerprints: List<List<List<Int>>>,
         val tokenBreakdown: PromptTokenBreakdown,
+        val toolsFingerprint: String = "",
     )
     private data class Entry(val current: RecordedPrompt, val previous: RecordedPrompt?)
 
@@ -88,6 +89,7 @@ object PromptDebugCache {
         messages: List<UIMessage>,
         expectedGeneration: Long = generation(),
         enabled: () -> Boolean = { true },
+        toolsFingerprint: String = "",
     ) {
         val fingerprints = messages.map { message -> message.parts.map { it.fingerprint() } }
         var remaining = MAX_SNAPSHOT_CHARS
@@ -109,7 +111,10 @@ object PromptDebugCache {
             if (generation != expectedGeneration || !enabled()) return
             val current = PromptDebugSnapshot(conversationId, modelId, Clock.System.now(), snapshots)
             entries[conversationId] =
-                Entry(RecordedPrompt(current, fingerprints, tokenBreakdown), entries[conversationId]?.current)
+                Entry(
+                    RecordedPrompt(current, fingerprints, tokenBreakdown, toolsFingerprint),
+                    entries[conversationId]?.current,
+                )
         }
     }
 
@@ -131,8 +136,9 @@ object PromptDebugCache {
         val old = previous?.messages.orEmpty()
         val new = current.messages
         val sameModel = previous?.modelId == current.modelId
+        val sameTools = entry.previous == null || entry.previous.toolsFingerprint == entry.current.toolsFingerprint
         val limit = minOf(old.size, new.size)
-        val prefix = if (sameModel) {
+        val prefix = if (sameModel && sameTools) {
             val previousFingerprints = checkNotNull(entry.previous).fingerprints
             (0 until limit).firstOrNull {
                 old[it] != new[it] || previousFingerprints[it] != entry.current.fingerprints[it]
@@ -166,7 +172,7 @@ object PromptDebugCache {
             retainedAfter.startsWith(beforeText)
         val kind = when {
             previous == null -> PrefixDivergenceKind.FIRST_REQUEST
-            !sameModel -> PrefixDivergenceKind.CONTENT_CHANGED
+            !sameModel || !sameTools -> PrefixDivergenceKind.CONTENT_CHANGED
             prefix == old.size -> PrefixDivergenceKind.APPEND_ONLY
             before != null && after != null && before.role == after.role && after.charCount > before.charCount &&
                 (appendedParts || trailingTextGrew) ->
@@ -176,7 +182,7 @@ object PromptDebugCache {
                 PrefixDivergenceKind.INSERTED_OR_REMOVED
             else -> PrefixDivergenceKind.CONTENT_CHANGED
         }
-        val changedAt = if (sameModel && before?.role == after?.role) {
+        val changedAt = if (sameModel && sameTools && before?.role == after?.role) {
             (0 until minOf(beforeText.length, afterText.length)).firstOrNull { beforeText[it] != afterText[it] }
                 ?: minOf(beforeText.length, afterText.length)
         } else {
@@ -189,7 +195,8 @@ object PromptDebugCache {
         val divergenceIndex = prefix.takeUnless {
             kind == PrefixDivergenceKind.FIRST_REQUEST || kind == PrefixDivergenceKind.APPEND_ONLY
         }
-        val showSnippets = divergenceIndex != null && !(kind == PrefixDivergenceKind.PREFIX_APPENDED && beforeTruncated)
+        val showSnippets = sameModel && sameTools && divergenceIndex != null &&
+            !(kind == PrefixDivergenceKind.PREFIX_APPENDED && beforeTruncated)
         return PromptCacheDiagnosis(
             conversationId = conversationId,
             modelId = current.modelId,
@@ -214,10 +221,10 @@ object PromptDebugCache {
                 } else {
                     "第 ${prefix + 1} 条消息从第 $changedAt 字起尾部追加"
                 }
-                PrefixDivergenceKind.CONTENT_CHANGED -> if (sameModel) {
-                    "第 ${prefix + 1} 条消息在第 $changedAt 字处发生内容变化"
-                } else {
-                    "切换了模型，前缀缓存重新计算"
+                PrefixDivergenceKind.CONTENT_CHANGED -> when {
+                    !sameModel -> "切换了模型，前缀缓存重新计算"
+                    !sameTools -> "工具定义发生变化，前缀缓存重新计算"
+                    else -> "第 ${prefix + 1} 条消息在第 $changedAt 字处发生内容变化"
                 }
                 PrefixDivergenceKind.INSERTED_OR_REMOVED -> "第 ${prefix + 1} 条位置发生消息增删"
             },
@@ -229,7 +236,7 @@ object PromptDebugCache {
     }
 
     private val attributedBlock = Regex(
-        """<(memory_system|memory_format|memory_pre_recall|UploadFile|image_file_ocr)\b[^>]*>.*?</\1>""",
+        """<(memory_system|memory_format|memory_pre_recall|lorebook_context|extension_context|UploadFile|image_file_ocr)\b[^>]*>.*?</\1>""",
         RegexOption.DOT_MATCHES_ALL,
     )
 
@@ -262,10 +269,11 @@ object PromptDebugCache {
                         var ordinary = 0.0
                         for (match in attributedBlock.findAll(text)) {
                             ordinary += tokenWeight(text.substring(start, match.range.first))
-                            val category = if (match.groupValues[1].startsWith("memory_")) {
-                                TokenCategory.MEMORY
-                            } else {
-                                TokenCategory.DOCUMENT
+                            val category = when {
+                                match.groupValues[1].startsWith("memory_") -> TokenCategory.MEMORY
+                                match.groupValues[1] == "lorebook_context" ||
+                                    match.groupValues[1] == "extension_context" -> TokenCategory.SYSTEM
+                                else -> TokenCategory.DOCUMENT
                             }
                             weights[category.ordinal] += tokenWeight(match.value)
                             start = match.range.last + 1

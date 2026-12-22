@@ -2494,6 +2494,7 @@
   <string name="ex_reliability_reason_full_match">تطابق الطلب السابق بالكامل مع بادئة الطلب الحالي.</string>
   <string name="ex_reliability_reason_inserted_removed">أُدرجت رسالة أو حُذفت عند الموضع %1$d.</string>
   <string name="ex_reliability_reason_model_changed">تغيّر النموذج، لذا أُعيد حساب ذاكرة التخزين المؤقت للبادئات.</string>
+  <string name="ex_reliability_reason_tools_changed">تغيّرت تعريفات الأدوات، لذا أُعيد حساب ذاكرة التخزين المؤقت للبادئات.</string>
   <string name="ex_reliability_recover_reasoning">استعادة الردود من الاستدلال</string>
   <string name="ex_reliability_recover_reasoning_description">استخدام الاستدلال ردًا عند غياب نص الرد</string>
   <string name="ex_reliability_retry_empty">إعادة المحاولة تلقائيًا عند تلقّي رد فارغ</string>

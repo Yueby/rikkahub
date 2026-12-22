@@ -2494,6 +2494,7 @@
   <string name="ex_reliability_reason_full_match">Die vorherige Anfrage stimmt vollständig mit dem Präfix überein.</string>
   <string name="ex_reliability_reason_inserted_removed">An Position %1$d wurde eine Nachricht eingefügt oder entfernt.</string>
   <string name="ex_reliability_reason_model_changed">Das Modell wurde gewechselt. Der Präfix-Cache wurde neu berechnet.</string>
+  <string name="ex_reliability_reason_tools_changed">Die Werkzeugdefinitionen haben sich geändert. Der Präfix-Cache wurde neu berechnet.</string>
   <string name="ex_reliability_recover_reasoning">Antworten aus dem Reasoning wiederherstellen</string>
   <string name="ex_reliability_recover_reasoning_description">Verwendet das Reasoning als Antwort, wenn kein Antworttext zurückgegeben wird.</string>
   <string name="ex_reliability_retry_empty">Bei leeren Antworten automatisch erneut versuchen</string>

@@ -45,6 +45,7 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.metadataAs
 import me.rerere.ai.ui.toMetadata
+import me.rerere.ai.util.KeyRoulette
 import me.rerere.ai.util.configureReferHeaders
 import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
@@ -96,6 +97,7 @@ internal fun ProviderSetting.Google.interactionsUrl(): String {
 internal class InteractionsAPI(
     private val client: OkHttpClient,
     private val authorize: suspend (ProviderSetting.Google, Request) -> Request = { _, request -> request },
+    private val onKeyLevelFailure: (ProviderSetting.Google, Request, String?) -> Unit = { _, _, _ -> },
 ) {
     suspend fun generateText(
         providerSetting: ProviderSetting.Google,
@@ -108,6 +110,9 @@ internal class InteractionsAPI(
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
+                if (KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                    onKeyLevelFailure(providerSetting, request, params.sessionId)
+                }
                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
             }
             val bodyJson = json.parseToJsonElement(response.body.string()).jsonObject
@@ -155,6 +160,9 @@ internal class InteractionsAPI(
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 var exception = t
+                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                    onKeyLevelFailure(providerSetting, request, params.sessionId)
+                }
 
                 val bodyRaw = response?.body?.stringSafe()
                 try {

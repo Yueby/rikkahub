@@ -127,6 +127,9 @@ object PlaceholderTransformer : InputMessageTransformer, KoinComponent {
         }
     }
 
+    internal fun resolveText(text: String, ctx: TransformerContext): String =
+        replacePlaceholders(text = text, ctx = ctx, settingsStore = get<SettingsStore>())
+
     private fun replacePlaceholders(
         text: String,
         ctx: TransformerContext,

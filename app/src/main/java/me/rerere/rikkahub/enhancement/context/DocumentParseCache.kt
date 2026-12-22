@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.enhancement.context
 
 import java.io.File
+import java.net.URI
 
 const val MAX_DOCUMENT_BYTES = 5L * 1024 * 1024
 const val MAX_DOCUMENT_PROMPT_CHARS = 64_000
@@ -22,4 +23,21 @@ fun readBoundedCached(file: File, mime: String, fileName: String, parse: (File, 
         synchronized(documents) { documents[key] = text }
     }
     return text
+}
+
+/**
+ * 估算本地文档附件展开后的字符数：优先返回解析缓存中的精确长度，未命中缓存时退回有界文件大小。
+ */
+internal fun cachedDocumentChars(url: String, mime: String): Long {
+    val file = runCatching {
+        val uri = URI(url)
+        if (uri.scheme.equals("file", ignoreCase = true)) File(uri) else null
+    }.getOrNull() ?: return 0L
+    if (!file.isFile) return 0L
+    val length = file.length()
+    val canonical =
+        runCatching { file.canonicalPath }.getOrNull() ?: return length.coerceAtMost(MAX_DOCUMENT_PROMPT_CHARS.toLong())
+    val key = DocumentKey(canonical, file.lastModified(), length, mime)
+    synchronized(documents) { documents[key] }?.let { return it.length.toLong() }
+    return length.coerceAtMost(MAX_DOCUMENT_PROMPT_CHARS.toLong())
 }

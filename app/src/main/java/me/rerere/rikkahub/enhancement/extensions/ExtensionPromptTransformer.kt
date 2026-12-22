@@ -5,14 +5,26 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.TransformerContext
+import me.rerere.rikkahub.enhancement.context.AnchorSlot
+import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
 import me.rerere.rikkahub.enhancement.context.appendDynamicContextToLatestRealUser
 
 object ExtensionPromptTransformer : InputMessageTransformer {
     override suspend fun transform(ctx: TransformerContext, messages: List<UIMessage>): List<UIMessage> {
+        val conversationId = ctx.conversationId?.toString()
+        val stabilize = ctx.settings.enhancementSetting.enablePrefixStabilization
+        val store = ctx.anchorStore ?: ConversationContextAnchors.defaultStore
         val ids = ctx.assistant.enabledExtensionIds
-        if (ids.isEmpty()) return messages
+        if (ids.isEmpty()) {
+            if (stabilize && conversationId != null) {
+                store.clearSlot(conversationId, AnchorSlot.EXTENSION_PROMPT)
+            }
+            return messages
+        }
         val repository = ExtensionRepository.forContext(ctx.context)
-        val prompt = repository.selected(ids, ExtensionCapability.PROMPT)
+        val selected = repository.selected(ids, ExtensionCapability.PROMPT)
+        val scopeKey = selected.map { it.manifest.id }.sorted().joinToString(",")
+        val prompt = selected
             .mapNotNull {
                 repository.runtime.runPrompt(
                     it,
@@ -21,7 +33,20 @@ object ExtensionPromptTransformer : InputMessageTransformer {
                 )?.takeIf(String::isNotBlank)
             }
             .joinToString("\n\n")
-        return injectPrompt(messages, prompt, ctx.settings.enhancementSetting.enablePrefixStabilization)
+        if (stabilize && conversationId != null) {
+            val wrapped = prompt.takeIf(String::isNotBlank)?.let { "<extension_context>\n$it\n</extension_context>" }
+            val anchored = store.syncSnapshot(
+                conversationId = conversationId,
+                messages = messages,
+                slot = AnchorSlot.EXTENSION_PROMPT,
+                text = wrapped,
+                active = prompt.isNotBlank(),
+                maxSnapshots = 2,
+                scopeKey = scopeKey,
+            )
+            if (anchored) return messages
+        }
+        return injectPrompt(messages, prompt, stabilize)
     }
 
     internal fun injectPrompt(messages: List<UIMessage>, prompt: String, stabilize: Boolean): List<UIMessage> {

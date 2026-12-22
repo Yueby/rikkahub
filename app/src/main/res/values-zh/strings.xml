@@ -2498,6 +2498,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_reliability_reason_full_match">上一轮请求作为完整前缀命中</string>
   <string name="ex_reliability_reason_inserted_removed">第 %1$d 条位置发生消息增删</string>
   <string name="ex_reliability_reason_model_changed">切换了模型，前缀缓存重新计算</string>
+  <string name="ex_reliability_reason_tools_changed">工具定义发生变化，前缀缓存重新计算</string>
   <string name="ex_reliability_recover_reasoning">思考误当正文修复</string>
   <string name="ex_reliability_recover_reasoning_description">无正文时将思考内容提升为回复</string>
   <string name="ex_reliability_retry_empty">防空回复自动重试</string>

@@ -126,6 +126,24 @@ class PromptDebugCacheTest {
     }
 
     @Test
+    fun flagsPrefixInvalidationWhenToolDefinitionsChange() {
+        val messages = listOf(UIMessage.system("system"), UIMessage.user("hello"))
+        PromptDebugCache.record("chat", "model", messages, toolsFingerprint = "tool_a|desc|schema1")
+        PromptDebugCache.record(
+            "chat",
+            "model",
+            messages + UIMessage.assistant("hi"),
+            toolsFingerprint = "tool_a|desc|schema1\ntool_b|desc|schema2",
+        )
+        val diagnosis = checkNotNull(PromptDebugCache.diagnose("chat"))
+        assertEquals(PrefixDivergenceKind.CONTENT_CHANGED, diagnosis.divergenceKind)
+        assertEquals(0, diagnosis.hitRatePercent)
+        assertEquals("工具定义发生变化，前缀缓存重新计算", diagnosis.divergenceSummary)
+        assertNull(diagnosis.beforeSnippet)
+        assertNull(diagnosis.afterSnippet)
+    }
+
+    @Test
     fun locatesMidConversationChangeAndMasksBinary() {
         val before = listOf(UIMessage.system("system"), UIMessage.user("price 10"), UIMessage.assistant("answer"))
         PromptDebugCache.record("chat", "model", before)

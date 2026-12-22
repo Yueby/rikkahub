@@ -52,6 +52,8 @@ import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.enhancement.context.AnchorSlot
+import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
 import me.rerere.rikkahub.enhancement.context.MemoryPreRecall
 import me.rerere.rikkahub.enhancement.context.PrefixStabilizer
 import me.rerere.rikkahub.enhancement.context.TransientContextPruner
@@ -239,7 +241,8 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         compressPrompt: String,
     ): String {
-        val (requestMessages, params) = buildStep(turn, messages)
+        // 部分压缩只传历史前缀切片，必须使用锚点与水位线的独立副本，防止破坏正常聊天的冻结状态
+        val (requestMessages, params) = buildStep(turn, messages, ephemeral = true)
         // 压缩指令不经过输入转换器，模板转换器会把其中的花括号当成模板语法
         val result = withRetry(
             policy = turn.settings.retryPolicy(),
@@ -271,12 +274,62 @@ class ChatRequestFactory(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
+        ephemeral: Boolean = false,
     ): StepRequest {
         val assistant = turn.assistant
+        val conversationIdStr = turn.conversationId.toString()
+        val stabilize = turn.settings.enhancementSetting.enablePrefixStabilization
+        val anchorStore = if (ephemeral) {
+            ConversationContextAnchors.snapshotCopy(conversationIdStr)
+        } else {
+            ConversationContextAnchors.defaultStore
+        }
+        val pruningStore = if (ephemeral) {
+            TransientContextPruner.snapshotCopy(conversationIdStr)
+        } else {
+            TransientContextPruner.defaultWatermarks
+        }
         val contextMessages = messages.limitContext(assistant.contextMessageLimit)
         val recallEnabled = assistant.enableMemory && turn.settings.enhancementSetting.enableMemoryPreRecall
         val recallQuery = if (recallEnabled) MemoryPreRecall.rawQuery(contextMessages) else ""
         val pruningEnabled = turn.settings.enhancementSetting.enableTransientContextPruning
+        // 每步重新读取最新记忆列表：正常写操作受同轮冻结保护不破坏前缀缓存，
+        // 而一旦发生 memory_delete，下一步即可立刻感知并剔除已删除记忆。
+        val currentMemories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList()
+        val memoryPrompt = if (assistant.enableMemory) buildMemoryPrompt(currentMemories).trim() else ""
+        val memoryScopeKey = "${assistant.memoryId}|${assistant.enableMemory}"
+        val existingMemoryPaths = currentMemories.mapTo(HashSet()) { it.path }
+        if (stabilize) {
+            anchorStore.ensureAssistantScope(conversationIdStr, assistant.id.toString())
+            // 若用户删除了任意记忆文件（含 /profile.md 或 /preferences.md），立即淘汰引用它的旧快照块
+            anchorStore.retainSourcePaths(conversationIdStr, AnchorSlot.MEMORY_STATE, existingMemoryPaths)
+        }
+        val memoryAnchored = if (stabilize) {
+            anchorStore.syncSnapshot(
+                conversationId = conversationIdStr,
+                messages = contextMessages,
+                slot = AnchorSlot.MEMORY_STATE,
+                text = memoryPrompt,
+                active = assistant.enableMemory,
+                maxSnapshots = 2,
+                scopeKey = memoryScopeKey,
+                sourcePaths = existingMemoryPaths,
+            )
+        } else {
+            false
+        }
+        if (stabilize && !recallEnabled) {
+            anchorStore.clearSlot(conversationIdStr, AnchorSlot.MEMORY_RECALL)
+        }
+        // 在原始消息上一次性确定本步的瞬态折叠边界，供 Phase A 与 Phase B 共用，避免同一附件两阶段重复计数
+        val pruningBoundaryId = TransientContextPruner.resolveStepBoundaryMessageId(
+            conversationId = conversationIdStr,
+            messages = contextMessages,
+            enabled = pruningEnabled,
+            model = turn.model,
+            useHysteresis = stabilize,
+            store = pruningStore,
+        )
         val transformedMessages = buildList {
             val system = buildString {
                 val effectiveSystemPrompt =
@@ -289,25 +342,27 @@ class ChatRequestFactory(
                     append(effectiveSystemPrompt)
                 }
 
-                // 记忆
-                if (assistant.enableMemory) {
-                    appendLine()
-                    append(buildMemoryPrompt(turn.memories))
+                // 记忆：前缀稳定开启且成功锚定到用户消息时移出 system prompt，避免后台整理记忆打断首条前缀缓存
+                if (assistant.enableMemory && !memoryAnchored && memoryPrompt.isNotEmpty()) {
+                    if (isNotEmpty()) appendLine()
+                    append(memoryPrompt)
                 }
-                // 工具prompt
+                // 工具 prompt：跳过空说明，避免空行随工具数量抖动导致前缀分叉
                 turn.tools.forEach { tool ->
-                    appendLine()
-                    append(tool.systemPrompt(turn.model, messages))
+                    val toolPrompt = tool.systemPrompt(turn.model, messages)
+                    if (toolPrompt.isNotBlank()) {
+                        if (isNotEmpty()) appendLine()
+                        append(toolPrompt)
+                    }
                 }
             }
             if (system.isNotBlank()) {
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
             }
             addAll(
-                TransientContextPruner.foldAttachments(
-                    contextMessages,
-                    pruningEnabled,
-                    turn.model
+                TransientContextPruner.foldAttachmentsUpTo(
+                    messages = contextMessages,
+                    boundaryMessageId = pruningBoundaryId,
                 ).withContinuationHint()
             )
         }.transforms(
@@ -319,14 +374,31 @@ class ChatRequestFactory(
             processingStatus = processingStatus,
             workspaceCwd = turn.workspaceCwd,
             conversationId = turn.conversationId,
-            memories = turn.memories,
+            memories = currentMemories,
+            anchorStore = anchorStore,
         )
         val withRecall = if (recallEnabled) {
-            MemoryPreRecall.recall(transformedMessages, turn.memories, recallQuery)
+            MemoryPreRecall.recallWithAnchors(
+                conversationId = conversationIdStr,
+                messages = transformedMessages,
+                memories = currentMemories,
+                queryText = recallQuery,
+                stabilizePrefix = stabilize,
+                scopeKey = memoryScopeKey,
+                anchorStore = anchorStore,
+            )
         } else {
             transformedMessages
         }
-        val requestMessages = TransientContextPruner.prune(withRecall, pruningEnabled, turn.model).expandNotices()
+        val withAnchors = if (stabilize) {
+            anchorStore.apply(conversationIdStr, withRecall)
+        } else {
+            withRecall
+        }
+        val requestMessages = TransientContextPruner.pruneUpTo(
+            messages = withAnchors,
+            boundaryMessageId = pruningBoundaryId,
+        ).expandNotices()
         val params = TextGenerationParams(
             model = turn.model,
             temperature = assistant.temperature,

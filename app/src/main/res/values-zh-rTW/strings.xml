@@ -2494,6 +2494,7 @@
   <string name="ex_reliability_reason_full_match">上一輪請求與本次請求的前綴完全相符</string>
   <string name="ex_reliability_reason_inserted_removed">第 %1$d 則訊息的位置有新增或刪除</string>
   <string name="ex_reliability_reason_model_changed">切換了模型，前綴快取重新計算</string>
+  <string name="ex_reliability_reason_tools_changed">工具定義已變更，前綴快取重新計算</string>
   <string name="ex_reliability_recover_reasoning">以推理內容補足回覆</string>
   <string name="ex_reliability_recover_reasoning_description">回覆本文為空時，以推理內容作為回覆</string>
   <string name="ex_reliability_retry_empty">空白回覆時自動重試</string>

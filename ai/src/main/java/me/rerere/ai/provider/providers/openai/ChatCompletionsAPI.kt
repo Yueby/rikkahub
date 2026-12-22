@@ -92,13 +92,14 @@ class ChatCompletionsAPI(
                 providerSetting = providerSetting
             )
 
+        val selectedKey = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString(), params.sessionId)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .addHeader(
                 "Authorization",
-                "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
+                "Bearer $selectedKey"
             )
             .configureReferHeaders(providerSetting.baseUrl)
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
@@ -108,6 +109,14 @@ class ChatCompletionsAPI(
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
+            if (KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                keyRoulette.markKeyFailed(
+                    providerSetting.apiKey,
+                    providerSetting.id.toString(),
+                    params.sessionId,
+                    selectedKey
+                )
+            }
             throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
         }
 
@@ -147,13 +156,14 @@ class ChatCompletionsAPI(
             stream = true,
         )
 
+        val selectedKey = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString(), params.sessionId)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .addHeader(
                 "Authorization",
-                "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
+                "Bearer $selectedKey"
             )
             .addHeader("Content-Type", "application/json")
             .configureReferHeaders(providerSetting.baseUrl)
@@ -194,6 +204,14 @@ class ChatCompletionsAPI(
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 var exception = t
+                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                    keyRoulette.markKeyFailed(
+                        providerSetting.apiKey,
+                        providerSetting.id.toString(),
+                        params.sessionId,
+                        selectedKey
+                    )
+                }
 
                 t?.printStackTrace()
                 println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")

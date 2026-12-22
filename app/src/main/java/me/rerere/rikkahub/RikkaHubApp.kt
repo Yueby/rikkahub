@@ -42,7 +42,9 @@ import me.rerere.rikkahub.di.dataSourceModule
 import me.rerere.rikkahub.di.repositoryModule
 import me.rerere.rikkahub.di.viewModelModule
 import me.rerere.rikkahub.enhancement.cards.CardStateStore
+import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
 import me.rerere.rikkahub.enhancement.context.PrefixStabilizer
+import me.rerere.rikkahub.enhancement.context.TransientContextPruner
 import me.rerere.rikkahub.enhancement.reliability.PromptDebugCache
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.MediaCreationService
@@ -228,6 +230,8 @@ class RikkaHubApp : Application() {
             get<ChatService>().conversationDeletedFlow.collect { id ->
                 PromptDebugCache.clear(id.toString())
                 PrefixStabilizer.clear(id.toString())
+                ConversationContextAnchors.clear(id.toString())
+                TransientContextPruner.clear(id.toString())
                 try {
                     store.deleteConversation(id.toString())
                 } catch (e: IOException) {

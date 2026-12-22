@@ -297,11 +297,12 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         params: TextGenerationParams,
     ): TextGenerationResult {
         val requestBody = buildMessageRequest(providerSetting, messages, params)
+        val selectedKey = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString(), params.sessionId)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/messages")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
-            .addHeader("x-api-key", keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString()))
+            .addHeader("x-api-key", selectedKey)
             .addHeader("anthropic-version", ANTHROPIC_VERSION)
             .configureReferHeaders(providerSetting.baseUrl)
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
@@ -311,6 +312,14 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
+            if (KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                keyRoulette.markKeyFailed(
+                    providerSetting.apiKey,
+                    providerSetting.id.toString(),
+                    params.sessionId,
+                    selectedKey
+                )
+            }
             throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
         }
 
@@ -347,11 +356,12 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         params: TextGenerationParams,
     ): Flow<StreamChunk> = callbackFlow {
         val requestBody = buildMessageRequest(providerSetting, messages, params, stream = true)
+        val selectedKey = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString(), params.sessionId)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/messages")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
-            .addHeader("x-api-key", keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString()))
+            .addHeader("x-api-key", selectedKey)
             .addHeader("anthropic-version", ANTHROPIC_VERSION)
             .addHeader("Content-Type", "application/json")
             .configureReferHeaders(providerSetting.baseUrl)
@@ -394,6 +404,14 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 var exception = t
+                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                    keyRoulette.markKeyFailed(
+                        providerSetting.apiKey,
+                        providerSetting.id.toString(),
+                        params.sessionId,
+                        selectedKey
+                    )
+                }
 
                 t?.printStackTrace()
                 Log.e(TAG, "onFailure: ${t?.javaClass?.name} ${t?.message} / $response")

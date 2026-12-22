@@ -12,6 +12,7 @@ import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.EnhancementSetting
+import me.rerere.rikkahub.enhancement.context.sha256Hex
 import kotlin.uuid.Uuid
 
 private val responseMarker = Regex("^\\s*response:", RegexOption.IGNORE_CASE)
@@ -164,12 +165,26 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
 
     private fun record(params: TextGenerationParams, messages: List<UIMessage>) {
         if (setting.enablePromptCacheDiagnostics && diagnosticsEnabled()) {
+            val rawToolsSpec = buildString {
+                params.tools.forEach { tool ->
+                    append("fn:").append(tool.name).append('|')
+                        .append(tool.description).append('|')
+                        .append(tool.parameters()).append('\n')
+                }
+                params.model.tools
+                    .map { it.toString() }
+                    .sorted()
+                    .forEach { builtIn ->
+                        append("builtin:").append(builtIn).append('\n')
+                    }
+            }
             PromptDebugCache.record(
-                conversationId.toString(),
-                params.model.modelId,
-                messages,
-                diagnosticsGeneration,
-                diagnosticsEnabled,
+                conversationId = conversationId.toString(),
+                modelId = params.model.modelId,
+                messages = messages,
+                expectedGeneration = diagnosticsGeneration,
+                enabled = diagnosticsEnabled,
+                toolsFingerprint = if (rawToolsSpec.isEmpty()) "" else sha256Hex(rawToolsSpec),
             )
         }
     }

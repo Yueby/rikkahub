@@ -87,6 +87,7 @@ internal class ResponsesEndpoint(
     val capabilities: ResponseProviderCapabilities = ResponseProviderCapabilities(),
     // 构建请求时调用，负责请求头和鉴权；可挂起，以便先刷新 token
     val configureRequest: suspend Request.Builder.() -> Unit,
+    val onKeyLevelFailure: (() -> Unit)? = null,
 )
 
 class ResponseAPI(
@@ -105,16 +106,22 @@ class ResponseAPI(
         params: TextGenerationParams
     ): Flow<StreamChunk> = streamText(providerSetting.toResponsesEndpoint(params), messages, params)
 
-    private fun ProviderSetting.OpenAI.toResponsesEndpoint(params: TextGenerationParams) = ResponsesEndpoint(
-        url = "$baseUrl$responsesPath",
-        capabilities = resolveResponseProviderCapabilities(baseUrl.toHttpUrl().host),
-        configureRequest = {
-            headers(mergeCustomHeaders(params.customHeaders))
-            addHeader("Authorization", "Bearer ${keyRoulette.next(apiKey, id.toString())}")
-            configureReferHeaders(baseUrl)
-            configureSessionHeaders(baseUrl, params.sessionId)
-        },
-    )
+    private fun ProviderSetting.OpenAI.toResponsesEndpoint(params: TextGenerationParams): ResponsesEndpoint {
+        val selectedKey = keyRoulette.next(apiKey, id.toString(), params.sessionId)
+        return ResponsesEndpoint(
+            url = "$baseUrl$responsesPath",
+            capabilities = resolveResponseProviderCapabilities(baseUrl.toHttpUrl().host),
+            configureRequest = {
+                headers(mergeCustomHeaders(params.customHeaders))
+                addHeader("Authorization", "Bearer $selectedKey")
+                configureReferHeaders(baseUrl)
+                configureSessionHeaders(baseUrl, params.sessionId)
+            },
+            onKeyLevelFailure = {
+                keyRoulette.markKeyFailed(apiKey, id.toString(), params.sessionId, selectedKey)
+            },
+        )
+    }
 
     internal suspend fun generateText(
         endpoint: ResponsesEndpoint,
@@ -139,6 +146,9 @@ class ResponseAPI(
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
+                if (KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                    endpoint.onKeyLevelFailure?.invoke()
+                }
                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
             }
 
@@ -197,6 +207,9 @@ class ResponseAPI(
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 var exception = t
+                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                    endpoint.onKeyLevelFailure?.invoke()
+                }
 
                 t?.printStackTrace()
                 println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")

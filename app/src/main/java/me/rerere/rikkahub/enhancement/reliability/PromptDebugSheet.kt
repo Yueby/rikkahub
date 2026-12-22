@@ -772,6 +772,7 @@ private fun localizedDivergenceSummary(diagnosis: PromptCacheDiagnosis): String 
         }
         PrefixDivergenceKind.CONTENT_CHANGED -> when {
             diagnosis.divergenceSummary == "切换了模型，前缀缓存重新计算" -> stringResource(R.string.ex_reliability_reason_model_changed)
+            diagnosis.divergenceSummary == "工具定义发生变化，前缀缓存重新计算" -> stringResource(R.string.ex_reliability_reason_tools_changed)
             characterOffset == null -> stringResource(R.string.ex_reliability_reason_changed_generic, messageNumber)
             else -> stringResource(R.string.ex_reliability_reason_changed, messageNumber, characterOffset)
         }
