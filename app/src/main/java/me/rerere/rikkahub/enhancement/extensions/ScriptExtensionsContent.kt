@@ -172,12 +172,12 @@ internal fun ExtensionUrlImportButton() {
     var error by remember { mutableStateOf<String?>(null) }
 
     FilledTonalButton(onClick = { showDialog = true }) {
-        Text("从链接导入")
+        Text(stringResource(R.string.ex_ext_import_link))
     }
     if (showDialog) {
         AlertDialog(
             onDismissRequest = { if (!importing) showDialog = false },
-            title = { Text("从链接导入扩展") },
+            title = { Text(stringResource(R.string.ex_ext_import_link_title)) },
             text = {
                 OutlinedTextField(
                     value = url,
@@ -185,7 +185,7 @@ internal fun ExtensionUrlImportButton() {
                         url = it
                         error = null
                     },
-                    label = { Text("HTTPS 直链（.js 或 .zip）") },
+                    label = { Text(stringResource(R.string.ex_ext_import_link_hint)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     enabled = !importing,
@@ -204,22 +204,22 @@ internal fun ExtensionUrlImportButton() {
                                 val extension = repository.installFromUrl(url)
                                 showDialog = false
                                 url = ""
-                                toaster.show("已导入「${extension.manifest.name}」")
+                                toaster.show(context.getString(R.string.ex_ext_imported, extension.manifest.name))
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                error = e.message ?: "扩展导入失败"
+                                error = e.message ?: context.getString(R.string.ex_ext_import_link_failed)
                             } finally {
                                 importing = false
                             }
                         }
                     },
                 ) {
-                    Text(if (importing) "正在导入…" else "导入")
+                    Text(stringResource(if (importing) R.string.ex_ext_importing else R.string.ex_ext_import))
                 }
             },
             dismissButton = {
-                TextButton(enabled = !importing, onClick = { showDialog = false }) { Text("取消") }
+                TextButton(enabled = !importing, onClick = { showDialog = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }

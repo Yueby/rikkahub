@@ -396,30 +396,31 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                             scope.launch {
                                 try {
                                     val result = repository.checkAndUpdateFromUrl(extensionId)
-                                    toaster.show(
-                                        when (result) {
-                                            UpdateExtensionResult.UPDATED -> "扩展已更新"
-                                            UpdateExtensionResult.UP_TO_DATE -> "当前已是最新版本"
-                                        }
-                                    )
+                                    val messageRes = when (result) {
+                                        UpdateExtensionResult.UPDATED -> R.string.ex_ext_updated
+                                        UpdateExtensionResult.UP_TO_DATE -> R.string.ex_ext_up_to_date
+                                    }
+                                    toaster.show(context.getString(messageRes))
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
-                                    toaster.show("检查更新失败：${e.message.orEmpty()}")
+                                    val reason = e.message ?: context.getString(R.string.ex_ext_unknown_error)
+                                    toaster.show(context.getString(R.string.ex_ext_check_update_failed, reason))
                                 } finally {
                                     isBusy = false
                                 }
                             }
                         },
-                    ) { Text("检查更新") }
+                    ) { Text(stringResource(R.string.ex_ext_check_update)) }
                 }
                 FilledTonalButton(onClick = {
                     scope.launch {
                         val prompt = buildExtensionDebugPrompt(extension, ExtensionLogStore.logsFor(extensionId))
-                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("扩展 AI 调试包", prompt)))
-                        toaster.show("已复制 AI 调试包")
+                        val label = context.getString(R.string.ex_ext_debug_package)
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, prompt)))
+                        toaster.show(context.getString(R.string.ex_ext_debug_package_copied))
                     }
-                }) { Text("复制 AI 调试包") }
+                }) { Text(stringResource(R.string.ex_ext_copy_debug_package)) }
             }
 
             when (selectedTab) {

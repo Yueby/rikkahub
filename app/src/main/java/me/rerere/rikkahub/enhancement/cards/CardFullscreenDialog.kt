@@ -142,7 +142,7 @@ internal fun CardFullscreenDialog(
                                             } catch (error: CancellationException) {
                                                 throw error
                                             } catch (_: Exception) {
-                                                Toast.makeText(context, "分享图片失败", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, R.string.ex_card_share_image_failed, Toast.LENGTH_SHORT).show()
                                             } finally {
                                                 exporting = false
                                             }
@@ -153,7 +153,7 @@ internal fun CardFullscreenDialog(
                                 if (exporting) {
                                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                                 } else {
-                                    Icon(HugeIcons.Share04, "分享图片", Modifier.size(20.dp))
+                                    Icon(HugeIcons.Share04, stringResource(R.string.ex_card_share_image), Modifier.size(20.dp))
                                 }
                             }
                         }

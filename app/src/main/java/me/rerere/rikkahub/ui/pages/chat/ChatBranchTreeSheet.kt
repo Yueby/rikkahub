@@ -25,6 +25,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.datetime.LocalDateTime
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.utils.generateUnifiedDiff
@@ -78,12 +81,13 @@ internal fun buildBranchTreeEntries(nodes: List<MessageNode>): List<BranchNodeEn
         )
     }
 
-internal fun branchComparisonSummary(first: String, second: String): List<String> {
+// Null indicates that the texts are too large to compare.
+internal fun branchComparisonSummary(first: String, second: String): List<String>? {
     if (first == second) return emptyList()
     if (first.length > 16_000 || second.length > 16_000 ||
         first.count { it == '\n' } > 300 || second.count { it == '\n' } > 300
     ) {
-        return listOf("正文差异过长，请查看下方两条分支。")
+        return null
     }
     return generateUnifiedDiff(first, second, "branch", contextLines = 0)
         ?.lines()?.drop(2).orEmpty()
@@ -106,13 +110,13 @@ internal fun ChatBranchTreeSheet(
         ),
     ) {
         Text(
-            "分支树",
+            stringResource(R.string.chat_page_branch_tree_title),
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
             style = MaterialTheme.typography.titleLargeEmphasized,
         )
         if (entries.isEmpty()) {
             Text(
-                "当前对话还没有分支。编辑消息或重新生成回复后，可在这里查看各个版本。",
+                stringResource(R.string.chat_page_branch_tree_empty),
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             )
         } else {
@@ -121,20 +125,29 @@ internal fun ChatBranchTreeSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(entries, key = { it.id.toString() }) { entry ->
-                    val role = when (entry.role) {
-                        MessageRole.USER -> "用户"
-                        MessageRole.ASSISTANT -> "助手"
-                        MessageRole.SYSTEM -> "系统"
-                        MessageRole.TOOL -> "工具"
-                    }
+                    val role = stringResource(
+                        when (entry.role) {
+                            MessageRole.USER -> R.string.chat_page_branch_tree_role_user
+                            MessageRole.ASSISTANT -> R.string.chat_page_branch_tree_role_assistant
+                            MessageRole.SYSTEM -> R.string.chat_page_branch_tree_role_system
+                            MessageRole.TOOL -> R.string.chat_page_branch_tree_role_tool
+                        },
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CardGroup(title = { Text("第 ${entry.turn} 条消息 · $role · ${entry.branches.size} 个分支") }) {
+                        CardGroup(title = {
+                            Text(stringResource(R.string.chat_page_branch_tree_node, entry.turn, role, entry.branches.size))
+                        }) {
                             entry.branches.forEachIndexed { index, branch ->
                                 val selected = index == entry.selectIndex
                                 item(
                                     onClick = { onSelect(entry.id, index) },
                                     headlineContent = {
-                                        Text("分支 ${index + 1}" + if (selected) " · 当前" else "")
+                                        val labelRes = if (selected) {
+                                            R.string.chat_page_branch_tree_current
+                                        } else {
+                                            R.string.chat_page_branch_tree_branch
+                                        }
+                                        Text(stringResource(labelRes, index + 1))
                                     },
                                     supportingContent = {
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -142,7 +155,7 @@ internal fun ChatBranchTreeSheet(
                                             val time = branch.createdAt.toString().replace('T', ' ').take(16)
                                             Text(listOfNotNull(model, time).joinToString(" · "))
                                             Text(
-                                                branch.preview.ifBlank { "此分支没有正文" },
+                                                branch.preview.ifBlank { stringResource(R.string.chat_page_branch_tree_no_text) },
                                                 maxLines = 3,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -153,7 +166,12 @@ internal fun ChatBranchTreeSheet(
                         }
                         val comparing = compareNode == entry.id
                         FilledTonalButton(onClick = { compareNode = if (comparing) null else entry.id }) {
-                            Text(if (comparing) "收起对比" else "双分支对比")
+                            val actionRes = if (comparing) {
+                                R.string.chat_page_branch_tree_hide_comparison
+                            } else {
+                                R.string.chat_page_branch_tree_compare
+                            }
+                            Text(stringResource(actionRes))
                         }
                         if (comparing) BranchComparison(entry)
                     }
@@ -185,24 +203,40 @@ private fun BranchComparison(entry: BranchNodeEntry) {
             }
             val colors = MaterialTheme.colorScheme
             Text(
-                text = if (summary.isEmpty()) buildAnnotatedString { append("两条分支的正文相同") }
-                else buildAnnotatedString {
-                    summary.forEachIndexed { index, line ->
-                        if (index > 0) append('\n')
-                        val style = when {
-                            line.startsWith('-') -> SpanStyle(color = colors.onErrorContainer, background = colors.errorContainer)
-                            line.startsWith('+') -> SpanStyle(color = colors.onTertiaryContainer, background = colors.tertiaryContainer)
-                            else -> SpanStyle(color = colors.onSurfaceVariant)
+                text = when {
+                    summary == null -> AnnotatedString(stringResource(R.string.chat_page_branch_tree_diff_too_long))
+                    summary.isEmpty() -> AnnotatedString(stringResource(R.string.chat_page_branch_tree_same_text))
+                    else -> buildAnnotatedString {
+                        summary.forEachIndexed { index, line ->
+                            if (index > 0) append('\n')
+                            val style = when {
+                                line.startsWith('-') -> SpanStyle(
+                                    color = colors.onErrorContainer,
+                                    background = colors.errorContainer,
+                                )
+                                line.startsWith('+') -> SpanStyle(
+                                    color = colors.onTertiaryContainer,
+                                    background = colors.tertiaryContainer,
+                                )
+                                else -> SpanStyle(color = colors.onSurfaceVariant)
+                            }
+                            withStyle(style) { append(line) }
                         }
-                        withStyle(style) { append(line) }
                     }
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Text("A · 分支 ${first + 1}", style = MaterialTheme.typography.titleSmallEmphasized)
-            Text(firstText.ifBlank { "此分支没有正文" })
-            Text("B · 分支 ${second + 1}", style = MaterialTheme.typography.titleSmallEmphasized)
-            Text(secondText.ifBlank { "此分支没有正文" })
+            val noText = stringResource(R.string.chat_page_branch_tree_no_text)
+            Text(
+                stringResource(R.string.chat_page_branch_tree_comparison_label, "A", first + 1),
+                style = MaterialTheme.typography.titleSmallEmphasized,
+            )
+            Text(firstText.ifBlank { noText })
+            Text(
+                stringResource(R.string.chat_page_branch_tree_comparison_label, "B", second + 1),
+                style = MaterialTheme.typography.titleSmallEmphasized,
+            )
+            Text(secondText.ifBlank { noText })
         }
     }
 }
@@ -211,11 +245,13 @@ private fun BranchComparison(entry: BranchNodeEntry) {
 private fun BranchPicker(label: String, index: Int, excluded: Int, count: Int, onSelect: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }) { Text("$label · 分支 ${index + 1}") }
+        TextButton(onClick = { expanded = true }) {
+            Text(stringResource(R.string.chat_page_branch_tree_comparison_label, label, index + 1))
+        }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             repeat(count) { option ->
                 DropdownMenuItem(
-                    text = { Text("分支 ${option + 1}") },
+                    text = { Text(stringResource(R.string.chat_page_branch_tree_branch, option + 1)) },
                     enabled = option != excluded,
                     onClick = {
                         onSelect(option)
