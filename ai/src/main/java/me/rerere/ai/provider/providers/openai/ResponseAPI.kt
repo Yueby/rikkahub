@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonNull
@@ -27,6 +26,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import me.rerere.ai.agent.isAdmissionTimeout
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
@@ -59,8 +59,8 @@ import me.rerere.ai.util.logRequestBody
 import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
-import me.rerere.ai.util.parseErrorDetail
-import me.rerere.ai.util.stringSafe
+import me.rerere.ai.util.sseFailure
+import me.rerere.ai.util.toHttpException
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.jsonPrimitiveOrNull
@@ -146,10 +146,12 @@ class ResponseAPI(
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
-                if (KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                val body = response.body.string()
+                val exception = response.toHttpException(body, "Failed to get response: ${response.code} $body")
+                if (KeyRoulette.isKeyLevelFailureStatus(response.code) && !exception.isAdmissionTimeout()) {
                     endpoint.onKeyLevelFailure?.invoke()
                 }
-                throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
+                throw exception
             }
 
             val bodyStr = response.body.string()
@@ -206,28 +208,19 @@ class ResponseAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                var exception = t
-                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code)) {
-                    endpoint.onKeyLevelFailure?.invoke()
-                }
-
                 t?.printStackTrace()
                 println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
 
-                val bodyRaw = response?.body?.stringSafe()
-                try {
-                    if (!bodyRaw.isNullOrBlank()) {
-                        val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        logResponseContent(TAG) { "onFailure: $bodyElement" }
-                        exception = bodyElement.parseErrorDetail()
-                        Log.i(TAG, "onFailure: $exception")
-                    }
-                } catch (e: Throwable) {
-                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
-                    e.printStackTrace()
-                } finally {
-                    close(exception)
+                val exception = sseFailure(t, response)
+                if (
+                    response != null &&
+                    KeyRoulette.isKeyLevelFailureStatus(response.code) &&
+                    !exception.isAdmissionTimeout()
+                ) {
+                    endpoint.onKeyLevelFailure?.invoke()
                 }
+                logResponseContent(TAG) { "onFailure: $exception" }
+                close(exception)
             }
 
             override fun onClosed(eventSource: EventSource) {

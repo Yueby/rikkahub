@@ -1989,6 +1989,7 @@
   <string name="workspace_detail_select_file">選擇檔案</string>
   <string name="workspace_detail_exit_selection">退出選取</string>
   <string name="workspace_detail_name_exists">已有相同名稱的檔案或資料夾</string>
+  <string name="chat_generation_provider_busy">提供商暫時忙碌</string>
   <string name="ex_core_scripts">腳本</string>
   <string name="ex_core_scripts_empty">暫無已安裝的擴充腳本</string>
   <string name="ex_core_scripts_manage">管理擴充腳本</string>
