@@ -2529,4 +2529,27 @@
   <string name="backup_page_preview_count_unknown">未知</string>
   <string name="backup_page_preview_warning">還原會覆寫選取的本機資料。重新啟動應用程式後，變更就會生效。</string>
   <string name="backup_page_preview_restore">還原</string>
+  <string name="prompt_page_lorebook_filter_all">全部</string>
+  <string name="prompt_page_lorebook_filter_keyword">關鍵字觸發</string>
+  <string name="prompt_page_lorebook_simulator">觸發模擬器</string>
+  <string name="prompt_page_lorebook_sample">模擬對話</string>
+  <string name="prompt_page_lorebook_sample_hint">每行輸入一則訊息，較早的訊息放在前面。</string>
+  <string name="prompt_page_lorebook_match_count">命中 %1$d 則</string>
+  <string name="prompt_page_lorebook_estimated_characters">預計 %1$d 個字元</string>
+  <string name="prompt_page_lorebook_position_depth">插入深度 %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">符合的正規表示式：%1$s</string>
+  <string name="prompt_page_lorebook_characters">%1$d 個字元</string>
+  <string name="prompt_page_lorebook_close_simulator">關閉</string>
+  <string name="prompt_page_lorebook_enable_visible">啟用所有可見條目</string>
+  <string name="prompt_page_lorebook_disable_visible">停用所有可見條目</string>
+  <string name="prompt_page_lorebook_search_entries">搜尋條目</string>
+  <string name="prompt_page_lorebook_no_entries">沒有符合條件的條目</string>
+  <string name="ex_reliability_cache_trend">快取命中趨勢</string>
+  <string name="ex_reliability_average_hit_rate">平均命中率：%1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">本對話累計估算重用：%1$d Token</string>
+  <string name="ex_reliability_lorebook">世界書</string>
+  <string name="ex_reliability_extensions">擴充功能</string>
+  <string name="ex_reliability_fallback_model">請求失敗時自動切換備用模型</string>
+  <string name="ex_reliability_fallback_description">若請求在回覆開始前失敗，將嘗試此模型。清除選擇即可關閉。</string>
+  <string name="ex_reliability_fallback_switched">主要模型請求失敗，已自動切換至 %1$s。</string>
 </resources>

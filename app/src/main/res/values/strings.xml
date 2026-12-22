@@ -2531,4 +2531,27 @@
   <string name="backup_page_preview_count_unknown">Unknown</string>
   <string name="backup_page_preview_warning">Restoring overwrites the selected local data. Restart the app to apply the changes.</string>
   <string name="backup_page_preview_restore">Restore</string>
+  <string name="prompt_page_lorebook_filter_all">All</string>
+  <string name="prompt_page_lorebook_filter_keyword">Keyword-triggered</string>
+  <string name="prompt_page_lorebook_simulator">Trigger simulator</string>
+  <string name="prompt_page_lorebook_sample">Sample conversation</string>
+  <string name="prompt_page_lorebook_sample_hint">Enter one message per line, oldest first.</string>
+  <string name="prompt_page_lorebook_match_count">Matches: %1$d</string>
+  <string name="prompt_page_lorebook_estimated_characters">Estimated characters: %1$d</string>
+  <string name="prompt_page_lorebook_position_depth">At depth %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">Matched regex: %1$s</string>
+  <string name="prompt_page_lorebook_characters">Characters: %1$d</string>
+  <string name="prompt_page_lorebook_close_simulator">Close</string>
+  <string name="prompt_page_lorebook_enable_visible">Enable all shown</string>
+  <string name="prompt_page_lorebook_disable_visible">Disable all shown</string>
+  <string name="prompt_page_lorebook_search_entries">Search entries</string>
+  <string name="prompt_page_lorebook_no_entries">No entries match</string>
+  <string name="ex_reliability_cache_trend">Cache hit trend</string>
+  <string name="ex_reliability_average_hit_rate">Average hit rate: %1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">Estimated tokens reused in this session: %1$d</string>
+  <string name="ex_reliability_lorebook">Lorebook</string>
+  <string name="ex_reliability_extensions">Extensions</string>
+  <string name="ex_reliability_fallback_model">Fallback model</string>
+  <string name="ex_reliability_fallback_description">Try this model if a request fails before the reply starts. Clear the selection to turn off fallback.</string>
+  <string name="ex_reliability_fallback_switched">Primary model failed. Switched to %1$s.</string>
 </resources>

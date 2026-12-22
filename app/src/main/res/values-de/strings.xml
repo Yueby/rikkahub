@@ -2529,4 +2529,27 @@
   <string name="backup_page_preview_count_unknown">Unbekannt</string>
   <string name="backup_page_preview_warning">Die Wiederherstellung überschreibt die ausgewählten lokalen Daten. Starte die App neu, um die Änderungen zu übernehmen.</string>
   <string name="backup_page_preview_restore">Wiederherstellen</string>
+  <string name="prompt_page_lorebook_filter_all">Alle</string>
+  <string name="prompt_page_lorebook_filter_keyword">Durch Schlüsselwörter ausgelöst</string>
+  <string name="prompt_page_lorebook_simulator">Auslösesimulator</string>
+  <string name="prompt_page_lorebook_sample">Beispieldialog</string>
+  <string name="prompt_page_lorebook_sample_hint">Eine Nachricht pro Zeile eingeben, älteste zuerst.</string>
+  <string name="prompt_page_lorebook_match_count">Treffer: %1$d</string>
+  <string name="prompt_page_lorebook_estimated_characters">Geschätzte Zeichenanzahl: %1$d</string>
+  <string name="prompt_page_lorebook_position_depth">Einfügetiefe: %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">Passende reguläre Ausdrücke: %1$s</string>
+  <string name="prompt_page_lorebook_characters">Zeichen: %1$d</string>
+  <string name="prompt_page_lorebook_close_simulator">Schließen</string>
+  <string name="prompt_page_lorebook_enable_visible">Alle angezeigten Einträge aktivieren</string>
+  <string name="prompt_page_lorebook_disable_visible">Alle angezeigten Einträge deaktivieren</string>
+  <string name="prompt_page_lorebook_search_entries">Einträge suchen</string>
+  <string name="prompt_page_lorebook_no_entries">Keine passenden Einträge</string>
+  <string name="ex_reliability_cache_trend">Verlauf der Cache-Trefferquote</string>
+  <string name="ex_reliability_average_hit_rate">Durchschnittliche Trefferquote: %1$d %%</string>
+  <string name="ex_reliability_cumulative_reuse">Geschätzte wiederverwendete Token in diesem Chat: %1$d</string>
+  <string name="ex_reliability_lorebook">Lorebook</string>
+  <string name="ex_reliability_extensions">Erweiterungen</string>
+  <string name="ex_reliability_fallback_model">Ersatzmodell</string>
+  <string name="ex_reliability_fallback_description">Wenn eine Anfrage vor Beginn der Antwort fehlschlägt, wird dieses Modell versucht. Auswahl löschen, um die Funktion zu deaktivieren.</string>
+  <string name="ex_reliability_fallback_switched">Anfrage an das Hauptmodell fehlgeschlagen. Zu %1$s gewechselt.</string>
 </resources>

@@ -58,7 +58,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlin.math.abs
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.ArrowDown01
@@ -75,12 +78,13 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.utils.toCssHex
 
-private class CardRuntime {
+private class CardRuntime(val hasListHost: Boolean) {
     val pool = CardPoolManager()
     val scheduler = CardLoadScheduler()
-    var settledVisibleNodes by mutableStateOf<Set<String>>(emptySet())
-    var viewportBounds by mutableStateOf<VerticalBounds?>(null)
-    var settledEdge by mutableStateOf(ScrollEdge.NONE)
+    var settledVisibleNodes: Set<String> = emptySet()
+    val viewportBoundsFlow = MutableStateFlow<VerticalBounds?>(null)
+    val viewportBounds: VerticalBounds? get() = viewportBoundsFlow.value
+    var settledEdge: ScrollEdge = ScrollEdge.NONE
 }
 
 private data class ScrollReconcileSnapshot(
@@ -91,6 +95,7 @@ private data class ScrollReconcileSnapshot(
     val viewport: VerticalBounds?,
     val edge: ScrollEdge,
     val boundsVersion: Int,
+    val reconcileVersion: Long,
 )
 
 private val LocalCardRuntime = staticCompositionLocalOf<CardRuntime?> { null }
@@ -104,33 +109,41 @@ internal fun HtmlCardHost(
     contentPadding: PaddingValues = PaddingValues(),
     content: @Composable () -> Unit,
 ) {
-    val runtime = remember(conversationId, allowExternalResources) { CardRuntime() }
-    val density = LocalDensity.current
-    val topInsetPx = with(density) { contentPadding.calculateTopPadding().toPx() }
-    val bottomInsetPx = with(density) { contentPadding.calculateBottomPadding().toPx() }
-    var hostBounds by remember(runtime) { mutableStateOf<VerticalBounds?>(null) }
-    val effectiveViewport = hostBounds?.let { raw ->
-        val top = raw.top + topInsetPx
-        val bottom = raw.bottom - bottomInsetPx
-        if (bottom > top) VerticalBounds(top, bottom) else raw
+    val runtime = remember(conversationId, allowExternalResources, listState != null) {
+        CardRuntime(hasListHost = listState != null)
     }
-    runtime.viewportBounds = effectiveViewport
+    val density = LocalDensity.current
+    val topInsetPx by rememberUpdatedState(with(density) { contentPadding.calculateTopPadding().toPx() })
+    val bottomInsetPx by rememberUpdatedState(with(density) { contentPadding.calculateBottomPadding().toPx() })
     if (listState != null) {
         LaunchedEffect(runtime, listState, maxActiveCards) {
-            snapshotFlow {
+            val scrollFlow = snapshotFlow {
                 val edge = when {
                     !listState.canScrollForward -> ScrollEdge.BOTTOM
                     !listState.canScrollBackward -> ScrollEdge.TOP
                     else -> ScrollEdge.NONE
                 }
+                Triple(
+                    listState.isScrollInProgress,
+                    listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset,
+                    listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet() to edge,
+                )
+            }
+            combine(
+                scrollFlow,
+                runtime.viewportBoundsFlow,
+                runtime.pool.boundsVersionFlow,
+                runtime.pool.reconcileVersionFlow,
+            ) { scroll, viewport, boundsVersion, reconcileVersion ->
                 ScrollReconcileSnapshot(
-                    scrolling = listState.isScrollInProgress,
-                    firstItemIndex = listState.firstVisibleItemIndex,
-                    firstItemOffset = listState.firstVisibleItemScrollOffset,
-                    visibleKeys = listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet(),
-                    viewport = runtime.viewportBounds,
-                    edge = edge,
-                    boundsVersion = runtime.pool.boundsVersion,
+                    scrolling = scroll.first,
+                    firstItemIndex = scroll.second.first,
+                    firstItemOffset = scroll.second.second,
+                    visibleKeys = scroll.third.first,
+                    viewport = viewport,
+                    edge = scroll.third.second,
+                    boundsVersion = boundsVersion,
+                    reconcileVersion = reconcileVersion,
                 )
             }.collectLatest { state ->
                 if (!state.scrolling) {
@@ -145,8 +158,24 @@ internal fun HtmlCardHost(
     CompositionLocalProvider(LocalCardRuntime provides runtime) {
         Box(
             modifier = Modifier.fillMaxSize().onGloballyPositioned { coords ->
+                if (!coords.isAttached) return@onGloballyPositioned
                 val rect = coords.boundsInRoot()
-                hostBounds = if (rect.height > 0f) VerticalBounds(rect.top, rect.bottom) else null
+                val next = if (rect.height > 0f) {
+                    val top = rect.top + topInsetPx
+                    val bottom = rect.bottom - bottomInsetPx
+                    if (bottom > top) VerticalBounds(top, bottom) else VerticalBounds(rect.top, rect.bottom)
+                } else {
+                    null
+                }
+                val prev = runtime.viewportBoundsFlow.value
+                val unchanged = prev == next || (
+                    prev != null && next != null &&
+                        abs(prev.top - next.top) <= 2f &&
+                        abs(prev.bottom - next.bottom) <= 2f
+                    )
+                if (!unchanged) {
+                    runtime.viewportBoundsFlow.value = next
+                }
             },
         ) {
             content()
@@ -266,23 +295,29 @@ internal fun ChatCardBlock(
                 }
             }
             if (showBody) {
-                if (source) {
-                    CardSource(
-                        html = piece.html,
-                        modifier = Modifier.padding(8.dp),
-                    )
-                } else {
-                    CardPreview(
-                        html = piece.html,
-                        cardKey = cardKey,
-                        config = config,
-                        title = piece.localizedTitle(),
-                        reloadEpoch = reloadEpoch,
-                        reloadRequested = reloadRequested,
-                        onReloadHandled = { reloadRequested = false },
-                        messageDepth = messageDepth,
-                        onRequestExpand = { fullscreen = true },
-                    )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (source) {
+                        key("source") {
+                            CardSource(
+                                html = piece.html,
+                                modifier = Modifier.padding(8.dp),
+                            )
+                        }
+                    } else {
+                        key("preview") {
+                            CardPreview(
+                                html = piece.html,
+                                cardKey = cardKey,
+                                config = config,
+                                title = piece.localizedTitle(),
+                                reloadEpoch = reloadEpoch,
+                                reloadRequested = reloadRequested,
+                                onReloadHandled = { reloadRequested = false },
+                                messageDepth = messageDepth,
+                                onRequestExpand = { fullscreen = true },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -318,13 +353,16 @@ internal fun CardPreview(
     onRequestExpand: () -> Unit = {},
     onWebViewChanged: ((WebView?) -> Unit)? = null,
 ) {
-    val runtime = LocalCardRuntime.current ?: remember(config.allowExternalResources) { CardRuntime() }
+    val runtime = LocalCardRuntime.current ?: remember(config.allowExternalResources) {
+        CardRuntime(hasListHost = false)
+    }
     val pool = runtime.pool
     val hostActions = LocalCardHostActions.current
     val latestHostActions by rememberUpdatedState(hostActions)
     val latestTitle by rememberUpdatedState(title ?: stringResource(R.string.ex_card_title))
     val latestExpand by rememberUpdatedState(onRequestExpand)
     val slotKey = remember(cardKey.messagePart, cardKey.pieceIndex) { cardKey.copy(contentHash = "") }
+    val lifecycle = remember(runtime, slotKey) { CardPreviewLifecycle() }
     val webKey = CardWebViewKey(
         card = slotKey,
         allowExternalResources = config.allowExternalResources,
@@ -337,7 +375,7 @@ internal fun CardPreview(
     var height by remember(webKey, pool) { mutableIntStateOf(pool.height(slotKey) ?: pool.height(cardKey) ?: 132) }
     val activation = pool.activationOf(slotKey)
     val reportBounds = if (fullscreen) Modifier else Modifier.onGloballyPositioned { coords ->
-        if (coords.isAttached) {
+        if (!lifecycle.disposed && coords.isAttached) {
             // Keep un-clipped bounds so a narrow sliver does not count as the entire card.
             val rect = coords.findRootCoordinates().localBoundingBoxOf(coords, clipBounds = false)
             if (rect.height > 0f) pool.updateBounds(slotKey, rect.top, rect.bottom)
@@ -345,20 +383,31 @@ internal fun CardPreview(
     }
 
     DisposableEffect(runtime, slotKey) {
+        lifecycle.disposed = false
         if (fullscreen) {
             pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
         } else {
             pool.registerCandidate(slotKey, messageDepth)
-            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
+            if (runtime.hasListHost) {
+                pool.scheduleReconcile()
+            } else {
+                pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
+            }
         }
         onDispose {
+            lifecycle.disposed = true
             pool.unregisterCandidate(slotKey)
-            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
+            // 绝不在 onDispose 内同步修改兄弟卡片的 active 状态，交由协程在下一帧统一协调
+            pool.scheduleReconcile()
         }
     }
     LaunchedEffect(runtime, slotKey, messageDepth) {
         if (!fullscreen && !crashed && pool.registerCandidate(slotKey, messageDepth)) {
-            pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
+            if (runtime.hasListHost) {
+                pool.scheduleReconcile()
+            } else {
+                pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
+            }
         }
     }
     var handledReloadEpoch by remember(runtime, slotKey) { mutableIntStateOf(reloadEpoch) }
@@ -371,7 +420,8 @@ internal fun CardPreview(
     }
 
     if (crashed) {
-        Column(
+        key("crashed") {
+            Column(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(10.dp),
@@ -424,11 +474,13 @@ internal fun CardPreview(
             }
             CardSource(html)
         }
+        }
         return
     }
 
     if (activation == null) {
-        Surface(
+        key("sleeping") {
+            Surface(
             onClick = {
                 attempt++
                 pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
@@ -492,6 +544,7 @@ internal fun CardPreview(
                 }
             }
         }
+        }
         return
     }
 
@@ -518,7 +571,8 @@ internal fun CardPreview(
 
     val theme = currentCardTheme()
 
-    Box(modifier = previewModifier.then(reportBounds)) {
+    key("active") {
+        Box(modifier = previewModifier.then(reportBounds)) {
         if (permitted) {
             key(activation, webKey, reloadEpoch, attempt) {
                 val slot = remember { MountedCard() }
@@ -557,14 +611,20 @@ internal fun CardPreview(
                             addView(card.view, FrameLayout.LayoutParams(-1, -1))
                             onWebViewChanged?.invoke(card.view)
                             card.onResize = {
-                                height = it
-                                pool.saveHeight(slotKey, it)
-                                contentReady = true
+                                if (!lifecycle.disposed) {
+                                    height = it
+                                    pool.saveHeight(slotKey, it)
+                                    contentReady = true
+                                }
                             }
-                            card.onTouch = { pool.touch(slotKey) }
+                            card.onTouch = {
+                                if (!lifecycle.disposed) pool.touch(slotKey)
+                            }
                             card.onCrash = {
-                                crashed = true
-                                pool.unregisterCandidate(slotKey)
+                                if (!lifecycle.disposed) {
+                                    crashed = true
+                                    pool.unregisterCandidate(slotKey)
+                                }
                             }
                         }
                     },
@@ -619,6 +679,11 @@ internal fun CardPreview(
             }
         }
     }
+    }
+}
+
+private class CardPreviewLifecycle {
+    var disposed: Boolean = false
 }
 
 private class MountedCard {

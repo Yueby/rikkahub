@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.extensions
 
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingToolbarDefaults.ScreenOffset
 import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVerticalNestedScroll
@@ -55,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -71,9 +74,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.uuid.Uuid
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowDown01
@@ -87,15 +94,21 @@ import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.Pin
 import me.rerere.hugeicons.stroke.PinOff
+import me.rerere.hugeicons.stroke.Play
+import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Share03
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.transformers.collectInjections
 import me.rerere.rikkahub.data.export.LorebookSerializer
 import me.rerere.rikkahub.data.export.ModeInjectionSerializer
 import me.rerere.rikkahub.ui.hooks.rememberExporter
 import me.rerere.rikkahub.ui.hooks.rememberImporter
 import me.rerere.rikkahub.data.model.InjectionPosition
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
+import me.rerere.rikkahub.data.model.extractContextForMatching
+import me.rerere.rikkahub.data.model.isTriggered
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -818,6 +831,153 @@ private fun LorebookCard(
     }
 }
 
+internal enum class LorebookEntryFilter(@param:StringRes val labelRes: Int) {
+    ALL(R.string.prompt_page_lorebook_filter_all),
+    ENABLED(R.string.prompt_page_enabled),
+    CONSTANT(R.string.prompt_page_constant_active),
+    KEYWORD(R.string.prompt_page_lorebook_filter_keyword),
+}
+
+internal fun filterLorebookEntries(
+    entries: List<PromptInjection.RegexInjection>,
+    query: String,
+    filter: LorebookEntryFilter,
+): List<PromptInjection.RegexInjection> {
+    val term = query.trim()
+    return entries.filter { entry ->
+        val matchesFilter = when (filter) {
+            LorebookEntryFilter.ALL -> true
+            LorebookEntryFilter.ENABLED -> entry.enabled
+            LorebookEntryFilter.CONSTANT -> entry.constantActive
+            LorebookEntryFilter.KEYWORD -> !entry.constantActive && entry.keywords.isNotEmpty()
+        }
+        matchesFilter && (term.isEmpty() ||
+            entry.name.contains(term, ignoreCase = true) ||
+            entry.keywords.any { it.contains(term, ignoreCase = true) } ||
+            entry.content.contains(term, ignoreCase = true))
+    }
+}
+
+internal data class LorebookTriggerMatch(
+    val entry: PromptInjection.RegexInjection,
+    val matchedKeywords: List<String>,
+) {
+    val characterCount: Int get() = entry.content.length
+}
+
+internal data class LorebookSimulation(val matches: List<LorebookTriggerMatch>) {
+    val totalCharacters: Int get() = matches.sumOf { it.characterCount }
+}
+
+internal fun simulateLorebookTriggers(book: Lorebook, sampleInput: String): LorebookSimulation {
+    val messages = sampleInput.lineSequence()
+        .filter { it.isNotBlank() }
+        .map { UIMessage.user(it) }
+        .toList()
+    val matches = collectInjections(
+        messages = messages,
+        assistant = Assistant(lorebookIds = setOf(book.id)),
+        modeInjections = emptyList(),
+        lorebooks = listOf(book.copy(enabled = true)),
+    ).filterIsInstance<PromptInjection.RegexInjection>()
+        .sortedByDescending { it.priority }
+        .map { entry ->
+            val matchedKeywords = if (entry.constantActive) {
+                emptyList()
+            } else {
+                val context = extractContextForMatching(messages, entry.scanDepth)
+                entry.keywords.filter { keyword ->
+                    entry.copy(keywords = listOf(keyword)).isTriggered(context)
+                }.distinct()
+            }
+            LorebookTriggerMatch(entry, matchedKeywords)
+        }
+    return LorebookSimulation(matches)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LorebookSimulatorDialog(book: Lorebook, onDismiss: () -> Unit) {
+    var sample by rememberSaveable { mutableStateOf("") }
+    val simulation by produceState<LorebookSimulation?>(null, book, sample) {
+        delay(150)
+        value = withContext(Dispatchers.Default) { simulateLorebookTriggers(book, sample) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.prompt_page_lorebook_simulator)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = sample,
+                    onValueChange = { sample = it },
+                    label = { Text(stringResource(R.string.prompt_page_lorebook_sample)) },
+                    supportingText = { Text(stringResource(R.string.prompt_page_lorebook_sample_hint)) },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                simulation?.let { result ->
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Tag { Text(stringResource(R.string.prompt_page_lorebook_match_count, result.matches.size)) }
+                        Tag { Text(stringResource(R.string.prompt_page_lorebook_estimated_characters, result.totalCharacters)) }
+                    }
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(result.matches) { match ->
+                            val entry = match.entry
+                            val position = if (entry.position == InjectionPosition.AT_DEPTH) {
+                                stringResource(R.string.prompt_page_lorebook_position_depth, entry.injectDepth.coerceAtLeast(1))
+                            } else {
+                                getPositionLabel(entry.position)
+                            }
+                            val reason = when {
+                                entry.constantActive -> stringResource(R.string.prompt_page_constant_active)
+                                entry.useRegex -> stringResource(
+                                    R.string.prompt_page_lorebook_matched_regex,
+                                    match.matchedKeywords.joinToString(),
+                                )
+                                else -> stringResource(R.string.prompt_page_keywords_format, match.matchedKeywords.joinToString())
+                            }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = MaterialTheme.shapes.medium,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        entry.name.ifBlank { stringResource(R.string.prompt_page_unnamed_entry) },
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Tag { Text(position) }
+                                        Tag { Text(reason) }
+                                        Tag { Text(stringResource(R.string.prompt_page_priority_format, entry.priority)) }
+                                        Tag { Text(stringResource(R.string.prompt_page_lorebook_characters, match.characterCount)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.prompt_page_lorebook_close_simulator))
+            }
+        },
+    )
+}
+
 @Composable
 private fun LorebookEditSheet(
     book: Lorebook,
@@ -835,6 +995,75 @@ private fun LorebookEditSheet(
         } else {
             onEdit(book.copy(entries = book.entries + edited))
         }
+    }
+
+    var query by rememberSaveable(book.id.toString()) { mutableStateOf("") }
+    var filter by rememberSaveable(book.id.toString()) { mutableStateOf(LorebookEntryFilter.ALL) }
+    var showSimulator by rememberSaveable(book.id.toString()) { mutableStateOf(false) }
+    val filtering = query.isNotBlank() || filter != LorebookEntryFilter.ALL
+    val visibleEntries = remember(book.entries, query, filter) {
+        filterLorebookEntries(book.entries, query, filter)
+    }
+
+    fun setVisibleEntriesEnabled(enabled: Boolean) {
+        val visibleIds = visibleEntries.mapTo(mutableSetOf()) { it.id }
+        onEdit(book.copy(entries = book.entries.map { entry ->
+            if (entry.id in visibleIds && entry.enabled != enabled) entry.copy(enabled = enabled) else entry
+        }))
+    }
+
+    @Composable
+    fun EntryCard(entry: PromptInjection.RegexInjection, index: Int, modifier: Modifier = Modifier) {
+        RegexInjectionEntryCard(
+            entry = entry,
+            shape = cardGroupItemShape(index, visibleEntries.size),
+            modifier = modifier,
+            onEdit = { entryEditState.open(entry) },
+            onToggleEnabled = { enabled ->
+                onEdit(
+                    book.copy(
+                        entries = book.entries.map {
+                            if (it.id == entry.id) it.copy(enabled = enabled) else it
+                        }
+                    )
+                )
+            },
+            onToggleConstantActive = { constantActive ->
+                onEdit(
+                    book.copy(
+                        entries = book.entries.map {
+                            if (it.id == entry.id) {
+                                it.copy(constantActive = constantActive)
+                            } else {
+                                it
+                            }
+                        }
+                    )
+                )
+            },
+            onDuplicate = {
+                val insertIndex = book.entries.indexOfFirst { it.id == entry.id }
+                val duplicated = entry.copy(
+                    id = Uuid.random(),
+                    name = if (entry.name.isNotBlank()) {
+                        copyNameFormat.format(entry.name)
+                    } else {
+                        ""
+                    },
+                )
+                val updated = book.entries.toMutableList().apply {
+                    if (insertIndex >= 0) {
+                        add(insertIndex + 1, duplicated)
+                    } else {
+                        add(duplicated)
+                    }
+                }
+                onEdit(book.copy(entries = updated))
+            },
+            onDelete = {
+                onEdit(book.copy(entries = book.entries.filterNot { it.id == entry.id }))
+            }
+        )
     }
 
     ModalBottomSheet(
@@ -895,15 +1124,33 @@ private fun LorebookEditSheet(
                     }
                 )
 
-                // 条目列表
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         stringResource(R.string.prompt_page_entries_format, book.entries.size),
-                        style = MaterialTheme.typography.titleSmall
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { showSimulator = true }) {
+                        Icon(HugeIcons.Play, stringResource(R.string.prompt_page_lorebook_simulator))
+                    }
+                    ItemActionMenu(
+                        actions = listOf(
+                            ItemAction(
+                                text = stringResource(R.string.prompt_page_lorebook_enable_visible),
+                                icon = HugeIcons.Add01,
+                                enabled = visibleEntries.any { !it.enabled },
+                                onClick = { setVisibleEntriesEnabled(true) },
+                            ),
+                            ItemAction(
+                                text = stringResource(R.string.prompt_page_lorebook_disable_visible),
+                                icon = HugeIcons.Cancel01,
+                                enabled = visibleEntries.any { it.enabled },
+                                onClick = { setVisibleEntriesEnabled(false) },
+                            ),
+                        ),
                     )
                     FilledTonalIconButton(onClick = {
                         entryEditState.open(PromptInjection.RegexInjection())
@@ -912,71 +1159,63 @@ private fun LorebookEditSheet(
                     }
                 }
 
-                ReorderableColumn(
-                    list = book.entries,
-                    onSettle = { fromIndex, toIndex ->
-                        val entries = book.entries.toMutableList().apply {
-                            add(toIndex, removeAt(fromIndex))
+                if (book.entries.size >= 4 || query.isNotEmpty() || filtering) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            label = { Text(stringResource(R.string.prompt_page_lorebook_search_entries)) },
+                            leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LorebookEntryFilter.entries.forEach { option ->
+                                FilterChip(
+                                    selected = filter == option,
+                                    onClick = { filter = option },
+                                    label = { Text(stringResource(option.labelRes)) },
+                                )
+                            }
                         }
-                        onEdit(book.copy(entries = entries))
-                    },
-                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-                ) { index, entry, isDragging ->
-                    key(entry.id) {
-                        ReorderableItem {
-                            RegexInjectionEntryCard(
-                                entry = entry,
-                                shape = cardGroupItemShape(index, book.entries.size),
-                                modifier = longPressReorder(
-                                    isDragging = isDragging,
-                                    enabled = book.entries.size > 1,
-                                ),
-                                onEdit = { entryEditState.open(entry) },
-                                onToggleEnabled = { enabled ->
-                                    onEdit(
-                                        book.copy(
-                                            entries = book.entries.map {
-                                                if (it.id == entry.id) it.copy(enabled = enabled) else it
-                                            }
-                                        )
-                                    )
-                                },
-                                onToggleConstantActive = { constantActive ->
-                                    onEdit(
-                                        book.copy(
-                                            entries = book.entries.map {
-                                                if (it.id == entry.id) {
-                                                    it.copy(constantActive = constantActive)
-                                                } else {
-                                                    it
-                                                }
-                                            }
-                                        )
-                                    )
-                                },
-                                onDuplicate = {
-                                    val insertIndex = book.entries.indexOfFirst { it.id == entry.id }
-                                    val duplicated = entry.copy(
-                                        id = Uuid.random(),
-                                        name = if (entry.name.isNotBlank()) {
-                                            copyNameFormat.format(entry.name)
-                                        } else {
-                                            ""
-                                        },
-                                    )
-                                    val updated = book.entries.toMutableList().apply {
-                                        if (insertIndex >= 0) {
-                                            add(insertIndex + 1, duplicated)
-                                        } else {
-                                            add(duplicated)
-                                        }
-                                    }
-                                    onEdit(book.copy(entries = updated))
-                                },
-                                onDelete = {
-                                    onEdit(book.copy(entries = book.entries.filterNot { it.id == entry.id }))
-                                }
-                            )
+                    }
+                }
+
+                if (filtering) {
+                    if (visibleEntries.isEmpty()) {
+                        Text(stringResource(R.string.prompt_page_lorebook_no_entries))
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                            visibleEntries.forEachIndexed { index, entry ->
+                                key(entry.id) { EntryCard(entry, index) }
+                            }
+                        }
+                    }
+                } else {
+                    ReorderableColumn(
+                        list = book.entries,
+                        onSettle = { fromIndex, toIndex ->
+                            val entries = book.entries.toMutableList().apply {
+                                add(toIndex, removeAt(fromIndex))
+                            }
+                            onEdit(book.copy(entries = entries))
+                        },
+                        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                    ) { index, entry, isDragging ->
+                        key(entry.id) {
+                            ReorderableItem {
+                                EntryCard(
+                                    entry = entry,
+                                    index = index,
+                                    modifier = longPressReorder(
+                                        isDragging = isDragging,
+                                        enabled = book.entries.size > 1,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -994,6 +1233,10 @@ private fun LorebookEditSheet(
                 }
             }
         }
+    }
+
+    if (showSimulator) {
+        LorebookSimulatorDialog(book = book, onDismiss = { showSimulator = false })
     }
 
     if (entryEditState.isEditing) {

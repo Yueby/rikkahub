@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -20,10 +22,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import me.rerere.ai.provider.ModelType
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AiBrain01
 import me.rerere.hugeicons.stroke.Brain02
 import me.rerere.hugeicons.stroke.BubbleChat
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.DashboardSpeed02
 import me.rerere.hugeicons.stroke.Layers01
 import me.rerere.hugeicons.stroke.Pin
@@ -32,6 +36,8 @@ import me.rerere.hugeicons.stroke.ScanText
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.EnhancementSetting
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.ui.components.ai.ModelListSheet
+import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -47,6 +53,11 @@ fun EnhancementSettingsPage() {
     val enhancement = settings.enhancementSetting
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val fallbackModels = rememberModelListState(
+        modelId = enhancement.fallbackModelId,
+        providers = settings.providers.filter { it.enabled },
+        type = ModelType.CHAT,
+    )
 
     fun updateEnhancement(transform: (EnhancementSetting) -> EnhancementSetting) {
         scope.launch {
@@ -54,6 +65,10 @@ fun EnhancementSettingsPage() {
                 latest.copy(enhancementSetting = transform(latest.enhancementSetting))
             }
         }
+    }
+
+    ModelListSheet(state = fallbackModels) { model ->
+        updateEnhancement { it.copy(fallbackModelId = model.id) }
     }
 
     Scaffold(
@@ -149,6 +164,21 @@ fun EnhancementSettingsPage() {
 
             item(key = "relay_compatibility") {
                 CardGroup(title = { Text(stringResource(R.string.ex_reliability_proxy_compatibility)) }) {
+                    item(
+                        onClick = fallbackModels::open,
+                        headlineContent = { Text(stringResource(R.string.ex_reliability_fallback_model)) },
+                        overlineContent = {
+                            Text(fallbackModels.currentModel?.displayName ?: stringResource(R.string.ex_card_off))
+                        },
+                        supportingContent = { Text(stringResource(R.string.ex_reliability_fallback_description)) },
+                        trailingContent = {
+                            if (enhancement.fallbackModelId != null) {
+                                IconButton(onClick = { updateEnhancement { it.copy(fallbackModelId = null) } }) {
+                                    Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.clear))
+                                }
+                            }
+                        },
+                    )
                     switchItem(
                         checked = enhancement.enableAntiEmptyResponse,
                         onCheckedChange = { enabled ->

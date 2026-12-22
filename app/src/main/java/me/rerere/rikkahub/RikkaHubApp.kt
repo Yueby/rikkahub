@@ -42,6 +42,7 @@ import me.rerere.rikkahub.di.dataSourceModule
 import me.rerere.rikkahub.di.repositoryModule
 import me.rerere.rikkahub.di.viewModelModule
 import me.rerere.rikkahub.enhancement.cards.CardStateStore
+import me.rerere.rikkahub.enhancement.context.ContextStatePersistence
 import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
 import me.rerere.rikkahub.enhancement.context.PrefixStabilizer
 import me.rerere.rikkahub.enhancement.context.TransientContextPruner
@@ -85,6 +86,7 @@ class RikkaHubApp : Application() {
             Log.e(TAG, "Backup restore rolled back", e)
             Toast.makeText(this, "备份恢复失败，已保留原数据。请重新导入备份。", Toast.LENGTH_LONG).show()
         }
+        ContextStatePersistence.init(File(filesDir, "context_state"))
         startKoin {
             androidLogger()
             androidContext(this@RikkaHubApp)

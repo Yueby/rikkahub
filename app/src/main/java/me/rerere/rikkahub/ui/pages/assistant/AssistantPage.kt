@@ -78,6 +78,7 @@ import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.heroAnimation
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantImporter
+import me.rerere.rikkahub.ui.pages.assistant.detail.TavernImportResult
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -242,7 +243,14 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
         }
     }
 
-    AssistantCreationSheet(createState)
+    AssistantCreationSheet(createState) { result ->
+        vm.updateSettings { current ->
+            current.copy(
+                assistants = current.assistants + result.assistant,
+                lorebooks = result.lorebook?.let { current.lorebooks + it } ?: current.lorebooks,
+            )
+        }
+    }
 
     RikkaConfirmDialog(
         show = deleteTarget != null,
@@ -351,6 +359,7 @@ private fun AssistantTagsFilterRow(
 @Composable
 private fun AssistantCreationSheet(
     state: EditState<Assistant>,
+    onImport: (TavernImportResult) -> Unit,
 ) {
     state.EditStateContent { assistant, update ->
         ModalBottomSheet(
@@ -382,9 +391,9 @@ private fun AssistantCreationSheet(
                 )
 
                 AssistantImporter(
-                    onUpdate = {
-                        update(it)
-                        state.confirm()
+                    onImport = {
+                        onImport(it)
+                        state.dismiss()
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -1,10 +1,9 @@
 package me.rerere.rikkahub.enhancement.cards
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
@@ -50,8 +49,11 @@ internal class CardPoolManager {
     private val active = mutableStateMapOf<CardKey, Any>()
     private val mounted = mutableMapOf<CardKey, () -> Unit>()
     private val heights = LinkedHashMap<CardKey, Int>(32, 0.75f, true)
-    var boundsVersion by mutableIntStateOf(0)
-        private set
+    private val _boundsVersion = MutableStateFlow(0)
+    val boundsVersionFlow: StateFlow<Int> get() = _boundsVersion
+    val boundsVersion: Int get() = _boundsVersion.value
+    private val _reconcileVersion = MutableStateFlow(0L)
+    val reconcileVersionFlow: StateFlow<Long> get() = _reconcileVersion
 
     fun isActive(key: CardKey): Boolean = activationOf(key) != null
 
@@ -66,15 +68,19 @@ internal class CardPoolManager {
         release(key)
     }
 
+    fun scheduleReconcile() {
+        _reconcileVersion.value += 1L
+    }
+
     fun updateBounds(key: CardKey, top: Float, bottom: Float) {
         val previous = bounds[key]
         if (previous != null && abs(previous.top - top) <= 2f && abs(previous.bottom - bottom) <= 2f) return
         bounds[key] = VerticalBounds(top, bottom)
-        boundsVersion++
+        _boundsVersion.value += 1
     }
 
     fun clearBounds(key: CardKey) {
-        if (bounds.remove(key) != null) boundsVersion++
+        if (bounds.remove(key) != null) _boundsVersion.value += 1
     }
 
     private fun isFullyVisible(card: VerticalBounds?, viewport: VerticalBounds): Boolean {
