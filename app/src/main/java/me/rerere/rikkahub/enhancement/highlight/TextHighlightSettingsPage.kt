@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.enhancement.highlight
 
+import androidx.compose.ui.res.stringResource
+import me.rerere.rikkahub.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,15 +74,19 @@ import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import kotlin.uuid.Uuid
 
-private enum class PreviewAppearance(val label: String) {
-    CURRENT("当前"),
-    LIGHT("浅色"),
-    DARK("深色"),
+@Composable
+private fun TextHighlightRule.localizedName(): String =
+    builtinNameRes?.let { stringResource(it) } ?: name
+
+private enum class PreviewAppearance(val labelRes: Int) {
+    CURRENT(R.string.ex_highlight_current),
+    LIGHT(R.string.ex_highlight_light),
+    DARK(R.string.ex_highlight_dark),
 }
 
-private enum class HighlightScopeMode(val label: String) {
-    ALL("全部助手"),
-    SELECTED("仅指定助手"),
+private enum class HighlightScopeMode(val labelRes: Int) {
+    ALL(R.string.ex_highlight_all_assistants),
+    SELECTED(R.string.ex_highlight_selected_assistants),
 }
 
 private val QUICK_SYMBOL_TOKENS = listOf("“”", "「」", "【】", "（）", "()", "《》", "〔〕", "『』", "\"\"", "<<|>>")
@@ -106,11 +112,6 @@ private val DARK_SWATCHES = listOf(
     "#C89BFF",
     "#64DFDF",
 )
-
-private val PREVIEW_SAMPLE = """
-“早上好，今天天气真不错。”（窗外吹来一阵清凉的微风）
-【系统提示】已阅读《旅行笔记》，解锁〔书签标记〕！`code("不着色")`
-""".trimIndent()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -140,11 +141,11 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text("标点语义高亮") },
+                title = { Text(stringResource(R.string.ex_highlight_title)) },
                 navigationIcon = { BackButton() },
                 actions = {
                     IconButton(onClick = { showResetConfirm = true }) {
-                        Icon(HugeIcons.Refresh03, contentDescription = "恢复默认规则")
+                        Icon(HugeIcons.Refresh03, contentDescription = stringResource(R.string.ex_highlight_reset_rules))
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -169,20 +170,20 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = config.enabled,
                         onCheckedChange = { updateConfig(config.copy(enabled = it)) },
-                        headlineContent = { Text("启用标点语义高亮") },
+                        headlineContent = { Text(stringResource(R.string.ex_highlight_enable)) },
                         supportingContent = {
-                            Text("按成对标点实时着色，支持亮暗双色与嵌套，自动跳过代码、公式与 HTML 卡片")
+                            Text(stringResource(R.string.ex_highlight_description))
                         },
                     )
                     if (config.enabled && assistants.isNotEmpty()) {
                         formItem(
-                            headlineContent = { Text("生效范围") },
+                            headlineContent = { Text(stringResource(R.string.ex_highlight_scope)) },
                             supportingContent = {
                                 Text(
                                     if (scopeMode == HighlightScopeMode.ALL) {
-                                        "对全部助手的聊天消息生效"
+                                        stringResource(R.string.ex_highlight_scope_all)
                                     } else {
-                                        "仅对下方勾选的助手生效（全部取消时自动恢复全部助手）"
+                                        stringResource(R.string.ex_highlight_scope_selected)
                                     },
                                 )
                             },
@@ -204,7 +205,7 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
                                         }
                                     },
                                 ) { mode, _ ->
-                                    Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(stringResource(mode.labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (scopeMode == HighlightScopeMode.SELECTED) {
                                     FlowRow(
@@ -226,7 +227,7 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
                                                 },
                                                 label = {
                                                     Text(
-                                                        text = assistant.name.ifBlank { "未命名助手" },
+                                                        text = assistant.name.ifBlank { stringResource(R.string.ex_highlight_unnamed_assistant) },
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
@@ -249,15 +250,16 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
                 }
                 val previewBg = if (previewDark) Color(0xFF1A1B1E) else Color(0xFFF7F7FA)
                 val previewText = if (previewDark) Color(0xFFE6E6EC) else Color(0xFF1C1C22)
-                val highlightedPreview = remember(config, previewDark) {
+                val previewSample = stringResource(R.string.ex_highlight_preview_sample)
+                val highlightedPreview = remember(config, previewDark, previewSample) {
                     MarkdownTextHighlighter.highlight(
-                        content = PREVIEW_SAMPLE,
+                        content = previewSample,
                         config = config.copy(enabled = true),
                         dark = previewDark,
                         streaming = false,
                     )
                 }
-                CardGroup(title = { Text("实时预览") }) {
+                CardGroup(title = { Text(stringResource(R.string.ex_highlight_live_preview)) }) {
                     formItem {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             ConnectedChoiceButtons(
@@ -265,7 +267,7 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
                                 selected = previewMode,
                                 onSelect = { previewMode = it },
                             ) { mode, _ ->
-                                Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(stringResource(mode.labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
@@ -285,17 +287,11 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
             }
 
             item {
-                CardGroup(title = { Text("高亮规则（${config.rules.size} 条）") }) {
+                CardGroup(title = { Text(stringResource(R.string.ex_highlight_rule_count, config.rules.size)) }) {
                     config.rules.forEach { rule ->
                         val activeColor = Color(parseHexColorArgb(rule.activeColorHex(isAppDark), 0xFF9A5D10))
                         val lightColor = Color(parseHexColorArgb(rule.lightColorHex, 0xFF9A5D10))
                         val darkColor = Color(parseHexColorArgb(rule.darkColorHex, 0xFFEFC06E))
-                        val styleLabel = buildList {
-                            if (rule.bold) add("粗体")
-                            if (rule.italic) add("斜体")
-                            if (!rule.includeSymbols) add("不含标点")
-                        }.joinToString(" · ")
-
                         item(
                             onClick = { editingRule = rule },
                             leadingContent = {
@@ -311,7 +307,7 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = rule.name,
+                                        text = rule.localizedName(),
                                         style = MaterialTheme.typography.titleSmallEmphasized,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -332,9 +328,19 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
                                 }
                             },
                             supportingContent = {
+                                val styleLabel = listOfNotNull(
+                                    if (rule.bold) stringResource(R.string.ex_highlight_bold) else null,
+                                    if (rule.italic) stringResource(R.string.ex_highlight_italic) else null,
+                                    if (!rule.includeSymbols) stringResource(R.string.ex_highlight_exclude_punctuation) else null,
+                                ).joinToString(" · ")
+                                val colors = stringResource(
+                                    R.string.ex_highlight_colors,
+                                    rule.lightColorHex,
+                                    rule.darkColorHex,
+                                )
                                 Text(
                                     text = buildString {
-                                        append("亮 ${rule.lightColorHex}  ·  暗 ${rule.darkColorHex}")
+                                        append(colors)
                                         if (styleLabel.isNotEmpty()) append("  ·  $styleLabel")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -371,7 +377,7 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
                 ) {
                     Icon(HugeIcons.Add01, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("新增自定义高亮规则")
+                    Text(stringResource(R.string.ex_highlight_add_custom_rule))
                 }
             }
         }
@@ -409,8 +415,8 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            title = { Text("恢复默认高亮规则？") },
-            text = { Text("将重置为内置的 5 条常用小说标点规则及亮暗双色方案，自定义规则将被覆盖。") },
+            title = { Text(stringResource(R.string.ex_highlight_reset_confirmation)) },
+            text = { Text(stringResource(R.string.ex_highlight_reset_description)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -418,12 +424,12 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
                         showResetConfirm = false
                     },
                 ) {
-                    Text("恢复默认")
+                    Text(stringResource(R.string.ex_highlight_reset))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) {
-                    Text("取消")
+                    Text(stringResource(R.string.ex_core_cancel))
                 }
             },
         )
@@ -478,7 +484,8 @@ private fun TextHighlightRuleSheet(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
-    var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
+    val initialName = initial?.localizedName().orEmpty()
+    var name by remember(initial, initialName) { mutableStateOf(initialName) }
     var pairsText by remember(initial) { mutableStateOf(initial?.let { formatSymbolPairs(it.pairs) } ?: "【】") }
     var lightHex by remember(initial) { mutableStateOf(initial?.lightColorHex ?: LIGHT_SWATCHES.first()) }
     var darkHex by remember(initial) { mutableStateOf(initial?.darkColorHex ?: DARK_SWATCHES.first()) }
@@ -494,7 +501,7 @@ private fun TextHighlightRuleSheet(
     val samplePair = parsedPairs.firstOrNull() ?: SymbolPair("【", "】")
     val draftRule = TextHighlightRule(
         id = initial?.id ?: Uuid.random().toString(),
-        name = name.ifBlank { "示例" },
+        name = name.ifBlank { stringResource(R.string.ex_highlight_example) },
         enabled = true,
         pairs = listOf(samplePair),
         lightColorHex = validLight ?: "#9A5D10",
@@ -503,7 +510,7 @@ private fun TextHighlightRuleSheet(
         italic = italic,
         includeSymbols = includeSymbols,
     )
-    val previewRaw = "正文${samplePair.open}高亮效果示例${samplePair.close}续写"
+    val previewRaw = stringResource(R.string.ex_highlight_rule_preview, samplePair.open, samplePair.close)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -524,14 +531,14 @@ private fun TextHighlightRuleSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = if (initial == null) "新增高亮规则" else "编辑高亮规则",
+                    text = if (initial == null) stringResource(R.string.ex_highlight_add_rule) else stringResource(R.string.ex_highlight_edit_rule),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
                 if (onDelete != null) {
                     IconButton(onClick = onDelete) {
                         Icon(
                             imageVector = HugeIcons.Delete01,
-                            contentDescription = "删除规则",
+                            contentDescription = stringResource(R.string.ex_highlight_delete_rule),
                             tint = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -543,7 +550,7 @@ private fun TextHighlightRuleSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 RuleMiniPreview(
-                    label = "浅色效果",
+                    label = stringResource(R.string.ex_highlight_light_preview),
                     bg = Color(0xFFF7F7FA),
                     fg = Color(0xFF1C1C22),
                     content = MarkdownTextHighlighter.highlight(
@@ -554,7 +561,7 @@ private fun TextHighlightRuleSheet(
                     modifier = Modifier.weight(1f),
                 )
                 RuleMiniPreview(
-                    label = "深色效果",
+                    label = stringResource(R.string.ex_highlight_dark_preview),
                     bg = Color(0xFF1A1B1E),
                     fg = Color(0xFFE6E6EC),
                     content = MarkdownTextHighlighter.highlight(
@@ -569,8 +576,8 @@ private fun TextHighlightRuleSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("规则名称") },
-                placeholder = { Text("例如：系统提示、心声、台词") },
+                label = { Text(stringResource(R.string.ex_highlight_rule_name)) },
+                placeholder = { Text(stringResource(R.string.ex_highlight_rule_name_hint)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -578,14 +585,14 @@ private fun TextHighlightRuleSheet(
             OutlinedTextField(
                 value = pairsText,
                 onValueChange = { pairsText = it },
-                label = { Text("成对标点符号") },
-                placeholder = { Text("例如：【】 或 「」 “” 或 <<|>>") },
+                label = { Text(stringResource(R.string.ex_highlight_punctuation_pairs)) },
+                placeholder = { Text(stringResource(R.string.ex_highlight_punctuation_pairs_hint)) },
                 supportingText = {
                     Text(
                         if (parsedPairs.isEmpty()) {
-                            "请输入至少一对开闭符号（多个用空格分隔）"
+                            stringResource(R.string.ex_highlight_punctuation_pairs_help)
                         } else {
-                            "已识别 ${parsedPairs.size} 组：${formatSymbolPairs(parsedPairs)}"
+                            stringResource(R.string.ex_highlight_punctuation_pairs_found, parsedPairs.size, formatSymbolPairs(parsedPairs))
                         },
                     )
                 },
@@ -623,22 +630,22 @@ private fun TextHighlightRuleSheet(
                 FilterChip(
                     selected = bold,
                     onClick = { bold = !bold },
-                    label = { Text("粗体") },
+                    label = { Text(stringResource(R.string.ex_highlight_bold)) },
                 )
                 FilterChip(
                     selected = italic,
                     onClick = { italic = !italic },
-                    label = { Text("斜体") },
+                    label = { Text(stringResource(R.string.ex_highlight_italic)) },
                 )
                 FilterChip(
                     selected = includeSymbols,
                     onClick = { includeSymbols = !includeSymbols },
-                    label = { Text("连同标点着色") },
+                    label = { Text(stringResource(R.string.ex_highlight_include_punctuation)) },
                 )
             }
 
             ColorPaletteField(
-                title = "浅色模式颜色",
+                title = stringResource(R.string.ex_highlight_light_color),
                 swatches = LIGHT_SWATCHES,
                 hex = lightHex,
                 onHexChange = { lightHex = it },
@@ -646,7 +653,7 @@ private fun TextHighlightRuleSheet(
             )
 
             ColorPaletteField(
-                title = "深色模式颜色",
+                title = stringResource(R.string.ex_highlight_dark_color),
                 swatches = DARK_SWATCHES,
                 hex = darkHex,
                 onHexChange = { darkHex = it },
@@ -664,7 +671,7 @@ private fun TextHighlightRuleSheet(
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.filledTonalButtonColors(),
                 ) {
-                    Text("取消")
+                    Text(stringResource(R.string.ex_core_cancel))
                 }
                 Button(
                     onClick = {
@@ -672,7 +679,7 @@ private fun TextHighlightRuleSheet(
                             onSave(
                                 TextHighlightRule(
                                     id = initial?.id ?: Uuid.random().toString(),
-                                    name = name.trim(),
+                                    name = if (initial != null && name.trim() == initialName) initial.name else name.trim(),
                                     enabled = initial?.enabled ?: true,
                                     pairs = parsedPairs,
                                     lightColorHex = validLight,
@@ -687,7 +694,7 @@ private fun TextHighlightRuleSheet(
                     enabled = canSave,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("保存")
+                    Text(stringResource(R.string.ex_core_save))
                 }
             }
         }

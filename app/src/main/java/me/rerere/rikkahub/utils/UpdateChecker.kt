@@ -33,6 +33,7 @@ import kotlinx.serialization.json.Json
 import me.rerere.common.http.await
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.BuildConfig
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import okhttp3.Call
@@ -165,7 +166,7 @@ class UpdateChecker(
         }
     }
 
-    suspend fun checkNow(): ManualUpdateCheckResult = withContext(Dispatchers.IO) {
+    suspend fun checkNow(context: Context? = null): ManualUpdateCheckResult = withContext(Dispatchers.IO) {
         try {
             val current = BuildConfig.VERSION_NAME
             val release = fetchRelease()
@@ -177,7 +178,9 @@ class UpdateChecker(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            ManualUpdateCheckResult.Failed(e.message ?: "未知错误")
+            ManualUpdateCheckResult.Failed(
+                e.message ?: context?.getString(R.string.ex_update_unknown_error) ?: "Unknown error",
+            )
         }
     }
 
@@ -196,7 +199,7 @@ class UpdateChecker(
     ) {
         val appContext = context.applicationContext
         val updatesDir = File(appContext.cacheDir, UPDATE_CACHE_DIR)
-        startDownloadInto(updatesDir, download, forceRedownload) { file ->
+        startDownloadInto(updatesDir, download, forceRedownload, context = appContext) { file ->
             validateApkArchive(appContext, file)
         }
     }
@@ -206,6 +209,7 @@ class UpdateChecker(
         download: UpdateDownload,
         forceRedownload: Boolean = false,
         allowInsecureLoopback: Boolean = false,
+        context: Context? = null,
         validateArchive: (File) -> Boolean,
     ): Job {
         synchronized(downloadLock) {
@@ -222,6 +226,7 @@ class UpdateChecker(
                     download = download,
                     forceRedownload = forceRedownload,
                     allowInsecureLoopback = allowInsecureLoopback,
+                    context = context,
                     validateArchive = validateArchive,
                 )
             }
@@ -269,6 +274,7 @@ class UpdateChecker(
         download: UpdateDownload,
         forceRedownload: Boolean,
         allowInsecureLoopback: Boolean,
+        context: Context?,
         validateArchive: (File) -> Boolean,
     ) {
         val assetKey = Base64.getUrlEncoder().withoutPadding().encodeToString(
@@ -280,11 +286,17 @@ class UpdateChecker(
 
         try {
             if (!isAllowedDownloadUrl(download.url, allowInsecureLoopback)) {
-                throw IOException("仅允许来自 GitHub 的 HTTPS 安装包链接")
+                throw IOException(
+                    context?.getString(R.string.ex_update_github_https_required)
+                        ?: "Only HTTPS links to GitHub installers are allowed",
+                )
             }
 
             if (!updatesDir.isDirectory && !updatesDir.mkdirs() && !updatesDir.isDirectory) {
-                throw IOException("无法创建更新缓存目录")
+                throw IOException(
+                    context?.getString(R.string.ex_update_cache_directory_failed)
+                        ?: "Couldn’t create the update cache folder",
+                )
             }
 
             if (!forceRedownload && isReusableApk(targetFile, download.sizeBytes, validateArchive)) {
@@ -295,9 +307,12 @@ class UpdateChecker(
                 return
             }
 
-            openDownloadResponse(download.url, runId, allowInsecureLoopback).use { response ->
+            openDownloadResponse(download.url, runId, allowInsecureLoopback, context).use { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("下载服务器返回 HTTP ${response.code}")
+                    throw IOException(
+                        context?.getString(R.string.ex_update_http_error, response.code)
+                            ?: "The download server returned HTTP ${response.code}",
+                    )
                 }
                 val body = response.body
                 val headerLength = body.contentLength().takeIf { it > 0L } ?: -1L
@@ -337,18 +352,29 @@ class UpdateChecker(
                 }
 
                 if (bytesWritten <= 0L) {
-                    throw IOException("下载的更新包为空")
+                    throw IOException(
+                        context?.getString(R.string.ex_update_empty_package) ?: "The downloaded update is empty",
+                    )
                 }
                 if (headerLength > 0L && bytesWritten != headerLength) {
+                    val received = formatAssetSize(bytesWritten)
+                    val expected = formatAssetSize(headerLength)
                     throw IOException(
-                        "下载不完整（已接收 ${formatAssetSize(bytesWritten)} / ${formatAssetSize(headerLength)}）",
+                        context?.getString(R.string.ex_update_incomplete_download, received, expected)
+                            ?: "Incomplete download ($received of $expected received)",
                     )
                 }
                 if (download.sizeBytes > 0L && bytesWritten != download.sizeBytes) {
-                    throw IOException("安装包大小与发布记录不符")
+                    throw IOException(
+                        context?.getString(R.string.ex_update_size_mismatch)
+                            ?: "The installer size doesn’t match the release",
+                    )
                 }
                 if (!isReusableApk(partFile, download.sizeBytes, validateArchive)) {
-                    throw IOException("APK 安装包的格式、包名或签名校验失败")
+                    throw IOException(
+                        context?.getString(R.string.ex_update_invalid_apk)
+                            ?: "Couldn’t verify the APK format, package name, or signature",
+                    )
                 }
 
                 synchronized(downloadLock) {
@@ -367,7 +393,9 @@ class UpdateChecker(
             updateDownloadStateIfCurrent(runId, UpdateDownloadState.Idle)
             throw e
         } catch (e: Exception) {
-            val message = e.message?.takeIf { it.isNotBlank() } ?: "下载失败，请检查网络或代理设置后重试"
+            val message = e.message?.takeIf { it.isNotBlank() }
+                ?: context?.getString(R.string.ex_update_download_error)
+                ?: "Download failed. Check your connection or proxy settings and try again."
             updateDownloadStateIfCurrent(
                 runId,
                 UpdateDownloadState.Failed(download, message),
@@ -391,11 +419,19 @@ class UpdateChecker(
         }
     }
 
-    private suspend fun openDownloadResponse(url: String, runId: Long, allowInsecureLoopback: Boolean): Response {
+    private suspend fun openDownloadResponse(
+        url: String,
+        runId: Long,
+        allowInsecureLoopback: Boolean,
+        context: Context?,
+    ): Response {
         var nextUrl = url
         repeat(MAX_DOWNLOAD_REDIRECTS + 1) { hop ->
             if (!isAllowedDownloadUrl(nextUrl, allowInsecureLoopback)) {
-                throw IOException("仅允许来自 GitHub 的 HTTPS 安装包链接")
+                throw IOException(
+                    context?.getString(R.string.ex_update_github_https_required)
+                        ?: "Only HTTPS links to GitHub installers are allowed",
+                )
             }
             val request = Request.Builder()
                 .url(nextUrl)
@@ -409,9 +445,19 @@ class UpdateChecker(
             val response = call.await()
             if (response.code !in setOf(301, 302, 303, 307, 308)) return response
             nextUrl = response.use {
-                if (hop == MAX_DOWNLOAD_REDIRECTS) throw IOException("下载链接重定向次数过多")
-                val location = it.header("Location") ?: throw IOException("下载链接重定向缺少目标地址")
-                request.url.resolve(location)?.toString() ?: throw IOException("无效的重定向地址")
+                if (hop == MAX_DOWNLOAD_REDIRECTS) {
+                    throw IOException(
+                        context?.getString(R.string.ex_update_redirect_limit)
+                            ?: "The download link redirected too many times",
+                    )
+                }
+                val location = it.header("Location") ?: throw IOException(
+                    context?.getString(R.string.ex_update_redirect_missing_location)
+                        ?: "The download redirect is missing its destination",
+                )
+                request.url.resolve(location)?.toString() ?: throw IOException(
+                    context?.getString(R.string.ex_update_invalid_redirect) ?: "Invalid download redirect",
+                )
             }
         }
         error("Download redirect limit was not enforced")
@@ -449,7 +495,7 @@ class UpdateChecker(
             context.startActivity(installIntent)
             ApkInstallLaunchResult.Launched
         }.getOrElse { error ->
-            ApkInstallLaunchResult.Failed(error.message ?: "无法调起系统安装器")
+            ApkInstallLaunchResult.Failed(error.message ?: context.getString(R.string.ex_update_installer_unavailable))
         }
     }
 }

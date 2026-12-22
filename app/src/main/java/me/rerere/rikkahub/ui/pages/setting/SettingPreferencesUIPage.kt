@@ -254,7 +254,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = {
                             Text(
                                 if (highlightTakesOverAll) {
-                                    "已由下方「标点语义高亮」全局接管"
+                                    stringResource(R.string.ex_highlight_managed_globally)
                                 } else {
                                     stringResource(R.string.setting_display_page_enable_quote_highlight_desc)
                                 },
@@ -264,18 +264,18 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     )
                     item(
                         onClick = { navController.navigate(Screen.TextHighlightSettings) },
-                        headlineContent = { Text("标点语义高亮") },
+                        headlineContent = { Text(stringResource(R.string.ex_highlight_title)) },
                         supportingContent = {
                             val scopeDesc = if (highlightConfig.assistantIds.isEmpty()) {
-                                "全部助手"
+                                stringResource(R.string.ex_highlight_all_assistants)
                             } else {
-                                "${highlightConfig.assistantIds.size} 个指定助手"
+                                stringResource(R.string.ex_highlight_selected_count, highlightConfig.assistantIds.size)
                             }
                             Text(
                                 if (highlightConfig.enabled) {
-                                    "已启用 · $activeRuleCount 条规则（$scopeDesc）"
+                                    stringResource(R.string.ex_highlight_enabled_summary, activeRuleCount, scopeDesc)
                                 } else {
-                                    "自定义【】、（）、《》与台词多色亮暗自适应高亮"
+                                    stringResource(R.string.ex_highlight_settings_description)
                                 },
                             )
                         },
@@ -433,15 +433,15 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
 
             item {
                 CardGroup(
-                    title = { Text("HTML 卡片") },
+                    title = { Text(stringResource(R.string.ex_card_title)) },
                 ) {
                     switchItem(
                         checked = displaySetting.enableHtmlCards,
                         onCheckedChange = {
                             updateDisplaySetting(displaySetting.copy(enableHtmlCards = it))
                         },
-                        supportingContent = { Text("在对话中直接渲染 HTML 卡片") },
-                        headlineContent = { Text("消息内渲染 HTML 卡片") },
+                        supportingContent = { Text(stringResource(R.string.ex_card_render_in_chat_description)) },
+                        headlineContent = { Text(stringResource(R.string.ex_card_render_in_chat)) },
                     )
                     if (displaySetting.enableHtmlCards) {
                         switchItem(
@@ -449,24 +449,24 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             onCheckedChange = {
                                 updateDisplaySetting(displaySetting.copy(autoRenderFencedHtml = it))
                             },
-                            supportingContent = { Text("关闭时普通 HTML 代码块保持代码高亮") },
-                            headlineContent = { Text("自动渲染 HTML 代码块") },
+                            supportingContent = { Text(stringResource(R.string.ex_card_render_code_blocks_description)) },
+                            headlineContent = { Text(stringResource(R.string.ex_card_render_code_blocks)) },
                         )
                         switchItem(
                             checked = displaySetting.allowHtmlCardExternalResources,
                             onCheckedChange = {
                                 updateDisplaySetting(displaySetting.copy(allowHtmlCardExternalResources = it))
                             },
-                            supportingContent = { Text("允许加载 HTTPS 图片与样式") },
-                            headlineContent = { Text("允许卡片加载外部资源") },
+                            supportingContent = { Text(stringResource(R.string.ex_card_external_resources_description)) },
+                            headlineContent = { Text(stringResource(R.string.ex_card_external_resources)) },
                         )
                         switchItem(
                             checked = displaySetting.enableHtmlCardInteraction,
                             onCheckedChange = {
                                 updateDisplaySetting(displaySetting.copy(enableHtmlCardInteraction = it))
                             },
-                            supportingContent = { Text("允许保存状态、回填输入与确认发送") },
-                            headlineContent = { Text("允许卡片交互与保存状态") },
+                            supportingContent = { Text(stringResource(R.string.ex_card_interaction_description)) },
+                            headlineContent = { Text(stringResource(R.string.ex_card_interaction)) },
                         )
                         if (displaySetting.enableHtmlCardInteraction) {
                             switchItem(
@@ -474,15 +474,15 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                                 onCheckedChange = {
                                     updateDisplaySetting(displaySetting.copy(enableHtmlCardCommunityCompat = it))
                                 },
-                                supportingContent = { Text("允许兼容卡片读取近期聊天消息，并使用常见变量读写和基础斜杠命令") },
-                                headlineContent = { Text("启用社区前端卡兼容 API") },
+                                supportingContent = { Text(stringResource(R.string.ex_card_compatibility_description)) },
+                                headlineContent = { Text(stringResource(R.string.ex_card_compatibility)) },
                             )
                         }
                         val activeLimit = displaySetting.maxActiveHtmlCards.coerceIn(1, 4)
                         formItem(
-                            headlineContent = { Text("同时活跃卡片上限") },
-                            supportingContent = { Text("超出后自动休眠，滚回或点击唤醒") },
-                            trailingContent = { CardGroupValue("$activeLimit 张") },
+                            headlineContent = { Text(stringResource(R.string.ex_card_active_limit)) },
+                            supportingContent = { Text(stringResource(R.string.ex_card_active_limit_description)) },
+                            trailingContent = { CardGroupValue(stringResource(R.string.ex_card_active_count, activeLimit)) },
                         ) {
                             ConnectedChoiceButtons(
                                 options = listOf(1, 2, 3, 4),
@@ -492,7 +492,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                                 },
                             ) { count, selected ->
                                 ConnectedChoiceLabel(
-                                    text = "$count 张",
+                                    text = stringResource(R.string.ex_card_active_count, count),
                                     selected = selected,
                                 )
                             }

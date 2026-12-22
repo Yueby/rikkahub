@@ -33,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +48,7 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalToaster
@@ -108,11 +111,20 @@ private fun UnavailableCommandContent(outcome: ExtensionCommandOutcome.Unavailab
                 containerColor = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
             )
-            Text("命令不可用（${outcome.target}）", style = MaterialTheme.typography.titleLargeEmphasized)
+            Text(stringResource(R.string.ex_ext_command_unavailable, outcome.target), style = MaterialTheme.typography.titleLargeEmphasized)
         }
-        Text("${outcome.reason}\n草稿已保留在输入框中，未发送给 AI。")
+        val reason = when (outcome.reason) {
+            ExtensionCommandOutcome.Unavailable.REPOSITORY_ERROR -> stringResource(R.string.ex_ext_command_repository_error)
+            ExtensionCommandOutcome.Unavailable.NOT_INSTALLED -> stringResource(R.string.ex_ext_command_not_installed)
+            ExtensionCommandOutcome.Unavailable.GLOBALLY_DISABLED -> stringResource(R.string.ex_ext_command_disabled)
+            ExtensionCommandOutcome.Unavailable.CHAT_DISABLED -> stringResource(R.string.ex_ext_command_chat_disabled)
+            ExtensionCommandOutcome.Unavailable.CAPABILITY_MISSING -> stringResource(R.string.ex_ext_command_capability_missing)
+            ExtensionCommandOutcome.Unavailable.COMMAND_MISSING -> stringResource(R.string.ex_ext_command_missing)
+            else -> outcome.reason
+        }
+        Text(stringResource(R.string.ex_ext_command_draft_kept, reason))
         Button(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-            Text("关闭")
+            Text(stringResource(R.string.ex_ext_close))
         }
     }
 }
@@ -123,6 +135,7 @@ private fun ExecutedCommandContent(
     onFillInput: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
@@ -137,7 +150,7 @@ private fun ExecutedCommandContent(
     } else {
         MaterialTheme.colorScheme.onPrimaryContainer
     }
-    val displayOutput = outcome.output.ifBlank { "命令已完成（无文本输出）" }
+    val displayOutput = outcome.output.ifBlank { stringResource(R.string.ex_ext_command_no_output) }
 
     Column(
         modifier = Modifier.padding(20.dp),
@@ -158,7 +171,7 @@ private fun ExecutedCommandContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = if (outcome.isError) "命令执行失败" else "/${outcome.commandName}",
+                    text = if (outcome.isError) stringResource(R.string.ex_ext_command_failed) else "/${outcome.commandName}",
                     style = MaterialTheme.typography.titleLargeEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
@@ -229,11 +242,11 @@ private fun ExecutedCommandContent(
                             clipboard.setClipEntry(
                                 ClipEntry(ClipData.newPlainText("extension_command_output", displayOutput))
                             )
-                            toaster.show("已复制结果")
+                            toaster.show(context.getString(R.string.ex_ext_command_copied))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            toaster.show("复制失败")
+                            toaster.show(context.getString(R.string.ex_ext_copy_failed))
                         }
                     }
                 },
@@ -245,7 +258,7 @@ private fun ExecutedCommandContent(
                     modifier = Modifier.size(ButtonDefaults.IconSize),
                 )
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text("复制", maxLines = 1)
+                Text(stringResource(R.string.ex_ext_copy), maxLines = 1)
             }
 
             if (!outcome.isError && outcome.output.isNotBlank()) {
@@ -256,7 +269,7 @@ private fun ExecutedCommandContent(
                     },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    Text("填入输入框", maxLines = 1)
+                    Text(stringResource(R.string.ex_ext_fill_input), maxLines = 1)
                 }
             }
 
@@ -264,7 +277,7 @@ private fun ExecutedCommandContent(
                 onClick = onDismiss,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                Text("关闭", maxLines = 1)
+                Text(stringResource(R.string.ex_ext_close), maxLines = 1)
             }
         }
     }
@@ -295,14 +308,14 @@ private fun AmbiguousCommandContent(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "选择 /${outcome.commandName} 的扩展",
+                    text = stringResource(R.string.ex_ext_command_choose, outcome.commandName),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "多个已启用扩展注册了同名命令，点击以带命名空间填入",
+                    text = stringResource(R.string.ex_ext_command_choose_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -397,7 +410,7 @@ private fun AmbiguousCommandContent(
                 onClick = onDismiss,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                Text("关闭", maxLines = 1)
+                Text(stringResource(R.string.ex_ext_close), maxLines = 1)
             }
         }
     }

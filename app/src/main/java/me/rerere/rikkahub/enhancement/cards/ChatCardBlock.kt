@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.enhancement.cards
 
+import androidx.compose.ui.res.stringResource
+import me.rerere.rikkahub.R
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -198,7 +200,7 @@ internal fun ChatCardBlock(
                 }
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = piece.title,
+                    text = piece.localizedTitle(),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -216,7 +218,7 @@ internal fun ChatCardBlock(
                 ) {
                     Icon(
                         imageVector = HugeIcons.Refresh03,
-                        contentDescription = "重新加载",
+                        contentDescription = stringResource(R.string.ex_card_reload),
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -230,7 +232,7 @@ internal fun ChatCardBlock(
                 ) {
                     Icon(
                         imageVector = if (source) HugeIcons.View else HugeIcons.Code,
-                        contentDescription = if (source) "返回预览" else "查看源码",
+                        contentDescription = if (source) stringResource(R.string.ex_card_return_to_preview) else stringResource(R.string.ex_card_view_source),
                         modifier = Modifier.size(18.dp),
                         tint = if (source) {
                             MaterialTheme.colorScheme.primary
@@ -245,7 +247,7 @@ internal fun ChatCardBlock(
                 ) {
                     Icon(
                         imageVector = HugeIcons.Eye,
-                        contentDescription = "全屏预览",
+                        contentDescription = stringResource(R.string.ex_card_fullscreen),
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -256,7 +258,7 @@ internal fun ChatCardBlock(
                 ) {
                     Icon(
                         imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                        contentDescription = if (expanded) "收起" else "展开",
+                        contentDescription = if (expanded) stringResource(R.string.ex_card_collapse) else stringResource(R.string.ex_card_expand),
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -273,7 +275,7 @@ internal fun ChatCardBlock(
                         html = piece.html,
                         cardKey = cardKey,
                         config = config,
-                        title = piece.title,
+                        title = piece.localizedTitle(),
                         reloadEpoch = reloadEpoch,
                         reloadRequested = reloadRequested,
                         onReloadHandled = { reloadRequested = false },
@@ -290,6 +292,10 @@ internal fun ChatCardBlock(
         }
     }
 }
+
+@Composable
+internal fun MessagePiece.HtmlCard.localizedTitle(): String =
+    if (title == "HTML 卡片") stringResource(R.string.ex_card_title) else title
 
 @Composable
 internal fun CardSource(html: String, modifier: Modifier = Modifier) {
@@ -314,7 +320,7 @@ internal fun CardPreview(
     val pool = runtime.pool
     val hostActions = LocalCardHostActions.current
     val latestHostActions by rememberUpdatedState(hostActions)
-    val latestTitle by rememberUpdatedState(title ?: "HTML 卡片")
+    val latestTitle by rememberUpdatedState(title ?: stringResource(R.string.ex_card_title))
     val latestExpand by rememberUpdatedState(onRequestExpand)
     val slotKey = remember(cardKey.messagePart, cardKey.pieceIndex) { cardKey.copy(contentHash = "") }
     val webKey = CardWebViewKey(
@@ -388,7 +394,7 @@ internal fun CardPreview(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "卡片渲染进程异常退出",
+                        text = stringResource(R.string.ex_card_renderer_exited),
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
@@ -410,7 +416,7 @@ internal fun CardPreview(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("重试", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.ex_core_retry), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -449,14 +455,14 @@ internal fun CardPreview(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "历史卡片已休眠",
+                        text = stringResource(R.string.ex_card_sleeping),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "点击立即唤醒并渲染内容",
+                        text = stringResource(R.string.ex_card_wake_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -477,7 +483,7 @@ internal fun CardPreview(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "唤醒",
+                            text = stringResource(R.string.ex_card_wake),
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -601,7 +607,7 @@ internal fun CardPreview(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "正在渲染卡片…",
+                            text = stringResource(R.string.ex_card_rendering),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
