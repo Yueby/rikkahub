@@ -2530,4 +2530,12 @@
   <string name="prompt_page_lorebook_disable_visible">ปิดใช้ทุกรายการที่แสดง</string>
   <string name="prompt_page_lorebook_search_entries">ค้นหารายการ</string>
   <string name="prompt_page_lorebook_no_entries">ไม่พบรายการที่ตรงกัน</string>
+  <string name="ex_reliability_cache_trend">แนวโน้มอัตราการใช้แคช</string>
+  <string name="ex_reliability_average_hit_rate">อัตราการใช้แคชเฉลี่ย: %1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">จำนวนโทเค็นที่ใช้ซ้ำโดยประมาณในแชทนี้: %1$d</string>
+  <string name="ex_reliability_lorebook">สมุดโลก</string>
+  <string name="ex_reliability_extensions">ส่วนขยาย</string>
+  <string name="ex_reliability_fallback_model">โมเดลสำรอง</string>
+  <string name="ex_reliability_fallback_description">ลองใช้โมเดลนี้หากคำขอล้มเหลวก่อนเริ่มตอบ ล้างการเลือกเพื่อปิดการสลับโมเดล</string>
+  <string name="ex_reliability_fallback_switched">คำขอของโมเดลหลักล้มเหลว เปลี่ยนไปใช้ %1$s แล้ว</string>
 </resources>

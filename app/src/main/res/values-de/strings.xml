@@ -2528,4 +2528,12 @@
   <string name="prompt_page_lorebook_disable_visible">Alle angezeigten Einträge deaktivieren</string>
   <string name="prompt_page_lorebook_search_entries">Einträge suchen</string>
   <string name="prompt_page_lorebook_no_entries">Keine passenden Einträge</string>
+  <string name="ex_reliability_cache_trend">Verlauf der Cache-Trefferquote</string>
+  <string name="ex_reliability_average_hit_rate">Durchschnittliche Trefferquote: %1$d %%</string>
+  <string name="ex_reliability_cumulative_reuse">Geschätzte wiederverwendete Token in diesem Chat: %1$d</string>
+  <string name="ex_reliability_lorebook">Lorebook</string>
+  <string name="ex_reliability_extensions">Erweiterungen</string>
+  <string name="ex_reliability_fallback_model">Ersatzmodell</string>
+  <string name="ex_reliability_fallback_description">Wenn eine Anfrage vor Beginn der Antwort fehlschlägt, wird dieses Modell versucht. Auswahl löschen, um die Funktion zu deaktivieren.</string>
+  <string name="ex_reliability_fallback_switched">Anfrage an das Hauptmodell fehlgeschlagen. Zu %1$s gewechselt.</string>
 </resources>

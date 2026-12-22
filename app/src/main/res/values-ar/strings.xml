@@ -2528,4 +2528,12 @@
   <string name="prompt_page_lorebook_disable_visible">تعطيل كل المدخلات المعروضة</string>
   <string name="prompt_page_lorebook_search_entries">البحث في المدخلات</string>
   <string name="prompt_page_lorebook_no_entries">لا توجد مدخلات مطابقة</string>
+  <string name="ex_reliability_cache_trend">اتجاه معدل إصابة ذاكرة التخزين المؤقت</string>
+  <string name="ex_reliability_average_hit_rate">متوسط معدل الإصابة: %1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">العدد التقديري للرموز المعاد استخدامها في هذه المحادثة: %1$d</string>
+  <string name="ex_reliability_lorebook">كتاب العالم</string>
+  <string name="ex_reliability_extensions">الإضافات</string>
+  <string name="ex_reliability_fallback_model">النموذج الاحتياطي</string>
+  <string name="ex_reliability_fallback_description">يُجرّب هذا النموذج إذا فشل الطلب قبل بدء الرد. امسح الاختيار لإيقاف التبديل التلقائي.</string>
+  <string name="ex_reliability_fallback_switched">فشل طلب النموذج الأساسي. تم التبديل إلى %1$s.</string>
 </resources>

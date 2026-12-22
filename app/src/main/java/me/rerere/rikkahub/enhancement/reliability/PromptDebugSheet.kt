@@ -135,6 +135,11 @@ fun PromptDebugSheet(
                     PromptDebugOverviewCard(diagnosis = diagnosis)
                 }
 
+                item(key = "cache_trend") {
+                    Spacer(Modifier.height(10.dp))
+                    PromptCacheTrendCard(diagnosis)
+                }
+
                 if (diagnosis.tokenBreakdown.totalTokens > 0) {
                     item(key = "breakdown_spacer") {
                         Spacer(Modifier.height(10.dp))
@@ -379,6 +384,49 @@ private fun PromptDebugOverviewCard(diagnosis: PromptCacheDiagnosis) {
 }
 
 @Composable
+private fun PromptCacheTrendCard(diagnosis: PromptCacheDiagnosis) {
+    val trend = diagnosis.trend
+    val measured = trend.filter { it.divergenceKind != PrefixDivergenceKind.FIRST_REQUEST }
+    val average = if (measured.isEmpty()) 0 else measured.map { it.hitRatePercent }.average().roundToInt()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = CustomColors.listItemColors.containerColor,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                stringResource(R.string.ex_reliability_cache_trend),
+                style = MaterialTheme.typography.titleSmallEmphasized,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                trend.forEach { point ->
+                    val style = divergenceBadgeStyle(point.divergenceKind)
+                    Box(
+                        Modifier.weight(1f)
+                            .height((40 * point.hitRatePercent.coerceIn(0, 100) / 100f).coerceAtLeast(3f).dp)
+                            .background(style.containerColor, CircleShape),
+                    )
+                }
+            }
+            if (measured.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.ex_reliability_average_hit_rate, average),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Text(
+                stringResource(R.string.ex_reliability_cumulative_reuse, diagnosis.cumulativeSavedTokens),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
 private fun PromptTokenBreakdownCard(breakdown: PromptTokenBreakdown) {
     val segments = listOf(
         TokenBreakdownSegment(
@@ -390,6 +438,16 @@ private fun PromptTokenBreakdownCard(breakdown: PromptTokenBreakdown) {
             label = stringResource(R.string.ex_reliability_memory),
             tokens = breakdown.memoryTokens,
             color = MaterialTheme.colorScheme.tertiary,
+        ),
+        TokenBreakdownSegment(
+            label = stringResource(R.string.ex_reliability_lorebook),
+            tokens = breakdown.lorebookTokens,
+            color = MaterialTheme.colorScheme.tertiaryContainer,
+        ),
+        TokenBreakdownSegment(
+            label = stringResource(R.string.ex_reliability_extensions),
+            tokens = breakdown.extensionTokens,
+            color = MaterialTheme.colorScheme.primaryContainer,
         ),
         TokenBreakdownSegment(
             label = stringResource(R.string.ex_reliability_documents_media),

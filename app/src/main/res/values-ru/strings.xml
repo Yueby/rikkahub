@@ -2530,4 +2530,12 @@
   <string name="prompt_page_lorebook_disable_visible">Отключить все показанные записи</string>
   <string name="prompt_page_lorebook_search_entries">Поиск записей</string>
   <string name="prompt_page_lorebook_no_entries">Подходящих записей нет</string>
+  <string name="ex_reliability_cache_trend">Динамика попаданий в кэш</string>
+  <string name="ex_reliability_average_hit_rate">Средняя доля попаданий: %1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">Повторно использовано токенов в этом чате (оценка): %1$d</string>
+  <string name="ex_reliability_lorebook">Книга мира</string>
+  <string name="ex_reliability_extensions">Расширения</string>
+  <string name="ex_reliability_fallback_model">Резервная модель</string>
+  <string name="ex_reliability_fallback_description">Эта модель используется при сбое запроса до начала ответа. Чтобы отключить переключение, сбросьте выбор.</string>
+  <string name="ex_reliability_fallback_switched">Запрос к основной модели не удался. Выполнено переключение на %1$s.</string>
 </resources>

@@ -22,11 +22,13 @@ internal class SteppedPruningWatermarks(
     private val charsThreshold: Long = HYSTERESIS_FOLD_CHARS_THRESHOLD,
     private val mediaThreshold: Int = HYSTERESIS_FOLD_MEDIA_THRESHOLD,
     private val turnsThreshold: Int = HYSTERESIS_FOLD_TURNS_THRESHOLD,
+    private val persistence: ContextStatePersistence? = null,
 ) {
     private val watermarks = object : LinkedHashMap<String, Uuid>(maxConversations, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Uuid>?): Boolean =
             size > maxConversations
     }
+    private val lock = persistence ?: watermarks
 
     /**
      * 计算本次实际应当折叠的前缀长度 [0, effectiveCutoff)。
@@ -39,17 +41,13 @@ internal class SteppedPruningWatermarks(
         conversationId: String,
         messages: List<UIMessage>,
         cutoff: Int,
-    ): Int = synchronized(watermarks) {
+    ): Int = synchronized(lock) {
         if (cutoff <= 0) return@synchronized 0
-        val existingId = watermarks[conversationId]
+        val snapshot = persistence?.load(conversationId)
+        val existingId = if (snapshot == null) watermarks[conversationId] else snapshot.pruningWatermark
         val existingIndex = existingId
             ?.let { id -> messages.indexOfFirst { it.id == id } }
             ?.takeIf { it in 0 until cutoff }
-        if (existingId != null && existingIndex == null) {
-            // 水位线消息已因上下文截断/压缩/分支切换离开窗口，重置水位
-            watermarks.remove(conversationId)
-        }
-
         val pendingStart = (existingIndex?.plus(1)) ?: 0
         var foldableChars = 0L
         var foldableMedia = 0
@@ -67,27 +65,34 @@ internal class SteppedPruningWatermarks(
             foldableMedia >= mediaThreshold ||
             foldableMessages >= turnsThreshold
 
-        if (shouldAdvance) {
-            watermarks[conversationId] = messages[cutoff - 1].id
-            cutoff
-        } else {
-            pendingStart
+        // 水位线消息离开窗口且本轮未达到推进阈值时，重置水位。
+        val nextId = if (shouldAdvance) messages[cutoff - 1].id else existingId.takeIf { existingIndex != null }
+        if (nextId != existingId) {
+            when {
+                snapshot != null -> persistence?.save(conversationId, snapshot.copy(pruningWatermark = nextId))
+                nextId != null -> watermarks[conversationId] = nextId
+                else -> watermarks.remove(conversationId)
+            }
         }
+        if (shouldAdvance) cutoff else pendingStart
     }
 
-    fun snapshotCopy(conversationId: String): SteppedPruningWatermarks = synchronized(watermarks) {
+    fun snapshotCopy(conversationId: String): SteppedPruningWatermarks = synchronized(lock) {
         val copy = SteppedPruningWatermarks(
             maxConversations = 4,
             charsThreshold = charsThreshold,
             mediaThreshold = mediaThreshold,
             turnsThreshold = turnsThreshold,
         )
-        watermarks[conversationId]?.let { id -> copy.watermarks[conversationId] = id }
+        val snapshot = persistence?.load(conversationId)
+        val id = if (snapshot == null) watermarks[conversationId] else snapshot.pruningWatermark
+        if (id != null) copy.watermarks[conversationId] = id
         copy
     }
 
     fun clear(conversationId: String? = null) {
-        synchronized(watermarks) {
+        synchronized(lock) {
+            persistence?.clear(conversationId)
             if (conversationId == null) {
                 watermarks.clear()
             } else {
@@ -98,7 +103,7 @@ internal class SteppedPruningWatermarks(
 }
 
 object TransientContextPruner : InputMessageTransformer {
-    internal val defaultWatermarks = SteppedPruningWatermarks()
+    internal val defaultWatermarks = SteppedPruningWatermarks(persistence = ContextStatePersistence.app)
 
     internal data class FoldableStats(
         val chars: Long,
