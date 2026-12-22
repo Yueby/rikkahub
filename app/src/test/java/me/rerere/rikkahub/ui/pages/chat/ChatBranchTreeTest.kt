@@ -6,6 +6,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.MessageNode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,11 +44,12 @@ class ChatBranchTreeTest {
 
     @Test
     fun summarizesChangedLinesAndRecognizesIdenticalText() {
-        val summary = branchComparisonSummary("Same\nBefore", "Same\nAfter")
+        val summary = checkNotNull(branchComparisonSummary("Same\nBefore", "Same\nAfter"))
         assertTrue("-Before" in summary)
         assertTrue("+After" in summary)
         assertTrue(summary.none { it.contains("Same") })
-        assertTrue(branchComparisonSummary("Same", "Same").isEmpty())
+        assertEquals(emptyList<String>(), branchComparisonSummary("Same", "Same"))
+        assertNull(branchComparisonSummary("a".repeat(16_001), "b"))
     }
 
     private fun message(text: String, role: MessageRole = MessageRole.ASSISTANT) =

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.enhancement.settingsagent
 
 import android.content.res.Resources
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,9 +101,9 @@ object SettingsAgentToolUI {
         SkillGetToolUI,
         SettingsPatchToolUI,
         SettingsRollbackToolUI,
-        LorebookToolUI(SettingsAgentToolNames.LOREBOOK_SEARCH, "搜索世界书"),
-        LorebookToolUI(SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY, "新增或更新世界书条目"),
-        LorebookToolUI(SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY, "切换世界书条目状态"),
+        LorebookToolUI(SettingsAgentToolNames.LOREBOOK_SEARCH, R.string.ex_agent_lorebook_search),
+        LorebookToolUI(SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY, R.string.ex_agent_lorebook_upsert_entry),
+        LorebookToolUI(SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY, R.string.ex_agent_lorebook_toggle_entry),
         ExtensionUpsertToolUI,
         ExtensionDeleteToolUI,
         SkillWriteToolUI,
@@ -375,12 +376,12 @@ private object SettingsPatchToolUI : ToolUIRenderer {
 
 private class LorebookToolUI(
     override val toolName: String,
-    private val label: String,
+    @StringRes private val titleRes: Int,
 ) : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Layers01
 
     @Composable
-    override fun title(context: ToolUIContext): String = label
+    override fun title(context: ToolUIContext): String = stringResource(titleRes)
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
 
@@ -436,7 +437,7 @@ private fun LorebookToolBody(
             } else {
                 val books = (result["lorebooks"] as? JsonArray).orEmpty()
                 val entries = (result["entries"] as? JsonArray).orEmpty()
-                LorebookToolLine("返回 ${books.size} 本世界书、${entries.size} 个条目")
+                LorebookToolLine(stringResource(R.string.ex_agent_lorebook_search_result, books.size, entries.size))
                 entries.take(maxItems).forEach { entry ->
                     val unnamed = stringResource(R.string.prompt_page_unnamed_entry)
                     val name = entry.strField("name")?.takeIf { it.isNotBlank() } ?: unnamed
@@ -466,7 +467,9 @@ private fun LorebookToolArguments(context: ToolUIContext, maxItems: Int) {
     val settingsStore: SettingsStore = koinInject()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val book = bookSelector?.let { runCatching { settings.lorebooks.resolveAgentLorebook(it) }.getOrNull() }
-    (book?.name?.redactedLorebookText()?.takeIf { it.isNotBlank() } ?: bookSelector)?.let { LorebookToolLine("世界书 $it") }
+    (book?.name?.redactedLorebookText()?.takeIf { it.isNotBlank() } ?: bookSelector)?.let {
+        LorebookToolLine(stringResource(R.string.ex_agent_lorebook_book_name, it))
+    }
     val entrySelector = args.strField("entry_id")
     val targets = if (entrySelector != null) listOf(entrySelector) else
         (args["entry_ids"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull }
@@ -479,14 +482,14 @@ private fun LorebookToolArguments(context: ToolUIContext, maxItems: Int) {
         val unnamed = stringResource(R.string.prompt_page_unnamed_entry)
         val newName = args.strField("name")?.ifBlank { unnamed }
         if (entrySelector == null) {
-            LorebookToolLine("${stringResource(R.string.prompt_page_add_entry)} · ${newName ?: unnamed}")
+            LorebookToolLine(stringResource(R.string.ex_agent_lorebook_add_entry, newName ?: unnamed))
         } else if (newName != null) {
-            LorebookToolLine("名称改为 $newName")
+            LorebookToolLine(stringResource(R.string.ex_agent_lorebook_rename_entry, newName))
         }
     }
 
     val fieldLabels = mapOf(
-        "name" to "名称",
+        "name" to stringResource(R.string.prompt_page_name),
         "content" to stringResource(R.string.prompt_page_injection_content),
         "keywords" to stringResource(R.string.prompt_page_keywords_label),
         "enabled" to stringResource(R.string.prompt_page_enabled),
@@ -500,9 +503,15 @@ private fun LorebookToolArguments(context: ToolUIContext, maxItems: Int) {
     )
     val fields = fieldLabels.filterKeys { it in args }
     if (fields.isNotEmpty()) {
-        LorebookToolLine(fields.entries.joinToString("、") { (key, label) ->
-            args.boolField(key)?.let { "$label · ${if (it) "开" else "关"}" } ?: label
-        })
+        val separator = stringResource(R.string.ex_agent_lorebook_field_separator)
+        val descriptions = fields.map { (key, label) ->
+            when (args.boolField(key)) {
+                true -> stringResource(R.string.ex_agent_lorebook_field_on, label)
+                false -> stringResource(R.string.ex_agent_lorebook_field_off, label)
+                null -> label
+            }
+        }
+        LorebookToolLine(descriptions.joinToString(separator))
     }
     args.strField("reason")?.takeIf { it.isNotBlank() }?.let { LorebookToolLine(it) }
 }
@@ -519,7 +528,7 @@ private fun LorebookToolLine(text: String) {
 
 @Composable
 private fun LorebookToolOverflow(count: Int, maxItems: Int) {
-    if (count > maxItems) LorebookToolLine("另有 ${count - maxItems} 个条目")
+    if (count > maxItems) LorebookToolLine(stringResource(R.string.ex_agent_lorebook_more_entries, count - maxItems))
 }
 
 private data class PlannedPatchOp(

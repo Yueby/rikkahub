@@ -1062,7 +1062,11 @@ private fun ChatPageMenu(
                     )
                 }
                 MenuItem(
-                    text = if (branchCount > 0) "分支树（$branchCount）" else "分支树",
+                    text = if (branchCount > 0) {
+                        stringResource(R.string.chat_page_branch_tree_count, branchCount)
+                    } else {
+                        stringResource(R.string.chat_page_branch_tree_title)
+                    },
                     icon = HugeIcons.GitFork,
                     index = primaryCount - 1,
                     count = primaryCount,
