@@ -752,8 +752,8 @@ private fun AssistantRegexCard(
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
-                                    label = { Text("最小深度") },
-                                    placeholder = { Text("不限") },
+                                    label = { Text(stringResource(R.string.ex_core_minimum_depth)) },
+                                    placeholder = { Text(stringResource(R.string.ex_core_unlimited)) },
                                     singleLine = true,
                                     isError = invalidDepthRange,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -781,8 +781,8 @@ private fun AssistantRegexCard(
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
-                                    label = { Text("最大深度") },
-                                    placeholder = { Text("不限") },
+                                    label = { Text(stringResource(R.string.ex_core_maximum_depth)) },
+                                    placeholder = { Text(stringResource(R.string.ex_core_unlimited)) },
                                     singleLine = true,
                                     isError = invalidDepthRange,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -790,9 +790,9 @@ private fun AssistantRegexCard(
                             }
                             Text(
                                 text = if (invalidDepthRange) {
-                                    "最小深度不能大于最大深度（当前范围不会生效）"
+                                    stringResource(R.string.ex_core_invalid_depth_range)
                                 } else {
-                                    "按消息倒序计数，0 为最新一条消息；留空表示不限制"
+                                    stringResource(R.string.ex_core_depth_description)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (invalidDepthRange) {
@@ -804,7 +804,7 @@ private fun AssistantRegexCard(
                         }
                     } else {
                         Text(
-                            text = "深度限制仅对视觉正则生效",
+                            text = stringResource(R.string.ex_core_visual_regex_depth),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

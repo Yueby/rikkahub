@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.enhancement.settingsagent
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -67,6 +69,7 @@ import me.rerere.hugeicons.stroke.DatabaseRestore
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.LookTop
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -94,70 +97,87 @@ private val SnapshotTimeFormatter: DateTimeFormatter =
 
 private val LegacyPatchSummaryRegex = Regex("""^Before applying (\d+) settings operations?$""")
 private val LegacyRollbackSummaryRegex = Regex("""^Before restoring snapshot ([0-9a-fA-F-]+)$""")
+private val RollbackSummaryRegex = Regex("""^还原快照 #([0-9a-fA-F-]{8}) 前自动备份$""")
+
+private data class SnapshotPathLabel(val resourceId: Int, val legacyLabel: String) {
+    fun resolve(context: Context?): String = context?.getString(resourceId) ?: legacyLabel
+}
 
 private val SnapshotSectionLabels = mapOf(
-    "providers" to "提供商",
-    "assistants" to "助手",
-    "lorebooks" to "世界书",
-    "modeInjections" to "模式注入",
-    "mcpServers" to "MCP 服务",
-    "displaySetting" to "界面设置",
-    "enhancementSetting" to "增强设置",
-    "quickMessages" to "快捷消息",
-    "customThemes" to "自定义主题",
-    "s3Config" to "S3 备份",
-    "webDavConfig" to "WebDAV 备份",
-    "searchServices" to "搜索服务",
-    "ttsProviders" to "语音合成",
-    "asrProviders" to "语音识别",
-    "mediaGenerationProviders" to "媒体生成",
+    "providers" to SnapshotPathLabel(R.string.ex_agent_path_providers, "提供商"),
+    "assistants" to SnapshotPathLabel(R.string.ex_agent_path_assistants, "助手"),
+    "lorebooks" to SnapshotPathLabel(R.string.ex_agent_path_lorebooks, "世界书"),
+    "modeInjections" to SnapshotPathLabel(R.string.ex_agent_path_mode_injections, "模式注入"),
+    "mcpServers" to SnapshotPathLabel(R.string.ex_agent_path_mcp_servers, "MCP 服务"),
+    "displaySetting" to SnapshotPathLabel(R.string.ex_agent_path_display_setting, "界面设置"),
+    "enhancementSetting" to SnapshotPathLabel(R.string.ex_agent_path_enhancement_setting, "增强设置"),
+    "quickMessages" to SnapshotPathLabel(R.string.ex_agent_path_quick_messages, "快捷消息"),
+    "customThemes" to SnapshotPathLabel(R.string.ex_agent_path_custom_themes, "自定义主题"),
+    "s3Config" to SnapshotPathLabel(R.string.ex_agent_path_s3_config, "S3 备份"),
+    "webDavConfig" to SnapshotPathLabel(R.string.ex_agent_path_web_dav_config, "WebDAV 备份"),
+    "searchServices" to SnapshotPathLabel(R.string.ex_agent_path_search_services, "搜索服务"),
+    "ttsProviders" to SnapshotPathLabel(R.string.ex_agent_path_tts_providers, "语音合成"),
+    "asrProviders" to SnapshotPathLabel(R.string.ex_agent_path_asr_providers, "语音识别"),
+    "mediaGenerationProviders" to SnapshotPathLabel(R.string.ex_agent_path_media_generation_providers, "媒体生成"),
 )
 
 private val SnapshotFieldLabels = mapOf(
-    "models" to "模型列表",
-    "apiKey" to "密钥",
-    "baseUrl" to "接口地址",
-    "customHeaders" to "请求头",
-    "name" to "名称",
-    "systemPrompt" to "系统提示词",
-    "enabledExtensionIds" to "扩展脚本",
-    "lorebookIds" to "世界书绑定",
-    "modeInjectionIds" to "模式绑定",
-    "entries" to "条目",
-    "content" to "正文内容",
-    "keys" to "关键词",
-    "enabled" to "开关",
-    "temperature" to "温度",
-    "topP" to "Top-P",
-    "contextMessageSize" to "上下文条数",
-    "regexes" to "正则替换",
-    "textHighlightRules" to "标点高亮",
-    "localTools" to "本地工具",
-    "mcpServers" to "MCP 服务",
-    "chatModelId" to "聊天模型",
-    "titleModelId" to "标题模型",
-    "reasoningLevel" to "思考强度",
+    "models" to SnapshotPathLabel(R.string.ex_agent_path_models, "模型列表"),
+    "apiKey" to SnapshotPathLabel(R.string.ex_agent_path_api_key, "密钥"),
+    "baseUrl" to SnapshotPathLabel(R.string.ex_agent_path_base_url, "接口地址"),
+    "customHeaders" to SnapshotPathLabel(R.string.ex_agent_path_custom_headers, "请求头"),
+    "name" to SnapshotPathLabel(R.string.ex_agent_path_name, "名称"),
+    "systemPrompt" to SnapshotPathLabel(R.string.ex_agent_path_system_prompt, "系统提示词"),
+    "enabledExtensionIds" to SnapshotPathLabel(R.string.ex_agent_path_enabled_extension_ids, "扩展脚本"),
+    "lorebookIds" to SnapshotPathLabel(R.string.ex_agent_path_lorebook_ids, "世界书绑定"),
+    "modeInjectionIds" to SnapshotPathLabel(R.string.ex_agent_path_mode_injection_ids, "模式绑定"),
+    "entries" to SnapshotPathLabel(R.string.ex_agent_path_entries, "条目"),
+    "content" to SnapshotPathLabel(R.string.ex_agent_path_content, "正文内容"),
+    "keys" to SnapshotPathLabel(R.string.ex_agent_path_keys, "关键词"),
+    "enabled" to SnapshotPathLabel(R.string.ex_agent_path_enabled, "开关"),
+    "temperature" to SnapshotPathLabel(R.string.ex_agent_path_temperature, "温度"),
+    "topP" to SnapshotPathLabel(R.string.ex_agent_path_top_p, "Top-P"),
+    "contextMessageSize" to SnapshotPathLabel(R.string.ex_agent_path_context_message_size, "上下文条数"),
+    "regexes" to SnapshotPathLabel(R.string.ex_agent_path_regexes, "正则替换"),
+    "textHighlightRules" to SnapshotPathLabel(R.string.ex_agent_path_text_highlight_rules, "标点高亮"),
+    "localTools" to SnapshotPathLabel(R.string.ex_agent_path_local_tools, "本地工具"),
+    "mcpServers" to SnapshotPathLabel(R.string.ex_agent_path_mcp_servers, "MCP 服务"),
+    "chatModelId" to SnapshotPathLabel(R.string.ex_agent_path_chat_model_id, "聊天模型"),
+    "titleModelId" to SnapshotPathLabel(R.string.ex_agent_path_title_model_id, "标题模型"),
+    "reasoningLevel" to SnapshotPathLabel(R.string.ex_agent_path_reasoning_level, "思考强度"),
 )
 
 internal fun formatSnapshotSectionName(path: String): String? {
     val first = path.trimStart('/').substringBefore('/').substringBefore('[').takeIf { it.isNotBlank() } ?: return null
-    return SnapshotSectionLabels[first] ?: first
+    return SnapshotSectionLabels[first]?.legacyLabel ?: first
 }
 
-internal fun formatSnapshotSummary(summary: String): String {
+internal fun formatSnapshotSummary(summary: String): String = formatSnapshotSummary(null, summary)
+
+internal fun formatSnapshotSummary(context: Context?, summary: String): String {
     val trimmed = summary.trim()
     LegacyPatchSummaryRegex.matchEntire(trimmed)?.let { m ->
-        return "修改 ${m.groupValues[1]} 项配置"
+        return context?.getString(R.string.ex_agent_snapshot_legacy_patch, m.groupValues[1])
+            ?: "修改 ${m.groupValues[1]} 项配置"
     }
     LegacyRollbackSummaryRegex.matchEntire(trimmed)?.let { m ->
-        return "还原快照 #${m.groupValues[1].take(8)} 前自动备份"
+        val shortId = m.groupValues[1].take(8)
+        return context?.getString(R.string.ex_agent_snapshot_legacy_rollback, shortId)
+            ?: "还原快照 #$shortId 前自动备份"
+    }
+    if (context != null) {
+        RollbackSummaryRegex.matchEntire(trimmed)?.let { match ->
+            return context.getString(R.string.ex_agent_snapshot_legacy_rollback, match.groupValues[1])
+        }
     }
     return trimmed
 }
 
-internal fun formatReadableSnapshotPath(path: String): String {
+internal fun formatReadableSnapshotPath(path: String): String = formatReadableSnapshotPath(null, path)
+
+private fun formatReadableSnapshotPath(context: Context?, path: String): String {
     val rawSegments = path.trimStart('/').split('/').filter { it.isNotBlank() }
-    if (rawSegments.isEmpty()) return "全局配置"
+    if (rawSegments.isEmpty()) return context?.getString(R.string.ex_agent_path_global) ?: "全局配置"
     val parts = mutableListOf<String>()
     var shortId: String? = null
     rawSegments.forEachIndexed { index, raw ->
@@ -167,15 +187,15 @@ internal fun formatReadableSnapshotPath(path: String): String {
             val prefix = idMatch.groupValues[1]
             val idVal = idMatch.groupValues[2]
             if (prefix.isNotBlank()) {
-                parts += (if (index == 0) SnapshotSectionLabels[prefix] else SnapshotFieldLabels[prefix]) ?: prefix
+                parts += (if (index == 0) SnapshotSectionLabels[prefix] else SnapshotFieldLabels[prefix])?.resolve(context) ?: prefix
             }
             if (shortId == null) shortId = idVal.take(6)
         } else if (seg == "-") {
-            parts += "新增项"
+            parts += context?.getString(R.string.ex_agent_path_new_item) ?: "新增项"
         } else if (seg.all(Char::isDigit)) {
             parts += "#${seg.toInt() + 1}"
         } else {
-            parts += (if (index == 0) SnapshotSectionLabels[seg] else SnapshotFieldLabels[seg]) ?: seg
+            parts += (if (index == 0) SnapshotSectionLabels[seg] else SnapshotFieldLabels[seg])?.resolve(context) ?: seg
         }
     }
     val head = parts.firstOrNull().orEmpty()
@@ -235,7 +255,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text("AI 设置助手") },
+                title = { Text(stringResource(R.string.ex_agent_title)) },
                 navigationIcon = { BackButton() },
                 actions = {
                     if (snapshots.isNotEmpty()) {
@@ -251,7 +271,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                                 modifier = Modifier.size(ButtonDefaults.IconSize),
                             )
                             Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                            Text("清空记录")
+                            Text(stringResource(R.string.ex_agent_clear_history))
                         }
                     }
                 },
@@ -275,7 +295,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
         ) {
             item(key = "policy_section") {
                 CardGroup(
-                    title = { Text("权限与安全") },
+                    title = { Text(stringResource(R.string.ex_agent_permissions_security)) },
                 ) {
                     switchItem(
                         checked = allowSensitiveWrites,
@@ -297,9 +317,9 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                                 },
                             )
                         },
-                        headlineContent = { Text("允许修改敏感凭证与网络") },
+                        headlineContent = { Text(stringResource(R.string.ex_agent_allow_sensitive_changes)) },
                         supportingContent = {
-                            Text("放行服务商、密钥、代理与云端配置修改")
+                            Text(stringResource(R.string.ex_agent_allow_sensitive_changes_description))
                         },
                     )
                     item(
@@ -311,9 +331,9 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
                         },
-                        headlineContent = { Text("在助手中开启工具") },
+                        headlineContent = { Text(stringResource(R.string.ex_agent_enable_assistant_tools)) },
                         supportingContent = {
-                            Text("在助手「本地工具」中开启此功能")
+                            Text(stringResource(R.string.ex_agent_enable_assistant_tools_description))
                         },
                         trailingContent = {
                             Icon(
@@ -340,13 +360,13 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "配置快照",
+                        text = stringResource(R.string.ex_agent_config_snapshots),
                         style = MaterialTheme.typography.titleSmallEmphasized,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     if (snapshots.isNotEmpty()) {
                         Text(
-                            text = "${snapshots.size} 条快照",
+                            text = stringResource(R.string.ex_agent_snapshot_count, snapshots.size),
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -389,12 +409,12 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                                             snapshotStore.delete(meta.id)
                                         }
                                         if (deleted) {
-                                            toaster.show("已删除该快照", ToastType.Normal)
+                                            toaster.show(context.getString(R.string.ex_agent_snapshot_deleted), ToastType.Normal)
                                         }
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
-                                        toaster.show("删除失败：${e.message ?: "未知错误"}", ToastType.Error)
+                                        toaster.show(context.getString(R.string.ex_agent_delete_failed, e.message ?: context.getString(R.string.ex_agent_unknown_error)), ToastType.Error)
                                     } finally {
                                         isBusy = false
                                     }
@@ -412,31 +432,32 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
         LaunchedEffect(snapshotStore, target.id) {
             try {
                 restoredSettings = withContext(Dispatchers.IO) {
-                    requireNotNull(snapshotStore.readSnapshotSettings(target.id)) { "快照已不存在" }.second.normalized()
+                    requireNotNull(snapshotStore.readSnapshotSettings(target.id)) { context.getString(R.string.ex_agent_snapshot_gone) }.second.normalized()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 restoreTarget = null
-                toaster.show("读取快照失败：${e.message ?: "未知错误"}", ToastType.Error)
+                toaster.show(context.getString(R.string.ex_agent_read_failed, e.message ?: context.getString(R.string.ex_agent_unknown_error)), ToastType.Error)
             }
         }
         val removed = restoredSettings?.let { removedAssistants(currentSettings, it) }.orEmpty()
         AlertDialog(
             onDismissRequest = { if (!isBusy) restoreTarget = null },
             icon = { Icon(HugeIcons.DatabaseRestore, contentDescription = null) },
-            title = { Text("还原配置快照") },
+            title = { Text(stringResource(R.string.ex_agent_restore_snapshot)) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("还原前会自动备份当前配置，随后恢复到以下时间点的全部应用设置：")
+                    Text(stringResource(R.string.ex_agent_restore_snapshot_description))
                     if (removed.isNotEmpty()) {
                         Text(
-                            text = removed.joinToString("\n", prefix = "还原将移除以下助手：\n") {
-                                "• ${it.name.ifBlank { it.id.toString() }}"
-                            },
+                            text = stringResource(
+                                R.string.ex_agent_restore_removes_assistants,
+                                removed.joinToString("\n") { "• ${it.name.ifBlank { it.id.toString() }}" },
+                            ),
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -456,7 +477,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = formatSnapshotSummary(target.summary),
+                                text = formatSnapshotSummary(context, target.summary),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -474,9 +495,9 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                             try {
                                 val result = snapshotStore.restore(target.id, settingsStore, removed.map { it.id }.toSet())
                                 result.onSuccess {
-                                    toaster.show("已还原配置（当前配置已自动备份）", ToastType.Success)
+                                    toaster.show(context.getString(R.string.ex_agent_settings_restored), ToastType.Success)
                                 }.onFailure { error ->
-                                    toaster.show("还原失败：${error.message ?: "未知错误"}", ToastType.Error)
+                                    toaster.show(context.getString(R.string.ex_agent_restore_failed, error.message ?: context.getString(R.string.ex_agent_unknown_error)), ToastType.Error)
                                 }
                             } catch (e: CancellationException) {
                                 throw e
@@ -486,7 +507,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                         }
                     },
                 ) {
-                    Text("确认还原")
+                    Text(stringResource(R.string.ex_agent_confirm_restore))
                 }
             },
             dismissButton = {
@@ -494,7 +515,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                     enabled = !isBusy,
                     onClick = { restoreTarget = null },
                 ) {
-                    Text("取消")
+                    Text(stringResource(R.string.ex_agent_cancel))
                 }
             },
         )
@@ -504,9 +525,9 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
         AlertDialog(
             onDismissRequest = { if (!isBusy) showClearConfirm = false },
             icon = { Icon(HugeIcons.Delete01, contentDescription = null) },
-            title = { Text("清空修改记录") },
+            title = { Text(stringResource(R.string.ex_agent_clear_change_history)) },
             text = {
-                Text("确定要清空全部 ${snapshots.size} 条配置快照吗？清空后将无法还原历史版本，但不影响当前已生效的应用设置。")
+                Text(stringResource(R.string.ex_agent_clear_history_confirmation, snapshots.size))
             },
             confirmButton = {
                 Button(
@@ -523,18 +544,18 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                                 withContext(Dispatchers.IO) {
                                     snapshotStore.clear()
                                 }
-                                toaster.show("已清空全部修改记录", ToastType.Success)
+                                toaster.show(context.getString(R.string.ex_agent_history_cleared), ToastType.Success)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                toaster.show("清空失败：${e.message ?: "未知错误"}", ToastType.Error)
+                                toaster.show(context.getString(R.string.ex_agent_clear_failed, e.message ?: context.getString(R.string.ex_agent_unknown_error)), ToastType.Error)
                             } finally {
                                 isBusy = false
                             }
                         }
                     },
                 ) {
-                    Text("清空")
+                    Text(stringResource(R.string.ex_agent_clear))
                 }
             },
             dismissButton = {
@@ -542,7 +563,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                     enabled = !isBusy,
                     onClick = { showClearConfirm = false },
                 ) {
-                    Text("取消")
+                    Text(stringResource(R.string.ex_agent_cancel))
                 }
             },
         )
@@ -573,7 +594,7 @@ private fun MissingSnapshotInfoCard(
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                text = "未找到快照 ${snapshotId.take(8)}（可能已被清空或超出 20 条保留上限）",
+                text = stringResource(R.string.ex_agent_snapshot_missing, snapshotId.take(8)),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -615,13 +636,13 @@ private fun SnapshotsEmptyCard() {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "暂无 AI 修改记录",
+                    text = stringResource(R.string.ex_agent_no_change_history),
                     style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "AI 修改设置前会自动备份，可随时一键还原",
+                    text = stringResource(R.string.ex_agent_no_change_history_description),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -643,15 +664,16 @@ private fun SnapshotItemCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val formattedTime = remember(meta.createdAt) { formatSnapshotTime(meta.createdAt) }
     val (sourceLabel, sourceContainer, sourceContent) = when (meta.source) {
         "pre_patch" -> Triple(
-            "AI 修改前",
+            stringResource(R.string.ex_agent_before_ai_change),
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.onPrimaryContainer,
         )
         "pre_rollback" -> Triple(
-            "还原前备份",
+            stringResource(R.string.ex_agent_before_restore),
             MaterialTheme.colorScheme.tertiaryContainer,
             MaterialTheme.colorScheme.onTertiaryContainer,
         )
@@ -705,7 +727,7 @@ private fun SnapshotItemCard(
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ) {
                         Text(
-                            text = "定位快照",
+                            text = stringResource(R.string.ex_agent_locate_snapshot),
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -722,7 +744,7 @@ private fun SnapshotItemCard(
                 )
             }
 
-            val displaySummary = remember(meta.summary) { formatSnapshotSummary(meta.summary) }
+            val displaySummary = formatSnapshotSummary(context, meta.summary)
             if (displaySummary.isNotBlank()) {
                 Text(
                     text = displaySummary,
@@ -735,9 +757,7 @@ private fun SnapshotItemCard(
             }
 
             if (meta.changedPaths.isNotEmpty()) {
-                val readablePaths = remember(meta.changedPaths) {
-                    meta.changedPaths.map(::formatReadableSnapshotPath).distinct()
-                }
+                val readablePaths = meta.changedPaths.map { formatReadableSnapshotPath(context, it) }.distinct()
                 val visiblePaths = readablePaths.take(MAX_VISIBLE_PATHS)
                 val overflowCount = (readablePaths.size - visiblePaths.size).coerceAtLeast(0)
 
@@ -825,7 +845,7 @@ private fun SnapshotItemCard(
                     ) {
                         Icon(
                             imageVector = HugeIcons.Delete01,
-                            contentDescription = "删除快照",
+                            contentDescription = stringResource(R.string.ex_agent_delete_snapshot),
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -842,7 +862,7 @@ private fun SnapshotItemCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("还原此快照")
+                            Text(stringResource(R.string.ex_agent_restore_this_snapshot))
                         }
                     } else {
                         FilledTonalButton(
@@ -856,7 +876,7 @@ private fun SnapshotItemCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("还原")
+                            Text(stringResource(R.string.ex_agent_restore))
                         }
                     }
                 }

@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.serialization.json.contentOrNull
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.intOrNull
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.TransactionHistory
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
@@ -21,7 +23,7 @@ object ReadHistoryMessageToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.TransactionHistory
 
     @Composable
-    override fun title(context: ToolUIContext): String = "回查历史消息"
+    override fun title(context: ToolUIContext): String = stringResource(R.string.ex_context_history_lookup)
 
     private fun messageId(context: ToolUIContext): String? =
         context.arguments.jsonObjectOrNull
@@ -45,7 +47,7 @@ object ReadHistoryMessageToolUI : ToolUIRenderer {
         val id = messageId(context) ?: return
         val offset = offset(context)
         val shortId = if (id.length > 12) "#${id.take(8)}" else id
-        val summary = if (offset > 0) "$shortId · offset $offset" else shortId
+        val summary = if (offset > 0) stringResource(R.string.ex_context_history_offset, shortId, offset) else shortId
         Text(
             text = summary,
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),

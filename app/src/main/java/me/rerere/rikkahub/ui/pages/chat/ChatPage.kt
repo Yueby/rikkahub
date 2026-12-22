@@ -396,8 +396,8 @@ private fun ChatPageContent(
             current.length + if (current.endsWith('\n')) 0 else 1
         }
         val error = when {
-            inputState.isEditing() -> "正在编辑消息，请先退出编辑"
-            appendedLength > 16_000 - text.length -> "输入框内容已达上限"
+            inputState.isEditing() -> context.getString(R.string.ex_core_finish_editing)
+            appendedLength > 16_000 - text.length -> context.getString(R.string.ex_core_input_limit)
             else -> null
         }
         if (error != null) {
@@ -405,7 +405,7 @@ private fun ChatPageContent(
             return error
         }
         if (replace) inputState.setMessageText(text) else inputState.appendText(text)
-        toaster.show("已填入输入框")
+        toaster.show(context.getString(R.string.ex_core_inserted_into_input))
         return null
     }
     val cardHostActions = remember(
@@ -420,10 +420,10 @@ private fun ChatPageContent(
             },
             onRequestSend = { text, cardTitle ->
                 if (vm.conversationJob.value != null) {
-                    toaster.show("AI 正在回复中，请稍候", type = ToastType.Error)
-                    throw IllegalArgumentException("AI 正在回复中，请稍候")
+                    toaster.show(context.getString(R.string.ex_core_reply_in_progress), type = ToastType.Error)
+                    throw IllegalArgumentException(context.getString(R.string.ex_core_reply_in_progress))
                 } else {
-                    require(pendingCardSend == null) { "已有卡片消息等待确认" }
+                    require(pendingCardSend == null) { context.getString(R.string.ex_core_pending_card_message) }
                     pendingCardSend = PendingCardSend(text, cardTitle)
                 }
             },
@@ -529,7 +529,7 @@ private fun ChatPageContent(
                     }
                     fun sendMessage() {
                         if (answer && latestChatModel == null) {
-                            toaster.show("请先选择模型", type = ToastType.Error)
+                            toaster.show(context.getString(R.string.ex_core_select_model), type = ToastType.Error)
                             return
                         }
                         if (editingMessage != null) {
@@ -549,7 +549,7 @@ private fun ChatPageContent(
                     val textOnly = parts.singleOrNull() is UIMessagePart.Text
                     val qualified = target != null && ':' in target
                     if (qualified && !textOnly) {
-                        commandResult = ExtensionCommandOutcome.Unavailable("/$target", "扩展命令只能提交纯文本")
+                        commandResult = ExtensionCommandOutcome.Unavailable("/$target", context.getString(R.string.ex_core_command_text_only))
                     } else if (target != null && (qualified || answer && textOnly)) {
                         commandJob = scope.launch {
                             val outcome = ExtensionCommandRunner.tryExecute(extensionRepository, enabledExtensionIds, text)
@@ -679,9 +679,9 @@ private fun ChatPageContent(
                 if (pendingCardSend !== sendToConfirm || sendToConfirm == null) return@CardSendConfirmDialog
                 pendingCardSend = null
                 when {
-                    currentChatModel == null -> toaster.show("请先选择模型", type = ToastType.Error)
+                    currentChatModel == null -> toaster.show(context.getString(R.string.ex_core_select_model), type = ToastType.Error)
                     loadingJob != null || vm.conversationJob.value != null ->
-                        toaster.show("AI 正在回复中，请稍候", type = ToastType.Error)
+                        toaster.show(context.getString(R.string.ex_core_reply_in_progress), type = ToastType.Error)
                     else -> {
                         chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
                         vm.handleMessageSend(listOf(UIMessagePart.Text(text)))
@@ -1023,7 +1023,7 @@ private fun ChatPageMenu(
                 )
                 if (onShowPromptDebug != null) {
                     MenuItem(
-                        text = "缓存诊断",
+                        text = stringResource(R.string.ex_core_cache_diagnostics),
                         icon = HugeIcons.DashboardSpeed02,
                         index = 2,
                         count = primaryCount,

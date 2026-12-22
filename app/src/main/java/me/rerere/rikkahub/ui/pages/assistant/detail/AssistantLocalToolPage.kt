@@ -291,10 +291,10 @@ private fun AssistantLocalToolContent(
             toolItem(
                 option = LocalToolOption.AppSettings,
                 icon = HugeIcons.Settings03,
-                title = { Text("应用设置与扩展管理") },
+                title = { Text(stringResource(R.string.ex_core_app_settings_extensions)) },
                 description = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("读写应用设置、脚本与技能（修改需确认）")
+                        Text(stringResource(R.string.ex_core_app_settings_extensions_description))
                         if (LocalToolOption.AppSettings in assistant.localTools) {
                             Surface(
                                 onClick = { navController.navigate(Screen.SettingsAgent()) },
@@ -308,7 +308,7 @@ private fun AssistantLocalToolContent(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
-                                        text = "安全策略与快照还原",
+                                        text = stringResource(R.string.ex_core_security_snapshots),
                                         style = MaterialTheme.typography.labelMedium,
                                     )
                                     Icon(

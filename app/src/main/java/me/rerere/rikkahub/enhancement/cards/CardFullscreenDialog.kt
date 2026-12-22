@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.enhancement.cards
 
+import androidx.compose.ui.res.stringResource
+import me.rerere.rikkahub.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,7 +109,7 @@ internal fun CardFullscreenDialog(
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = piece.title,
+                            text = piece.localizedTitle(),
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             maxLines = 1,
@@ -121,7 +123,7 @@ internal fun CardFullscreenDialog(
                         ) {
                             Icon(
                                 imageVector = HugeIcons.Refresh03,
-                                contentDescription = "重新加载",
+                                contentDescription = stringResource(R.string.ex_card_reload),
                                 modifier = Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -129,7 +131,7 @@ internal fun CardFullscreenDialog(
                         IconButton(onClick = { source = !source }) {
                             Icon(
                                 imageVector = if (source) HugeIcons.View else HugeIcons.Code,
-                                contentDescription = if (source) "返回预览" else "查看源码",
+                                contentDescription = if (source) stringResource(R.string.ex_card_return_to_preview) else stringResource(R.string.ex_card_view_source),
                                 modifier = Modifier.size(20.dp),
                                 tint = if (source) {
                                     MaterialTheme.colorScheme.primary
@@ -141,7 +143,7 @@ internal fun CardFullscreenDialog(
                         IconButton(onClick = onDismiss) {
                             Icon(
                                 imageVector = HugeIcons.Cancel01,
-                                contentDescription = "关闭全屏",
+                                contentDescription = stringResource(R.string.ex_card_close_fullscreen),
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -169,7 +171,7 @@ internal fun CardFullscreenDialog(
                             config = config,
                             fullscreen = true,
                             modifier = Modifier.fillMaxSize(),
-                            title = piece.title,
+                            title = piece.localizedTitle(),
                             reloadEpoch = reloadEpoch,
                         )
                     }

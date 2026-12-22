@@ -187,9 +187,9 @@ fun SettingFilesPage(
                             val res = cleaner.cleanOrphans(orphans)
                             toaster.show(
                                 if (res.failedCount > 0) {
-                                    "清理完成，但有 ${res.failedCount} 个文件跳过"
+                                    context.getString(R.string.ex_core_cleanup_skipped, res.failedCount)
                                 } else {
-                                    "已清理 ${res.deletedCount} 个未引用文件，释放 ${res.freedBytes.fileSizeToString()}"
+                                    context.getString(R.string.ex_core_cleanup_complete, res.deletedCount, res.freedBytes.fileSizeToString())
                                 }
                             )
                         } else {
@@ -299,26 +299,27 @@ private fun CleanFilesSheet(
 ) {
     var orphanScan by remember(folder) { mutableStateOf<OrphanScanResult?>(null) }
     var scanningOrphans by remember(folder) { mutableStateOf(true) }
-    var scanError by remember(folder) { mutableStateOf<String?>(null) }
+    val scanFailed = stringResource(R.string.ex_core_scan_failed)
+    var scanError by remember(folder) { mutableStateOf(false) }
     var scanAttempt by remember(folder) { mutableStateOf(0) }
 
     LaunchedEffect(folder, cleaner, scanAttempt) {
         scanningOrphans = true
         orphanScan = null
-        scanError = null
+        scanError = false
         try {
             orphanScan = cleaner.scanOrphans(folder = folder)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            scanError = "扫描失败，点击重试"
+            scanError = true
         } finally {
             scanningOrphans = false
         }
     }
 
     val cleanEnabled = when (selectedRange) {
-        CleanRange.ORPHANS -> scanError == null && !scanningOrphans && !orphanScan?.orphans.isNullOrEmpty()
+        CleanRange.ORPHANS -> !scanError && !scanningOrphans && !orphanScan?.orphans.isNullOrEmpty()
         else -> true
     }
 
@@ -357,7 +358,7 @@ private fun CleanFilesSheet(
                     headlineContent = {
                         Text(
                             when (range) {
-                                CleanRange.ORPHANS -> "仅清理未引用附件（推荐）"
+                                CleanRange.ORPHANS -> stringResource(R.string.ex_core_cleanup_orphans)
                                 CleanRange.ALL -> stringResource(R.string.setting_files_page_clean_all)
                                 else -> stringResource(R.string.setting_files_page_clean_older_than_days, range.days!!)
                             }
@@ -368,10 +369,10 @@ private fun CleanFilesSheet(
                             val scan = orphanScan
                             Text(
                                 when {
-                                    scanError != null -> scanError.orEmpty()
-                                    scanningOrphans || scan == null -> "正在扫描未引用附件…"
-                                    scan.orphans.isEmpty() -> "暂无未引用附件"
-                                    else -> "发现 ${scan.orphans.size} 个未引用文件（${scan.totalOrphanBytes.fileSizeToString()}），不影响现有对话"
+                                    scanError -> scanFailed
+                                    scanningOrphans || scan == null -> stringResource(R.string.ex_core_scanning_orphans)
+                                    scan.orphans.isEmpty() -> stringResource(R.string.ex_core_no_orphans)
+                                    else -> stringResource(R.string.ex_core_orphans_found, scan.orphans.size, scan.totalOrphanBytes.fileSizeToString())
                                 }
                             )
                         }
@@ -380,8 +381,8 @@ private fun CleanFilesSheet(
                     },
                     // 点整行选中，单选圈自己不接收点击
                     leadingContent = { RadioButton(selected = selected, onClick = null) },
-                    trailingContent = if (range == CleanRange.ORPHANS && selected && scanError != null) {
-                        { TextButton(onClick = { scanAttempt++ }) { Text("重试") } }
+                    trailingContent = if (range == CleanRange.ORPHANS && selected && scanError) {
+                        { TextButton(onClick = { scanAttempt++ }) { Text(stringResource(R.string.ex_core_retry)) } }
                     } else null,
                 )
             }

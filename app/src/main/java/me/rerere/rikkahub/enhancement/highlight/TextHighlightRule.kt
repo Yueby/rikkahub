@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.enhancement.highlight
 
 import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.R
 
 @Serializable
 data class SymbolPair(
@@ -21,6 +22,16 @@ data class TextHighlightRule(
     val includeSymbols: Boolean = true,
     val maxSpanChars: Int = 800,
 ) {
+    internal val builtinNameRes: Int?
+        get() = when (id) {
+            "dialogue" -> R.string.ex_highlight_dialogue.takeIf { name.isEmpty() || name == "台词引号" }
+            "square_cn" -> R.string.ex_highlight_square_brackets.takeIf { name.isEmpty() || name == "方头括号" }
+            "paren_cn" -> R.string.ex_highlight_parentheses.takeIf { name.isEmpty() || name == "圆括号" }
+            "book_cn" -> R.string.ex_highlight_book_title.takeIf { name.isEmpty() || name == "书名号" }
+            "special_cn" -> R.string.ex_highlight_special_quotes.takeIf { name.isEmpty() || name == "六角与双引号" }
+            else -> null
+        }
+
     fun activeColorHex(dark: Boolean): String =
         normalizeHexColor(if (dark) darkColorHex else lightColorHex)
             ?: if (dark) "#EFC06E" else "#9A5D10"
@@ -46,7 +57,7 @@ data class TextHighlightConfig(
 fun defaultTextHighlightRules(): List<TextHighlightRule> = listOf(
     TextHighlightRule(
         id = "dialogue",
-        name = "台词引号",
+        name = "",
         enabled = true,
         pairs = listOf(
             SymbolPair("“", "”"),
@@ -58,7 +69,7 @@ fun defaultTextHighlightRules(): List<TextHighlightRule> = listOf(
     ),
     TextHighlightRule(
         id = "square_cn",
-        name = "方头括号",
+        name = "",
         enabled = true,
         pairs = listOf(SymbolPair("【", "】")),
         lightColorHex = "#A83B74",
@@ -66,7 +77,7 @@ fun defaultTextHighlightRules(): List<TextHighlightRule> = listOf(
     ),
     TextHighlightRule(
         id = "paren_cn",
-        name = "圆括号",
+        name = "",
         enabled = true,
         pairs = listOf(SymbolPair("（", "）")),
         lightColorHex = "#1D6FA5",
@@ -74,7 +85,7 @@ fun defaultTextHighlightRules(): List<TextHighlightRule> = listOf(
     ),
     TextHighlightRule(
         id = "book_cn",
-        name = "书名号",
+        name = "",
         enabled = true,
         pairs = listOf(SymbolPair("《", "》")),
         lightColorHex = "#4965B5",
@@ -82,7 +93,7 @@ fun defaultTextHighlightRules(): List<TextHighlightRule> = listOf(
     ),
     TextHighlightRule(
         id = "special_cn",
-        name = "六角与双引号",
+        name = "",
         enabled = true,
         pairs = listOf(
             SymbolPair("〔", "〕"),

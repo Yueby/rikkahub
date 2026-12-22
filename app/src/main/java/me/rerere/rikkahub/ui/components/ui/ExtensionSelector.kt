@@ -41,17 +41,16 @@ import org.koin.compose.koinInject
 
 internal enum class ExtensionTab(
     override val icon: ImageVector,
-    @param:StringRes private val labelRes: Int? = null,
-    private val labelText: String? = null,
+    @param:StringRes private val labelRes: Int,
 ) : PagerTab {
     QUICK_MESSAGES(HugeIcons.Zap, R.string.extension_selector_tab_quick_messages),
     MODE_INJECTIONS(HugeIcons.MagicWand01, R.string.extension_selector_tab_mode_injections),
     LOREBOOKS(HugeIcons.Book01, R.string.extension_selector_tab_lorebooks),
     SKILLS(HugeIcons.Puzzle, R.string.extension_selector_tab_skills),
-    SCRIPT_EXTENSIONS(HugeIcons.Code, labelText = "脚本");
+    SCRIPT_EXTENSIONS(HugeIcons.Code, R.string.ex_core_scripts);
 
     override val label: String
-        @Composable get() = labelText ?: stringResource(requireNotNull(labelRes))
+        @Composable get() = stringResource(labelRes)
 }
 
 
@@ -223,8 +222,8 @@ fun ExtensionSelector(
                         )
                     } else {
                         ExtensionEmptyState(
-                            message = "暂无已安装的扩展脚本",
-                            buttonText = "管理扩展脚本",
+                            message = stringResource(R.string.ex_core_scripts_empty),
+                            buttonText = stringResource(R.string.ex_core_scripts_manage),
                             onAction = onNavigateToScriptExtensions,
                             icon = tab.icon,
                         )

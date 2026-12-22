@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
@@ -37,6 +38,7 @@ import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.WebDesign01
 import me.rerere.hugeicons.stroke.Wrench01
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.theme.extendColors
 
 private val orderedCapabilities = listOf(
@@ -135,7 +137,7 @@ fun ScriptExtensionsContent(
                             modifier = Modifier.size(ButtonDefaults.IconSize),
                         )
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text("管理扩展脚本")
+                        Text(stringResource(R.string.ex_ext_manage))
                     }
                 }
             }
@@ -156,21 +158,21 @@ internal fun ExtensionCapabilityBadge(
 
     when (capability) {
         ExtensionCapability.RENDER -> {
-            label = "渲染卡片"
+            label = stringResource(R.string.ex_ext_render_cards)
             icon = HugeIcons.WebDesign01
             containerColor = MaterialTheme.colorScheme.primaryContainer
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer
         }
 
         ExtensionCapability.TOOLS -> {
-            label = "AI 工具"
+            label = stringResource(R.string.ex_ext_ai_tools)
             icon = HugeIcons.Wrench01
             containerColor = MaterialTheme.colorScheme.secondaryContainer
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
         }
 
         ExtensionCapability.PROMPT -> {
-            label = "动态提示词"
+            label = stringResource(R.string.ex_ext_dynamic_prompts)
             icon = HugeIcons.MagicWand01
             containerColor = MaterialTheme.colorScheme.tertiaryContainer
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer
@@ -178,9 +180,9 @@ internal fun ExtensionCapabilityBadge(
 
         ExtensionCapability.AFTER_RESPONSE, ExtensionCapability.CARD_ACTIONS, ExtensionCapability.COMMANDS -> {
             label = when (capability) {
-                ExtensionCapability.AFTER_RESPONSE -> "回复后处理"
-                ExtensionCapability.CARD_ACTIONS -> "卡片操作"
-                else -> "斜杠命令"
+                ExtensionCapability.AFTER_RESPONSE -> stringResource(R.string.ex_ext_after_response)
+                ExtensionCapability.CARD_ACTIONS -> stringResource(R.string.ex_ext_card_actions)
+                else -> stringResource(R.string.ex_ext_slash_commands)
             }
             icon = HugeIcons.Wrench01
             containerColor = MaterialTheme.colorScheme.secondaryContainer
@@ -227,7 +229,7 @@ internal fun ExtensionDisabledBadge(
         contentColor = MaterialTheme.extendColors.orange8,
     ) {
         Text(
-            text = "已全局停用",
+            text = stringResource(R.string.ex_ext_globally_disabled),
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),

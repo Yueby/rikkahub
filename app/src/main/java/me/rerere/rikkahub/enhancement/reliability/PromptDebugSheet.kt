@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -55,6 +56,7 @@ import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Clean
 import me.rerere.hugeicons.stroke.DashboardSpeed02
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.theme.CustomColors
 import kotlin.math.roundToInt
@@ -107,7 +109,7 @@ fun PromptDebugSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "提示词缓存诊断",
+                            text = stringResource(R.string.ex_reliability_prompt_cache),
                             style = MaterialTheme.typography.titleLargeEmphasized,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -124,7 +126,7 @@ fun PromptDebugSheet(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                            Text("清空")
+                            Text(stringResource(R.string.ex_reliability_clear))
                         }
                     }
                 }
@@ -155,13 +157,13 @@ fun PromptDebugSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "分叉片段对比",
+                                text = stringResource(R.string.ex_reliability_compare_snippets),
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             diagnosis.divergenceIndex?.let { idx ->
                                 Text(
-                                    text = "分叉位置 #$idx",
+                                    text = stringResource(R.string.ex_reliability_divergence_position, idx),
                                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.error,
                                 )
@@ -189,12 +191,12 @@ fun PromptDebugSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "消息前缀明细",
+                            text = stringResource(R.string.ex_reliability_prefix_details),
                             style = MaterialTheme.typography.titleSmallEmphasized,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "${diagnosis.messages.size} 条",
+                            text = stringResource(R.string.ex_reliability_message_count, diagnosis.messages.size),
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -254,13 +256,13 @@ private fun PromptDebugEmptyState(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "暂无缓存诊断记录",
+                text = stringResource(R.string.ex_reliability_no_cache_records),
                 style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "发送一轮消息后即可查看前缀命中情况",
+                text = stringResource(R.string.ex_reliability_no_cache_records_description),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -306,7 +308,7 @@ private fun PromptDebugOverviewCard(diagnosis: PromptCacheDiagnosis) {
                         color = hitRateColor,
                     )
                     Text(
-                        text = "估算前缀命中率",
+                        text = stringResource(R.string.ex_reliability_estimated_hit_rate),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -349,12 +351,12 @@ private fun PromptDebugOverviewCard(diagnosis: PromptCacheDiagnosis) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MetricTile(
-                    label = "前缀消息",
-                    value = "${diagnosis.commonPrefixMessages} / ${diagnosis.currentCount} 条",
+                    label = stringResource(R.string.ex_reliability_prefix_messages),
+                    value = stringResource(R.string.ex_reliability_prefix_message_count, diagnosis.commonPrefixMessages, diagnosis.currentCount),
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = "估算 Token",
+                    label = stringResource(R.string.ex_reliability_estimated_tokens),
                     value = "~${diagnosis.estimatedPrefixTokens} / ~${diagnosis.estimatedTotalTokens} tok",
                     modifier = Modifier.weight(1f),
                 )
@@ -366,7 +368,7 @@ private fun PromptDebugOverviewCard(diagnosis: PromptCacheDiagnosis) {
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Text(
-                    text = diagnosis.divergenceSummary,
+                    text = localizedDivergenceSummary(diagnosis),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -380,27 +382,27 @@ private fun PromptDebugOverviewCard(diagnosis: PromptCacheDiagnosis) {
 private fun PromptTokenBreakdownCard(breakdown: PromptTokenBreakdown) {
     val segments = listOf(
         TokenBreakdownSegment(
-            label = "系统",
+            label = stringResource(R.string.ex_reliability_system),
             tokens = breakdown.systemTokens,
             color = MaterialTheme.colorScheme.primary,
         ),
         TokenBreakdownSegment(
-            label = "记忆",
+            label = stringResource(R.string.ex_reliability_memory),
             tokens = breakdown.memoryTokens,
             color = MaterialTheme.colorScheme.tertiary,
         ),
         TokenBreakdownSegment(
-            label = "文档与媒体",
+            label = stringResource(R.string.ex_reliability_documents_media),
             tokens = breakdown.documentTokens,
             color = MaterialTheme.colorScheme.secondary,
         ),
         TokenBreakdownSegment(
-            label = "工具调用",
+            label = stringResource(R.string.ex_reliability_tool_calls),
             tokens = breakdown.toolTokens,
             color = MaterialTheme.colorScheme.error,
         ),
         TokenBreakdownSegment(
-            label = "对话历史",
+            label = stringResource(R.string.ex_reliability_conversation_history),
             tokens = breakdown.historyTokens,
             color = MaterialTheme.colorScheme.outline,
         ),
@@ -425,7 +427,7 @@ private fun PromptTokenBreakdownCard(breakdown: PromptTokenBreakdown) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "上下文 Token 构成",
+                    text = stringResource(R.string.ex_reliability_context_token_breakdown),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -554,7 +556,7 @@ private fun PromptDebugDiffCard(
         ) {
             if (beforeSnippet != null) {
                 DiffSnippetBlock(
-                    label = "上次",
+                    label = stringResource(R.string.ex_reliability_previous),
                     snippet = beforeSnippet,
                     badgeContainerColor = MaterialTheme.colorScheme.errorContainer,
                     badgeContentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -562,7 +564,7 @@ private fun PromptDebugDiffCard(
             }
             if (afterSnippet != null) {
                 DiffSnippetBlock(
-                    label = "本次",
+                    label = stringResource(R.string.ex_reliability_current),
                     snippet = afterSnippet,
                     badgeContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     badgeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -676,7 +678,7 @@ private fun DiagnosedMessageCard(
                 )
                 Spacer(Modifier.weight(1f))
                 StatusBadge(
-                    text = if (item.matchesPrefix) "命中前缀" else "未命中",
+                    text = if (item.matchesPrefix) stringResource(R.string.ex_reliability_prefix_matched) else stringResource(R.string.ex_reliability_prefix_missed),
                     containerColor = if (item.matchesPrefix) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
@@ -708,7 +710,7 @@ private fun DiagnosedMessageCard(
                 ) {
                     SelectionContainer {
                         Text(
-                            text = item.message.fullText.ifEmpty { "(空内容)" },
+                            text = item.message.fullText.ifEmpty { stringResource(R.string.ex_reliability_empty_content) },
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
@@ -721,7 +723,7 @@ private fun DiagnosedMessageCard(
                 }
             } else {
                 Text(
-                    text = item.message.preview.ifEmpty { "(空内容)" },
+                    text = item.message.preview.ifEmpty { stringResource(R.string.ex_reliability_empty_content) },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 3,
@@ -752,6 +754,31 @@ private fun StatusBadge(
     }
 }
 
+// The cache exposes the character position only in its diagnostic summary.
+private val DivergenceCharacterOffset = Regex("""(?:第|[（]) ?(\d+) ?字""")
+
+@Composable
+private fun localizedDivergenceSummary(diagnosis: PromptCacheDiagnosis): String {
+    val messageNumber = diagnosis.commonPrefixMessages + 1
+    val characterOffset = DivergenceCharacterOffset.find(diagnosis.divergenceSummary)
+        ?.groupValues?.get(1)?.toIntOrNull()
+    return when (diagnosis.divergenceKind) {
+        PrefixDivergenceKind.FIRST_REQUEST -> stringResource(R.string.ex_reliability_reason_first_request)
+        PrefixDivergenceKind.APPEND_ONLY -> stringResource(R.string.ex_reliability_reason_full_match)
+        PrefixDivergenceKind.PREFIX_APPENDED -> when {
+            characterOffset == null -> stringResource(R.string.ex_reliability_reason_appended_generic, messageNumber)
+            diagnosis.beforeSnippet == null -> stringResource(R.string.ex_reliability_reason_appended_after_prefix, messageNumber, characterOffset)
+            else -> stringResource(R.string.ex_reliability_reason_appended, messageNumber, characterOffset)
+        }
+        PrefixDivergenceKind.CONTENT_CHANGED -> when {
+            diagnosis.divergenceSummary == "切换了模型，前缀缓存重新计算" -> stringResource(R.string.ex_reliability_reason_model_changed)
+            characterOffset == null -> stringResource(R.string.ex_reliability_reason_changed_generic, messageNumber)
+            else -> stringResource(R.string.ex_reliability_reason_changed, messageNumber, characterOffset)
+        }
+        PrefixDivergenceKind.INSERTED_OR_REMOVED -> stringResource(R.string.ex_reliability_reason_inserted_removed, messageNumber)
+    }
+}
+
 private data class DivergenceBadgeStyle(
     val label: String,
     val containerColor: Color,
@@ -761,27 +788,27 @@ private data class DivergenceBadgeStyle(
 @Composable
 private fun divergenceBadgeStyle(kind: PrefixDivergenceKind): DivergenceBadgeStyle = when (kind) {
     PrefixDivergenceKind.FIRST_REQUEST -> DivergenceBadgeStyle(
-        label = "首次请求",
+        label = stringResource(R.string.ex_reliability_first_request),
         containerColor = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     )
     PrefixDivergenceKind.APPEND_ONLY -> DivergenceBadgeStyle(
-        label = "前缀命中",
+        label = stringResource(R.string.ex_reliability_full_prefix_match),
         containerColor = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
     )
     PrefixDivergenceKind.PREFIX_APPENDED -> DivergenceBadgeStyle(
-        label = "尾部追加",
+        label = stringResource(R.string.ex_reliability_prefix_extended),
         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
     )
     PrefixDivergenceKind.CONTENT_CHANGED -> DivergenceBadgeStyle(
-        label = "内容分叉",
+        label = stringResource(R.string.ex_reliability_content_changed),
         containerColor = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     )
     PrefixDivergenceKind.INSERTED_OR_REMOVED -> DivergenceBadgeStyle(
-        label = "消息增删",
+        label = stringResource(R.string.ex_reliability_messages_added_removed),
         containerColor = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     )

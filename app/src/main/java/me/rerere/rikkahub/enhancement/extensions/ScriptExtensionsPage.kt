@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +81,7 @@ import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Internet
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick01
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -113,12 +115,12 @@ private val displayCapabilityOrder = listOf(
 )
 
 private val createCapabilityChoices = listOf(
-    ExtensionCapability.RENDER to "渲染卡片",
-    ExtensionCapability.COMMANDS to "斜杠命令",
-    ExtensionCapability.CARD_ACTIONS to "卡片操作",
-    ExtensionCapability.AFTER_RESPONSE to "回复后处理",
-    ExtensionCapability.PROMPT to "动态提示词",
-    ExtensionCapability.TOOLS to "AI 工具",
+    ExtensionCapability.RENDER to R.string.ex_ext_render_cards,
+    ExtensionCapability.COMMANDS to R.string.ex_ext_slash_commands,
+    ExtensionCapability.CARD_ACTIONS to R.string.ex_ext_card_actions,
+    ExtensionCapability.AFTER_RESPONSE to R.string.ex_ext_after_response,
+    ExtensionCapability.PROMPT to R.string.ex_ext_dynamic_prompts,
+    ExtensionCapability.TOOLS to R.string.ex_ext_ai_tools,
 )
 
 @Composable
@@ -158,13 +160,13 @@ fun ScriptExtensionsPage() {
                 }
                 val installed = repository.importFromBytes(displayName, bytes)
                 toaster.show(
-                    if (installed.enabled) "已导入「${installed.manifest.name}」"
-                    else "已导入「${installed.manifest.name}」（曾删除同 ID 扩展，已默认停用，请确认后手动开启）"
+                    if (installed.enabled) context.getString(R.string.ex_ext_imported, installed.manifest.name)
+                    else context.getString(R.string.ex_ext_imported_disabled, installed.manifest.name)
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toaster.show("导入失败：${e.message ?: "无法解析扩展文件"}")
+                toaster.show(context.getString(R.string.ex_ext_import_failed, e.message ?: context.getString(R.string.ex_ext_invalid_file)))
             } finally {
                 isBusy = false
             }
@@ -189,9 +191,9 @@ fun ScriptExtensionsPage() {
                 isBusy = true
                 try {
                     val upgraded = repository.refreshSampleExtension()
-                    toaster.show("已升级「${upgraded.manifest.name}」至 v${upgraded.manifest.version}")
+                    toaster.show(context.getString(R.string.ex_ext_upgraded, upgraded.manifest.name, upgraded.manifest.version))
                 } catch (e: Exception) {
-                    toaster.show("升级示例扩展失败：${e.message ?: "未知错误"}")
+                    toaster.show(context.getString(R.string.ex_ext_sample_upgrade_failed, e.message ?: context.getString(R.string.ex_ext_unknown_error)))
                 } finally {
                     isBusy = false
                 }
@@ -202,7 +204,7 @@ fun ScriptExtensionsPage() {
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text("扩展脚本") },
+                title = { Text(stringResource(R.string.ex_ext_title)) },
                 navigationIcon = { BackButton() },
                 actions = {
                     Row(
@@ -221,7 +223,7 @@ fun ScriptExtensionsPage() {
                                 modifier = Modifier.size(ButtonDefaults.IconSize),
                             )
                             Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                            Text("新建")
+                            Text(stringResource(R.string.ex_ext_new))
                         }
                         FilledTonalButton(
                             onClick = launchImport,
@@ -234,7 +236,7 @@ fun ScriptExtensionsPage() {
                                 modifier = Modifier.size(ButtonDefaults.IconSize),
                             )
                             Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                            Text("导入")
+                            Text(stringResource(R.string.ex_ext_import))
                         }
                     }
                 },
@@ -320,11 +322,11 @@ fun ScriptExtensionsPage() {
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     Text(
-                                        text = "内置示例可升级",
+                                        text = stringResource(R.string.ex_ext_sample_update_available),
                                         style = MaterialTheme.typography.titleSmallEmphasized,
                                     )
                                     Text(
-                                        text = "当前 v${installedSample.manifest.version} → v${SampleRpgExtension.manifest.version}",
+                                        text = stringResource(R.string.ex_ext_version_change, installedSample.manifest.version, SampleRpgExtension.manifest.version),
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFeatureSettings = "tnum",
                                         ),
@@ -336,7 +338,7 @@ fun ScriptExtensionsPage() {
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
                                     Text(
-                                        text = "升级至 v${SampleRpgExtension.manifest.version}",
+                                        text = stringResource(R.string.ex_ext_update_to, SampleRpgExtension.manifest.version),
                                         maxLines = 1,
                                     )
                                 }
@@ -354,12 +356,12 @@ fun ScriptExtensionsPage() {
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "已安装",
+                            text = stringResource(R.string.ex_ext_installed),
                             style = MaterialTheme.typography.titleSmallEmphasized,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "$enabledCount / ${extensions.size} 已启用",
+                            text = stringResource(R.string.ex_ext_enabled_count, enabledCount, extensions.size),
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -386,7 +388,7 @@ fun ScriptExtensionsPage() {
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (error: Exception) {
-                                    toaster.show("更新状态失败：${error.message ?: "未知错误"}")
+                                    toaster.show(context.getString(R.string.ex_ext_status_update_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
                                 }
                             }
                         },
@@ -400,7 +402,7 @@ fun ScriptExtensionsPage() {
 
                 item(key = "footer_actions") {
                     CardGroup(
-                        title = { Text("添加扩展") },
+                        title = { Text(stringResource(R.string.ex_ext_add)) },
                     ) {
                         item(
                             onClick = openCreate,
@@ -411,8 +413,8 @@ fun ScriptExtensionsPage() {
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                             },
-                            headlineContent = { Text("新建脚本") },
-                            supportingContent = { Text("通过模板创建并在线编辑") },
+                            headlineContent = { Text(stringResource(R.string.ex_ext_new_script)) },
+                            supportingContent = { Text(stringResource(R.string.ex_ext_new_script_hint)) },
                         )
                         if (canUpgradeSample) {
                             item(
@@ -425,10 +427,10 @@ fun ScriptExtensionsPage() {
                                     )
                                 },
                                 headlineContent = {
-                                    Text("升级内置示例至 v${SampleRpgExtension.manifest.version}")
+                                    Text(stringResource(R.string.ex_ext_update_sample_to, SampleRpgExtension.manifest.version))
                                 },
                                 supportingContent = {
-                                    Text("当前 v${installedSample.manifest.version}，点击更新")
+                                    Text(stringResource(R.string.ex_ext_current_version_hint, installedSample.manifest.version))
                                 },
                             )
                         }
@@ -441,8 +443,8 @@ fun ScriptExtensionsPage() {
                                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
                             },
-                            headlineContent = { Text("导入脚本 (.js / .zip)") },
-                            supportingContent = { Text("从本地导入，上限 2 MB") },
+                            headlineContent = { Text(stringResource(R.string.ex_ext_import_formats)) },
+                            supportingContent = { Text(stringResource(R.string.ex_ext_import_size_hint)) },
                         )
                     }
                 }
@@ -465,12 +467,12 @@ fun ScriptExtensionsPage() {
                     try {
                         val created = repository.createExtension(manifest, starterCode)
                         showCreateDialog = false
-                        toaster.show("已创建「${created.manifest.name}」")
+                        toaster.show(context.getString(R.string.ex_ext_created, created.manifest.name))
                         navController.navigate(Screen.ScriptExtensionDetail(created.manifest.id))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (error: Exception) {
-                        onError(error.message ?: "创建扩展失败")
+                        onError(error.message ?: context.getString(R.string.ex_ext_create_failed))
                     } finally {
                         isBusy = false
                     }
@@ -490,9 +492,9 @@ fun ScriptExtensionsPage() {
 
     RikkaConfirmDialog(
         show = deleteTarget != null,
-        title = "删除扩展脚本",
-        confirmText = "删除",
-        dismissText = "取消",
+        title = stringResource(R.string.ex_ext_delete_title),
+        confirmText = stringResource(R.string.ex_ext_delete),
+        dismissText = stringResource(R.string.ex_ext_cancel),
         onConfirm = {
             val target = deleteTarget
             deleteTarget = null
@@ -501,9 +503,9 @@ fun ScriptExtensionsPage() {
                     isBusy = true
                     try {
                         repository.delete(target.manifest.id)
-                        toaster.show("已删除「${target.manifest.name}」")
+                        toaster.show(context.getString(R.string.ex_ext_deleted, target.manifest.name))
                     } catch (e: Exception) {
-                        toaster.show("删除失败：${e.message ?: "未知错误"}")
+                        toaster.show(context.getString(R.string.ex_ext_delete_failed, e.message ?: context.getString(R.string.ex_ext_unknown_error)))
                     } finally {
                         isBusy = false
                     }
@@ -513,7 +515,7 @@ fun ScriptExtensionsPage() {
         onDismiss = { deleteTarget = null },
     ) {
         Text(
-            text = "确定要删除「${deleteTarget?.manifest?.name.orEmpty()}」吗？删除后该扩展保存的 KV 本地存储数据也会一并清除，且无法恢复。",
+            text = stringResource(R.string.ex_ext_delete_confirm, deleteTarget?.manifest?.name.orEmpty()),
         )
     }
 }
@@ -522,13 +524,13 @@ fun ScriptExtensionsPage() {
 internal fun ConfirmSampleExtensionUpgrade(show: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     RikkaConfirmDialog(
         show = show,
-        title = "升级内置示例",
-        confirmText = "升级",
-        dismissText = "取消",
+        title = stringResource(R.string.ex_ext_update_sample),
+        confirmText = stringResource(R.string.ex_ext_update),
+        dismissText = stringResource(R.string.ex_ext_cancel),
         onConfirm = onConfirm,
         onDismiss = onDismiss,
     ) {
-        Text("将使用内置 v${SampleRpgExtension.manifest.version} 覆盖当前脚本源码（本地 KV 数据会保留），是否继续？")
+        Text(stringResource(R.string.ex_ext_update_sample_confirm, SampleRpgExtension.manifest.version))
     }
 }
 
@@ -567,13 +569,13 @@ private fun ScriptExtensionsEmptyState(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "还没有安装扩展脚本",
+                text = stringResource(R.string.ex_ext_empty),
                 style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "创建或导入 .js / .zip 脚本，扩展渲染与工具能力",
+                text = stringResource(R.string.ex_ext_empty_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -594,7 +596,7 @@ private fun ScriptExtensionsEmptyState(
                     modifier = Modifier.size(ButtonDefaults.IconSize),
                 )
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text("新建脚本")
+                Text(stringResource(R.string.ex_ext_new_script))
             }
 
             FilledTonalButton(
@@ -607,7 +609,7 @@ private fun ScriptExtensionsEmptyState(
                     modifier = Modifier.size(ButtonDefaults.IconSize),
                 )
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text("从文件导入")
+                Text(stringResource(R.string.ex_ext_import_file))
             }
         }
     }
@@ -739,14 +741,14 @@ private fun InstalledExtensionCard(
                     if (manifest.permissions.kv) {
                         ExtensionPermissionPill(
                             icon = HugeIcons.Database02,
-                            text = "KV 存储",
+                            text = stringResource(R.string.ex_ext_kv_storage),
                             isNetwork = false,
                         )
                     }
                     manifest.permissions.allowedDomains.forEach { domain ->
                         ExtensionPermissionPill(
                             icon = HugeIcons.Internet,
-                            text = "网络: $domain",
+                            text = stringResource(R.string.ex_ext_network_domain, domain),
                             isNetwork = true,
                         )
                     }
@@ -768,7 +770,7 @@ private fun InstalledExtensionCard(
                         if (manifest.tools.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "注册工具",
+                                    text = stringResource(R.string.ex_ext_registered_tools),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -799,7 +801,7 @@ private fun InstalledExtensionCard(
                         if (manifest.commands.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "斜杠命令",
+                                    text = stringResource(R.string.ex_ext_slash_commands),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -866,7 +868,7 @@ private fun InstalledExtensionCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(5.dp))
-                        Text("删除")
+                        Text(stringResource(R.string.ex_ext_delete))
                     }
 
                     Row(
@@ -875,7 +877,7 @@ private fun InstalledExtensionCard(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "编辑",
+                            text = stringResource(R.string.ex_ext_edit),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -900,6 +902,7 @@ private fun CreateExtensionDialog(
     onDismiss: () -> Unit,
     onCreate: (ExtensionManifest, String, onError: (String) -> Unit) -> Unit,
 ) {
+    val context = LocalContext.current
     var rawId by remember { mutableStateOf("") }
     var rawName by remember { mutableStateOf("") }
     var rawDescription by remember { mutableStateOf("") }
@@ -949,12 +952,12 @@ private fun CreateExtensionDialog(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "新建扩展脚本",
+                            text = stringResource(R.string.ex_ext_new_title),
                             style = MaterialTheme.typography.titleLargeEmphasized,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "生成 JS 模板并进入编辑",
+                            text = stringResource(R.string.ex_ext_new_title_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -975,7 +978,7 @@ private fun CreateExtensionDialog(
                             if (submitError != null) submitError = null
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("扩展 ID") },
+                        label = { Text(stringResource(R.string.ex_ext_id)) },
                         placeholder = { Text("my-helper", fontFamily = FontFamily.Monospace) },
                         singleLine = true,
                         isError = showIdError,
@@ -984,9 +987,9 @@ private fun CreateExtensionDialog(
                         ),
                         supportingText = {
                             val hint = when {
-                                isDuplicateId -> "已存在相同 ID 的扩展"
-                                showIdError -> "需 2–48 位小写字母、数字、- 或 _，不能含 __ 或以 _ 结尾"
-                                else -> "小写字母、数字、- 或 _（如 my-helper）"
+                                isDuplicateId -> stringResource(R.string.ex_ext_id_duplicate)
+                                showIdError -> stringResource(R.string.ex_ext_id_invalid)
+                                else -> stringResource(R.string.ex_ext_id_hint)
                             }
                             Text(hint)
                         },
@@ -1000,8 +1003,8 @@ private fun CreateExtensionDialog(
                             if (submitError != null) submitError = null
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("显示名称") },
-                        placeholder = { Text("我的扩展") },
+                        label = { Text(stringResource(R.string.ex_ext_display_name)) },
+                        placeholder = { Text(stringResource(R.string.ex_ext_name_example)) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                     )
@@ -1013,15 +1016,15 @@ private fun CreateExtensionDialog(
                             if (submitError != null) submitError = null
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("简介（可选）") },
-                        placeholder = { Text("简短说明该扩展提供的功能") },
+                        label = { Text(stringResource(R.string.ex_ext_description_optional)) },
+                        placeholder = { Text(stringResource(R.string.ex_ext_description_hint)) },
                         maxLines = 2,
                         shape = RoundedCornerShape(14.dp),
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "扩展能力",
+                            text = stringResource(R.string.ex_ext_capabilities),
                             style = MaterialTheme.typography.titleSmallEmphasized,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -1040,7 +1043,7 @@ private fun CreateExtensionDialog(
                                             selectedCapabilities + capability
                                         }
                                     },
-                                    label = { Text(label, maxLines = 1) },
+                                    label = { Text(stringResource(label), maxLines = 1) },
                                     leadingIcon = if (selected) {
                                         {
                                             Icon(
@@ -1079,12 +1082,12 @@ private fun CreateExtensionDialog(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = "KV 存储权限",
+                                    text = stringResource(R.string.ex_ext_kv_permission),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "允许持久化保存本地数据",
+                                    text = stringResource(R.string.ex_ext_kv_permission_hint),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1133,11 +1136,12 @@ private fun CreateExtensionDialog(
                         enabled = !busy,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        Text("取消", maxLines = 1)
+                        Text(stringResource(R.string.ex_ext_cancel), maxLines = 1)
                     }
                     Button(
                         onClick = {
                             val (manifest, starterCode) = buildStarterExtension(
+                                context = context,
                                 id = trimmedId,
                                 name = trimmedName,
                                 description = rawDescription.trim(),
@@ -1151,7 +1155,7 @@ private fun CreateExtensionDialog(
                         enabled = canSubmit,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     ) {
-                        Text("创建并编辑", maxLines = 1)
+                        Text(stringResource(R.string.ex_ext_create_edit), maxLines = 1)
                     }
                 }
             }
@@ -1160,6 +1164,7 @@ private fun CreateExtensionDialog(
 }
 
 private fun buildStarterExtension(
+    context: Context,
     id: String,
     name: String,
     description: String,
@@ -1170,8 +1175,8 @@ private fun buildStarterExtension(
         listOf(
             ExtensionCommandSpec(
                 name = "hello",
-                description = "示例本地命令",
-                usage = "[内容]",
+                description = context.getString(R.string.ex_ext_starter_command_description),
+                usage = context.getString(R.string.ex_ext_starter_command_usage),
             )
         )
     } else {
@@ -1341,7 +1346,7 @@ private fun readExtensionDocument(context: Context, uri: Uri): Pair<String, Byte
     }
 
     if (reportedSize != null && reportedSize > MAX_IMPORT_FILE_BYTES) {
-        throw IllegalArgumentException("文件超过 2 MB 大小限制")
+        throw IllegalArgumentException(context.getString(R.string.ex_ext_file_too_large))
     }
 
     val bytes = resolver.openInputStream(uri)?.use { input ->
@@ -1353,12 +1358,12 @@ private fun readExtensionDocument(context: Context, uri: Uri): Pair<String, Byte
             if (read <= 0) break
             total += read
             if (total > MAX_IMPORT_FILE_BYTES) {
-                throw IllegalArgumentException("文件超过 2 MB 大小限制")
+                throw IllegalArgumentException(context.getString(R.string.ex_ext_file_too_large))
             }
             output.write(buffer, 0, read)
         }
         output.toByteArray()
-    } ?: throw IOException("无法读取所选文件")
+    } ?: throw IOException(context.getString(R.string.ex_ext_file_unreadable))
 
     val rawName = displayName?.takeIf { it.isNotBlank() }
         ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }

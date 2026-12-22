@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +76,7 @@ import me.rerere.hugeicons.stroke.Refresh
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Wrench01
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -93,23 +95,26 @@ import java.util.Date
 import java.util.Locale
 
 private enum class ExtensionDetailTab(
-    val label: String,
+    val label: Int,
     val icon: ImageVector,
 ) {
-    BASIC_INFO("基本信息", HugeIcons.GridView),
-    CODE("代码", HugeIcons.Code),
-    KV("KV 数据", HugeIcons.Database02),
-    LOGS("日志", HugeIcons.ComputerTerminal01),
+    BASIC_INFO(R.string.ex_ext_basic_info, HugeIcons.GridView),
+    CODE(R.string.ex_ext_code, HugeIcons.Code),
+    KV(R.string.ex_ext_kv_data, HugeIcons.Database02),
+    LOGS(R.string.ex_ext_logs, HugeIcons.ComputerTerminal01),
 }
 
 private val detailCapabilityChoices = listOf(
-    ExtensionCapability.RENDER to "渲染卡片",
-    ExtensionCapability.TOOLS to "AI 工具",
-    ExtensionCapability.PROMPT to "动态提示词",
-    ExtensionCapability.AFTER_RESPONSE to "回复后处理",
-    ExtensionCapability.CARD_ACTIONS to "卡片操作",
-    ExtensionCapability.COMMANDS to "斜杠命令",
+    ExtensionCapability.RENDER to R.string.ex_ext_render_cards,
+    ExtensionCapability.TOOLS to R.string.ex_ext_ai_tools,
+    ExtensionCapability.PROMPT to R.string.ex_ext_dynamic_prompts,
+    ExtensionCapability.AFTER_RESPONSE to R.string.ex_ext_after_response,
+    ExtensionCapability.CARD_ACTIONS to R.string.ex_ext_card_actions,
+    ExtensionCapability.COMMANDS to R.string.ex_ext_slash_commands,
 )
+
+private class BasicInfoConflictException :
+    IllegalStateException("基本信息已被外部更新，请还原后重新编辑")
 
 internal data class BasicInfoDraft(
     val name: String,
@@ -123,7 +128,7 @@ internal data class BasicInfoDraft(
     fun mergeInto(current: ExtensionManifest, baseline: BasicInfoDraft): ExtensionManifest {
         fun <T> merge(draft: T, original: T, latest: T, submitted: T = draft): T {
             if (draft == original) return latest
-            check(latest == original || latest == submitted) { "基本信息已被外部更新，请还原后重新编辑" }
+            if (latest != original && latest != submitted) throw BasicInfoConflictException()
             return submitted
         }
 
@@ -216,7 +221,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("编辑扩展") },
+                    title = { Text(stringResource(R.string.ex_ext_edit_title)) },
                     navigationIcon = { BackButton() },
                     colors = CustomColors.topBarColors,
                 )
@@ -256,20 +261,20 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = "未找到该扩展",
+                                text = stringResource(R.string.ex_ext_not_found_title),
                                 style = MaterialTheme.typography.titleMediumEmphasized,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "该扩展不存在或已删除",
+                                text = stringResource(R.string.ex_ext_not_found_hint),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
                         }
                         FilledTonalButton(onClick = { navController.popBackStack() }) {
-                            Text("返回")
+                            Text(stringResource(R.string.ex_ext_back))
                         }
                     }
                 }
@@ -343,7 +348,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (error: Exception) {
-                                    toaster.show("更新状态失败：${error.message ?: "未知错误"}")
+                                    toaster.show(context.getString(R.string.ex_ext_status_update_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
                                 }
                             }
                         },
@@ -369,7 +374,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                 minHeight = 42.dp,
             ) { tab, selected ->
                 ConnectedChoiceLabel(
-                    text = tab.label,
+                    text = stringResource(tab.label),
                     selected = selected,
                     icon = tab.icon,
                 )
@@ -401,15 +406,15 @@ fun ScriptExtensionDetailPage(extensionId: String) {
 
                         when {
                             trimmedName.isEmpty() -> {
-                                basicInfoError = "名称不能为空"
+                                basicInfoError = context.getString(R.string.ex_ext_name_required)
                                 return@ExtensionBasicInfoTab
                             }
                             trimmedVersion.isEmpty() -> {
-                                basicInfoError = "版本不能为空"
+                                basicInfoError = context.getString(R.string.ex_ext_version_required)
                                 return@ExtensionBasicInfoTab
                             }
                             invalidDomain != null -> {
-                                basicInfoError = "域名格式无效：$invalidDomain（仅支持小写域名，如 api.example.com）"
+                                basicInfoError = context.getString(R.string.ex_ext_domain_invalid, invalidDomain)
                                 return@ExtensionBasicInfoTab
                             }
                         }
@@ -420,7 +425,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                             isBusy = true
                             try {
                                 val updated = repository.upsertExtension(manifest.id) { existing ->
-                                    val current = requireNotNull(existing) { "扩展不存在" }
+                                    val current = requireNotNull(existing) { context.getString(R.string.ex_ext_not_found) }
                                     val updatedManifest = submitted.mergeInto(current.manifest, baseline)
                                     updatedManifest to current.scriptSource
                                 }
@@ -428,11 +433,13 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                                 draftBasicInfo = synced
                                 baselineBasicInfo = synced
                                 basicInfoError = null
-                                toaster.show("已保存基本信息")
+                                toaster.show(context.getString(R.string.ex_ext_basic_info_saved))
                             } catch (e: CancellationException) {
                                 throw e
+                            } catch (_: BasicInfoConflictException) {
+                                basicInfoError = context.getString(R.string.ex_ext_basic_info_conflict)
                             } catch (error: Exception) {
-                                basicInfoError = error.message ?: "保存失败"
+                                basicInfoError = error.message ?: context.getString(R.string.ex_ext_save_failed)
                             } finally {
                                 isBusy = false
                             }
@@ -468,13 +475,13 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                                 if (draftSource == submitted) draftSource = updated.scriptSource
                                 lastSavedSource = updated.scriptSource
                                 codeError = null
-                                toaster.show("脚本已校验并保存")
+                                toaster.show(context.getString(R.string.ex_ext_script_saved))
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (error: IllegalArgumentException) {
-                                codeError = error.message ?: "脚本语法校验失败"
+                                codeError = error.message ?: context.getString(R.string.ex_ext_syntax_failed)
                             } catch (error: Exception) {
-                                codeError = error.message ?: "保存失败"
+                                codeError = error.message ?: context.getString(R.string.ex_ext_save_failed)
                             } finally {
                                 isBusy = false
                             }
@@ -496,11 +503,11 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                             try {
                                 repository.storage.removeKey(extensionId, key)
                                 manualKvRefreshTick++
-                                toaster.show("已删除键「$key」")
+                                toaster.show(context.getString(R.string.ex_ext_kv_key_deleted, key))
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (error: Exception) {
-                                toaster.show("删除失败：${error.message ?: "未知错误"}")
+                                toaster.show(context.getString(R.string.ex_ext_delete_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
                             } finally {
                                 isBusy = false
                             }
@@ -513,7 +520,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                     logs = logs,
                     onClear = {
                         ExtensionLogStore.clear(extensionId)
-                        toaster.show("已清空运行日志")
+                        toaster.show(context.getString(R.string.ex_ext_logs_cleared))
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -537,11 +544,11 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                         draftBasicInfo = upgradedBasicInfo
                         baselineBasicInfo = upgradedBasicInfo
                         basicInfoError = null
-                        toaster.show("已升级示例扩展")
+                        toaster.show(context.getString(R.string.ex_ext_sample_updated))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (error: Exception) {
-                        toaster.show("升级失败：${error.message ?: "未知错误"}")
+                        toaster.show(context.getString(R.string.ex_ext_update_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
                     } finally {
                         isBusy = false
                     }
@@ -553,21 +560,21 @@ fun ScriptExtensionDetailPage(extensionId: String) {
 
     RikkaConfirmDialog(
         show = showDeleteDialog,
-        title = "删除扩展脚本",
-        confirmText = "删除",
-        dismissText = "取消",
+        title = stringResource(R.string.ex_ext_delete_title),
+        confirmText = stringResource(R.string.ex_ext_delete),
+        dismissText = stringResource(R.string.ex_ext_cancel),
         onConfirm = {
             showDeleteDialog = false
             scope.launch {
                 isBusy = true
                 try {
                     repository.delete(manifest.id)
-                    toaster.show("已删除「${manifest.name}」")
+                    toaster.show(context.getString(R.string.ex_ext_deleted, manifest.name))
                     navController.popBackStack()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (error: Exception) {
-                    toaster.show("删除失败：${error.message ?: "未知错误"}")
+                    toaster.show(context.getString(R.string.ex_ext_delete_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
                 } finally {
                     isBusy = false
                 }
@@ -576,15 +583,15 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         onDismiss = { showDeleteDialog = false },
     ) {
         Text(
-            text = "确定要删除「${manifest.name}」吗？删除后该扩展保存的 KV 本地存储数据与运行日志也会一并清除，且无法恢复。",
+            text = stringResource(R.string.ex_ext_delete_detail_confirm, manifest.name),
         )
     }
 
     RikkaConfirmDialog(
         show = showClearKvDialog,
-        title = "清空 KV 数据",
-        confirmText = "清空",
-        dismissText = "取消",
+        title = stringResource(R.string.ex_ext_clear_kv_title),
+        confirmText = stringResource(R.string.ex_ext_clear),
+        dismissText = stringResource(R.string.ex_ext_cancel),
         onConfirm = {
             showClearKvDialog = false
             scope.launch {
@@ -592,11 +599,11 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                 try {
                     repository.storage.clearExtension(extensionId)
                     manualKvRefreshTick++
-                    toaster.show("已清空全部 KV 数据")
+                    toaster.show(context.getString(R.string.ex_ext_kv_cleared))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (error: Exception) {
-                    toaster.show("清空失败：${error.message ?: "未知错误"}")
+                    toaster.show(context.getString(R.string.ex_ext_clear_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
                 } finally {
                     isBusy = false
                 }
@@ -605,7 +612,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         onDismiss = { showClearKvDialog = false },
     ) {
         Text(
-            text = "确定要清空「${manifest.name}」保存的全部 ${kvEntries.size} 条 KV 数据吗？此操作无法撤销。",
+            text = stringResource(R.string.ex_ext_clear_kv_confirm, manifest.name, kvEntries.size),
         )
     }
 }
@@ -672,11 +679,11 @@ private fun ExtensionBasicInfoTab(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = "内置示例扩展有新版本",
+                                    text = stringResource(R.string.ex_ext_sample_new_version),
                                     style = MaterialTheme.typography.titleSmallEmphasized,
                                 )
                                 Text(
-                                    text = "当前 v${manifest.version} → 最新 v${SampleRpgExtension.manifest.version}",
+                                    text = stringResource(R.string.ex_ext_sample_version_change, manifest.version, SampleRpgExtension.manifest.version),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontFeatureSettings = "tnum",
                                     ),
@@ -688,7 +695,7 @@ private fun ExtensionBasicInfoTab(
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("升级内置示例至 v${SampleRpgExtension.manifest.version}")
+                            Text(stringResource(R.string.ex_ext_update_sample_to, SampleRpgExtension.manifest.version))
                         }
                     }
                 }
@@ -696,15 +703,15 @@ private fun ExtensionBasicInfoTab(
         }
 
         item(key = "basic_info_group") {
-            CardGroup(title = { Text("基本信息") }) {
+            CardGroup(title = { Text(stringResource(R.string.ex_ext_basic_info)) }) {
                 formItem {
                     OutlinedTextField(
                         value = draft.name,
                         onValueChange = { onDraftChange(draft.copy(name = it)) },
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("名称") },
-                        placeholder = { Text("输入扩展名称") },
+                        label = { Text(stringResource(R.string.ex_ext_name)) },
+                        placeholder = { Text(stringResource(R.string.ex_ext_name_hint)) },
                         maxLines = 2,
                         isError = draft.name.isBlank(),
                         shape = RoundedCornerShape(14.dp),
@@ -715,8 +722,8 @@ private fun ExtensionBasicInfoTab(
                         onValueChange = { onDraftChange(draft.copy(description = it)) },
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("简介") },
-                        placeholder = { Text("简短说明扩展功能") },
+                        label = { Text(stringResource(R.string.ex_ext_description)) },
+                        placeholder = { Text(stringResource(R.string.ex_ext_detail_description_hint)) },
                         minLines = 2,
                         maxLines = 4,
                         shape = RoundedCornerShape(14.dp),
@@ -731,7 +738,7 @@ private fun ExtensionBasicInfoTab(
                             onValueChange = { onDraftChange(draft.copy(version = it)) },
                             enabled = !busy,
                             modifier = Modifier.weight(0.42f),
-                            label = { Text("版本") },
+                            label = { Text(stringResource(R.string.ex_ext_version)) },
                             placeholder = { Text("1.0.0") },
                             singleLine = true,
                             isError = draft.version.isBlank(),
@@ -746,8 +753,8 @@ private fun ExtensionBasicInfoTab(
                             onValueChange = { onDraftChange(draft.copy(author = it)) },
                             enabled = !busy,
                             modifier = Modifier.weight(0.58f),
-                            label = { Text("作者") },
-                            placeholder = { Text("可选") },
+                            label = { Text(stringResource(R.string.ex_ext_author)) },
+                            placeholder = { Text(stringResource(R.string.ex_ext_optional)) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                         )
@@ -755,7 +762,7 @@ private fun ExtensionBasicInfoTab(
                 }
 
                 item(
-                    headlineContent = { Text("扩展 ID") },
+                    headlineContent = { Text(stringResource(R.string.ex_ext_id)) },
                     supportingContent = {
                         SelectionContainer {
                             Text(
@@ -772,7 +779,7 @@ private fun ExtensionBasicInfoTab(
         }
 
         item(key = "basic_capabilities_group") {
-            CardGroup(title = { Text("声明能力") }) {
+            CardGroup(title = { Text(stringResource(R.string.ex_ext_declared_capabilities)) }) {
                 formItem {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -791,7 +798,7 @@ private fun ExtensionBasicInfoTab(
                                     }
                                     onDraftChange(draft.copy(capabilities = updated))
                                 },
-                                label = { Text(label, maxLines = 1) },
+                                label = { Text(stringResource(label), maxLines = 1) },
                                 leadingIcon = if (selected) {
                                     {
                                         Icon(
@@ -809,7 +816,7 @@ private fun ExtensionBasicInfoTab(
         }
 
         item(key = "basic_permissions_group") {
-            CardGroup(title = { Text("权限设置") }) {
+            CardGroup(title = { Text(stringResource(R.string.ex_ext_permissions)) }) {
                 switchItem(
                     checked = draft.allowKv,
                     onCheckedChange = { onDraftChange(draft.copy(allowKv = it)) },
@@ -829,20 +836,20 @@ private fun ExtensionBasicInfoTab(
                             },
                         )
                     },
-                    headlineContent = { Text("KV 存储") },
-                    supportingContent = { Text("允许读写本地持久化数据") },
+                    headlineContent = { Text(stringResource(R.string.ex_ext_kv_storage)) },
+                    supportingContent = { Text(stringResource(R.string.ex_ext_kv_access_hint)) },
                 )
 
                 formItem(
-                    headlineContent = { Text("允许访问的网络域名") },
-                    supportingContent = { Text("多个域名可用逗号、空格或换行分隔") },
+                    headlineContent = { Text(stringResource(R.string.ex_ext_allowed_domains)) },
+                    supportingContent = { Text(stringResource(R.string.ex_ext_domains_separator_hint)) },
                 ) {
                     OutlinedTextField(
                         value = draft.allowedDomainsText,
                         onValueChange = { onDraftChange(draft.copy(allowedDomainsText = it)) },
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("留空表示完全离线，如 api.example.com") },
+                        placeholder = { Text(stringResource(R.string.ex_ext_domains_hint)) },
                         minLines = 1,
                         maxLines = 3,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -917,7 +924,7 @@ private fun ExtensionBasicInfoTab(
                                 ),
                         )
                         Text(
-                            text = if (isDirty) "有未保存修改" else "已保存",
+                            text = if (isDirty) stringResource(R.string.ex_ext_unsaved) else stringResource(R.string.ex_ext_saved),
                             style = MaterialTheme.typography.labelLarge,
                             color = if (isDirty) {
                                 MaterialTheme.extendColors.orange8
@@ -940,7 +947,7 @@ private fun ExtensionBasicInfoTab(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("还原", maxLines = 1)
+                        Text(stringResource(R.string.ex_ext_reset), maxLines = 1)
                     }
 
                     Button(
@@ -954,7 +961,7 @@ private fun ExtensionBasicInfoTab(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("保存基本信息", maxLines = 1)
+                        Text(stringResource(R.string.ex_ext_save_basic_info), maxLines = 1)
                     }
                 }
             }
@@ -962,7 +969,7 @@ private fun ExtensionBasicInfoTab(
 
         if (manifest.tools.isNotEmpty()) {
             item(key = "overview_tools_group") {
-                CardGroup(title = { Text("注册工具 (${manifest.tools.size})") }) {
+                CardGroup(title = { Text(stringResource(R.string.ex_ext_registered_tools_count, manifest.tools.size)) }) {
                     manifest.tools.forEach { tool ->
                         item(
                             leadingContent = {
@@ -979,7 +986,7 @@ private fun ExtensionBasicInfoTab(
                                 )
                             },
                             supportingContent = {
-                                Text(tool.description.ifBlank { "无描述" })
+                                Text(tool.description.ifBlank { stringResource(R.string.ex_ext_no_description) })
                             },
                         )
                     }
@@ -989,7 +996,7 @@ private fun ExtensionBasicInfoTab(
 
         if (manifest.commands.isNotEmpty()) {
             item(key = "overview_commands_group") {
-                CardGroup(title = { Text("注册斜杠命令 (${manifest.commands.size})") }) {
+                CardGroup(title = { Text(stringResource(R.string.ex_ext_registered_commands_count, manifest.commands.size)) }) {
                     manifest.commands.forEach { cmd ->
                         val commandLabel = buildString {
                             append('/')
@@ -1014,7 +1021,7 @@ private fun ExtensionBasicInfoTab(
                                 )
                             },
                             supportingContent = {
-                                Text(cmd.description.ifBlank { "本地斜杠命令" })
+                                Text(cmd.description.ifBlank { stringResource(R.string.ex_ext_local_slash_command) })
                             },
                         )
                     }
@@ -1041,7 +1048,7 @@ private fun ExtensionBasicInfoTab(
                     modifier = Modifier.size(ButtonDefaults.IconSize),
                 )
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text("删除此扩展")
+                Text(stringResource(R.string.ex_ext_delete_this))
             }
         }
     }
@@ -1097,7 +1104,7 @@ private fun ExtensionCodeTab(
                             ),
                     )
                     Text(
-                        text = if (isModified) "已修改 · 未保存" else "已保存",
+                        text = if (isModified) stringResource(R.string.ex_ext_modified_unsaved) else stringResource(R.string.ex_ext_saved),
                         style = MaterialTheme.typography.labelLarge,
                         color = if (isModified) {
                             MaterialTheme.extendColors.orange8
@@ -1120,7 +1127,7 @@ private fun ExtensionCodeTab(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("还原", maxLines = 1)
+                    Text(stringResource(R.string.ex_ext_reset), maxLines = 1)
                 }
 
                 Button(
@@ -1134,7 +1141,7 @@ private fun ExtensionCodeTab(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("校验并保存", maxLines = 1)
+                    Text(stringResource(R.string.ex_ext_validate_save), maxLines = 1)
                 }
             }
         }
@@ -1185,7 +1192,7 @@ private fun ExtensionCodeTab(
             ),
             placeholder = {
                 Text(
-                    text = "// 在此编写扩展脚本代码",
+                    text = stringResource(R.string.ex_ext_code_hint),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
@@ -1225,7 +1232,7 @@ private fun ExtensionKvTab(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "共 ${entryList.size} 条键值",
+                text = stringResource(R.string.ex_ext_kv_count, entryList.size),
                 style = MaterialTheme.typography.titleSmallEmphasized.copy(
                     fontFeatureSettings = "tnum",
                 ),
@@ -1246,7 +1253,7 @@ private fun ExtensionKvTab(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("刷新", maxLines = 1)
+                    Text(stringResource(R.string.ex_ext_refresh), maxLines = 1)
                 }
                 TextButton(
                     onClick = onRequestClearAll,
@@ -1262,7 +1269,7 @@ private fun ExtensionKvTab(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("清空全部", maxLines = 1)
+                    Text(stringResource(R.string.ex_ext_clear_all), maxLines = 1)
                 }
             }
         }
@@ -1287,7 +1294,7 @@ private fun ExtensionKvTab(
                         modifier = Modifier.size(17.dp),
                     )
                     Text(
-                        text = "未开启 KV 存储权限",
+                        text = stringResource(R.string.ex_ext_kv_permission_disabled),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -1301,8 +1308,8 @@ private fun ExtensionKvTab(
                     .weight(1f),
             ) {
                 ExtensionEmptyState(
-                    message = "暂无 KV 数据",
-                    description = "调用 RikkaExt.kv.set() 写入的数据将显示在此",
+                    message = stringResource(R.string.ex_ext_kv_empty),
+                    description = stringResource(R.string.ex_ext_kv_empty_hint),
                     icon = HugeIcons.Database02,
                 )
             }
@@ -1353,7 +1360,7 @@ private fun ExtensionKvTab(
                                 ) {
                                     Icon(
                                         imageVector = HugeIcons.Delete01,
-                                        contentDescription = "删除键",
+                                        contentDescription = stringResource(R.string.ex_ext_delete_key),
                                         modifier = Modifier.size(18.dp),
                                         tint = MaterialTheme.colorScheme.error,
                                     )
@@ -1406,7 +1413,7 @@ private fun ExtensionLogsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "最近 ${logs.size} 条（最多保留 50 条）",
+                text = stringResource(R.string.ex_ext_log_count, logs.size),
                 style = MaterialTheme.typography.titleSmallEmphasized.copy(
                     fontFeatureSettings = "tnum",
                 ),
@@ -1423,7 +1430,7 @@ private fun ExtensionLogsTab(
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text("清空日志", maxLines = 1)
+                Text(stringResource(R.string.ex_ext_clear_logs), maxLines = 1)
             }
         }
 
@@ -1434,8 +1441,8 @@ private fun ExtensionLogsTab(
                     .weight(1f),
             ) {
                 ExtensionEmptyState(
-                    message = "暂无运行日志",
-                    description = "调用 RikkaExt.log() 或运行报错时将记录在此",
+                    message = stringResource(R.string.ex_ext_logs_empty),
+                    description = stringResource(R.string.ex_ext_logs_empty_hint),
                     icon = HugeIcons.ComputerTerminal01,
                 )
             }

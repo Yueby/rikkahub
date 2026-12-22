@@ -199,7 +199,7 @@ fun SettingAboutPage() {
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         ) {
                             Text(
-                                text = "基于 RikkaHub 上游构建的个人增强版",
+                                text = stringResource(R.string.ex_core_about_fork_description),
                                 style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                             )
@@ -229,15 +229,15 @@ fun SettingAboutPage() {
                                         checkingUpdate = true
                                         coroutineScope.launch {
                                             try {
-                                                when (val result = updateChecker.checkNow()) {
+                                                when (val result = updateChecker.checkNow(context)) {
                                                     is ManualUpdateCheckResult.UpdateAvailable -> availableUpdate = result.info
                                                     is ManualUpdateCheckResult.UpToDate -> toaster.show(
-                                                        if (result.latestVersion == null) "当前已是最新版本（暂无已发布 Release）"
-                                                        else "当前已是最新版本",
+                                                        if (result.latestVersion == null) context.getString(R.string.ex_update_up_to_date_no_release)
+                                                        else context.getString(R.string.ex_update_up_to_date),
                                                         type = ToastType.Info,
                                                     )
                                                     is ManualUpdateCheckResult.Failed -> toaster.show(
-                                                        "检查更新失败：${result.message}",
+                                                        context.getString(R.string.ex_update_check_failed, result.message),
                                                         type = ToastType.Error,
                                                     )
                                                 }
@@ -250,12 +250,12 @@ fun SettingAboutPage() {
                                 leadingContent = { CardGroupIcon(HugeIcons.Download01, containerColor = containerColor, contentColor = contentColor) },
                                 supportingContent = {
                                     Text(
-                                        if (checkingUpdate) "正在检查更新…" else "从 GitHub 检查最新版本",
+                                        if (checkingUpdate) stringResource(R.string.ex_update_checking) else stringResource(R.string.ex_update_check_github),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 },
-                                headlineContent = { Text("检查更新") },
+                                headlineContent = { Text(stringResource(R.string.ex_update_check)) },
                             )
                         }
                         item(
@@ -268,8 +268,8 @@ fun SettingAboutPage() {
                         item(
                             onClick = { navController.navigate(Screen.EnhancementSettings) },
                             leadingContent = { CardGroupIcon(HugeIcons.Sparkles, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("上下文瘦身、中转兼容与缓存诊断") },
-                            headlineContent = { Text("增强模块") },
+                            supportingContent = { Text(stringResource(R.string.ex_core_enhancement_description)) },
+                            headlineContent = { Text(stringResource(R.string.ex_core_enhancement_modules)) },
                         )
                     }
                 }
@@ -282,7 +282,7 @@ fun SettingAboutPage() {
                     } else {
                         "https://docs.rikka-ai.com/introduction"
                     }
-                    CardGroup(title = { Text("项目与文档") }) {
+                    CardGroup(title = { Text(stringResource(R.string.ex_core_project_and_docs)) }) {
                         item(
                             onClick = { context.openUrl(ExDistributionConfig.REPO_URL) },
                             leadingContent = { CardGroupIcon(HugeIcons.Github, containerColor = containerColor, contentColor = contentColor) },
@@ -293,7 +293,7 @@ fun SettingAboutPage() {
                             onClick = { context.openUrl(docUrl) },
                             leadingContent = { CardGroupIcon(HugeIcons.Book01, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = { Text(docUrl) },
-                            headlineContent = { Text("使用文档") },
+                            headlineContent = { Text(stringResource(R.string.ex_core_documentation)) },
                         )
                         item(
                             onClick = { context.openUrl(ExDistributionConfig.LICENSE_URL) },
