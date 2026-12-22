@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.enhancement.settingsagent
 
+import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,11 +28,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +55,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillValidator
@@ -110,7 +114,7 @@ private object SettingsOverviewToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.GridView
 
     @Composable
-    override fun title(context: ToolUIContext): String = "读取应用设置概览"
+    override fun title(context: ToolUIContext): String = stringResource(R.string.ex_agent_read_overview)
 
     override fun hasSummary(context: ToolUIContext): Boolean = context.content != null
 
@@ -127,10 +131,10 @@ private object SettingsOverviewToolUI : ToolUIRenderer {
         val skillCount = obj.intField("skillCount")
         val snapshotCount = (obj["snapshots"] as? JsonArray)?.size
         val parts = buildList {
-            sectionsCount?.let { add("配置项 $it") }
-            extCount?.let { add("扩展 $it") }
-            skillCount?.let { add("技能 $it") }
-            snapshotCount?.let { add("快照 $it") }
+            sectionsCount?.let { add(stringResource(R.string.ex_agent_section_count, it)) }
+            extCount?.let { add(stringResource(R.string.ex_agent_extension_count, it)) }
+            skillCount?.let { add(stringResource(R.string.ex_agent_skill_count, it)) }
+            snapshotCount?.let { add(stringResource(R.string.ex_agent_overview_snapshot_count, it)) }
         }
         if (parts.isNotEmpty()) {
             Text(
@@ -155,7 +159,7 @@ private object SettingsSchemaToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val path = context.arguments.strField("path")?.takeIf { it.isNotBlank() }
-        return if (path != null) "查询设置结构 $path" else "查询设置结构"
+        return if (path != null) stringResource(R.string.ex_agent_query_schema_path, path) else stringResource(R.string.ex_agent_query_schema)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean =
@@ -186,7 +190,7 @@ private object SettingsGetToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val path = context.arguments.strField("path")?.takeIf { it.isNotBlank() }
-        return if (path != null) "读取应用设置 $path" else "读取应用设置"
+        return if (path != null) stringResource(R.string.ex_agent_read_settings_path, path) else stringResource(R.string.ex_agent_read_settings)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean =
@@ -211,7 +215,7 @@ private object SettingsGetToolUI : ToolUIRenderer {
             }
             if (total != null) {
                 StatusPill(
-                    text = "共 $total 项",
+                    text = stringResource(R.string.ex_agent_total_settings, total),
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -233,7 +237,7 @@ private object ExtensionGetToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val id = context.arguments.strField("id")?.takeIf { it.isNotBlank() }
-        return if (id != null) "查看扩展脚本 $id" else "查看扩展脚本"
+        return if (id != null) stringResource(R.string.ex_agent_view_extension_id, id) else stringResource(R.string.ex_agent_view_extension)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean =
@@ -257,7 +261,7 @@ private object ExtensionGetToolUI : ToolUIRenderer {
                 MonospaceChip(text = id)
             } else if (total != null) {
                 StatusPill(
-                    text = "共 $total 个扩展",
+                    text = stringResource(R.string.ex_agent_total_extensions, total),
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -279,7 +283,7 @@ private object SkillGetToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val name = context.arguments.strField("name")?.takeIf { it.isNotBlank() }
-        return if (name != null) "查看技能 $name" else "查看技能"
+        return if (name != null) stringResource(R.string.ex_agent_view_skill_name, name) else stringResource(R.string.ex_agent_view_skill)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean =
@@ -304,7 +308,7 @@ private object SkillGetToolUI : ToolUIRenderer {
                 MonospaceChip(text = if (relPath != null) "$name / $relPath" else name)
             } else if (total != null) {
                 StatusPill(
-                    text = "共 $total 个技能",
+                    text = stringResource(R.string.ex_agent_total_skills, total),
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -328,7 +332,7 @@ private object SettingsPatchToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val opCount = (context.arguments.jsonObjectOrNull?.get("operations") as? JsonArray)?.size ?: 0
-        return if (opCount > 0) "修改应用设置（$opCount 项）" else "修改应用设置"
+        return if (opCount > 0) stringResource(R.string.ex_agent_change_settings_count, opCount) else stringResource(R.string.ex_agent_change_settings)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
@@ -452,7 +456,7 @@ private fun SettingsPatchBody(
                     }
                     if (overflow > 0) {
                         Text(
-                            text = "+$overflow 项变更",
+                            text = stringResource(R.string.ex_agent_more_changes, overflow),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -467,8 +471,8 @@ private fun SettingsPatchBody(
                 ) {
                     SnapshotJumpChip(
                         snapshotId = snapshotId,
-                        label = "快照",
-                        actionLabel = "前往还原",
+                        label = stringResource(R.string.ex_agent_snapshot),
+                        actionLabel = stringResource(R.string.ex_agent_open_restore),
                         onClick = { onNavigateToSnapshot(snapshotId) },
                     )
                 }
@@ -476,7 +480,7 @@ private fun SettingsPatchBody(
 
             if (note != null) {
                 val localizedNote = if (note.contains("Existing persisted conversations", ignoreCase = true)) {
-                    "已保存的历史会话仍保留原有配置，新会话将继承更新后的默认设置。"
+                    stringResource(R.string.ex_agent_settings_apply_to_new_chats)
                 } else {
                     note
                 }
@@ -488,20 +492,21 @@ private fun SettingsPatchBody(
             }
         }
     } else {
-        val planned = remember(context.arguments) {
+        val resources = LocalResources.current
+        val planned = remember(context.arguments, resources.configuration.locales) {
             (context.arguments.jsonObjectOrNull?.get("operations") as? JsonArray).orEmpty().mapNotNull { item ->
                 val obj = item.jsonObjectOrNull ?: return@mapNotNull null
                 val op = obj.strField("op") ?: return@mapNotNull null
                 val path = obj.strField("path") ?: return@mapNotNull null
                 val value = obj["value"]?.takeIf { op != "remove" }
-                val preview = value?.let { formatRedactedValuePreview(path, it) }
+                val preview = value?.let { formatRedactedValuePreview(resources, path, it) }
                 PlannedPatchOp(op, path, preview, changesCredentialDestination(path, value))
             }
         }
 
         if (planned.isEmpty()) {
             Text(
-                text = "正在生成配置变更预览…",
+                text = stringResource(R.string.ex_agent_generating_preview),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -520,7 +525,7 @@ private fun SettingsPatchBody(
         ) {
             if (planned.any { it.changesDestination }) {
                 Text(
-                    text = "修改接口地址时将保留原有密钥，请核对目标域名",
+                    text = stringResource(R.string.ex_agent_credential_destination),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -560,7 +565,7 @@ private fun SettingsPatchBody(
             }
             if (overflow > 0) {
                 Text(
-                    text = "+$overflow 项待执行变更",
+                    text = stringResource(R.string.ex_agent_more_pending_changes, overflow),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -575,7 +580,7 @@ private object SettingsRollbackToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.DatabaseRestore
 
     @Composable
-    override fun title(context: ToolUIContext): String = "还原配置快照"
+    override fun title(context: ToolUIContext): String = stringResource(R.string.ex_agent_restore_snapshot)
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
 
@@ -632,14 +637,14 @@ private fun SettingsRollbackBody(
         if (!targetId.isNullOrBlank()) {
             SnapshotJumpChip(
                 snapshotId = targetId,
-                label = if (context.tool.isExecuted) "已还原至" else "目标快照",
-                actionLabel = "前往还原",
+                label = if (context.tool.isExecuted) stringResource(R.string.ex_agent_restored_to) else stringResource(R.string.ex_agent_target_snapshot),
+                actionLabel = stringResource(R.string.ex_agent_open_restore),
                 onClick = { onNavigateToSnapshot(targetId) },
             )
         }
         if (meta != null && meta.summary.isNotBlank()) {
             Text(
-                text = meta.summary,
+                text = formatSnapshotSummary(appContext, meta.summary),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -647,7 +652,7 @@ private fun SettingsRollbackBody(
             )
         } else if (!context.tool.isExecuted) {
             Text(
-                text = "还原前会自动备份当前配置。",
+                text = stringResource(R.string.ex_agent_backup_before_restore),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -663,7 +668,7 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val label = extractExtensionMeta(context).let { it.name ?: it.id }
-        return if (label != null) "写入扩展脚本 $label" else "写入扩展脚本"
+        return if (label != null) stringResource(R.string.ex_agent_write_extension_label, label) else stringResource(R.string.ex_agent_write_extension)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
@@ -713,16 +718,17 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
         val domains = effective?.permissions?.allowedDomains ?: info.allowedDomains
         val effectiveKv = effective?.permissions?.kv == true
         val effectivePrompt = effective?.capabilities?.contains(ExtensionCapability.PROMPT) == true
+        val permissionSeparator = stringResource(R.string.ex_agent_permission_separator)
         val existingRisks = existing?.manifest?.let { manifest ->
             buildList {
-                if (manifest.permissions.kv || hasStoredValues) add("KV 存储")
-                if (ExtensionCapability.PROMPT in manifest.capabilities) add("提示词")
-                if (manifest.permissions.allowedDomains.isNotEmpty()) add("网络访问")
+                if (manifest.permissions.kv || hasStoredValues) add(stringResource(R.string.ex_agent_kv_storage))
+                if (ExtensionCapability.PROMPT in manifest.capabilities) add(stringResource(R.string.ex_agent_prompt))
+                if (manifest.permissions.allowedDomains.isNotEmpty()) add(stringResource(R.string.ex_agent_network_access))
             }
         }.orEmpty()
         val grantedPermissions = buildList {
-            if (effectiveKv) add("KV 存储")
-            if (effectivePrompt) add("提示词注入")
+            if (effectiveKv) add(stringResource(R.string.ex_agent_kv_storage))
+            if (effectivePrompt) add(stringResource(R.string.ex_agent_prompt_injection))
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             FlowRow(
@@ -739,7 +745,7 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
                 }
                 if (!context.tool.isExecuted && loaded) {
                     StatusPill(
-                        text = if (existing == null) "创建扩展" else "更新扩展",
+                        text = if (existing == null) stringResource(R.string.ex_agent_create_extension) else stringResource(R.string.ex_agent_update_extension),
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
@@ -747,10 +753,10 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
                 if (loaded || info.enabled != null) {
                     StatusPill(
                         text = when {
-                            info.enabled != null -> if (enabled) "启用" else "停用"
-                            existing == null -> "默认启用"
-                            enabled -> "保持当前启用状态"
-                            else -> "保持停用"
+                            info.enabled != null -> if (enabled) stringResource(R.string.ex_agent_enable) else stringResource(R.string.ex_agent_disable)
+                            existing == null -> stringResource(R.string.ex_agent_enabled_by_default)
+                            enabled -> stringResource(R.string.ex_agent_keep_enabled)
+                            else -> stringResource(R.string.ex_agent_keep_disabled)
                         },
                         containerColor = if (enabled) {
                             MaterialTheme.colorScheme.primaryContainer
@@ -766,21 +772,21 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
                 }
                 if (effectiveKv) {
                     StatusPill(
-                        text = if (existing?.manifest?.permissions?.kv == true) "KV 存储权限" else "授予 KV 存储权限",
+                        text = if (existing?.manifest?.permissions?.kv == true) stringResource(R.string.ex_agent_kv_permission) else stringResource(R.string.ex_agent_grant_kv_permission),
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 }
             }
             if (!context.tool.isExecuted && missingExtensionPermissionDeclaration(existing, manifestArgs, source)) {
-                Text("未显式声明权限（执行时将被拦截）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.ex_agent_undeclared_permissions), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             } else if (!context.tool.isExecuted && existingRisks.isNotEmpty() && replacingSource) {
-                Text("将替换具有${existingRisks.joinToString("、")}权限的扩展代码", style = MaterialTheme.typography.labelSmall)
+                Text(stringResource(R.string.ex_agent_replace_extension_permissions, existingRisks.joinToString(permissionSeparator)), style = MaterialTheme.typography.labelSmall)
             } else if (!context.tool.isExecuted && grantedPermissions.isNotEmpty()) {
-                Text("有效权限：${grantedPermissions.joinToString("、")}", style = MaterialTheme.typography.labelSmall)
+                Text(stringResource(R.string.ex_agent_effective_permissions, grantedPermissions.joinToString(permissionSeparator)), style = MaterialTheme.typography.labelSmall)
             }
             effective?.capabilities?.takeIf { it.isNotEmpty() }?.let { capabilities ->
-                Text("能力：${capabilities.joinToString(", ") { it.name.lowercase() }}", style = MaterialTheme.typography.labelSmall)
+                Text(stringResource(R.string.ex_agent_capabilities, capabilities.joinToString(", ") { it.name.lowercase() }), style = MaterialTheme.typography.labelSmall)
             }
             if (domains.isNotEmpty()) {
                 Surface(
@@ -801,7 +807,7 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "网络域名权限：${domains.joinToString(", ")}",
+                            text = stringResource(R.string.ex_agent_domain_permissions, domains.joinToString(", ")),
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -830,7 +836,7 @@ private object ExtensionDeleteToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val id = context.arguments.strField("id")?.takeIf { it.isNotBlank() }
-        return if (id != null) "删除扩展脚本 $id" else "删除扩展脚本"
+        return if (id != null) stringResource(R.string.ex_agent_delete_extension_id, id) else stringResource(R.string.ex_agent_delete_extension)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
@@ -851,7 +857,7 @@ private object ExtensionDeleteToolUI : ToolUIRenderer {
             ) {
                 id?.let { MonospaceChip(text = it) }
                 StatusPill(
-                    text = if (context.tool.isExecuted) "已删除扩展及 KV 存储" else "将同时清除该扩展的 KV 存储",
+                    text = if (context.tool.isExecuted) stringResource(R.string.ex_agent_extension_deleted) else stringResource(R.string.ex_agent_extension_delete_storage),
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 )
@@ -877,7 +883,7 @@ private object SkillWriteToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val name = context.arguments.strField("name")?.takeIf { it.isNotBlank() }
-        return if (name != null) "写入技能 $name" else "写入技能"
+        return if (name != null) stringResource(R.string.ex_agent_write_skill_name, name) else stringResource(R.string.ex_agent_write_skill)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
@@ -915,21 +921,21 @@ private object SkillWriteToolUI : ToolUIRenderer {
             }
             if (!context.tool.isExecuted && contentLength != null) {
                 StatusPill(
-                    text = "$contentLength 字符",
+                    text = stringResource(R.string.ex_agent_character_count, contentLength),
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
             if (overridesBuiltin) {
                 StatusPill(
-                    text = "覆盖内置同名技能",
+                    text = stringResource(R.string.ex_agent_override_builtin_skill),
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             }
             if (existing.second) {
                 StatusPill(
-                    text = "覆盖已有用户技能",
+                    text = stringResource(R.string.ex_agent_overwrite_user_skill),
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
@@ -955,7 +961,7 @@ private object SkillDeleteToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val name = context.arguments.strField("name")?.takeIf { it.isNotBlank() }
-        return if (name != null) "删除技能 $name" else "删除技能"
+        return if (name != null) stringResource(R.string.ex_agent_delete_skill_name, name) else stringResource(R.string.ex_agent_delete_skill)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
@@ -980,7 +986,7 @@ private object SkillDeleteToolUI : ToolUIRenderer {
             }
             if (relativePath == null) {
                 StatusPill(
-                    text = if (context.tool.isExecuted) "已删除整个技能" else "删除整个用户技能",
+                    text = if (context.tool.isExecuted) stringResource(R.string.ex_agent_skill_deleted) else stringResource(R.string.ex_agent_delete_entire_skill),
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 )
@@ -1047,9 +1053,9 @@ fun SettingsAgentSnapshotBar(
     val navController = LocalNavController.current
     val primarySnapshot = snapshots.last()
     val headline = when {
-        snapshots.size > 1 -> "已备份 ${snapshots.size} 个配置快照"
-        primarySnapshot.isRollback -> "已还原配置快照"
-        else -> "已备份配置快照"
+        snapshots.size > 1 -> stringResource(R.string.ex_agent_snapshots_backed_up, snapshots.size)
+        primarySnapshot.isRollback -> stringResource(R.string.ex_agent_snapshot_restored)
+        else -> stringResource(R.string.ex_agent_snapshot_backed_up)
     }
 
     Surface(
@@ -1091,7 +1097,7 @@ fun SettingsAgentSnapshotBar(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "快照 #${primarySnapshot.id.take(8)}",
+                            text = stringResource(R.string.ex_agent_snapshot_number, primarySnapshot.id.take(8)),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = FontFamily.Monospace,
                                 fontFeatureSettings = "tnum",
@@ -1122,7 +1128,7 @@ fun SettingsAgentSnapshotBar(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "查看 / 还原",
+                            text = stringResource(R.string.ex_agent_view_restore),
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                         )
@@ -1305,7 +1311,7 @@ private fun SettingsAgentToolPreview(
         }
 
         FormItem(
-            label = { Text("调用参数（敏感字段已脱敏）") },
+            label = { Text(stringResource(R.string.ex_agent_redacted_arguments)) },
         ) {
             HighlightCodeBlock(
                 code = JsonInstantPretty.encodeToString(redactedArguments),
@@ -1316,7 +1322,7 @@ private fun SettingsAgentToolPreview(
 
         if (context.tool.output.isNotEmpty()) {
             FormItem(
-                label = { Text("执行结果") },
+                label = { Text(stringResource(R.string.ex_agent_execution_result)) },
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     context.tool.output.fastForEach { part ->
@@ -1552,11 +1558,11 @@ private fun redactPatchValue(path: String, value: JsonElement): JsonElement {
     return redacted
 }
 
-private fun formatRedactedValuePreview(path: String, value: JsonElement): String {
+private fun formatRedactedValuePreview(resources: Resources, path: String, value: JsonElement): String {
     val safe = redactPatchValue(path, value)
     return when (safe) {
-        is JsonArray -> "Array (${safe.size} 项)"
-        is JsonObject -> "Object (${safe.size} 个字段)"
+        is JsonArray -> resources.getString(R.string.ex_agent_array_preview, safe.size)
+        is JsonObject -> resources.getString(R.string.ex_agent_object_preview, safe.size)
         else -> safe.toString().take(120)
     }
 }

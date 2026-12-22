@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -28,6 +29,7 @@ import me.rerere.hugeicons.stroke.Layers01
 import me.rerere.hugeicons.stroke.Pin
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.ScanText
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.EnhancementSetting
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -57,7 +59,7 @@ fun EnhancementSettingsPage() {
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text("增强与优化") },
+                title = { Text(stringResource(R.string.ex_reliability_title)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -77,7 +79,7 @@ fun EnhancementSettingsPage() {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "context_savings") {
-                CardGroup(title = { Text("上下文与搜索省流") }) {
+                CardGroup(title = { Text(stringResource(R.string.ex_reliability_context_search)) }) {
                     switchItem(
                         checked = enhancement.enableToolResultTruncation,
                         onCheckedChange = { enabled ->
@@ -91,8 +93,8 @@ fun EnhancementSettingsPage() {
                                 activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                         },
-                        headlineContent = { Text("工具与网页结果截断") },
-                        supportingContent = { Text("超长工具与抓取结果保留头尾 20K") },
+                        headlineContent = { Text(stringResource(R.string.ex_reliability_truncate_results)) },
+                        supportingContent = { Text(stringResource(R.string.ex_reliability_truncate_results_description)) },
                     )
                     switchItem(
                         checked = enhancement.enableTransientContextPruning,
@@ -107,8 +109,8 @@ fun EnhancementSettingsPage() {
                                 activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                         },
-                        headlineContent = { Text("历史媒体与搜索折叠") },
-                        supportingContent = { Text("折叠旧轮大附件，AI 可按需回查") },
+                        headlineContent = { Text(stringResource(R.string.ex_reliability_fold_history)) },
+                        supportingContent = { Text(stringResource(R.string.ex_reliability_fold_history_description)) },
                     )
                     switchItem(
                         checked = enhancement.enablePrefixStabilization,
@@ -123,8 +125,8 @@ fun EnhancementSettingsPage() {
                                 activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                         },
-                        headlineContent = { Text("提示词前缀稳定") },
-                        supportingContent = { Text("将动态注入后移并冻结日期，提升缓存命中") },
+                        headlineContent = { Text(stringResource(R.string.ex_reliability_stable_prefix)) },
+                        supportingContent = { Text(stringResource(R.string.ex_reliability_stable_prefix_description)) },
                     )
                     switchItem(
                         checked = enhancement.enableMemoryPreRecall,
@@ -139,14 +141,14 @@ fun EnhancementSettingsPage() {
                                 activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                         },
-                        headlineContent = { Text("本地记忆预召回") },
-                        supportingContent = { Text("按关键词预注入相关记忆，减少额外调用") },
+                        headlineContent = { Text(stringResource(R.string.ex_reliability_memory_recall)) },
+                        supportingContent = { Text(stringResource(R.string.ex_reliability_memory_recall_description)) },
                     )
                 }
             }
 
             item(key = "relay_compatibility") {
-                CardGroup(title = { Text("中转兼容与防空回复") }) {
+                CardGroup(title = { Text(stringResource(R.string.ex_reliability_proxy_compatibility)) }) {
                     switchItem(
                         checked = enhancement.enableAntiEmptyResponse,
                         onCheckedChange = { enabled ->
@@ -160,8 +162,8 @@ fun EnhancementSettingsPage() {
                                 activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
                         },
-                        headlineContent = { Text("防空回复自动重试") },
-                        supportingContent = { Text("空回复时微扰末轮自动重试") },
+                        headlineContent = { Text(stringResource(R.string.ex_reliability_retry_empty)) },
+                        supportingContent = { Text(stringResource(R.string.ex_reliability_retry_empty_description)) },
                     )
                     switchItem(
                         checked = enhancement.enableProxyReplyFix,
@@ -176,8 +178,8 @@ fun EnhancementSettingsPage() {
                                 activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
                         },
-                        headlineContent = { Text("思考误当正文修复") },
-                        supportingContent = { Text("无正文时将思考内容提升为回复") },
+                        headlineContent = { Text(stringResource(R.string.ex_reliability_recover_reasoning)) },
+                        supportingContent = { Text(stringResource(R.string.ex_reliability_recover_reasoning_description)) },
                     )
                     switchItem(
                         checked = enhancement.enableSystemPromptInChat,
@@ -192,14 +194,14 @@ fun EnhancementSettingsPage() {
                                 activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
                         },
-                        headlineContent = { Text("System 转对话流") },
-                        supportingContent = { Text("兼容拒收系统提示词的中转接口") },
+                        headlineContent = { Text(stringResource(R.string.ex_reliability_system_to_conversation)) },
+                        supportingContent = { Text(stringResource(R.string.ex_reliability_system_to_conversation_description)) },
                     )
                 }
             }
 
             item(key = "diagnostics") {
-                CardGroup(title = { Text("调试与诊断") }) {
+                CardGroup(title = { Text(stringResource(R.string.ex_reliability_diagnostics)) }) {
                     switchItem(
                         checked = enhancement.enablePromptCacheDiagnostics,
                         onCheckedChange = { enabled ->
@@ -214,8 +216,8 @@ fun EnhancementSettingsPage() {
                                 activeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
                         },
-                        headlineContent = { Text("提示词缓存诊断") },
-                        supportingContent = { Text("在聊天菜单查看前缀命中与分叉位置") },
+                        headlineContent = { Text(stringResource(R.string.ex_reliability_prompt_cache)) },
+                        supportingContent = { Text(stringResource(R.string.ex_reliability_prompt_cache_description)) },
                     )
                 }
             }
