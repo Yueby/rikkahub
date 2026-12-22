@@ -268,7 +268,7 @@ fun SettingAboutPage() {
                         item(
                             onClick = { navController.navigate(Screen.EnhancementSettings) },
                             leadingContent = { CardGroupIcon(HugeIcons.Sparkles, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("HTML 卡片 · QuickJS 扩展 · AI 设置助手 · 上下文优化") },
+                            supportingContent = { Text("上下文瘦身、中转兼容与缓存诊断") },
                             headlineContent = { Text("增强模块") },
                         )
                     }

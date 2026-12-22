@@ -26,7 +26,7 @@ data class ConversationConfig(
     val mcpServers: Set<Uuid> = emptySet(),
     val workspaceId: Uuid? = null,
     val enabledSkills: Set<String> = emptySet(),
-    val enabledExtensionIds: Set<String>? = null,
+    val enabledExtensionIds: Set<String>? = null, // 旧快照缺省为跟随助手，新快照保存实际集合
 )
 
 // 内置搜索是模型的开关，不在助手上，由调用方另行填入
@@ -37,7 +37,7 @@ private fun Assistant.toConversationConfig() = ConversationConfig(
     mcpServers = mcpServers,
     workspaceId = workspaceId,
     enabledSkills = enabledSkills,
-    enabledExtensionIds = enabledExtensionIds.takeIf { it.isNotEmpty() },
+    enabledExtensionIds = enabledExtensionIds,
 )
 
 private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
@@ -94,6 +94,7 @@ fun Assistant.withoutConversationFields(conversation: Conversation, stored: Assi
         this
     } else {
         withConversationConfig(stored.toConversationConfig()).copy(
+            enabledExtensionIds = stored.enabledExtensionIds,
             modeInjectionIds = stored.modeInjectionIds,
             lorebookIds = stored.lorebookIds,
         )

@@ -65,6 +65,44 @@ class RelayCompatibilityProviderTest {
     }
 
     @Test
+    fun reasoningPromotionRequiresSuccessfulCompletionAndIsDisabledForCompression() = runBlocking {
+        val messages = listOf(UIMessage.user("fixture"))
+        val settings = disabled.copy(enableProxyReplyFix = true)
+        for ((reason, allowed) in listOf("length" to true, "error" to true, "STOP" to false, "STOP" to true)) {
+            val delegate = FakeProvider(finishReason = reason) {
+                UIMessage.assistant("").copy(parts = listOf(UIMessagePart.Reasoning("fixture reasoning")))
+            }
+            val wrapper = wrapWithEnhancements(delegate, conversationId, settings, allowReasoningPromotion = allowed)
+            val expected = if (reason == "STOP" && allowed) "fixture reasoning" else ""
+            val result = wrapper.generateText(providerSetting, messages, params)
+            val text = result.message.parts.filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text }
+            assertEquals(expected, text)
+            val chunks = wrapper.streamText(providerSetting, messages, params).toList()
+            assertEquals(expected, chunks.filterIsInstance<StreamChunk.TextDelta>().joinToString("") { it.text })
+        }
+    }
+
+    @Test
+    fun diagnosticsClearPreventsInflightRetryFromRefillingCache() = runBlocking {
+        val delegate = FakeProvider { attempt ->
+            if (attempt == 1) {
+                PromptDebugCache.clear()
+                UIMessage.assistant("")
+            } else {
+                UIMessage.assistant("ok")
+            }
+        }
+        val wrapper = wrapWithEnhancements(
+            delegate,
+            conversationId,
+            disabled.copy(enablePromptCacheDiagnostics = true, enableAntiEmptyResponse = true),
+        )
+        wrapper.generateText(providerSetting, listOf(UIMessage.user("fixture")), params)
+        assertEquals(2, delegate.requests.size)
+        assertNull(PromptDebugCache.diagnose(conversationId.toString()))
+    }
+
+    @Test
     fun retriesStreamAndNonStreamTwiceWithoutMutatingUserMessage() = runBlocking {
         val input = listOf(UIMessage.user("question"))
         val settings = disabled.copy(enableAntiEmptyResponse = true)
@@ -115,6 +153,7 @@ class RelayCompatibilityProviderTest {
 
     private class FakeProvider(
         private val emitFailedAttemptUsage: Boolean = false,
+        private val finishReason: String? = null,
         private val reply: (Int) -> UIMessage,
     ) : Provider<ProviderSetting.OpenAI> {
         val requests = mutableListOf<List<UIMessage>>()
@@ -127,7 +166,7 @@ class RelayCompatibilityProviderTest {
             params: TextGenerationParams,
         ): TextGenerationResult {
             requests.add(messages)
-            return TextGenerationResult("id", params.model.modelId, reply(requests.size))
+            return TextGenerationResult("id", params.model.modelId, reply(requests.size), finishReason = finishReason)
         }
 
         override suspend fun streamText(
@@ -149,7 +188,7 @@ class RelayCompatibilityProviderTest {
                     else -> Unit
                 }
             }
-            emit(StreamChunk.Finish())
+            emit(StreamChunk.Finish(finishReason = finishReason))
         }
     }
 }

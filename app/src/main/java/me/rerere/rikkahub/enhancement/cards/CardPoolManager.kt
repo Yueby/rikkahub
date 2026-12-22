@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.enhancement.cards
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,6 +50,8 @@ internal class CardPoolManager {
     private val active = mutableStateMapOf<CardKey, Any>()
     private val mounted = mutableMapOf<CardKey, () -> Unit>()
     private val heights = LinkedHashMap<CardKey, Int>(32, 0.75f, true)
+    var boundsVersion by mutableIntStateOf(0)
+        private set
 
     fun isActive(key: CardKey): Boolean = activationOf(key) != null
 
@@ -62,11 +67,14 @@ internal class CardPoolManager {
     }
 
     fun updateBounds(key: CardKey, top: Float, bottom: Float) {
+        val previous = bounds[key]
+        if (previous != null && abs(previous.top - top) <= 2f && abs(previous.bottom - bottom) <= 2f) return
         bounds[key] = VerticalBounds(top, bottom)
+        boundsVersion++
     }
 
     fun clearBounds(key: CardKey) {
-        bounds.remove(key)
+        if (bounds.remove(key) != null) boundsVersion++
     }
 
     private fun isFullyVisible(card: VerticalBounds?, viewport: VerticalBounds): Boolean {

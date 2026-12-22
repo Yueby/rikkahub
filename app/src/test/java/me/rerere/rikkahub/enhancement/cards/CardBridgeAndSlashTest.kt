@@ -5,6 +5,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.model.MessageNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,6 +41,7 @@ class CardBridgeAndSlashTest {
         val fixture = Fixture()
         assertTrue(fixture.rpc("requestSend", """{"text":"direct"}""").ok)
         fixture.now += 500
+        fixture.recentTouch = true
         assertTrue(fixture.rpc("triggerSlash", """{"command":"/send via slash"}""").ok)
         assertEquals(
             listOf(PendingCardSend("direct", "Test card"), PendingCardSend("via slash", "Test card")),
@@ -45,9 +49,11 @@ class CardBridgeAndSlashTest {
         )
         fixture.generating = true
         fixture.now += 500
+        fixture.recentTouch = true
         val generatingError = CardBridgeResult.error("AI 正在回复中，请稍候")
         assertEquals(generatingError, fixture.rpc("requestSend", """{"text":"blocked"}"""))
         fixture.now += 500
+        fixture.recentTouch = true
         assertEquals(generatingError, fixture.rpc("triggerSlash", """{"command":"/echo untouched | /send blocked"}"""))
         assertTrue(fixture.toasts.isEmpty())
         assertTrue(fixture.composed.isEmpty())
@@ -109,8 +115,10 @@ class CardBridgeAndSlashTest {
         val fixture = Fixture()
         assertTrue(fixture.rpc("compose", """{"text":"draft"}""").ok)
         fixture.now += 500
+        fixture.recentTouch = true
         assertTrue(fixture.rpc("triggerSlash", """{"command":"/setinput new | /echo hello"}""").ok)
         fixture.now += 500
+        fixture.recentTouch = true
         assertTrue(fixture.rpc("expand", "{}").ok)
         assertEquals(listOf("draft" to false, "new" to true), fixture.composed)
         assertEquals(listOf("hello"), fixture.toasts)
@@ -136,6 +144,31 @@ class CardBridgeAndSlashTest {
             fixture.rpc("getChatMessages", "{}"),
         )
         assertEquals(0, fixture.requestedLimit)
+    }
+
+    @Test
+    fun blocksHistoryReadsWhenCommunityCompatibilityIsDisabled() = runTest {
+        val fixture = Fixture(compat = false)
+        assertEquals(
+            CardBridgeResult.error("开启社区前端卡兼容 API 后才允许卡片读取聊天记录"),
+            fixture.rpc("getChatMessages", "{}"),
+        )
+        assertEquals(0, fixture.requestedLimit)
+    }
+
+    @Test
+    fun cardHistoryOmitsInternalAndNonChatMessages() {
+        val user = UIMessage.user("user")
+        val nodes = listOf(
+            user,
+            user.copy(role = MessageRole.SYSTEM),
+            user.copy(role = MessageRole.TOOL),
+            user.copy(isContextCheckpoint = true),
+            user.copy(isSynthetic = true),
+            user.copy(role = MessageRole.ASSISTANT),
+        ).map(MessageNode.Companion::of)
+        assertEquals(listOf(0, 5), recentCardChatMessages(nodes, 6).map { it.index })
+        assertEquals(listOf(5), recentCardChatMessages(nodes, 2).map { it.index })
     }
 
     @Test
@@ -196,8 +229,13 @@ class CardBridgeAndSlashTest {
         assertTrue(fixture.rpc("expand", "{}").ok)
         fixture.now = 499
         val cooldownError = CardBridgeResult.error("操作过于频繁，请稍候")
-        for ((method, payload) in actions) assertEquals(cooldownError, fixture.rpc(method, payload))
+        for ((method, payload) in actions) {
+            fixture.recentTouch = true
+            assertEquals(cooldownError, fixture.rpc(method, payload))
+        }
         fixture.now = 500
+        assertEquals(touchError, fixture.rpc("compose", """{"text":"draft"}"""))
+        fixture.recentTouch = true
         assertEquals(
             cooldownError,
             fixture.rpc("triggerSlash", """{"command":"/setinput replacement | /send via slash"}"""),
@@ -205,6 +243,7 @@ class CardBridgeAndSlashTest {
         assertTrue(fixture.composed.isEmpty())
         assertTrue(fixture.sends.isEmpty())
         assertEquals(1, fixture.expansions)
+        fixture.recentTouch = true
         assertTrue(fixture.rpc("compose", """{"text":"draft"}""").ok)
         assertEquals(listOf("draft" to false), fixture.composed)
     }
@@ -217,19 +256,23 @@ class CardBridgeAndSlashTest {
         fixture.recentTouch = true
         assertTrue(fixture.rpc("expand", "{}").ok)
         fixture.now = 499
+        fixture.recentTouch = true
         assertFalse(fixture.rpc("callExtension", payload).ok)
         fixture.now = 500
+        fixture.recentTouch = true
         assertEquals(
             CardBridgeResult.error("Invalid extension ID"),
             fixture.rpc("callExtension", payload.replace("test-kit", "../bad"))
         )
         fixture.now = 1000
+        fixture.recentTouch = true
         assertEquals(
             CardBridgeResult.error("Invalid extension action"),
             fixture.rpc("callExtension", payload.replace("save_note", "invalid-action"))
         )
         assertTrue(fixture.extensionCalls.isEmpty())
         fixture.now = 1500
+        fixture.recentTouch = true
         assertEquals(CardBridgeResult(true, JsonPrimitive(42)), fixture.rpc("callExtension", payload))
         assertEquals(
             listOf(Triple("test-kit", "save_note", JsonObject(mapOf("value" to JsonPrimitive(42))))),
@@ -303,7 +346,7 @@ class CardBridgeAndSlashTest {
         val dispatcher = CardBridgeDispatcher(
             store, "card", { title }, compat, { host }, { expansions++ }, { now },
             allowExternalResources = allowExternalResources,
-            hasRecentUserInteraction = { recentTouch },
+            consumeRecentUserInteraction = { recentTouch.also { recentTouch = false } },
         )
 
         suspend fun rpc(method: String, json: String): CardBridgeResult {

@@ -7,6 +7,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.eligibleHistoryMessageIds
 import me.rerere.rikkahub.data.ai.transformers.MISSING_OCR_MODEL
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
@@ -50,6 +51,68 @@ class TransientContextPrunerTest {
         assertSame(messages, TransientContextPruner.prune(messages, true, Model()))
         val oneTurn = recent.takeLast(2)
         assertSame(oneTurn, TransientContextPruner.prune(oneTurn, true, model))
+    }
+
+    @Test
+    fun foldsAttachmentsBeforeConversionAndKeepsUnsupportedMedia() {
+        val image = UIMessagePart.Image("file:///fixture.png")
+        val document = UIMessagePart.Document("file:///fixture.txt", "fixture.txt")
+        val video = UIMessagePart.Video("file:///fixture.mp4")
+        val audio = UIMessagePart.Audio("file:///fixture.wav")
+        val old = UIMessage.user("").copy(parts = listOf(image, document, video, audio))
+        val recent = UIMessage.user("").copy(parts = listOf(image, document))
+        val messages = listOf(old, recent, UIMessage.user("latest"))
+        val model = Model(abilities = listOf(ModelAbility.TOOL))
+        val folded = TransientContextPruner.foldAttachments(messages, true, model)
+
+        assertTrue(folded.first().parts.take(2).all { it is UIMessagePart.Text })
+        assertEquals(listOf(video, audio), folded.first().parts.drop(2))
+        assertEquals(messages.drop(1), folded.drop(1))
+        assertEquals(folded, TransientContextPruner.prune(folded, true, model))
+    }
+
+    @Test
+    fun pagesThroughAllImagesInFoldedMessages() = runBlocking {
+        val images = List(6) { UIMessagePart.Image("https://example.com/image-$it.png") }
+        val old = UIMessage.user("").copy(parts = images)
+        val conversation = Conversation(
+            assistantId = Uuid.random(),
+            messageNodes = listOf(MessageNode(messages = listOf(old))),
+        )
+        val tool = createReadHistoryMessageTool(conversation.id, true, files.root, { setOf(old.id) }) { conversation }
+        suspend fun read(offset: Int) = tool.execute(buildJsonObject {
+            put("messageId", old.id.toString())
+            put("mediaOffset", offset)
+        })
+
+        val first = read(0)
+        assertEquals(images.take(4), first.filterIsInstance<UIMessagePart.Image>())
+        assertTrue("Next mediaOffset: 4" in (first.first() as UIMessagePart.Text).text)
+        assertEquals(images.drop(4), read(4).filterIsInstance<UIMessagePart.Image>())
+    }
+
+    @Test
+    fun historyToolOnResumeRespectsCheckpointAndContextLimit() = runBlocking {
+        val beforeCheckpoint = UIMessage.user("outside checkpoint")
+        val checkpoint = UIMessage.user("summary").copy(isContextCheckpoint = true)
+        val beforeWindow = UIMessage.user("outside limit")
+        val latest = UIMessage.user("latest")
+        val messages = listOf(beforeCheckpoint, checkpoint, beforeWindow, latest)
+        val conversation = Conversation(
+            assistantId = Uuid.random(),
+            messageNodes = messages.map { MessageNode(messages = listOf(it)) },
+        )
+        val tool = createReadHistoryMessageTool(
+            conversation.id,
+            true,
+            files.root,
+            { eligibleHistoryMessageIds(messages, 1) },
+        ) { conversation }
+        suspend fun read(message: UIMessage) = tool.execute(buildJsonObject { put("messageId", message.id.toString()) })
+
+        assertEquals(listOf(UIMessagePart.Text("latest")), read(latest))
+        assertTrue("not found" in (read(beforeCheckpoint).single() as UIMessagePart.Text).text)
+        assertTrue("not found" in (read(beforeWindow).single() as UIMessagePart.Text).text)
     }
 
     @Test

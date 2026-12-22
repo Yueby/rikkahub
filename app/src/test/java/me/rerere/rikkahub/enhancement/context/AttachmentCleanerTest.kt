@@ -43,6 +43,41 @@ class AttachmentCleanerTest {
     }
 
     @Test
+    fun protectsSnapshotAndMemoryReferencesAtScanAndDeletion() = runBlocking {
+        val snapshot = attachment("snapshot fixture")
+        val memory = attachment("memory fixture")
+        val lateSnapshot = attachment("later snapshot")
+        val lateMemory = attachment("later memory")
+        val memoryText = mutableListOf(memory.absolutePath)
+        val snapshotDir = temporary.newFolder("settings_snapshots")
+        snapshotDir.resolve("one.json").writeText(JsonInstant.encodeToString(snapshot.toURI().toASCIIString()))
+        val cleaner = AttachmentCleaner(
+            temporary.root,
+            { false },
+            now = { now },
+            memoryReferencedText = { memoryText.toList() },
+        )
+        val scan = cleaner.scanOrphans()
+        assertEquals(setOf(lateSnapshot, lateMemory), scan.orphans.map { it.file }.toSet())
+        temporary.newFolder("settings_agent_snapshots").resolve("two.json")
+            .writeText(JsonInstant.encodeToString(lateSnapshot.absolutePath))
+        memoryText += lateMemory.name
+        assertEquals(OrphanCleanResult(0, 0, 2), cleaner.cleanOrphans(scan.orphans))
+        assertTrue(listOf(snapshot, memory, lateSnapshot, lateMemory).all(File::exists))
+    }
+
+    @Test
+    fun skipsCleanupWhenSnapshotsCannotBeRead() = runBlocking {
+        val file = attachment("orphan")
+        val cleaner = AttachmentCleaner(temporary.root, { false }, now = { now })
+        val scan = cleaner.scanOrphans()
+        temporary.newFolder("settings_snapshots").resolve("unreadable.json").mkdir()
+        assertTrue(cleaner.scanOrphans().orphans.isEmpty())
+        assertEquals(OrphanCleanResult(0, 0, 1), cleaner.cleanOrphans(scan.orphans))
+        assertTrue(file.exists())
+    }
+
+    @Test
     fun protectsRecentDatabaseAndDraftAttachmentsWhileDeletingUntrackedFiles() = runBlocking {
         val recent = attachment("recent", now)
         val uri = attachment("uri")

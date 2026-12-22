@@ -336,6 +336,10 @@ private fun MessagePartsBlock(
     val settings = LocalSettings.current
     val cardConfig = settings.displaySetting.resolveHtmlCards(assistant?.htmlCardMode ?: AssistantHtmlCardMode.FOLLOW_GLOBAL)
         .takeIf { cardMessageKey.isNotEmpty() }
+    val enableTextHighlight = settings.displaySetting.textHighlightConfig.isActiveInChat(
+        inConversation = cardMessageKey.isNotEmpty(),
+        assistantId = assistant?.id?.toString(),
+    )
     val partsState by rememberUpdatedState(parts)
 
     val handleClickCitation: (String) -> Unit = remember {
@@ -461,8 +465,6 @@ private fun MessagePartsBlock(
                                         .padding(start = 24.dp)
                                         .animateContentSize(),
                                 ) {
-                                    val enableTextHighlight = settings.displaySetting.textHighlightConfig
-                                        .isActiveForAssistant(assistant?.id?.toString())
                                     MarkdownBlock(
                                         content = part.text.replaceRegexes(
                                             assistant = assistant,
@@ -505,13 +507,14 @@ private fun MessagePartsBlock(
                                 } else {
                                     renderConfig
                                 }
-                                val hasHtmlCards = remember(content, assistantRenderConfig) {
-                                    !streamingText && assistantRenderConfig?.enabled == true &&
+                                val cardPieces = remember(content, streamingText, assistantRenderConfig) {
+                                    if (!streamingText && assistantRenderConfig?.enabled == true) {
                                         HtmlCardSplitter.split(content, assistantRenderConfig.autoRenderFencedHtml)
-                                            .any { it is MessagePiece.HtmlCard }
+                                    } else {
+                                        null
+                                    }
                                 }
-                                val enableTextHighlight = settings.displaySetting.textHighlightConfig
-                                    .isActiveForAssistant(assistant?.id?.toString())
+                                val hasHtmlCards = cardPieces?.any { it is MessagePiece.HtmlCard } == true
                                 if (settings.displaySetting.showAssistantBubble) {
                                     val splitByParagraph = settings.displaySetting.splitAssistantBubbleByParagraph
                                     // 拆成多个气泡只影响显示，消息本身还是一条
@@ -535,7 +538,8 @@ private fun MessagePartsBlock(
                                                         streaming = streamingText && index == paragraphs.lastIndex,
                                                         onClickCitation = handleClickCitation,
                                                         cardMessageKey = cardKey,
-                                                        cardRenderConfig = assistantRenderConfig,
+                                                        cardRenderConfig = assistantRenderConfig.takeIf { hasHtmlCards },
+                                                        cardPieces = cardPieces.takeIf { hasHtmlCards },
                                                         cardMessageDepth = messageDepth,
                                                         enableTextHighlight = enableTextHighlight,
                                                     )
@@ -550,6 +554,7 @@ private fun MessagePartsBlock(
                                         onClickCitation = handleClickCitation,
                                         cardMessageKey = cardKey,
                                         cardRenderConfig = assistantRenderConfig,
+                                        cardPieces = cardPieces,
                                         cardMessageDepth = messageDepth,
                                         enableTextHighlight = enableTextHighlight,
                                         modifier = if (hasHtmlCards) Modifier else Modifier.animateContentSize()

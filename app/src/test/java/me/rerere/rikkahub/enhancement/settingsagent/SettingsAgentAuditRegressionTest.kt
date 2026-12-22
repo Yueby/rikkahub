@@ -1,15 +1,21 @@
 package me.rerere.rikkahub.enhancement.settingsagent
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.CustomBody
+import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.QuotaQuery
@@ -71,17 +77,103 @@ class SettingsAgentAuditRegressionTest {
         val text = listOf(UIMessage.user("user"), UIMessage.assistant("assistant"))
         val document = text.first().copy(parts = listOf(UIMessagePart.Document("file:///example.txt", "example.txt")))
         val assistant = before.assistants.first()
-        val invalid = before.copy(assistants = listOf(assistant.copy(presetMessages = listOf(document))))
+        val invalid = before.copy(assistants = listOf(assistant.copy(presetMessages = listOf(document))) + before.assistants.drop(1))
         val legacy = snapshots.capture(invalid, "test", "Legacy configuration", emptyList())
         assertTrue(snapshots.restore(legacy.id, store, isAgentRollback = true) { true }.isFailure)
         assertEquals(listOf(legacy), snapshots.listSnapshots())
-        val valid = before.copy(assistants = listOf(assistant.copy(presetMessages = text)))
+        val valid = before.copy(assistants = listOf(assistant.copy(presetMessages = text)) + before.assistants.drop(1))
         val safe = snapshots.capture(valid, "test", "Text presets", emptyList())
         assertTrue(snapshots.restore(safe.id, store, isAgentRollback = true) { true }.isSuccess)
-        assertEquals(text, store.awaitLoaded().assistants.single().presetMessages)
+        assertEquals(text, store.awaitLoaded().assistants.first().presetMessages)
         assertTrue(snapshots.restore(legacy.id, store).isSuccess)
-        assertEquals(listOf(document), store.awaitLoaded().assistants.single().presetMessages)
+        assertEquals(listOf(document), store.awaitLoaded().assistants.first().presetMessages)
         assertTrue(snapshots.restore(legacy.id, store, isAgentRollback = true) { true }.isSuccess)
+    }
+
+    @Test
+    fun rollbackCannotRemoveNewAssistantWithoutNativeConfirmation() = withStore { store ->
+        val snapshots = SettingsSnapshotStore(temp.newFolder())
+        val original = store.awaitLoaded()
+        val snapshot = snapshots.capture(original, "test", "Original", emptyList())
+        val added = Assistant(name = "New assistant")
+        store.update { it.copy(assistants = it.assistants + added) }
+        assertEquals(listOf("New assistant"), removedAssistants(store.awaitLoaded(), original).map { it.name })
+        assertTrue(snapshots.restore(snapshot.id, store, isAgentRollback = true) { true }.isFailure)
+        assertTrue(snapshots.restore(snapshot.id, store).isFailure)
+        assertEquals(listOf(snapshot), snapshots.snapshotsFlow.value)
+        assertTrue(snapshots.restore(snapshot.id, store, setOf(added.id)).isSuccess)
+        assertEquals(original.assistants.map { it.id }, store.awaitLoaded().assistants.map { it.id })
+    }
+
+    @Test
+    fun snapshotStaysUnpublishedWhileClearWaitsForSettingsCommit() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val persisting = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val data = PreferenceDataStoreFactory.create(scope = scope) { temp.root.resolve("blocked.preferences_pb") }
+        val blocked = object : DataStore<Preferences> by data {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                persisting.complete(Unit)
+                resume.await()
+                return data.updateData(transform)
+            }
+        }
+        try {
+            withTimeout(10_000) {
+                val store = SettingsStore(blocked, scope)
+                val snapshots = SettingsSnapshotStore.deferred(temp.newFolder())
+                val commit = async {
+                    snapshots.updateWithSnapshot(store, "test", "Commit") {
+                        SnapshotUpdate(it.copy(titlePrompt = "committed"), emptyList(), Unit)
+                    }
+                }
+                try {
+                    persisting.await()
+                    assertTrue(snapshots.snapshotsFlow.value.isEmpty())
+                    val clearing = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { snapshots.clear() }
+                    assertFalse(clearing.isCompleted)
+                    resume.complete(Unit)
+                    commit.await()
+                    clearing.await()
+                    assertTrue(snapshots.snapshotsFlow.value.isEmpty())
+                    assertEquals("committed", store.awaitLoaded().titlePrompt)
+                } finally {
+                    resume.complete(Unit)
+                }
+            }
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun providerAndMcpHeaderReadsDiffsAndPreviewsRedactUnknownNames() {
+        val provider = ProviderSetting.OpenAI(customHeaders = listOf(
+            CustomHeader("X-Password", "private-provider"),
+            CustomHeader(" ACCEPT ", "application/json"),
+        ))
+        val server = McpServerConfig.StreamableHTTPServer(
+            url = "https://example.com/mcp",
+            commonOptions = McpCommonOptions(headers = listOf("X-Session" to "private-mcp", "User-Agent" to "test-agent")),
+        )
+        val settings = Settings(providers = listOf(provider), mcpServers = listOf(server)).normalized()
+        assertEquals(marker, SettingsPathEngine.readPath(settings, "/providers/0/customHeaders/0/value")["value"])
+        assertEquals(marker, SettingsPathEngine.readPath(settings, "/mcpServers/0/commonOptions/headers/0/second")["value"])
+        assertEquals(JsonPrimitive("application/json"), SettingsPathEngine.readPath(settings, "/providers/0/customHeaders/1/value")["value"])
+        val operations = listOf(
+            SettingsPatchOperation("replace", "/providers/0/customHeaders/0/value", JsonPrimitive("updated-provider")),
+            SettingsPatchOperation("replace", "/mcpServers/0/commonOptions/headers/0/second", JsonPrimitive("updated-mcp")),
+            SettingsPatchOperation("replace", "/providers/0/customHeaders/1", JsonInstant.encodeToJsonElement(CustomHeader("Accept", "text/plain"))),
+        )
+        val diff = SettingsPathEngine.applyPatch(settings, operations, true).diff
+        assertTrue(diff.take(2).all { "__REDACTED__" in it.beforeSummary && "__REDACTED__" in it.afterSummary })
+        val preview = redactToolArguments(
+            SettingsAgentToolNames.SETTINGS_PATCH,
+            buildJsonObject { put("operations", JsonInstant.encodeToJsonElement(operations)) },
+        ).jsonObject.getValue("operations").jsonArray
+        assertEquals(marker, preview[0].jsonObject["value"])
+        assertEquals(marker, preview[1].jsonObject["value"])
+        assertEquals(JsonPrimitive("text/plain"), preview[2].jsonObject.getValue("value").jsonObject["value"])
     }
 
     @Test
@@ -432,7 +524,7 @@ class SettingsAgentAuditRegressionTest {
     }
 
     @Test
-    fun clearAndPruneRemoveCorruptSnapshotFiles() {
+    fun clearAndPruneRemoveCorruptSnapshotFiles() = runBlocking {
         val root = temp.newFolder()
         val file = root.resolve("corrupt.json")
         file.writeText("invalid")

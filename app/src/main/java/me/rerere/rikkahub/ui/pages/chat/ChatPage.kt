@@ -70,7 +70,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
-import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessagePart
@@ -91,11 +90,11 @@ import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
-import me.rerere.rikkahub.enhancement.cards.CardChatMessageSummary
 import me.rerere.rikkahub.enhancement.cards.CardHostActions
 import me.rerere.rikkahub.enhancement.cards.CardSendConfirmDialog
 import me.rerere.rikkahub.enhancement.cards.LocalCardHostActions
 import me.rerere.rikkahub.enhancement.cards.PendingCardSend
+import me.rerere.rikkahub.enhancement.cards.recentCardChatMessages
 import me.rerere.rikkahub.enhancement.extensions.ExtensionCapability
 import me.rerere.rikkahub.enhancement.extensions.ExtensionCommandCompletionProvider
 import me.rerere.rikkahub.enhancement.extensions.ExtensionCommandOutcome
@@ -446,16 +445,7 @@ private fun ChatPageContent(
                 } ?: JsonNull
             },
             getRecentMessages = { limit ->
-                val nodes = vm.conversation.value.messageNodes
-                val start = (nodes.size - limit.coerceIn(1, 20)).coerceAtLeast(0)
-                nodes.subList(start, nodes.size).mapIndexedNotNull { offset, node ->
-                    val message = node.currentMessage
-                    if (message.role == MessageRole.TOOL) null else CardChatMessageSummary(
-                        index = start + offset,
-                        role = message.role.name.lowercase(),
-                        text = message.toText().take(2000),
-                    )
-                }
+                recentCardChatMessages(vm.conversation.value.messageNodes, limit)
             },
         )
     }

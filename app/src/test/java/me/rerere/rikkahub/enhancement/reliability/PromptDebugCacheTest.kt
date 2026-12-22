@@ -13,6 +13,32 @@ class PromptDebugCacheTest {
     fun clear() = PromptDebugCache.clear()
 
     @Test
+    fun masksToolArgumentsWhileTrackingTheirChanges() {
+        fun message(token: String) = UIMessage.assistant("").copy(parts = listOf(
+            UIMessagePart.Tool("1", "test", """{"nested":{"apiKey":"$token"}}"""),
+        ))
+        PromptDebugCache.record("chat", "model", listOf(message("fixture-first")))
+        PromptDebugCache.record("chat", "model", listOf(message("fixture-second")))
+        val diagnosis = checkNotNull(PromptDebugCache.diagnose("chat"))
+        assertEquals(PrefixDivergenceKind.CONTENT_CHANGED, diagnosis.divergenceKind)
+        assertTrue("apiKey" in diagnosis.messages.single().message.fullText)
+        assertTrue("fixture-" !in diagnosis.messages.single().message.fullText)
+        assertTrue("fixture-" !in diagnosis.beforeSnippet.orEmpty())
+    }
+
+    @Test
+    fun replacingAnImageAndGrowingTrailingTextChangesThePrefix() {
+        fun message(url: String, text: String) = UIMessage.user("").copy(
+            parts = listOf(UIMessagePart.Image(url), UIMessagePart.Text(text)),
+        )
+        PromptDebugCache.record("chat", "model", listOf(message("file:///one.png", "fixture")))
+        PromptDebugCache.record("chat", "model", listOf(message("file:///two.png", "fixture continued")))
+        assertEquals(PrefixDivergenceKind.CONTENT_CHANGED, PromptDebugCache.diagnose("chat")?.divergenceKind)
+        PromptDebugCache.record("chat", "model", listOf(message("file:///two.png", "fixture continued again")))
+        assertEquals(PrefixDivergenceKind.PREFIX_APPENDED, PromptDebugCache.diagnose("chat")?.divergenceKind)
+    }
+
+    @Test
     fun boundsRetainedTextAndPreservesFullMessageCounts() {
         PromptDebugCache.record("chat", "model", List(12) { UIMessage.user("a".repeat(20_000)) })
         val diagnosis = checkNotNull(PromptDebugCache.diagnose("chat"))

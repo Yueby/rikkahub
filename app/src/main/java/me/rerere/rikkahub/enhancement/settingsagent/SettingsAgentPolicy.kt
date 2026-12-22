@@ -64,14 +64,26 @@ private val sensitiveSections = setOf(
     "webserverenabled", "webserverport", "webserverjwtenabled", "webserveraccesspassword",
     "webserverlocalhostonly", "allowhtmlcardexternalresources",
 )
-private val headerKeywords = listOf("auth", "key", "token", "cookie", "secret")
+private val publicHeaders = setOf(
+    "accept", "accept-language", "content-type", "user-agent", "origin", "referer", "http-referer",
+    "x-title", "anthropic-version", "anthropic-beta", "openai-beta", "x-goog-api-client",
+)
+private val credentialKeywords = listOf("auth", "key", "token", "cookie", "secret", "password", "passwd")
 
 private fun normalizeKey(key: String): String =
     key.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }
 
 internal fun isSensitiveKey(key: String): Boolean = normalizeKey(key) in sensitiveKeys
-private fun isHeaders(key: String) = key.equals("headers", true) || key.equals("customHeaders", true)
-internal fun isSensitiveHeader(name: String) = headerKeywords.any { name.contains(it, true) }
+internal fun isHeaders(key: String) = key.equals("headers", true) || key.equals("customHeaders", true)
+internal fun isSensitiveHeader(name: String) = name.trim().lowercase() !in publicHeaders
+internal fun isCredentialName(name: String) = isSensitiveKey(name) || credentialKeywords.any { name.contains(it, true) }
+
+internal fun nativeFontPathChanged(before: JsonObject, after: JsonObject): Boolean {
+    val key = "chatCustomFontPath"
+    fun displayFontPath(settings: JsonObject) =
+        (settings["displaySetting"] as? JsonObject)?.get(key) ?: blank
+    return before[key] != after[key] || displayFontPath(before) != displayFontPath(after)
+}
 internal fun isUrlKey(key: String) = listOf("url", "uri", "endpoint", "path").any { key.contains(it, true) }
 
 private val urlPattern = Regex("""^([a-z][a-z0-9+.-]*://)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$""", RegexOption.IGNORE_CASE)
@@ -178,8 +190,11 @@ private fun JsonObject.secretField(key: String, container: String): Boolean {
     val named = namedValue(container)
     return isSensitiveKey(key) ||
         (isHeaders(container) && named == null && isSensitiveHeader(key)) ||
-        (key == named?.first && (isSensitiveKey(named.second) || isSensitiveHeader(named.second) ||
-            (container == "customBodies" && get(key)?.let { containsSensitiveFields(it, key) } == true)))
+        (key == named?.first && if (isHeaders(container)) {
+            isSensitiveHeader(named.second)
+        } else {
+            isCredentialName(named.second) || get(key)?.let { containsSensitiveFields(it, key) } == true
+        })
 }
 
 fun redactJson(element: JsonElement): JsonElement = redact(element, "")
@@ -310,7 +325,7 @@ fun findBlockedSensitivePath(
             (keys.firstOrNull() == "displaySetting" && keys.getOrNull(1) == htmlResources) ||
             (keys.firstOrNull() == "assistants" && (segments.getOrNull(2) as? PathSegment.Key)?.name in assistantGrantFields) ||
             keys.any(::isSensitiveKey) || keys.zipWithNext().any { (key, next) ->
-                isHeaders(key) && isSensitiveHeader(next)
+                isHeaders(key) && next != "-" && next.toIntOrNull() == null && isSensitiveHeader(next)
             }
     } ?: ops.firstOrNull { op ->
         val segments = parseSettingsPath(op.path)

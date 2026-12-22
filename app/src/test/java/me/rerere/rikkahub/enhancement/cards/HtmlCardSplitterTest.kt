@@ -7,6 +7,50 @@ import org.junit.Test
 
 class HtmlCardSplitterTest {
     @Test
+    fun protectsNestedFencesAndIndentedExamplesBeforeRealCards() {
+        val example = "<div class='example'>Sample</div>"
+        val card = "<div class='card'>Card</div>"
+        val examples = listOf(
+            "> ~~~html\n> $example\n> ~~~",
+            "  - ```html\n    $example\n    ```",
+            "- Item\n\n  ```html\n  $example\n  ```",
+            "- Item\n\n    > ~~~html\n    > $example\n    > ~~~",
+            ">     $example",
+            "    $example",
+            "\t$example",
+        )
+        for (code in examples) {
+            val prose = "$code\n\n"
+            assertEquals(
+                listOf(MessagePiece.Markdown(prose), MessagePiece.HtmlCard(card, "HTML 卡片")),
+                HtmlCardSplitter.split(prose + card),
+            )
+        }
+    }
+
+    @Test
+    fun codeExamplesCannotSupplyClosingTagsForRawCards() {
+        val text = "<div class='card'>\n\n> ~~~html\n> </div>\n> ~~~"
+        assertEquals(listOf(MessagePiece.Markdown(text)), HtmlCardSplitter.split(text))
+    }
+
+    @Test
+    fun doesNotExecuteAnIndentedMarkdownExampleBetweenRawHtmlTags() {
+        val text = "<div class='card'>\n\n    <script>document.title = 'Sample'</script>\n\n</div>"
+        assertEquals(listOf(MessagePiece.Markdown(text)), HtmlCardSplitter.split(text))
+    }
+
+    @Test(timeout = 2000)
+    fun repeatedDoctypesWithoutBodiesRemainMarkdown() {
+        for (prefix in listOf("<!doctype html>\n", "<!doctype html\n")) {
+            val text = prefix.repeat(15_000)
+            assertEquals(listOf(MessagePiece.Markdown(text)), HtmlCardSplitter.split(text))
+        }
+        val document = "<!doctype html><head></head><body>Card</body>"
+        assertEquals(MessagePiece.HtmlCard(document, "HTML 卡片"), HtmlCardSplitter.split(document).single())
+    }
+
+    @Test
     fun groupsTrailingScriptsAndStylesWithTheContainer() {
         val style = "<style>.card{color:red}</style>"
         val container = """<div class="card">A</div>"""

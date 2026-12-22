@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.enhancement.context
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 
@@ -12,10 +15,20 @@ fun truncateToolText(
     maxLineChars: Int = MAX_TOOL_LINE_CHARS,
 ): String {
     require(maxChars > 0 && maxLineChars > 0)
-    val boundedLines = text.splitToSequence('\n').joinToString("\n") {
+    if (text.isStructuredJson()) return text
+    return truncateHeadTail(truncateLines(text, maxLineChars), maxChars, "\n\n")
+}
+
+private fun truncateLines(text: String, maxLineChars: Int): String =
+    text.splitToSequence('\n').joinToString("\n") {
         truncateHeadTail(it, maxLineChars, "")
     }
-    return truncateHeadTail(boundedLines, maxChars, "\n\n")
+
+private fun String.isStructuredJson(): Boolean {
+    val first = firstOrNull { !it.isWhitespace() }
+    if (first != '{' && first != '[') return false
+    val value = runCatching { Json.parseToJsonElement(this) }.getOrNull()
+    return value is JsonObject || value is JsonArray
 }
 
 internal fun truncateHeadTail(text: String, maxChars: Int, separator: String = "\n\n"): String {
@@ -29,23 +42,25 @@ internal fun truncateHeadTail(text: String, maxChars: Int, separator: String = "
 fun wrapToolWithInlineTruncation(tool: Tool, exemptNames: Set<String> = setOf("search_web")): Tool {
     if (tool.name in exemptNames) return tool
     return tool.copy(execute = { input ->
-        val parts = tool.execute(input).map { part ->
-            if (part is UIMessagePart.Text) {
-                part.copy(text = truncateToolText(part.text, maxChars = Int.MAX_VALUE))
-            } else {
-                part
+        val parts = tool.execute(input)
+        val boundedText = buildMap {
+            parts.forEachIndexed { index, part ->
+                if (part is UIMessagePart.Text && !part.text.isStructuredJson()) {
+                    put(index, part.copy(text = truncateLines(part.text, MAX_TOOL_LINE_CHARS)))
+                }
             }
         }
-        val texts = parts.filterIsInstance<UIMessagePart.Text>()
-        val joined = texts.joinToString("\n") { it.text }
+        val joined = boundedText.values.joinToString("\n") { it.text }
         if (joined.length <= MAX_INLINE_TOOL_OUTPUT_CHARS) {
-            parts
+            parts.mapIndexed { index, part -> boundedText[index] ?: part }
         } else {
-            val first = parts.indexOfFirst { it is UIMessagePart.Text }
+            val first = boundedText.entries.first()
             parts.mapIndexedNotNull { index, part ->
                 when {
-                    index == first -> texts.first().copy(text = truncateHeadTail(joined, MAX_INLINE_TOOL_OUTPUT_CHARS))
-                    part is UIMessagePart.Text -> null
+                    index == first.key -> first.value.copy(
+                        text = truncateHeadTail(joined, MAX_INLINE_TOOL_OUTPUT_CHARS)
+                    )
+                    index in boundedText -> null
                     else -> part
                 }
             }

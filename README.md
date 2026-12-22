@@ -31,7 +31,7 @@
 
 ### 1. 独立共存与个人分发
 - **独立应用标识**：使用独立包名 `me.rerere.rikkahub.ex`、带 **`EX`** 角标的自适应图标与独立 WebDAV 备份目录前缀，可与官方原版 RikkaHub 同时安装互不干扰。
-- **应用内自更新**：直连 `Yueby/rikkahub` GitHub Releases，按设备 ABI 自动排序推荐安装包，走应用内置 `OkHttpClient`（自动复用应用代理设置）流式下载、实时进度条展示、APK 完整性校验并自动调起系统安装器。
+- **应用内自更新**：从 `Yueby/rikkahub` GitHub Releases 获取更新，按设备 ABI 推荐安装包，复用应用代理设置并显示下载进度。下载及重定向仅允许 GitHub 受信任域名的 HTTPS 链接。下载完成和复用缓存时均核对已知的发布文件大小，解析 APK 并验证包名。同包名 APK 的签名证书 SHA-256 摘要必须与已安装应用相同。调试版可另行安装已签名的正式版包。更新详情打开期间完成的新下载可自动调起系统安装器。
 - **自动化发布流水线**：提供独立的 `.github/workflows/ex-release.yml`，推送 `v*-ex.*` 标签即可自动签名打包双 APK + 混淆映射，并按提交类型自动汇总生成 Release Notes。
 
 ### 2. 交互式 HTML 卡片（`rikka-card`）

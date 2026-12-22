@@ -24,6 +24,44 @@ import java.util.zip.ZipOutputStream
 class ExtensionRepositoryAndStorageTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test fun staleSourceEditCannotOverwriteAgentUpdate() = runBlocking {
+        val repo = ExtensionRepository(folder.newFolder(), ExtensionStorage(folder.newFolder()))
+        val manifest = ExtensionManifest("edit-kit", "Edit kit")
+        val baseline = repo.createExtension(manifest, "const value = 1;")
+        val concurrent = repo.upsertExtension(manifest, "const value = 2;")
+        val rejected = runCatching {
+            repo.updateSource(manifest.id, "const value = 3;", baseline.scriptSource)
+        }
+        assertTrue(rejected.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(concurrent, repo.listInstalled().single())
+        val saved = repo.updateSource(manifest.id, "const value = 3;", concurrent.scriptSource)
+        assertEquals("const value = 3;", saved.scriptSource)
+    }
+
+    @Test fun brokenSyntaxIsRejectedInBothImportFormats() = runBlocking {
+        val repo = ExtensionRepository(folder.newFolder(), ExtensionStorage(folder.newFolder()))
+        val manifest = """{"id":"broken-kit","name":"Broken"}"""
+        assertTrue(runCatching {
+            repo.importFromBytes("broken.js", "// @rikka-ext $manifest\nconst = ;".encodeToByteArray())
+        }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching {
+            repo.importFromBytes("broken.zip", zip("manifest.json" to manifest, "main.js" to "const = ;"))
+        }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(repo.listInstalled().isEmpty())
+    }
+
+    @Test fun skipsOversizedOnDiskPackagesAndLoadsHealthyExtensions() = runBlocking {
+        val root = folder.newFolder()
+        val storage = ExtensionStorage(folder.newFolder())
+        val healthy = ExtensionRepository(root, storage)
+            .createExtension(ExtensionManifest("healthy-kit", "Healthy"), "const valid = true;")
+        root.resolve("broken-kit/package.json").apply {
+            parentFile.mkdirs()
+            writeText(" ".repeat(MAX_EXTENSION_PACKAGE_BYTES + 1))
+        }
+        assertEquals(listOf(healthy), ExtensionRepository(root, storage).listInstalled())
+    }
+
     @Test fun createsAndEditsSourceWithoutLosingSettingsOrKv() = runBlocking {
         val kv = folder.root.resolve("kv")
         val storage = ExtensionStorage(kv)

@@ -12,6 +12,22 @@ class MemoryPreRecallTest {
     private fun file(name: String, body: String, updatedAt: Long = 0) = MemoryFile("/$name.md", body, updatedAt)
 
     @Test
+    fun recallUsesRawUserTextAndAppendsToTransformedTurn() {
+        val raw = UIMessage.user("configure router")
+        val transformed = UIMessage.user("configure router\n<UploadFile>mountain geography</UploadFile>")
+            .copy(id = raw.id)
+        val recalled = MemoryPreRecall.recall(
+            listOf(transformed),
+            listOf(file("network", "router"), file("maps", "mountain geography")),
+            MemoryPreRecall.rawQuery(listOf(raw)),
+        ).single()
+        assertEquals(raw.id, recalled.id)
+        assertTrue(recalled.toText().startsWith(transformed.toText()))
+        assertTrue("/network.md" in recalled.toText())
+        assertFalse("/maps.md" in recalled.toText())
+    }
+
+    @Test
     fun weightsEnglishTitlesAndMatchesCjkBigramsOrTwoDistinctUnigrams() {
         fun recalled(query: String, vararg files: MemoryFile) =
             MemoryPreRecall.recall(listOf(UIMessage.user(query)), files.toList()).first().toText()

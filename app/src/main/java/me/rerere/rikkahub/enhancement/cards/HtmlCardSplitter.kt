@@ -11,9 +11,10 @@ sealed interface MessagePiece {
 
 object HtmlCardSplitter {
     private val marker = Regex("<|&lt;|`+|~{3,}", RegexOption.IGNORE_CASE)
-    private val fence = Regex(" {0,3}(`{3,}|~{3,})[^\\r\\n]*")
+    private val fence = Regex("""(`{3,}|~{3,})(.*)""")
+    private val blockPrefix = Regex("""(?:>|(?:[-+*]|[0-9]{1,9}[.)])(?=[ \t]))[ \t]?""")
     private val tag = Regex(
-        """<!--[\s\S]*?-->|<!doctype\s+html[^>]*>|</?([a-z][\w:-]*)\b(?:[^>"']++|"[^"]*"|'[^']*')*+>""",
+        """<!--[\s\S]*?-->|<!doctype\s+html[^<>]*>|</?([a-z][\w:-]*)\b(?:[^>"']++|"[^"]*"|'[^']*')*+>""",
         RegexOption.IGNORE_CASE,
     )
     private val containers = setOf("div", "section", "article", "main", "aside", "header", "footer", "table", "svg")
@@ -42,8 +43,12 @@ object HtmlCardSplitter {
         var markdownStart = 0
         var renderedFence = false
         val decoded by lazy(LazyThreadSafetyMode.NONE) { decodeWithOffsets(content) }
-        val ends by lazy(LazyThreadSafetyMode.NONE) { indexElementEnds(content) }
-        val decodedEnds by lazy(LazyThreadSafetyMode.NONE) { indexElementEnds(decoded.first) }
+        val code = protectedCodeRanges(content)
+        val codeCursor = CodeRangeCursor(code)
+        val index by lazy(LazyThreadSafetyMode.NONE) { indexElementEnds(content, code) }
+        val decodedIndex by lazy(LazyThreadSafetyMode.NONE) {
+            indexElementEnds(decoded.first, protectedCodeRanges(decoded.first))
+        }
         fun emit(start: Int, end: Int, card: MessagePiece.HtmlCard) {
             if (start > markdownStart) pieces += MessagePiece.Markdown(content.substring(markdownStart, start))
             pieces += card
@@ -54,28 +59,22 @@ object HtmlCardSplitter {
             val next = marker.find(content, cursor) ?: break
             val start = next.range.first
             cursor = next.range.last + 1
-            if (next.value.startsWith('`') || next.value.startsWith('~')) {
-                val lineStart = content.lastIndexOf('\n', start - 1) + 1
-                val opening = fence.matchAt(content, lineStart)
-                if (opening != null && opening.groups[1]!!.range.first == start) {
-                    val ticks = opening.groupValues[1]
-                    val language = opening.value.trimStart().drop(ticks.length).trim().lowercase()
-                    val closing = Regex("(?m)^ {0,3}" + ticks.first() + "{" + ticks.length + ",}[ \\t]*\\r?$")
-                        .find(content, opening.range.last + 1)
-                    cursor = closing?.let { it.range.last + 1 } ?: content.length
-                    if (closing != null && (language in setOf("html-card", "rikka-card", "rikka-status") ||
-                            autoRender && language in setOf("html", "htm"))
-                    ) {
-                        val html = content.substring(opening.range.last + 1, closing.range.first).trim()
-                        if (html.isNotEmpty()) {
-                            renderedFence = true
-                            emit(lineStart, cursor, card(html))
-                        }
+            val protected = codeCursor.at(start)
+            if (protected != null) {
+                cursor = protected.end
+                if (protected.language in setOf("html-card", "rikka-card", "rikka-status") ||
+                    autoRender && protected.language in setOf("html", "htm")
+                ) {
+                    val html = content.substring(protected.bodyStart, protected.bodyEnd).trim()
+                    if (html.isNotEmpty()) {
+                        renderedFence = true
+                        emit(protected.start, cursor, card(html))
                     }
-                } else if (next.value.startsWith('`')) {
-                    val closing = Regex("(?<!`)" + next.value + "(?!`)").find(content, cursor)
-                    if (closing != null) cursor = closing.range.last + 1
                 }
+                continue
+            }
+            if (next.value.startsWith('`') || next.value.startsWith('~')) {
+                cursor = skipInlineCode(content, next)
                 continue
             }
             if (start > 0 && content[start - 1] == '\\') continue
@@ -84,21 +83,21 @@ object HtmlCardSplitter {
                 val (decodedText, originalOffsets) = decoded
                 val decodedStart = originalOffsets.binarySearch(start)
                 if (decodedStart < 0) continue
-                val parsed = rawCard(decodedText, decodedStart, autoRender, allowDetails, decodedEnds)
+                val parsed = rawCard(decodedText, decodedStart, autoRender, allowDetails, decodedIndex)
                 if (parsed != null) {
                     cursor = originalOffsets[parsed.first]
                     emit(start, cursor, parsed.second)
                 }
                 continue
             }
-            val parsed = rawCard(content, start, autoRender, allowDetails, ends)
+            val parsed = rawCard(content, start, autoRender, allowDetails, index)
             if (parsed != null) {
                 cursor = parsed.first
                 emit(start, cursor, parsed.second)
             } else {
                 cursor = tag.matchAt(content, start)?.let { match ->
                     if (match.name() == "details" && !match.value.startsWith("</")) {
-                        ends[start] ?: match.range.last + 1
+                        index.ends[start] ?: match.range.last + 1
                     } else {
                         match.range.last + 1
                     }
@@ -118,28 +117,22 @@ object HtmlCardSplitter {
         start: Int,
         autoRender: Boolean,
         allowDetails: Boolean,
-        ends: Map<Int, Int>,
+        index: ElementIndex,
     ): Pair<Int, MessagePiece.HtmlCard>? {
         val first = tag.matchAt(content, start) ?: return null
         if (first.value.startsWith("</")) return null
+        val ends = index.ends
         val name = first.name()
         var end = when {
             first.value.startsWith("<!doctype", ignoreCase = true) -> {
-                val firstElement = tag.find(content, first.range.last + 1) ?: return null
-                if (firstElement.name() == "html") {
-                    ends[firstElement.range.first] ?: return null
-                } else {
-                    val body = tag.findAll(content, firstElement.range.first).firstOrNull {
-                        it.name() == "body" && !it.value.startsWith("</")
-                    } ?: return null
-                    ends[body.range.first] ?: return null
-                }
+                val element = index.documentElements[start] ?: return null
+                ends[element] ?: return null
             }
             first.value.startsWith("<!--") && titles.first().matches(first.value) -> {
                 val next = tag.find(content, first.range.last + 1)?.takeUnless { it.value.startsWith("<!--") }
                     ?: return null
                 if (content.substring(first.range.last + 1, next.range.first).isNotBlank()) return null
-                val (nextEnd, nextCard) = rawCard(content, next.range.first, autoRender, allowDetails, ends) ?: return null
+                val (nextEnd, nextCard) = rawCard(content, next.range.first, autoRender, allowDetails, index) ?: return null
                 return nextEnd to nextCard.copy(title = title(first.value) ?: nextCard.title)
             }
             name in containers || name in widgets || name == "html" || name == "details" ->
@@ -186,6 +179,8 @@ object HtmlCardSplitter {
                 end = nextEnd
             }
         }
+        val followingExample = index.exampleStarts.binarySearch(start).let { if (it < 0) -it - 1 else it }
+        if (index.exampleStarts.getOrNull(followingExample)?.let { it < end } == true) return null
         val html = content.substring(start, end)
         return if (shouldRenderAsHtmlCard(html)) end to card(html) else null
     }
@@ -214,26 +209,31 @@ object HtmlCardSplitter {
         return tag.matchAt(content, start)?.takeUnless { it.value.startsWith("</") }
     }
 
-    private fun indexElementEnds(content: String): Map<Int, Int> {
+    private data class ElementIndex(
+        val ends: Map<Int, Int>,
+        val documentElements: Map<Int, Int>,
+        val exampleStarts: List<Int>,
+    )
+
+    private fun indexElementEnds(content: String, code: List<CodeRange>): ElementIndex {
         val ends = mutableMapOf<Int, Int>()
         val openings = mutableMapOf<String, ArrayDeque<Int>>()
+        val documentElements = mutableMapOf<Int, Int>()
+        val awaitingBody = mutableListOf<Int>()
+        var precedingDoctype: Int? = null
+        val codeCursor = CodeRangeCursor(code)
         var cursor = 0
         while (cursor < content.length) {
             val next = marker.find(content, cursor) ?: break
             val start = next.range.first
             cursor = next.range.last + 1
+            val protected = codeCursor.at(start)
+            if (protected != null) {
+                cursor = protected.end
+                continue
+            }
             if (next.value.startsWith('`') || next.value.startsWith('~')) {
-                val lineStart = content.lastIndexOf('\n', start - 1) + 1
-                val opening = fence.matchAt(content, lineStart)
-                if (opening != null && opening.groups[1]!!.range.first == start) {
-                    val ticks = opening.groupValues[1]
-                    val closing = Regex("(?m)^ {0,3}" + ticks.first() + "{" + ticks.length + ",}[ \\t]*\\r?$")
-                        .find(content, opening.range.last + 1)
-                    cursor = closing?.let { it.range.last + 1 } ?: content.length
-                } else if (next.value.startsWith('`')) {
-                    val closing = Regex("(?<!`)" + next.value + "(?!`)").find(content, cursor)
-                    if (closing != null) cursor = closing.range.last + 1
-                }
+                cursor = skipInlineCode(content, next)
                 continue
             }
             if (start > 0 && content[start - 1] == '\\') continue
@@ -241,9 +241,18 @@ object HtmlCardSplitter {
             val match = tag.matchAt(content, start) ?: continue
             cursor = match.range.last + 1
             val name = match.name()
+            val closing = match.value.startsWith("</")
+            precedingDoctype?.let {
+                if (name == "html" && !closing) documentElements[it] = start else awaitingBody += it
+            }
+            precedingDoctype = start.takeIf { match.value.startsWith("<!doctype", ignoreCase = true) }
+            if (name == "body" && !closing) {
+                for (doctype in awaitingBody) documentElements[doctype] = start
+                awaitingBody.clear()
+            }
             when {
                 name.isEmpty() -> continue
-                match.value.startsWith("</") -> openings[name]?.removeLastOrNull()?.let { ends[it] = cursor }
+                closing -> openings[name]?.removeLastOrNull()?.let { ends[it] = cursor }
                 name in voidTags || match.value.endsWith("/>") -> ends[start] = cursor
                 name in rawText -> {
                     cursor = rawEnd(content, name, cursor) ?: break
@@ -252,7 +261,121 @@ object HtmlCardSplitter {
                 else -> openings.getOrPut(name) { ArrayDeque() }.addLast(start)
             }
         }
-        return ends
+        return ElementIndex(ends, documentElements, code.filter { it.blocksRawCard }.map { it.start })
+    }
+
+    private data class CodeRange(
+        val start: Int,
+        val end: Int,
+        val blocksRawCard: Boolean = false,
+        val language: String? = null,
+        val bodyStart: Int = 0,
+        val bodyEnd: Int = 0,
+    )
+
+    private class CodeRangeCursor(private val ranges: List<CodeRange>) {
+        private var index = 0
+
+        fun at(offset: Int): CodeRange? {
+            while (index < ranges.size && ranges[index].end <= offset) index++
+            return ranges.getOrNull(index)?.takeIf { it.start <= offset }
+        }
+    }
+
+    private data class OpenFence(
+        val start: Int,
+        val bodyStart: Int,
+        val ticks: String,
+        val language: String?,
+        val quoteDepth: Int,
+        val listIndent: Int,
+    )
+
+    private fun protectedCodeRanges(content: String): List<CodeRange> {
+        val result = mutableListOf<CodeRange>()
+        var opening: OpenFence? = null
+        var activeListIndent = 0
+        var previousQuoteDepth = 0
+        var afterBlank = true
+        var start = 0
+        while (start < content.length) {
+            val lineEnd = content.indexOf('\n', start).let { if (it < 0) content.length else it }
+            val nextLine = minOf(lineEnd + 1, content.length)
+            val line = content.substring(start, lineEnd).trimEnd('\r')
+            var offset = 0
+            var quoteDepth = 0
+            var listPrefixEnd = 0
+            var quotePrefixEnd = 0
+            while (true) {
+                val indentStart = offset
+                while (offset < line.length && (line[offset] == ' ' || line[offset] == '\t')) offset++
+                val indentationBase = if (indentStart == quotePrefixEnd && quoteDepth == previousQuoteDepth &&
+                    offset - indentStart >= activeListIndent
+                ) {
+                    indentStart + activeListIndent
+                } else {
+                    indentStart
+                }
+                if (offset - indentationBase >= 4 || '\t' in line.substring(indentationBase, offset)) break
+                val prefix = blockPrefix.matchAt(line, offset) ?: break
+                offset = prefix.range.last + 1
+                if (prefix.value.startsWith('>')) {
+                    quoteDepth++
+                    quotePrefixEnd = offset
+                } else {
+                    listPrefixEnd = offset
+                }
+            }
+            val indent = offset - quotePrefixEnd
+            val blank = offset == line.length
+            val ticks = fence.matchAt(line, offset)
+            val open = opening
+            if (open != null) {
+                if (quoteDepth < open.quoteDepth || !blank && indent < open.listIndent) {
+                    result += CodeRange(open.start, start, blocksRawCard = true)
+                    opening = null
+                } else {
+                    if (ticks != null) {
+                        val marker = ticks.groupValues[1]
+                        if (marker.first() == open.ticks.first() && marker.length >= open.ticks.length &&
+                            ticks.groupValues[2].isBlank()
+                        ) {
+                            result += CodeRange(open.start, lineEnd, true, open.language, open.bodyStart, start)
+                            opening = null
+                        }
+                    }
+                    afterBlank = blank
+                    start = nextLine
+                    continue
+                }
+            }
+            if (previousQuoteDepth != quoteDepth || !blank && indent < activeListIndent) activeListIndent = 0
+            if (listPrefixEnd > quotePrefixEnd) activeListIndent = listPrefixEnd - quotePrefixEnd
+            previousQuoteDepth = quoteDepth
+            val codeIndent = indent - activeListIndent
+            val indented = codeIndent >= 4 || '\t' in line.substring((quotePrefixEnd + activeListIndent).coerceAtMost(offset), offset)
+            if (!blank && indented) {
+                // An indented block after a blank line can stand on its own as a Markdown code example.
+                result += CodeRange(start, nextLine, blocksRawCard = afterBlank || quoteDepth > 0)
+            } else if (ticks != null) {
+                val marker = ticks.groupValues[1]
+                val info = ticks.groupValues[2].trim()
+                if (marker.first() != '`' || '`' !in info) {
+                    val language = info.lowercase().takeIf { quoteDepth == 0 && activeListIndent == 0 }
+                    opening = OpenFence(start, nextLine, marker, language, quoteDepth, activeListIndent)
+                }
+            }
+            afterBlank = blank
+            start = nextLine
+        }
+        opening?.let { result += CodeRange(it.start, content.length, blocksRawCard = true) }
+        return result
+    }
+
+    private fun skipInlineCode(content: String, marker: MatchResult): Int {
+        val end = marker.range.last + 1
+        if (!marker.value.startsWith('`')) return end
+        return Regex("(?<!`)" + marker.value + "(?!`)").find(content, end)?.range?.last?.plus(1) ?: end
     }
 
     private fun rawEnd(content: String, name: String, start: Int): Int? =

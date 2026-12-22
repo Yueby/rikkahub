@@ -57,11 +57,11 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.utils.ApkInstallLaunchResult
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.UpdateChecker
-import me.rerere.rikkahub.utils.UpdateDownload
 import me.rerere.rikkahub.utils.UpdateDownloadState
 import me.rerere.rikkahub.utils.UpdateInfo
 import me.rerere.rikkahub.utils.Version
 import me.rerere.rikkahub.utils.formatAssetSize
+import me.rerere.rikkahub.utils.matchesDownload
 import me.rerere.rikkahub.utils.onError
 import me.rerere.rikkahub.utils.onSuccess
 import me.rerere.rikkahub.utils.toLocalDateTime
@@ -133,7 +133,7 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                             )
                         }
                     }
-                    when (val ds = downloadState) {
+                    when (val ds = downloadState.forRelease(info)) {
                         is UpdateDownloadState.Downloading -> {
                             val pct = ds.progress?.let { "${(it * 100).roundToInt()}%" } ?: "…"
                             Text(
@@ -265,47 +265,45 @@ internal fun UpdateReleaseSheet(
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val downloadState by updateChecker.downloadState.collectAsState()
-    var lastAutoInstalledPath by remember { mutableStateOf<String?>(null) }
-    var waitingUnknownSourcesPermission by remember { mutableStateOf(false) }
+    val currentDownloadState by updateChecker.downloadState.collectAsState()
+    val downloadState = currentDownloadState.forRelease(info)
+    val openedAfterDownloadId = remember(updateChecker, info) { updateChecker.currentReadyDownloadId() }
+    var waitingForPermissionId by remember(info) { mutableStateOf<Long?>(null) }
 
-    val launchInstall: (String) -> Unit = remember(context, updateChecker, toaster) {
-        { filePath ->
-            when (val result = updateChecker.installApk(context, filePath)) {
-                ApkInstallLaunchResult.Launched -> {
-                    waitingUnknownSourcesPermission = false
-                }
+    val launchInstall: (UpdateDownloadState.ReadyToInstall) -> Unit = remember(context, updateChecker, toaster, info) {
+        { ready ->
+            waitingForPermissionId = null
+            when (val result = updateChecker.installApk(context, ready)) {
+                ApkInstallLaunchResult.Launched -> Unit
                 ApkInstallLaunchResult.PermissionRequired -> {
-                    waitingUnknownSourcesPermission = true
+                    waitingForPermissionId = ready.completionId
                     toaster.show("请允许安装未知应用，授权后返回即可安装", type = ToastType.Info)
                 }
                 ApkInstallLaunchResult.FileMissing -> {
-                    waitingUnknownSourcesPermission = false
                     toaster.show("更新包缓存已失效，请重新下载", type = ToastType.Warning)
                 }
                 is ApkInstallLaunchResult.Failed -> {
-                    waitingUnknownSourcesPermission = false
                     toaster.show("调起安装器失败：${result.message}", type = ToastType.Error)
                 }
             }
         }
     }
 
-    LaunchedEffect(downloadState) {
+    LaunchedEffect(downloadState, info) {
         val ready = downloadState as? UpdateDownloadState.ReadyToInstall ?: return@LaunchedEffect
-        if (lastAutoInstalledPath != ready.filePath) {
-            lastAutoInstalledPath = ready.filePath
-            launchInstall(ready.filePath)
+        if (updateChecker.claimAutoInstall(info, ready, openedAfterDownloadId)) {
+            launchInstall(ready)
         }
     }
 
-    DisposableEffect(lifecycleOwner, waitingUnknownSourcesPermission, downloadState) {
+    DisposableEffect(lifecycleOwner, waitingForPermissionId, downloadState) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && waitingUnknownSourcesPermission) {
+            if (event == Lifecycle.Event.ON_RESUME) {
                 val ready = downloadState as? UpdateDownloadState.ReadyToInstall
-                if (ready != null && context.packageManager.canRequestPackageInstalls()) {
-                    waitingUnknownSourcesPermission = false
-                    launchInstall(ready.filePath)
+                if (ready != null && ready.completionId == waitingForPermissionId &&
+                    context.packageManager.canRequestPackageInstalls()
+                ) {
+                    launchInstall(ready)
                 }
             }
         }
@@ -344,10 +342,9 @@ internal fun UpdateReleaseSheet(
                 is UpdateDownloadState.ReadyToInstall -> {
                     InAppInstallReadyCard(
                         state = ds,
-                        needsPermissionHint = waitingUnknownSourcesPermission,
-                        onInstall = { launchInstall(ds.filePath) },
+                        needsPermissionHint = waitingForPermissionId == ds.completionId,
+                        onInstall = { launchInstall(ds) },
                         onRedownload = {
-                            lastAutoInstalledPath = null
                             updateChecker.startDownload(context, ds.download, forceRedownload = true)
                         },
                     )
@@ -356,7 +353,6 @@ internal fun UpdateReleaseSheet(
                     InAppDownloadFailedCard(
                         state = ds,
                         onRetry = {
-                            lastAutoInstalledPath = null
                             updateChecker.startDownload(context, ds.download, forceRedownload = true)
                         },
                     )
@@ -374,8 +370,7 @@ internal fun UpdateReleaseSheet(
                         }
                         item(
                             onClick = {
-                                lastAutoInstalledPath = null
-                                waitingUnknownSourcesPermission = false
+                                waitingForPermissionId = null
                                 updateChecker.startDownload(context, download)
                             },
                             headlineContent = {
@@ -394,6 +389,9 @@ internal fun UpdateReleaseSheet(
         }
     }
 }
+
+private fun UpdateDownloadState.forRelease(info: UpdateInfo): UpdateDownloadState =
+    if (download?.let(info::matchesDownload) == true) this else UpdateDownloadState.Idle
 
 @Composable
 private fun InAppDownloadProgressCard(
