@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.enhancement.cards
 
+import androidx.compose.ui.res.stringResource
+import me.rerere.rikkahub.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +42,7 @@ internal fun CardSendConfirmDialog(
 ) {
     if (pending == null) return
 
-    val cardTitle = pending.cardTitle.trim().take(100).ifEmpty { "HTML 卡片" }
+    val cardTitle = pending.cardTitle.trim().take(100).ifEmpty { stringResource(R.string.ex_card_title) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -75,7 +77,7 @@ internal fun CardSendConfirmDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "确认发送卡片消息",
+                            text = stringResource(R.string.ex_card_confirm_message),
                             style = MaterialTheme.typography.titleLargeEmphasized,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
@@ -87,7 +89,7 @@ internal fun CardSendConfirmDialog(
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         ) {
                             Text(
-                                text = "来自「$cardTitle」",
+                                text = stringResource(R.string.ex_card_message_source, cardTitle),
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
@@ -127,19 +129,19 @@ internal fun CardSendConfirmDialog(
                         onClick = onDismiss,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        Text("取消", maxLines = 1)
+                        Text(stringResource(R.string.ex_core_cancel), maxLines = 1)
                     }
                     FilledTonalButton(
                         onClick = { onFillInput(pending.text) },
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     ) {
-                        Text("填回输入框", maxLines = 1)
+                        Text(stringResource(R.string.ex_card_move_to_input), maxLines = 1)
                     }
                     Button(
                         onClick = { onConfirmSend(pending.text) },
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     ) {
-                        Text("确认发送", maxLines = 1)
+                        Text(stringResource(R.string.ex_card_send), maxLines = 1)
                     }
                 }
             }

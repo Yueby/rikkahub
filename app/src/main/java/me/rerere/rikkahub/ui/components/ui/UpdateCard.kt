@@ -137,14 +137,14 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                         is UpdateDownloadState.Downloading -> {
                             val pct = ds.progress?.let { "${(it * 100).roundToInt()}%" } ?: "…"
                             Text(
-                                text = "正在应用内下载更新（$pct）· 点击查看进度",
+                                text = stringResource(R.string.ex_update_downloading_progress, pct),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
                         is UpdateDownloadState.ReadyToInstall -> {
                             Text(
-                                text = "更新包已下载完成 · 点击立即安装",
+                                text = stringResource(R.string.ex_update_download_complete_prompt),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -179,6 +179,7 @@ fun AppUpdatePromptHost(
     updateChecker: UpdateChecker = koinInject(),
 ) {
     if (BuildConfig.IS_PLAY_STORE) return
+    val context = LocalContext.current
     val updateState by remember(updateChecker, settingsFlow) {
         updateChecker.visibleUpdateState(settingsFlow)
     }.collectAsStateWithLifecycle(initialValue = UiState.Loading)
@@ -201,9 +202,9 @@ fun AppUpdatePromptHost(
     pendingPrompt?.let { candidate ->
         AlertDialog(
             onDismissRequest = { if (!refreshing) pendingPrompt = null },
-            title = { Text("发现新版本 ${candidate.version}") },
+            title = { Text(stringResource(R.string.ex_update_new_version, candidate.version)) },
             text = {
-                Text("当前版本 ${BuildConfig.VERSION_NAME}，确认后将拉取最新版本详情与更新日志，并可在应用内直接下载安装。")
+                Text(stringResource(R.string.ex_update_new_version_description, BuildConfig.VERSION_NAME))
             },
             confirmButton = {
                 Button(
@@ -212,14 +213,14 @@ fun AppUpdatePromptHost(
                         refreshing = true
                         scope.launch {
                             try {
-                                when (val result = updateChecker.checkNow()) {
+                                when (val result = updateChecker.checkNow(context)) {
                                     is ManualUpdateCheckResult.UpdateAvailable -> {
                                         pendingPrompt = null
                                         activeRelease = result.info
                                     }
                                     is ManualUpdateCheckResult.UpToDate -> {
                                         pendingPrompt = null
-                                        toaster.show("当前已是最新版本", type = ToastType.Info)
+                                        toaster.show(context.getString(R.string.ex_update_up_to_date), type = ToastType.Info)
                                     }
                                     is ManualUpdateCheckResult.Failed -> {
                                         pendingPrompt = null
@@ -232,7 +233,7 @@ fun AppUpdatePromptHost(
                         }
                     },
                 ) {
-                    Text(if (refreshing) "正在获取…" else "查看更新")
+                    Text(if (refreshing) stringResource(R.string.ex_update_fetching) else stringResource(R.string.ex_update_view))
                 }
             },
             dismissButton = {
@@ -240,7 +241,7 @@ fun AppUpdatePromptHost(
                     enabled = !refreshing,
                     onClick = { pendingPrompt = null },
                 ) {
-                    Text("稍后再说")
+                    Text(stringResource(R.string.ex_update_later))
                 }
             },
         )
@@ -277,13 +278,13 @@ internal fun UpdateReleaseSheet(
                 ApkInstallLaunchResult.Launched -> Unit
                 ApkInstallLaunchResult.PermissionRequired -> {
                     waitingForPermissionId = ready.completionId
-                    toaster.show("请允许安装未知应用，授权后返回即可安装", type = ToastType.Info)
+                    toaster.show(context.getString(R.string.ex_update_allow_unknown_apps), type = ToastType.Info)
                 }
                 ApkInstallLaunchResult.FileMissing -> {
-                    toaster.show("更新包缓存已失效，请重新下载", type = ToastType.Warning)
+                    toaster.show(context.getString(R.string.ex_update_cache_expired), type = ToastType.Warning)
                 }
                 is ApkInstallLaunchResult.Failed -> {
-                    toaster.show("调起安装器失败：${result.message}", type = ToastType.Error)
+                    toaster.show(context.getString(R.string.ex_update_installer_failed, result.message), type = ToastType.Error)
                 }
             }
         }
@@ -361,13 +362,8 @@ internal fun UpdateReleaseSheet(
             }
 
             if (info.downloads.isNotEmpty() && downloadState !is UpdateDownloadState.Downloading) {
-                CardGroup(title = { Text("应用内下载更新包") }) {
+                CardGroup(title = { Text(stringResource(R.string.ex_update_download_section)) }) {
                     info.downloads.forEachIndexed { index, download ->
-                        val subtitle = if (index == 0) {
-                            "${download.size} · 推荐（适配当前设备）"
-                        } else {
-                            download.size
-                        }
                         item(
                             onClick = {
                                 waitingForPermissionId = null
@@ -380,7 +376,15 @@ internal fun UpdateReleaseSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             },
-                            supportingContent = { Text(subtitle) },
+                            supportingContent = {
+                                Text(
+                                    if (index == 0) {
+                                        stringResource(R.string.ex_update_recommended_download, download.size)
+                                    } else {
+                                        download.size
+                                    },
+                                )
+                            },
                             leadingContent = { CardGroupIcon(HugeIcons.Download01) },
                         )
                     }
@@ -410,7 +414,7 @@ private fun InAppDownloadProgressCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "正在应用内下载更新包",
+                text = stringResource(R.string.ex_update_downloading),
                 style = MaterialTheme.typography.titleSmallEmphasized,
             )
             Text(
@@ -448,7 +452,7 @@ private fun InAppDownloadProgressCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FilledTonalButton(onClick = onCancel) {
-                    Text("取消下载")
+                    Text(stringResource(R.string.ex_update_cancel_download))
                 }
             }
         }
@@ -475,12 +479,12 @@ private fun InAppInstallReadyCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "更新包已下载完成",
+                text = stringResource(R.string.ex_update_download_complete),
                 style = MaterialTheme.typography.titleSmallEmphasized,
             )
             Text(
                 text = if (needsPermissionHint) {
-                    "请先在系统设置中允许「安装未知应用」，返回后点击下方按钮即可安装。"
+                    stringResource(R.string.ex_update_install_permission_help)
                 } else {
                     state.download.name
                 },
@@ -492,10 +496,10 @@ private fun InAppInstallReadyCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onRedownload) {
-                    Text("重新下载")
+                    Text(stringResource(R.string.ex_update_download_again))
                 }
                 Button(onClick = onInstall) {
-                    Text("立即安装")
+                    Text(stringResource(R.string.ex_update_install))
                 }
             }
         }
@@ -520,7 +524,7 @@ private fun InAppDownloadFailedCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "应用内下载失败",
+                text = stringResource(R.string.ex_update_download_failed),
                 style = MaterialTheme.typography.titleSmallEmphasized,
             )
             Text(
@@ -532,7 +536,7 @@ private fun InAppDownloadFailedCard(
                 horizontalArrangement = Arrangement.End,
             ) {
                 Button(onClick = onRetry) {
-                    Text("重试下载")
+                    Text(stringResource(R.string.ex_update_retry_download))
                 }
             }
         }

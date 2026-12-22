@@ -274,8 +274,8 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     item(
                         onClick = { navController.navigate(Screen.SettingsAgent()) },
                         leadingContent = { CardGroupIcon(HugeIcons.AiEditing, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text("权限管理与配置快照还原") },
-                        headlineContent = { Text("AI 设置助手") },
+                        supportingContent = { Text(stringResource(R.string.ex_core_settings_agent_description)) },
+                        headlineContent = { Text(stringResource(R.string.ex_core_settings_agent)) },
                     )
                 }
             }
@@ -290,7 +290,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     item(
                         onClick = { navController.navigate(Screen.SettingAbout) },
                         leadingContent = { CardGroupIcon(HugeIcons.Clapping01, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text("版本信息、项目地址与开源协议") },
+                        supportingContent = { Text(stringResource(R.string.ex_core_about_description)) },
                         headlineContent = { Text(stringResource(R.string.setting_page_about)) },
                     )
                     item(

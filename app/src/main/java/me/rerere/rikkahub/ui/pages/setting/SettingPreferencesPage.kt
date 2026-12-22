@@ -93,8 +93,8 @@ fun SettingPreferencesPage() {
                     item(
                         onClick = { navController.navigate(Screen.EnhancementSettings) },
                         leadingContent = { CardGroupIcon(HugeIcons.Sparkles, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text("增强与优化") },
-                        supportingContent = { Text("上下文瘦身、中转兼容与缓存诊断") },
+                        headlineContent = { Text(stringResource(R.string.ex_core_enhancements)) },
+                        supportingContent = { Text(stringResource(R.string.ex_core_enhancement_description)) },
                     )
                 }
             }

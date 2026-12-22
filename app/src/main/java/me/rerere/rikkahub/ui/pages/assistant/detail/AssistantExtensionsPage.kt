@@ -198,8 +198,8 @@ fun AssistantExtensionsPage(id: String) {
                     4 -> {
                         if (scriptExtensions.isEmpty()) {
                             ExtensionEmptyState(
-                                message = "暂无已安装的扩展脚本",
-                                buttonText = "管理扩展脚本",
+                                message = stringResource(R.string.ex_core_scripts_empty),
+                                buttonText = stringResource(R.string.ex_core_scripts_manage),
                                 onAction = { navController.navigate(Screen.ScriptExtensions) },
                                 icon = ExtensionTab.SCRIPT_EXTENSIONS.icon,
                             )

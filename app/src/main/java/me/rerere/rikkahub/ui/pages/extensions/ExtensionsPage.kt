@@ -85,8 +85,8 @@ fun ExtensionsPage() {
                     item(
                         onClick = { navController.navigate(Screen.ScriptExtensions) },
                         leadingContent = { CardGroupIcon(HugeIcons.Code, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text("扩展脚本") },
-                        supportingContent = { Text("管理 QuickJS 渲染与工具脚本") },
+                        headlineContent = { Text(stringResource(R.string.ex_core_scripts_title)) },
+                        supportingContent = { Text(stringResource(R.string.ex_core_scripts_description)) },
                     )
                 }
             }
