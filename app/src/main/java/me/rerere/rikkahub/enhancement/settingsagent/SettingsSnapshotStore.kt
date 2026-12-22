@@ -112,7 +112,7 @@ class SettingsSnapshotStore private constructor(private val rootDir: File, eager
             val (_, meta) = updateWithSnapshot(
                 settingsStore,
                 "pre_rollback",
-                "Before restoring snapshot $id"
+                "还原快照 #${id.take(8)} 前自动备份"
             ) { current ->
                 val (target, restored) = requireNotNull(readSnapshotSettings(id)) { "Snapshot does not exist" }
                 val normalized = restored.normalized()

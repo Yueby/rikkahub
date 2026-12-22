@@ -62,25 +62,39 @@ object SettingsAgentTools {
                 properties = mapOf("path" to string),
             ) { SettingsPathEngine.describeSchema(it.text("path") ?: "") },
             tool(
-                SettingsAgentToolNames.SETTINGS_GET, "Read redacted settings by JSON Pointer or [id=…] selector. Paginate arrays and long strings with offset and limit.",
+                SettingsAgentToolNames.SETTINGS_GET, "Read redacted settings by JSON Pointer or [id=…] selector. Paginate arrays and long strings with offset and limit (clamped to 1..8000 for strings, 1..250 for arrays); responses include hasMore and nextOffset.",
                 properties = mapOf("path" to string, "maxDepth" to integer, "offset" to integer, "limit" to integer),
                 required = listOf("path"),
             ) {
                 SettingsPathEngine.readPath(
                     settingsStore.awaitLoaded(), it.requireText("path"),
-                    it.number("maxDepth", 4), it.number("offset", 0), it.number("limit", 50),
+                    it.number("maxDepth", 4), it.number("offset", 0), it.optionalNumber("limit"),
                 )
             },
             tool(
-                SettingsAgentToolNames.SETTINGS_PATCH, "Apply replace, add, remove or merge operations atomically. Use /- to append to an array.",
-                mutationLock, mapOf("operations" to operationArray), listOf("operations"),
+                SettingsAgentToolNames.SETTINGS_PATCH, "Apply replace, add, remove or merge operations atomically. Use /- to append to an array. Provide a concise Chinese reason describing what changed so it appears clearly in the snapshot history UI.",
+                mutationLock,
+                mapOf(
+                    "operations" to operationArray,
+                    "reason" to buildJsonObject {
+                        put("type", "string")
+                        put("description", "Concise Chinese summary of this change shown in snapshot history, e.g. '为小说助手开启 universal-novel-hud 扩展' or '更新世界书角色条目'")
+                    },
+                ),
+                listOf("operations"),
             ) { input ->
                 val operations = input.getValue("operations").jsonArray.map { element ->
                     val op = element.jsonObject
                     SettingsPatchOperation(op.requireText("op"), op.requireText("path"), op["value"])
                 }
+                val summary = input.text("reason")
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                    ?.take(120)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: buildFallbackPatchSummary(operations)
                 val (snapshot, result) = snapshots.updateWithSnapshot(
-                    settingsStore, "pre_patch", "修改 ${operations.size} 项设置前",
+                    settingsStore, "pre_patch", summary,
                     allowRetryOnConflict = !hasNumericArrayIndex(operations),
                 ) { before ->
                     val patch = SettingsPathEngine.applyPatch(before, operations, policy.isAllowSensitiveWrites())
@@ -88,6 +102,7 @@ object SettingsAgentTools {
                 }
                 buildJsonObject {
                     put("snapshotId", snapshot.id)
+                    put("summary", snapshot.summary)
                     put("diff", JsonInstant.encodeToJsonElement(result.diff))
                     if (result.affectsConversationDefaults) {
                         put("note", "Existing persisted conversations keep their saved configuration. New conversations inherit the changed defaults.")
@@ -104,7 +119,7 @@ object SettingsAgentTools {
                 buildJsonObject { put("snapshotId", restored.id) }
             },
             tool(
-                SettingsAgentToolNames.EXTENSION_GET, "List QuickJS extensions or read one extension's manifest, source and KV key names. Offset and limit select a source range.",
+                SettingsAgentToolNames.EXTENSION_GET, "List QuickJS extensions or read one extension's manifest, source and KV key names. Set limit=0 to inspect metadata/enabled state without source; otherwise offset (>=0) and limit (clamped to 1..8000) paginate source with hasMore/nextOffset.",
                 properties = mapOf("id" to string, "offset" to integer, "limit" to integer),
             ) { input ->
                 val id = input.text("id")
@@ -146,7 +161,7 @@ object SettingsAgentTools {
                 success()
             },
             tool(
-                SettingsAgentToolNames.SKILL_GET, "List skills or read SKILL.md or a relative file. Offset and limit select a text range.",
+                SettingsAgentToolNames.SKILL_GET, "List skills or read SKILL.md or a relative file. Set limit=0 for metadata only; otherwise offset (>=0) and limit (clamped to 1..8000) paginate text with hasMore/nextOffset.",
                 properties = skillProperties + mapOf("offset" to integer, "limit" to integer),
             ) { input ->
                 val name = input.text("name")
@@ -366,32 +381,63 @@ private fun JsonObject.text(key: String): String? = get(key)?.let {
 }
 
 private fun JsonObject.requireText(key: String): String = requireNotNull(text(key)) { "Missing $key" }
-private fun JsonObject.number(key: String, default: Int): Int = get(key)?.let {
+private fun JsonObject.number(key: String, default: Int): Int = optionalNumber(key) ?: default
+private fun JsonObject.optionalNumber(key: String): Int? = get(key)?.let {
     requireNotNull((it as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull) { "Expected an integer for $key" }
-} ?: default
+}
 private fun JsonObject.flag(key: String): Boolean? = get(key)?.let {
     requireNotNull((it as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull) { "Expected a boolean for $key" }
 }
 
 private fun textPage(text: String, input: JsonObject): JsonObject {
     val offset = input.number("offset", 0)
-    val limit = input.number("limit", 3000)
-    require(offset >= 0 && limit in 1..3000) { "Invalid text range" }
+    val rawLimit = input.number("limit", 4000)
+    require(offset >= 0 && rawLimit >= 0) { "Invalid text range: offset and limit must be >= 0" }
+    if (rawLimit == 0) {
+        return buildJsonObject {
+            put("length", text.length)
+            put("offset", offset.coerceAtMost(text.length))
+            put("text", "")
+            put("hasMore", offset < text.length)
+            put("nextOffset", offset.coerceAtMost(text.length))
+        }
+    }
+    val limit = rawLimit.coerceIn(1, 8000)
+    val safeOffset = offset.coerceAtMost(text.length)
+    val chunk = text.drop(safeOffset).take(limit)
+    val nextOffset = safeOffset + chunk.length
     return buildJsonObject {
         put("length", text.length)
-        put("offset", offset)
-        put("text", text.drop(offset).take(limit))
+        put("offset", safeOffset)
+        put("text", chunk)
+        put("hasMore", nextOffset < text.length)
+        put("nextOffset", nextOffset)
     }
 }
 
 private fun listPage(key: String, items: List<JsonObject>, input: JsonObject): JsonObject {
     val offset = input.number("offset", 0)
-    val limit = input.number("limit", 20)
-    require(offset >= 0 && limit in 1..40) { "Invalid list range" }
+    val rawLimit = input.number("limit", 20)
+    require(offset >= 0 && rawLimit >= 1) { "Invalid list range" }
+    val limit = rawLimit.coerceIn(1, 40)
+    val safeOffset = offset.coerceAtMost(items.size)
+    val slice = items.drop(safeOffset).take(limit)
+    val nextOffset = safeOffset + slice.size
     return buildJsonObject {
-        put(key, JsonArray(items.drop(offset).take(limit)))
+        put(key, JsonArray(slice))
         put("total", items.size)
-        put("offset", offset)
+        put("offset", safeOffset)
+        put("hasMore", nextOffset < items.size)
+        put("nextOffset", nextOffset)
+    }
+}
+
+internal fun buildFallbackPatchSummary(operations: List<SettingsPatchOperation>): String {
+    val sections = operations.mapNotNull { formatSnapshotSectionName(it.path) }.distinct()
+    return when {
+        sections.isEmpty() -> "修改 ${operations.size} 项设置"
+        sections.size == 1 -> "修改${sections.single()}（${operations.size} 项）"
+        else -> "修改${sections.take(2).joinToString("、")}${if (sections.size > 2) "等" else ""}（${operations.size} 项）"
     }
 }
 

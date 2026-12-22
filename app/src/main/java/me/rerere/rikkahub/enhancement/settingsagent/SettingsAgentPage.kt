@@ -92,6 +92,101 @@ private const val SNAPSHOT_LIST_HEADER_COUNT = 3
 private val SnapshotTimeFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
 
+private val LegacyPatchSummaryRegex = Regex("""^Before applying (\d+) settings operations?$""")
+private val LegacyRollbackSummaryRegex = Regex("""^Before restoring snapshot ([0-9a-fA-F-]+)$""")
+
+private val SnapshotSectionLabels = mapOf(
+    "providers" to "提供商",
+    "assistants" to "助手",
+    "lorebooks" to "世界书",
+    "modeInjections" to "模式注入",
+    "mcpServers" to "MCP 服务",
+    "displaySetting" to "界面设置",
+    "enhancementSetting" to "增强设置",
+    "quickMessages" to "快捷消息",
+    "customThemes" to "自定义主题",
+    "s3Config" to "S3 备份",
+    "webDavConfig" to "WebDAV 备份",
+    "searchServices" to "搜索服务",
+    "ttsProviders" to "语音合成",
+    "asrProviders" to "语音识别",
+    "mediaGenerationProviders" to "媒体生成",
+)
+
+private val SnapshotFieldLabels = mapOf(
+    "models" to "模型列表",
+    "apiKey" to "密钥",
+    "baseUrl" to "接口地址",
+    "customHeaders" to "请求头",
+    "name" to "名称",
+    "systemPrompt" to "系统提示词",
+    "enabledExtensionIds" to "扩展脚本",
+    "lorebookIds" to "世界书绑定",
+    "modeInjectionIds" to "模式绑定",
+    "entries" to "条目",
+    "content" to "正文内容",
+    "keys" to "关键词",
+    "enabled" to "开关",
+    "temperature" to "温度",
+    "topP" to "Top-P",
+    "contextMessageSize" to "上下文条数",
+    "regexes" to "正则替换",
+    "textHighlightRules" to "标点高亮",
+    "localTools" to "本地工具",
+    "mcpServers" to "MCP 服务",
+    "chatModelId" to "聊天模型",
+    "titleModelId" to "标题模型",
+    "reasoningLevel" to "思考强度",
+)
+
+internal fun formatSnapshotSectionName(path: String): String? {
+    val first = path.trimStart('/').substringBefore('/').substringBefore('[').takeIf { it.isNotBlank() } ?: return null
+    return SnapshotSectionLabels[first] ?: first
+}
+
+internal fun formatSnapshotSummary(summary: String): String {
+    val trimmed = summary.trim()
+    LegacyPatchSummaryRegex.matchEntire(trimmed)?.let { m ->
+        return "修改 ${m.groupValues[1]} 项配置"
+    }
+    LegacyRollbackSummaryRegex.matchEntire(trimmed)?.let { m ->
+        return "还原快照 #${m.groupValues[1].take(8)} 前自动备份"
+    }
+    return trimmed
+}
+
+internal fun formatReadableSnapshotPath(path: String): String {
+    val rawSegments = path.trimStart('/').split('/').filter { it.isNotBlank() }
+    if (rawSegments.isEmpty()) return "全局配置"
+    val parts = mutableListOf<String>()
+    var shortId: String? = null
+    rawSegments.forEachIndexed { index, raw ->
+        val seg = raw.replace("~1", "/").replace("~0", "~")
+        val idMatch = Regex("""^(.*)\[id=([^\]]+)]$""").matchEntire(seg)
+        if (idMatch != null) {
+            val prefix = idMatch.groupValues[1]
+            val idVal = idMatch.groupValues[2]
+            if (prefix.isNotBlank()) {
+                parts += (if (index == 0) SnapshotSectionLabels[prefix] else SnapshotFieldLabels[prefix]) ?: prefix
+            }
+            if (shortId == null) shortId = idVal.take(6)
+        } else if (seg == "-") {
+            parts += "新增项"
+        } else if (seg.all(Char::isDigit)) {
+            parts += "#${seg.toInt() + 1}"
+        } else {
+            parts += (if (index == 0) SnapshotSectionLabels[seg] else SnapshotFieldLabels[seg]) ?: seg
+        }
+    }
+    val head = parts.firstOrNull().orEmpty()
+    val tail = parts.drop(1)
+    return buildString {
+        append(head)
+        if (shortId != null) append(" #").append(shortId)
+        if (tail.isNotEmpty()) append(" · ").append(tail.joinToString(" / "))
+    }.ifBlank { path }
+}
+
 private fun formatSnapshotTime(epochMillis: Long): String =
     runCatching { SnapshotTimeFormatter.format(Instant.ofEpochMilli(epochMillis)) }
         .getOrElse { epochMillis.toString() }
@@ -245,7 +340,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "AI 配置修改记录与一键还原",
+                        text = "配置快照",
                         style = MaterialTheme.typography.titleSmallEmphasized,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -361,7 +456,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = target.summary,
+                                text = formatSnapshotSummary(target.summary),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -627,9 +722,10 @@ private fun SnapshotItemCard(
                 )
             }
 
-            if (meta.summary.isNotBlank()) {
+            val displaySummary = remember(meta.summary) { formatSnapshotSummary(meta.summary) }
+            if (displaySummary.isNotBlank()) {
                 Text(
-                    text = meta.summary,
+                    text = displaySummary,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
@@ -639,10 +735,11 @@ private fun SnapshotItemCard(
             }
 
             if (meta.changedPaths.isNotEmpty()) {
-                val visiblePaths = remember(meta.changedPaths) {
-                    meta.changedPaths.take(MAX_VISIBLE_PATHS)
+                val readablePaths = remember(meta.changedPaths) {
+                    meta.changedPaths.map(::formatReadableSnapshotPath).distinct()
                 }
-                val overflowCount = (meta.changedPaths.size - visiblePaths.size).coerceAtLeast(0)
+                val visiblePaths = readablePaths.take(MAX_VISIBLE_PATHS)
+                val overflowCount = (readablePaths.size - visiblePaths.size).coerceAtLeast(0)
 
                 FlowRow(
                     modifier = Modifier
@@ -651,7 +748,7 @@ private fun SnapshotItemCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    visiblePaths.forEach { path ->
+                    visiblePaths.forEach { label ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (highlighted) {
@@ -662,13 +759,11 @@ private fun SnapshotItemCard(
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ) {
                             Text(
-                                text = path,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                ),
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
                     }

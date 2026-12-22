@@ -113,4 +113,58 @@ class SettingsPathEngineTest {
             )
         }
     }
+
+    @Test
+    fun readPathIncludesIdentifyingObjectSummariesAndFitsLargeStructuredPayloads() {
+        val assistants = (1..12).map { index ->
+            Assistant(
+                name = "助手$index",
+                systemPrompt = "这是一段很长的设定正文".repeat(300),
+            )
+        }
+        val largeSettings = settings.copy(assistants = assistants)
+
+        val shallow = SettingsPathEngine.readPath(largeSettings, "/assistants", maxDepth = 1, limit = 12)
+        val firstSummary = shallow.getValue("value").jsonArray.first().jsonPrimitive.content
+        assertTrue(firstSummary.contains("name=助手1"))
+
+        val fullFit = SettingsPathEngine.readPath(largeSettings, "/assistants", maxDepth = 3, limit = 12)
+        assertNull(fullFit["truncated"])
+        assertEquals(JsonPrimitive(true), fullFit["nestedStringsPreviewed"])
+        assertEquals(12, fullFit.getValue("value").jsonArray.size)
+        assertTrue(fullFit.toString().encodeToByteArray().size < 24_000)
+
+        val clampedText = SettingsPathEngine.readPath(
+            largeSettings.copy(titlePrompt = "a".repeat(12_000)),
+            "/titlePrompt",
+            limit = 50_000,
+        )
+        assertEquals(8000, clampedText.getValue("value").jsonPrimitive.content.length)
+        assertEquals(JsonPrimitive(true), clampedText["hasMore"])
+        assertEquals(JsonPrimitive(8000), clampedText["nextOffset"])
+    }
+
+    @Test
+    fun formatsSnapshotSummariesAndReadablePaths() {
+        assertEquals("修改 3 项配置", formatSnapshotSummary("Before applying 3 settings operations"))
+        assertEquals("还原快照 #7939d705 前自动备份", formatSnapshotSummary("Before restoring snapshot 7939d705-1111-2222-3333-444444444444"))
+        assertEquals("为小说助手开启扩展", formatSnapshotSummary("为小说助手开启扩展"))
+        assertEquals(
+            "提供商 #ca40e0 · 模型列表",
+            formatReadableSnapshotPath("/providers/[id=ca40e000-4444-4c00-9a01-000000000000]/models"),
+        )
+        assertEquals(
+            "助手 #123456 · 扩展脚本",
+            formatReadableSnapshotPath("/assistants/[id=12345678-aaaa-bbbb-cccc-ddddeeeeffff]/enabledExtensionIds"),
+        )
+        assertEquals(
+            "修改世界书（2 项）",
+            buildFallbackPatchSummary(
+                listOf(
+                    SettingsPatchOperation("replace", "/lorebooks/[id=abc]/entries/0/content", JsonPrimitive("x")),
+                    SettingsPatchOperation("replace", "/lorebooks/[id=abc]/entries/1/content", JsonPrimitive("y")),
+                ),
+            ),
+        )
+    }
 }
