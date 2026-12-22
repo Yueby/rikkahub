@@ -460,10 +460,14 @@ private fun MessagePartsBlock(
                                     role = role,
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.displaySetting.bubbleOpacity),
                                     onClick = { onUserMessageClick?.invoke() },
-                                    // 用户气泡不占满整行，和助手的回复错开
-                                    modifier = Modifier
-                                        .padding(start = 24.dp)
-                                        .animateContentSize(),
+                                    // 用户气泡不占满整行，和助手的回复错开；启用 HTML 卡片时避免 animateContentSize 与 AndroidView 布局冲突
+                                    modifier = if (renderConfig?.enabled == true) {
+                                        Modifier.padding(start = 24.dp)
+                                    } else {
+                                        Modifier
+                                            .padding(start = 24.dp)
+                                            .animateContentSize()
+                                    },
                                 ) {
                                     MarkdownBlock(
                                         content = part.text.replaceRegexes(
@@ -531,7 +535,11 @@ private fun MessagePartsBlock(
                                                 ChatMessageBubble(
                                                     role = role,
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    modifier = if (hasHtmlCards) Modifier else Modifier.animateContentSize(),
+                                                    modifier = if (assistantRenderConfig?.enabled == true || hasHtmlCards) {
+                                                        Modifier
+                                                    } else {
+                                                        Modifier.animateContentSize()
+                                                    },
                                                 ) {
                                                     MarkdownBlock(
                                                         content = paragraph,
@@ -557,7 +565,11 @@ private fun MessagePartsBlock(
                                         cardPieces = cardPieces,
                                         cardMessageDepth = messageDepth,
                                         enableTextHighlight = enableTextHighlight,
-                                        modifier = if (hasHtmlCards) Modifier else Modifier.animateContentSize()
+                                        modifier = if (assistantRenderConfig?.enabled == true || hasHtmlCards) {
+                                            Modifier
+                                        } else {
+                                            Modifier.animateContentSize()
+                                        }
                                     )
                                 }
                             }
