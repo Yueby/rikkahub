@@ -179,13 +179,20 @@ jobs:
               "refactor": "⚡ 优化与重构",
               "style": "⚡ 优化与重构",
           }
-          prefix = re.compile(r"^([a-z]+)(?:\([^)]+\))?!?:\s+", re.IGNORECASE)
+          prefix = re.compile(r"^([a-z]+)(?:\(([^)]+)\))?!?:\s+(.+)$", re.IGNORECASE)
+          bump_only = re.compile(r"^(?:bump\s+version|升级版本号|版本升级)", re.IGNORECASE)
           for line in git("log", "--no-merges", "--format=%h%x09%s", revision).splitlines():
               commit, _, subject = line.partition("\t")
               match = prefix.match(subject)
               kind = match.group(1).lower() if match else ""
+              scope = (match.group(2) or "").strip().lower() if match else ""
+              text = match.group(3).strip() if match else subject.strip()
+              if kind == "chore" and (scope == "release" or bump_only.match(text)):
+                  continue
+              if not text:
+                  text = subject.strip()
               group = categories.get(kind, "📦 其他变更")
-              groups[group].append(f"- {subject} (`{commit}`)")
+              groups[group].append(f"- {text} (`{commit}`)")
 
           lines = []
           if notes := os.environ.get("RELEASE_NOTES", "").strip():
