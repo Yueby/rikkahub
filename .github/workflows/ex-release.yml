@@ -111,6 +111,10 @@ jobs:
       - name: Build GitHub APKs
         run: ./gradlew assembleGithubRelease
 
+      - name: Remove signing credentials
+        if: always()
+        run: rm -f -- app/app.key local.properties
+
       - name: Prepare release assets
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -143,22 +147,21 @@ jobs:
           tags = git("tag", "--merged", "HEAD", "--list", "*-ex.*", "--sort=-v:refname").splitlines()
           base = next((f"refs/tags/{candidate}" for candidate in tags if candidate != tag), "")
           if not base:
-              merge_base = git("merge-base", "HEAD", "origin/master", check=False)
-              if merge_base and merge_base != head:
-                  base = merge_base
-          if not base:
               first_ex_parents = git(
                   "log",
                   "--reverse",
+                  "--diff-filter=A",
                   "--format=%P",
-                  "-n",
-                  "1",
                   "--",
                   "app/src/main/java/me/rerere/rikkahub/enhancement/distribution/ExDistributionConfig.kt",
                   check=False,
               ).split()
               if first_ex_parents:
                   base = first_ex_parents[0]
+          if not base:
+              merge_base = git("merge-base", "HEAD", "origin/master", check=False)
+              if merge_base and merge_base != head:
+                  base = merge_base
           if not base:
               base = git("rev-parse", "--verify", "HEAD~20", check=False)
           revision = f"{base}..HEAD" if base else "HEAD"

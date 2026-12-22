@@ -1,7 +1,5 @@
 package me.rerere.rikkahub.enhancement.distribution
 
-import android.content.ContentValues
-import android.util.Log
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -16,7 +14,7 @@ import java.io.File
  * when restoring backups across coexisting installations.
  */
 object BackupPathMigrator {
-    private const val TAG = "BackupPathMigrator"
+    private const val MESSAGE_BATCH_SIZE = 50
 
     private val packageFilesDir = Regex(
         """^(file://)?/data/(?:user/\d+|data)/me\.rerere\.rikkahub(?:\.[A-Za-z0-9_]+)*/files/"""
@@ -55,18 +53,19 @@ object BackupPathMigrator {
 
     private fun JsonObject.migrateDistributionDefaults(): JsonObject {
         if (this["exDistribution"] == JsonPrimitive(true)) return this
-        return update("webServerPort") {
-            if (it == JsonPrimitive(8080)) JsonPrimitive(ExDistributionConfig.DEFAULT_WEB_SERVER_PORT) else it
-        }.update("webDavConfig") { config ->
+        fun migrateBackupPrefix(config: JsonElement): JsonElement =
             (config as? JsonObject)?.update("path") {
-                if (it ==
-                    JsonPrimitive("rikkahub_backups")) {
+                if (it == JsonPrimitive("rikkahub_backups")) {
                     JsonPrimitive(ExDistributionConfig.DEFAULT_BACKUP_PREFIX)
                 } else {
                     it
                 }
             } ?: config
-        }
+
+        return update("webServerPort") {
+            if (it == JsonPrimitive(8080)) JsonPrimitive(ExDistributionConfig.DEFAULT_WEB_SERVER_PORT) else it
+        }.update("webDavConfig", ::migrateBackupPrefix)
+            .update("s3Config", ::migrateBackupPrefix)
     }
 
     private fun rewriteParts(parts: JsonElement, migratePath: (JsonElement) -> JsonElement): JsonElement =
@@ -124,40 +123,38 @@ object BackupPathMigrator {
 
     fun migrateDatabase(db: SupportSQLiteDatabase, currentFilesDir: File): Int {
         val targetPath = currentFilesDir.absolutePath
-        val updates = mutableListOf<Pair<String, String>>()
-        db.query(
-            "SELECT id, messages FROM message_node WHERE messages LIKE '%me.rerere.rikkahub%/files/%'"
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val id = cursor.getString(0)
-                val messages = cursor.getString(1) ?: continue
-                val rewritten = rewriteMessagePaths(messages, targetPath)
-                if (rewritten != messages) {
-                    updates += id to rewritten
-                }
-            }
-        }
-        if (updates.isEmpty()) return 0
-
+        var migrated = 0
+        var lastRowId: Long? = null
         db.beginTransaction()
         try {
-            for ((id, rewritten) in updates) {
-                val values = ContentValues(1).apply {
-                    put("messages", rewritten)
+            while (true) {
+                val afterRowId = lastRowId
+                val updates = mutableListOf<Pair<Long, String>>()
+                val condition = if (afterRowId == null) "" else " AND rowid > ?"
+                val args = if (afterRowId == null) emptyArray<Any>() else arrayOf<Any>(afterRowId)
+                db.query(
+                    "SELECT rowid, messages FROM message_node WHERE messages LIKE '%me.rerere.rikkahub%/files/%'" +
+                        "$condition ORDER BY rowid LIMIT $MESSAGE_BATCH_SIZE",
+                    args,
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val rowId = cursor.getLong(0)
+                        lastRowId = rowId
+                        val messages = cursor.getString(1) ?: continue
+                        val rewritten = rewriteMessagePaths(messages, targetPath)
+                        if (rewritten != messages) updates += rowId to rewritten
+                    }
                 }
-                db.update(
-                    "message_node",
-                    android.database.sqlite.SQLiteDatabase.CONFLICT_NONE,
-                    values,
-                    "id = ?",
-                    arrayOf(id)
-                )
+                if (lastRowId == afterRowId) break
+                for ((rowId, rewritten) in updates) {
+                    db.execSQL("UPDATE message_node SET messages = ? WHERE rowid = ?", arrayOf<Any>(rewritten, rowId))
+                    migrated++
+                }
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        Log.i(TAG, "Migrated cross-package attachment paths in ${updates.size} message_node rows")
-        return updates.size
+        return migrated
     }
 }

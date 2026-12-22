@@ -474,7 +474,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                                 onCheckedChange = {
                                     updateDisplaySetting(displaySetting.copy(enableHtmlCardCommunityCompat = it))
                                 },
-                                supportingContent = { Text("兼容常见变量读写与基础斜杠命令") },
+                                supportingContent = { Text("允许兼容卡片读取近期聊天消息，并使用常见变量读写和基础斜杠命令") },
                                 headlineContent = { Text("启用社区前端卡兼容 API") },
                             )
                         }
@@ -596,9 +596,11 @@ private fun replaceCustomChatFontInternal(fontDir: File, tempFile: File, targetF
 }
 
 private fun deleteCustomChatFontInternal(context: Context, relativePath: String) {
-    val filesDir = runCatching { context.filesDir.canonicalFile }.getOrNull() ?: return
-    val fontFile = runCatching { File(filesDir, relativePath).canonicalFile }.getOrNull() ?: return
-    if (fontFile.path.startsWith("${filesDir.path}${File.separator}")) {
-        fontFile.delete()
-    }
+    deletableCustomChatFont(context.filesDir, relativePath)?.delete()
 }
+
+internal fun deletableCustomChatFont(filesDir: File, relativePath: String): File? = runCatching {
+    val fontDir = File(filesDir.canonicalFile, FileFolders.FONTS)
+    val fontFile = File(filesDir, relativePath).canonicalFile
+    fontFile.takeIf { it.isFile && it.toPath().startsWith(fontDir.toPath()) }
+}.getOrNull()
