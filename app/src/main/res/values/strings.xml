@@ -475,6 +475,10 @@
   <string name="prompt_page_constant_active_desc">Trigger without keyword matching</string>
   <string name="prompt_page_delete">Delete</string>
   <string name="prompt_page_description">Description</string>
+  <string name="prompt_page_duplicate_entry">Duplicate</string>
+  <string name="prompt_page_entry_copy_name_format">%s (Copy)</string>
+  <string name="prompt_page_set_constant_active">Set Always Active</string>
+  <string name="prompt_page_unset_constant_active">Disable Always Active</string>
   <string name="prompt_page_disabled">Disabled</string>
   <string name="prompt_page_edit">Edit</string>
   <string name="prompt_page_edit_entry">Edit Entry</string>

@@ -466,6 +466,10 @@
   <string name="prompt_page_constant_active_desc">Срабатывание без совпадения ключевых слов</string>
   <string name="prompt_page_delete">Удалить</string>
   <string name="prompt_page_description">Описание</string>
+  <string name="prompt_page_duplicate_entry">Дублировать</string>
+  <string name="prompt_page_entry_copy_name_format">%s (копия)</string>
+  <string name="prompt_page_set_constant_active">Включить «Всегда активно»</string>
+  <string name="prompt_page_unset_constant_active">Отключить «Всегда активно»</string>
   <string name="prompt_page_disabled">Отключено</string>
   <string name="prompt_page_edit">Редактировать</string>
   <string name="prompt_page_edit_entry">Редактировать запись</string>

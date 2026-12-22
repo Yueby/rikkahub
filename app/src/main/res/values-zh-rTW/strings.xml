@@ -466,6 +466,10 @@
   <string name="prompt_page_constant_active_desc">無需關鍵字配對即可觸發</string>
   <string name="prompt_page_delete">刪除</string>
   <string name="prompt_page_description">說明</string>
+  <string name="prompt_page_duplicate_entry">複製條目</string>
+  <string name="prompt_page_entry_copy_name_format">%s（副本）</string>
+  <string name="prompt_page_set_constant_active">設為持續啟用</string>
+  <string name="prompt_page_unset_constant_active">取消持續啟用</string>
   <string name="prompt_page_disabled">已停用</string>
   <string name="prompt_page_edit">編輯</string>
   <string name="prompt_page_edit_entry">編輯項目</string>
