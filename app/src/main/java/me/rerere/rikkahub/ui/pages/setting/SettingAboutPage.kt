@@ -250,7 +250,7 @@ fun SettingAboutPage() {
                                 leadingContent = { CardGroupIcon(HugeIcons.Download01, containerColor = containerColor, contentColor = contentColor) },
                                 supportingContent = {
                                     Text(
-                                        if (checkingUpdate) "正在检查更新…" else "当前 ${BuildConfig.VERSION_NAME} · 从 GitHub 检查新版",
+                                        if (checkingUpdate) "正在检查更新…" else "从 GitHub 检查最新版本",
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -282,12 +282,12 @@ fun SettingAboutPage() {
                     } else {
                         "https://docs.rikka-ai.com/introduction"
                     }
-                    CardGroup(title = { Text("上游项目与文档") }) {
+                    CardGroup(title = { Text("项目与文档") }) {
                         item(
-                            onClick = { context.openUrl("https://github.com/rikkahub/rikkahub") },
+                            onClick = { context.openUrl(ExDistributionConfig.REPO_URL) },
                             leadingContent = { CardGroupIcon(HugeIcons.Github, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("https://github.com/rikkahub/rikkahub") },
-                            headlineContent = { Text("上游项目 (RikkaHub)") },
+                            supportingContent = { Text(ExDistributionConfig.REPO_URL) },
+                            headlineContent = { Text(stringResource(R.string.about_page_github)) },
                         )
                         item(
                             onClick = { context.openUrl(docUrl) },
@@ -296,10 +296,10 @@ fun SettingAboutPage() {
                             headlineContent = { Text("使用文档") },
                         )
                         item(
-                            onClick = { context.openUrl("https://github.com/rikkahub/rikkahub/blob/master/LICENSE") },
+                            onClick = { context.openUrl(ExDistributionConfig.LICENSE_URL) },
                             leadingContent = { CardGroupIcon(HugeIcons.File02, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("https://github.com/rikkahub/rikkahub/blob/master/LICENSE") },
-                            headlineContent = { Text("开源协议") },
+                            supportingContent = { Text(ExDistributionConfig.LICENSE_URL) },
+                            headlineContent = { Text(stringResource(R.string.about_page_license)) },
                         )
                     }
                 }

@@ -45,15 +45,30 @@ class ToasterState internal constructor(
     }
 
     private fun enqueue(message: String, type: ToastType, duration: Duration): ToastItem {
-        val item = ToastItem(id = nextId.getAndIncrement(), message = message, type = type)
+        if (duration.isFinite()) {
+            val existing = items.lastOrNull {
+                it.visibleState.targetState && it.message == message && it.type == type && it.duration.isFinite()
+            }
+            if (existing != null) {
+                existing.job?.cancel()
+                existing.job = scope.launch {
+                    delay(duration)
+                    dismiss(existing)
+                }
+                return existing
+            }
+        }
+        val item = ToastItem(id = nextId.getAndIncrement(), message = message, type = type, duration = duration)
         items.add(item)
         // 超出可见数量时让最早的先退出
         items.filter { it.visibleState.targetState }
             .dropLast(maxVisibleToasts)
             .forEach { dismiss(it) }
-        item.job = scope.launch {
-            delay(duration)
-            dismiss(item)
+        if (duration.isFinite()) {
+            item.job = scope.launch {
+                delay(duration)
+                dismiss(item)
+            }
         }
         return item
     }
@@ -84,6 +99,7 @@ internal class ToastItem(
     val id: Long,
     val message: String,
     val type: ToastType,
+    val duration: Duration,
 ) {
     val visibleState = MutableTransitionState(false).apply { targetState = true }
     var job: Job? = null

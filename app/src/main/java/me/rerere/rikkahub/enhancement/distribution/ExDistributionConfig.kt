@@ -11,6 +11,8 @@ import me.rerere.rikkahub.BuildConfig
 object ExDistributionConfig {
     const val ENABLE_UPDATE_CHECK = true
     const val UPDATE_GITHUB_REPO = "Yueby/rikkahub"
+    const val REPO_URL = "https://github.com/$UPDATE_GITHUB_REPO"
+    const val LICENSE_URL = "$REPO_URL/blob/master/LICENSE"
     const val UPDATE_API_URL = "https://api.github.com/repos/$UPDATE_GITHUB_REPO/releases/latest"
     const val DEFAULT_BACKUP_PREFIX = "rikkahub_ex_backups"
     const val DEFAULT_WEB_SERVER_PORT = 8081
