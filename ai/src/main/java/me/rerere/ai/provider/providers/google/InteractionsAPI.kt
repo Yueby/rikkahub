@@ -22,6 +22,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import me.rerere.ai.agent.isAdmissionTimeout
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
@@ -54,8 +55,8 @@ import me.rerere.ai.util.logRequestBody
 import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
-import me.rerere.ai.util.parseErrorDetail
-import me.rerere.ai.util.stringSafe
+import me.rerere.ai.util.sseFailure
+import me.rerere.ai.util.toHttpException
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
@@ -110,10 +111,12 @@ internal class InteractionsAPI(
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
-                if (KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                val body = runCatching { response.body.string() }.getOrNull()
+                val exception = response.toHttpException(body)
+                if (KeyRoulette.isKeyLevelFailureStatus(response.code) && !exception.isAdmissionTimeout()) {
                     onKeyLevelFailure(providerSetting, request, params.sessionId)
                 }
-                throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
+                throw exception
             }
             val bodyJson = json.parseToJsonElement(response.body.string()).jsonObject
             parseInteraction(bodyJson, fallbackModel = params.model.modelId)
@@ -159,23 +162,14 @@ internal class InteractionsAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                var exception = t
-                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                val exception = sseFailure(t, response)
+                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code) &&
+                    !exception.isAdmissionTimeout()
+                ) {
                     onKeyLevelFailure(providerSetting, request, params.sessionId)
                 }
 
-                val bodyRaw = response?.body?.stringSafe()
-                try {
-                    if (!bodyRaw.isNullOrBlank()) {
-                        exception = json.parseToJsonElement(bodyRaw).parseErrorDetail()
-                    } else if (t == null && response != null) {
-                        exception = Exception("Unknown error: ${response.code}")
-                    }
-                } catch (e: Throwable) {
-                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
-                } finally {
-                    close(exception ?: Exception("Stream failed"))
-                }
+                close(exception)
             }
 
             override fun onClosed(eventSource: EventSource) {

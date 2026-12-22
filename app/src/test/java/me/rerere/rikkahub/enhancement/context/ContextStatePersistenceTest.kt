@@ -1,6 +1,11 @@
 package me.rerere.rikkahub.enhancement.context
 
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.db.dao.MemoryDAO
+import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
+import me.rerere.rikkahub.data.repository.MemoryRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -8,6 +13,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.uuid.Uuid
 
 class ContextStatePersistenceTest {
     @get:Rule
@@ -125,6 +132,49 @@ class ContextStatePersistenceTest {
     }
 
     @Test
+    fun memoryRepositoryInvalidatesDiskSnapshotsOffTheCallerThreadBeforeReturning() = runBlocking {
+        val initial = ContextStatePersistence(folder.root)
+        seed(initial)
+        initial.flush()
+
+        val caller = Thread.currentThread()
+        val scanThreads = CopyOnWriteArrayList<Thread>()
+        val monitoredDirectory = object : File(folder.root.path) {
+            override fun listFiles(): Array<File>? {
+                scanThreads += Thread.currentThread()
+                return super.listFiles()
+            }
+        }
+        val repository = MemoryRepository(object : MemoryDAO {
+            override fun getFilesOfAssistantFlow(assistantId: String) = flowOf(emptyList<MemoryFileEntity>())
+            override suspend fun getFilesOfAssistant(assistantId: String) = emptyList<MemoryFileEntity>()
+            override suspend fun getFile(assistantId: String, path: String) = MemoryFileEntity(assistantId, path)
+            override suspend fun upsertFile(file: MemoryFileEntity) = Unit
+            override suspend fun upsertFiles(files: List<MemoryFileEntity>) = Unit
+            override suspend fun deleteFile(assistantId: String, path: String) = Unit
+            override suspend fun deleteFilesOfAssistant(assistantId: String) = Unit
+        })
+        ContextStatePersistence.init(monitoredDirectory)
+        try {
+            repository.deleteFile("library", "/deleted.md")
+            assertTrue(scanThreads.isNotEmpty())
+            assertTrue(scanThreads.none { it === caller })
+            val afterPath = ConversationAnchorStore(persistence = ContextStatePersistence(folder.root))
+            assertFalse("deleted state" in afterPath.apply(conversationId, messages).last().toText())
+
+            scanThreads.clear()
+            repository.deleteFilesOfAssistant("library")
+            assertTrue(scanThreads.isNotEmpty())
+            assertTrue(scanThreads.none { it === caller })
+            val afterLibrary = ConversationAnchorStore(persistence = ContextStatePersistence(folder.root))
+            assertFalse("recall" in afterLibrary.apply(conversationId, messages).last().toText())
+        } finally {
+            ConversationContextAnchors.defaultStore.clear(conversationId)
+            ContextStatePersistence.init(null)
+        }
+    }
+
+    @Test
     fun clearDeletesSnapshotAndCancelsPendingWrite() {
         val initial = ContextStatePersistence(folder.root)
         val anchors = seed(initial)
@@ -149,6 +199,48 @@ class ContextStatePersistenceTest {
         persistence.flush()
         assertTrue(parent.listFiles()!!.isEmpty())
         assertTrue("deleted state" in store.apply(id, messages).last().toText())
+    }
+
+    @Test
+    fun restoreClearsSnapshotsBeforeTheyCanBeLoadedAgain() {
+        val stateDir = folder.newFolder("context_state")
+        val initial = ContextStatePersistence(stateDir)
+        seed(initial)
+        watermarks(initial).resolveEffectiveCutoff(conversationId, messages, 1)
+        initial.flush()
+
+        ContextStatePersistence.clearAfterRestore(stateDir)
+
+        assertFalse(stateDir.exists())
+        val restarted = ContextStatePersistence(stateDir)
+        assertEquals(messages, ConversationAnchorStore(persistence = restarted).apply(conversationId, messages))
+        assertEquals(0, watermarks(restarted, mediaThreshold = 2).resolveEffectiveCutoff(conversationId, messages, 2))
+    }
+
+    @Test
+    fun flushRetainsOnlyWritesThatFailed() {
+        val persistence = ContextStatePersistence(folder.root)
+        val blockedName = "${conversationId.encodeToByteArray().toHexString()}.json.tmp"
+        val blocked = folder.newFolder(blockedName)
+        val marker = File(blocked, "marker").apply { writeText("block the temporary file") }
+        val snapshot = ContextStatePersistence.Snapshot(pruningWatermark = Uuid.random())
+        val other = "other"
+        persistence.save(conversationId, snapshot)
+        persistence.save(other, snapshot)
+        persistence.flush()
+
+        val firstRead = ContextStatePersistence(folder.root)
+        assertEquals(null, firstRead.load(conversationId)?.pruningWatermark)
+        assertEquals(snapshot, firstRead.load(other))
+
+        assertTrue(File(folder.root, "${other.encodeToByteArray().toHexString()}.json").delete())
+        assertTrue(marker.delete())
+        assertTrue(blocked.delete())
+        persistence.flush()
+
+        val secondRead = ContextStatePersistence(folder.root)
+        assertEquals(snapshot, secondRead.load(conversationId))
+        assertEquals(null, secondRead.load(other)?.pruningWatermark)
     }
 
     private fun seed(

@@ -146,7 +146,7 @@ class ResponseAPI(
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
-                val body = response.body.string()
+                val body = runCatching { response.body.string() }.getOrNull()
                 val exception = response.toHttpException(body, "Failed to get response: ${response.code} $body")
                 if (KeyRoulette.isKeyLevelFailureStatus(response.code) && !exception.isAdmissionTimeout()) {
                     endpoint.onKeyLevelFailure?.invoke()

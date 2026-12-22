@@ -61,6 +61,64 @@ class LorebookAgentToolsTest {
     }
 
     @Test
+    fun searchRedactsEmbeddedCredentialsBeforeMatchingAndTruncating() = withTools {
+        val credentials = listOf(
+            "embedded-user:embedded-pass",
+            "bearer-value",
+            "sk-abcdefghijklmnop",
+            "ghp_abcdefghijklmnopqrst",
+            "AIzaabcdefghijklmnopqrst",
+            "xoxb-1234567890",
+            "assigned-key",
+            "assigned-password",
+            "assigned-secret",
+            "assigned-authorization",
+            "quoted-relative-key",
+            "bare-relative-token",
+            "dXNlcjpwYXNz",
+            "YTpi",
+            "digest-alice",
+            "digest-nonce",
+            "digest-resp123",
+        )
+        val content = """
+            Visit https://${credentials[0]}@example.test/path
+            Send Bearer ${credentials[1]}
+            Tokens ${credentials[2]} ${credentials[3]} ${credentials[4]} ${credentials[5]}
+            environment: api_key=${credentials[6]}
+            password: ${credentials[7]}
+            secret=${credentials[8]}
+            authorization: Basic ${credentials[9]}
+            fetch("/v1/chat?api_key=${credentials[10]}")
+            fetch('api/chat?token=${credentials[11]}&keep=1')
+            header Basic ${credentials[12]}
+            short Basic ${credentials[13]}
+            Digest username="${credentials[14]}", nonce="${credentials[15]}", response="${credentials[16]}"
+            Basic setup helper
+        """.trimIndent()
+        val entry = river.copy(content = content)
+        store.update { it.copy(lorebooks = listOf(atlas.copy(entries = listOf(entry)))) }
+
+        val result = call(LOREBOOK_SEARCH, """{"query":"example.test","include_content":true}""")
+        val preview = result["entries"]!!.jsonArray.single().jsonObject.text("contentPreview")
+        assertTrue(preview.startsWith("Visit https://[REDACTED]@example.test/path"))
+        assertTrue(preview.contains("""fetch("/v1/chat?api_key=[REDACTED]")"""))
+        assertTrue(preview.contains("""fetch('api/chat?token=[REDACTED]&keep=1')"""))
+        assertTrue(preview.contains("short Basic [REDACTED]"))
+        assertTrue(preview.contains("Digest [REDACTED]"))
+        assertTrue(preview.contains("Basic setup helper"))
+        for (credential in credentials) {
+            assertFalse(credential, preview.contains(credential))
+            assertTrue(credential, call(LOREBOOK_SEARCH, """{"query":"$credential"}""").entryNames().isEmpty())
+        }
+        val truncated = call(LOREBOOK_SEARCH, """{"include_content":true,"max_content_chars":19}""")
+        assertEquals(
+            "Visit https://[REDA",
+            truncated["entries"]!!.jsonArray.single().jsonObject.text("contentPreview"),
+        )
+    }
+
+    @Test
     fun createsAndUpdatesEntryAndRollsBackToPreviousState() = withTools {
         val invalid = call(LOREBOOK_UPSERT_ENTRY, """{"lorebook_id":"world atlas","name":"Village"}""")
         assertTrue("error" in invalid)

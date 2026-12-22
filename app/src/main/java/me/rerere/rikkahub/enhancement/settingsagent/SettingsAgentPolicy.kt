@@ -212,6 +212,47 @@ private fun JsonObject.secretField(key: String, container: String): Boolean {
 
 fun redactJson(element: JsonElement): JsonElement = redact(element, "")
 
+private val freeTextUrl = Regex(
+    """(?:\b[a-z][a-z0-9+.-]*://|(?<![^\s"'`(\[{:=])(?:/|\{\{))[^\s<>"'`)\]]+""",
+    RegexOption.IGNORE_CASE,
+)
+private val freeTextQuerySecret = Regex(
+    """([?&][^=&#\s<>"'`)\]]*(?:${querySecrets.joinToString("|")})[^=&#\s<>"'`)\]]*=)""" +
+        """(\[REDACTED\]|[^&#\s<>"'`)\]]+)""",
+    RegexOption.IGNORE_CASE,
+)
+private val freeTextAuthScheme = Regex(
+    """(\b(?i:Bearer)[ \t]+)[^\s"',;<>`)\]]+|""" +
+        """(\b(?i:Digest)[ \t]+)(?:[A-Za-z0-9_-]+[ \t]*=[ \t]*(?:\\?"(?:\\.|[^"\\\r\n])*\\?"|'[^'\r\n]*'|[^\s,"'<>`)\]\r\n]+)(?:[ \t]*,[ \t]*)*)+|""" +
+        """(\b(?i:Basic)[ \t]+)(?:[A-Za-z0-9._-]+:[^\s"',;<>`)\]]+|(?=[A-Za-z0-9+/=_-]*[0-9=+/:-]|(?=[A-Za-z]*[a-z])[A-Za-z]+[A-Z])[A-Za-z0-9+/=_-]{4,})""",
+)
+private val freeTextKnownToken = Regex(
+    """\b(?:sk-[A-Za-z0-9_-]{6,}|ghp_[A-Za-z0-9]{6,}|AIza[A-Za-z0-9_-]{6,}|xox[baprs]-[A-Za-z0-9-]{6,})"""
+)
+private val freeTextSecretKeys = (sensitiveKeys + setOf("proxyauthorization", "setcookie"))
+    .sortedByDescending { it.length }
+    .joinToString("|") { it.toList().joinToString("[-_]?") }
+private val freeTextAssignment = Regex(
+    """(?<![\w?&-])(["'`]?(?:$freeTextSecretKeys)\b["'`]?[ \t]*[=:][ \t]*)[^\r\n]+""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun redactFreeTextSecrets(text: String): String {
+    val replacement = "[REDACTED]"
+    val urlsRedacted = freeTextUrl.replace(text) { match ->
+        JsonPrimitive(match.value).credentialUrl("url")
+            ?.mapSecrets { _, value, _ -> if (value.isEmpty()) value else replacement }
+            ?: match.value
+    }
+    val queryRedacted = freeTextQuerySecret.replace(urlsRedacted) { "${it.groupValues[1]}$replacement" }
+    val authRedacted = freeTextAuthScheme.replace(queryRedacted) { match ->
+        val prefix = match.groupValues[1].ifEmpty { match.groupValues[2] }.ifEmpty { match.groupValues[3] }
+        "$prefix$replacement"
+    }
+    val tokensRedacted = freeTextKnownToken.replace(authRedacted, replacement)
+    return freeTextAssignment.replace(tokensRedacted) { "${it.groupValues[1]}$replacement" }
+}
+
 internal fun redactUrlPreview(value: JsonElement, key: String): JsonElement? =
     value.credentialUrl(key)?.let { redact(value, key) }
         ?: (value as? JsonPrimitive)?.takeIf { it.isString && (it.content.startsWith("/") || it.content.startsWith("{{")) }

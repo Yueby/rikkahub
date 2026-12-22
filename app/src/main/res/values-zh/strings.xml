@@ -2256,6 +2256,9 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_ext_kv_cleared">已清空全部 KV 数据</string>
   <string name="ex_ext_clear_failed">清空失败：%1$s</string>
   <string name="ex_ext_clear_kv_confirm">确定要清空「%1$s」保存的全部 %2$d 条 KV 数据吗？此操作无法撤销。</string>
+  <string name="ex_ext_session_kv_label">会话存储（%1$d 个会话）</string>
+  <string name="ex_ext_clear_session_kv_title">清空会话存储</string>
+  <string name="ex_ext_clear_session_kv_confirm">确定要清空「%1$s」在全部 %2$d 个会话中的独立存储数据吗？此操作无法撤销。</string>
   <string name="ex_ext_sample_new_version">内置示例扩展有新版本</string>
   <string name="ex_ext_sample_version_change">当前 v%1$s → 最新 v%2$s</string>
   <string name="ex_ext_name">名称</string>

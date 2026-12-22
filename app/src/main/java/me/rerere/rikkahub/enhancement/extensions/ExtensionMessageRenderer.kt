@@ -25,8 +25,27 @@ object ExtensionMessageRenderer {
         text: String,
         depth: Int,
         role: String,
+        conversationId: String? = null,
+        assistantId: String? = null,
+    ): ExtensionRenderResult = render(
+        ExtensionRepository.forContext(context),
+        extensionIds,
+        text,
+        depth,
+        role,
+        conversationId,
+        assistantId,
+    )
+
+    internal suspend fun render(
+        repository: ExtensionRepository,
+        extensionIds: Set<String>,
+        text: String,
+        depth: Int,
+        role: String,
+        conversationId: String? = null,
+        assistantId: String? = null,
     ): ExtensionRenderResult = withContext(Dispatchers.Default) {
-        val repository = ExtensionRepository.forContext(context)
         val initialRevision = revision.value
         val extensions = repository.selected(extensionIds, ExtensionCapability.RENDER)
         if (extensions.isEmpty()) return@withContext ExtensionRenderResult(text, transformed = false)
@@ -35,13 +54,15 @@ object ExtensionMessageRenderer {
             extensions.map { it.manifest.id to it.manifest.version },
             depth,
             role,
+            conversationId,
+            assistantId,
             MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toList(),
         )
         synchronized(cache) {
             if (initialRevision == revision.value) cache[key]?.let { return@withContext it }
         }
         val runtime = repository.runtime
-        val rendered = applyExtensions(runtime, extensions, text, depth, role)
+        val rendered = applyExtensions(runtime, extensions, text, depth, role, conversationId, assistantId)
         synchronized(cache) {
             if (initialRevision == revision.value) {
                 cache[key] = rendered
@@ -57,11 +78,20 @@ object ExtensionMessageRenderer {
         text: String,
         depth: Int,
         role: String,
+        conversationId: String? = null,
+        assistantId: String? = null,
     ): ExtensionRenderResult {
         var transformed = false
         var output = text
         for (extension in extensions) {
-            val next = runtime.runRender(extension, output, depth, role)
+            val next = runtime.runRender(
+                extension,
+                output,
+                depth,
+                role,
+                conversationId = conversationId,
+                assistantId = assistantId,
+            )
             transformed = transformed || next != output
             output = next
         }
@@ -147,6 +177,8 @@ object ExtensionMessageRenderer {
         val extensions: List<Pair<String, String>>,
         val depth: Int,
         val role: String,
+        val conversationId: String?,
+        val assistantId: String?,
         val textHash: List<Byte>,
     )
 }

@@ -83,6 +83,31 @@ class BackupPreviewTest {
     }
 
     @Test
+    fun skipsDeeplyNestedUnknownFields() {
+        val nested = "[".repeat(512) + "0" + "]".repeat(512)
+        val summary = inspect("settings.json" to """{"assistants":[{}],"ignored":$nested}""")
+
+        assertTrue(summary.hasSettings)
+        assertFalse(summary.hasReadableSettings)
+        assertNull(summary.assistantCount)
+    }
+
+    @Test
+    fun countsLargeArraysAndSkipsLargeStringsWithoutBuildingAJsonTree() {
+        val array = """{"nested":[1,2]},""".repeat(250_000) + "null"
+        val largeString = "x".repeat(8 * 1024 * 1024)
+        val summary = inspect(
+            "settings.json" to
+                """{"ignored":"$largeString","assist\u0061nts":[$array],"providers":[],"exDistribution":"true"}""",
+        )
+
+        assertTrue(summary.hasReadableSettings)
+        assertEquals(250_001, summary.assistantCount)
+        assertEquals(0, summary.providerCount)
+        assertFalse(summary.isExBackup)
+    }
+
+    @Test
     fun countsRestorableAttachmentsAndExtensionsSeparately() {
         val summary = inspect(
             "extensions/one/package.json" to "{}",

@@ -59,9 +59,17 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
         return importFromBytes(fileName, bytes)
     }
 
-    suspend fun checkAndUpdateFromUrl(id: String): UpdateExtensionResult {
+    suspend fun checkAndUpdateFromUrl(id: String): UpdateExtensionResult = checkAndUpdateFromUrl(
+        id,
+        ::downloadExtension
+    )
+
+    internal suspend fun checkAndUpdateFromUrl(
+        id: String,
+        download: suspend (String) -> Pair<String, ByteArray>,
+    ): UpdateExtensionResult {
         val baseline = access { requireNotNull(installedWithId(id)) { "Unknown extension: $id" } }
-        val (fileName, bytes) = downloadExtension(baseline.manifest.updateUrl)
+        val (fileName, bytes) = download(baseline.manifest.updateUrl)
         return access {
             val current = installedWithId(id)
             check(current == baseline) { "检查期间扩展已发生变化，请重试" }
@@ -75,6 +83,8 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
                 (!manifest.permissions.kv || granted.kv) &&
                     granted.allowedDomains.containsAll(manifest.permissions.allowedDomains)
             ) { "更新包请求了额外权限，请先检查并授权" }
+            val added = manifest.capabilities - baseline.manifest.capabilities
+            require(added.isEmpty()) { "Extension update requests new capabilities: ${added.joinToString()}" }
             validateManifest(manifest)
             validateSource(source)
             install(manifest, source, baseline.installedAt)

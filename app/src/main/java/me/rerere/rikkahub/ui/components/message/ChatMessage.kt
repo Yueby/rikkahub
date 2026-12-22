@@ -495,10 +495,17 @@ private fun MessagePartsBlock(
                                     val repository = remember(context) { ExtensionRepository.forContext(context) }
                                     val installed by repository.extensionsFlow.collectAsState()
                                     val revision by ExtensionMessageRenderer.revisionFlow.collectAsState()
-                                    key(repository, installed, extensionIds, regexedText) {
-                                        produceState(ExtensionRenderResult(regexedText, transformed = false), revision, messageDepth) {
+                                    val renderConversationId = cardMessageKey.substringBefore(':').takeIf { it.isNotEmpty() }
+                                    val renderAssistantId = assistant?.id?.toString()
+                                    key(repository, installed, extensionIds, regexedText, renderConversationId, renderAssistantId) {
+                                        produceState(
+                                            ExtensionRenderResult(regexedText, transformed = false),
+                                            revision, messageDepth, renderConversationId, renderAssistantId,
+                                        ) {
                                             value = ExtensionMessageRenderer.render(
                                                 context, extensionIds, regexedText, messageDepth, "assistant",
+                                                conversationId = renderConversationId,
+                                                assistantId = renderAssistantId,
                                             )
                                         }.value
                                     }

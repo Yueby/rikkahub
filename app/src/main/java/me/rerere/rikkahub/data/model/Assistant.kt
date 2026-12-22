@@ -82,6 +82,7 @@ data class AssistantRegex(
     val visualOnly: Boolean = false, // 是否仅在视觉上影响
     val minDepth: Int? = null,
     val maxDepth: Int? = null,
+    val replaceAll: Boolean = true,
 )
 
 // 流式输出时每个chunk都会调用replaceRegexes，正则必须缓存编译结果，
@@ -112,10 +113,11 @@ fun String.replaceRegexes(
         if (regex.enabled && regex.visualOnly == visual && scope in regex.affectingScope && depthMatches) {
             val compiled = compileRegexCached(regex.findRegex) ?: return@fold acc
             try {
-                acc.replace(
-                    regex = compiled,
-                    replacement = regex.replaceString,
-                )
+                if (regex.replaceAll) {
+                    acc.replace(compiled, regex.replaceString)
+                } else {
+                    acc.replaceFirst(compiled, regex.replaceString)
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
                 // 替换字符串可能引用不存在的分组，失败时返回原字符串
@@ -209,6 +211,8 @@ sealed class PromptInjection {
         val caseSensitive: Boolean = false, // 大小写敏感
         val scanDepth: Int = 4, // 扫描最近N条消息
         val constantActive: Boolean = false, // 常驻激活（无需匹配）
+        val secondaryKeywords: List<String> = emptyList(),
+        val selectiveLogic: Int = 0,
     ) : PromptInjection()
 }
 
@@ -233,24 +237,21 @@ data class Lorebook(
 fun PromptInjection.RegexInjection.isTriggered(context: String): Boolean {
     if (!enabled) return false
     if (constantActive) return true
-    if (keywords.isEmpty()) return false
+    if (keywords.none { matchesKeyword(it, context) }) return false
+    if (secondaryKeywords.isEmpty()) return true
 
-    return keywords.any { keyword ->
-        if (useRegex) {
-            try {
-                val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
-                Regex(keyword, options).containsMatchIn(context)
-            } catch (e: Exception) {
-                false
-            }
-        } else {
-            if (caseSensitive) {
-                context.contains(keyword)
-            } else {
-                context.contains(keyword, ignoreCase = true)
-            }
-        }
+    return when (selectiveLogic) {
+        1 -> !secondaryKeywords.all { matchesKeyword(it, context) } // NOT_ALL
+        2 -> secondaryKeywords.none { matchesKeyword(it, context) } // NOT_ANY
+        3 -> secondaryKeywords.all { matchesKeyword(it, context) } // AND_ALL
+        else -> secondaryKeywords.any { matchesKeyword(it, context) } // AND_ANY
     }
+}
+
+internal fun PromptInjection.RegexInjection.matchesKeyword(keyword: String, context: String): Boolean {
+    if (!useRegex) return context.contains(keyword, ignoreCase = !caseSensitive)
+    val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+    return runCatching { Regex(keyword, options).containsMatchIn(context) }.getOrDefault(false)
 }
 
 /**
@@ -265,7 +266,7 @@ fun extractContextForMatching(
     scanDepth: Int
 ): String {
     return messages
-        .takeLast(scanDepth)
+        .takeLast(scanDepth.coerceAtLeast(0))
         .joinToString("\n") { it.toText() }
 }
 

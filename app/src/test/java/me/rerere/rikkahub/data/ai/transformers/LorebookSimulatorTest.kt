@@ -66,6 +66,34 @@ class LorebookSimulatorTest {
     }
 
     @Test
+    fun treatsNegativeScanDepthLikeZero() {
+        val legacy = RegexInjection(keywords = listOf("forest"), scanDepth = -4)
+        val zero = legacy.copy(scanDepth = 0)
+        val constant = legacy.copy(scanDepth = -1, constantActive = true)
+        val result = simulateLorebookTriggers(Lorebook(entries = listOf(legacy, zero, constant)), "forest")
+
+        assertEquals(listOf(constant), result.matches.map { it.entry })
+    }
+
+    @Test
+    fun appliesAllSelectiveModesAfterMatchingThePrimaryKeyword() {
+        val entry = RegexInjection(keywords = listOf("forest"), secondaryKeywords = listOf("river", "path"))
+        val entries = (0..3).map { entry.copy(selectiveLogic = it) }
+        val book = Lorebook(entries = entries)
+
+        fun modes(input: String) = simulateLorebookTriggers(book, input).matches.map { it.entry.selectiveLogic }
+
+        assertEquals(emptyList<Int>(), modes("river path"))
+        assertEquals(listOf(1, 2), modes("forest"))
+        assertEquals(listOf(0, 1), modes("forest river"))
+        assertEquals(listOf(0, 3), modes("forest river path"))
+        assertEquals(
+            listOf("forest", "river"),
+            simulateLorebookTriggers(book, "forest river").matches.first().matchedKeywords,
+        )
+    }
+
+    @Test
     fun blankInputStillPreviewsConstantEntries() {
         val constant = RegexInjection(constantActive = true)
         val keyword = RegexInjection(keywords = listOf("forest"))

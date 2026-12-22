@@ -2254,6 +2254,9 @@
   <string name="ex_ext_kv_cleared">All KV data cleared</string>
   <string name="ex_ext_clear_failed">Could not clear data: %1$s</string>
   <string name="ex_ext_clear_kv_confirm">Clear KV data for “%1$s” (%2$d entries)? This can’t be undone.</string>
+  <string name="ex_ext_session_kv_label">Session storage (%1$d chats)</string>
+  <string name="ex_ext_clear_session_kv_title">Clear session storage</string>
+  <string name="ex_ext_clear_session_kv_confirm">Clear all per-chat session storage for “%1$s” across %2$d chats? This can’t be undone.</string>
   <string name="ex_ext_sample_new_version">New version of the built-in sample available</string>
   <string name="ex_ext_sample_version_change">Current v%1$s → Latest v%2$s</string>
   <string name="ex_ext_name">Name</string>

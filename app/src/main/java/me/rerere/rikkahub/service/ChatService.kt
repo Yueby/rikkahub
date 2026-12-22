@@ -113,6 +113,11 @@ private fun UIMessage.hasFallbackBlockingContent(): Boolean = parts.any { part -
     }
 }
 
+internal fun Conversation.withoutFailedFallbackReply(replyId: Uuid): Conversation {
+    val reply = getMessageNodeByMessageId(replyId)?.messages?.firstOrNull { it.id == replyId }
+    return if (reply?.hasFallbackBlockingContent() == false) deleteMessage(replyId) ?: this else this
+}
+
 data class ChatError(
     val id: Uuid = Uuid.random(),
     val title: String? = null,
@@ -772,6 +777,8 @@ class ChatService(
             var lastCheckpoint = TimeSource.Monotonic.markNow()
             var usedFallback = resumedFallback != null
             var hasReplyContent = continuedReply?.hasFallbackBlockingContent() == true
+            var fallbackReply: UIMessage? = null
+            var fallbackReplyId: Uuid? = null
             try {
                 while (true) {
                     val activeTurn = turn
@@ -786,6 +793,7 @@ class ChatService(
                         messages = target.history,
                         processingStatus = session.processingStatus,
                         takePendingParts = session.inbox::takeNotices,
+                        fallbackReply = fallbackReply,
                         pauseAfterTools = pause@{ message ->
                             if (!canCompress || compressionUseless) return@pause false
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
@@ -812,6 +820,7 @@ class ChatService(
                         when (event) {
                             is AgentEvent.MessageUpdated -> {
                                 lastReply = event.message
+                                if (usedFallback) fallbackReplyId = event.message.id
                                 hasReplyContent = hasReplyContent || event.message.hasFallbackBlockingContent()
                                 // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
                                 session.processingStatus.value = null
@@ -859,12 +868,14 @@ class ChatService(
                                 modelId = turn.model.id,
                             )
                             session.update { it.upsertMessage(replyNodeId, restart) }
+                            fallbackReply = restart
+                            fallbackReplyId = restart.id
                             val history = if (target.continuedMessageId == reply.id) {
                                 target.history.dropLast(1)
                             } else {
                                 target.history
                             }
-                            target = ReplyTarget(history + restart, replyNodeId)
+                            target = ReplyTarget(history, replyNodeId)
                         }
                         warnIfToolsUnavailable(turn, conversationId)
                         session.processingStatus.value = context.getString(
@@ -875,6 +886,7 @@ class ChatService(
                     }
                     if (finishReason != AgentFinishReason.Paused) break
 
+                    fallbackReply = null
                     afterCompression = compressMidTurn(session)
                     // 压缩成功：检查点在末尾，新开一条回复；失败：接着刚才那条回复写
                     target = replyTargetOf(session.state.value, regenerateNodeId = null)
@@ -883,6 +895,14 @@ class ChatService(
             } finally {
                 withContext(NonCancellable) {
                     session.processingStatus.value = null
+                    if (finishReason == null) {
+                        fallbackReplyId?.let { id ->
+                            val updated = session.update { it.withoutFailedFallbackReply(id) }
+                            if (updated.getMessageNodeByMessageId(id) == null && session.replyMessageId.value == id) {
+                                session.replyMessageId.value = null
+                            }
+                        }
+                    }
                     // 可能被取消了，或者意外结束，兜底保存
                     val finished = session.finishGeneration()
                     // 生成结束：取消 Live Update 通知，后台时发送完成通知

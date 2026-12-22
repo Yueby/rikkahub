@@ -17,6 +17,7 @@ import me.rerere.ai.agent.withRetry
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
@@ -138,7 +139,7 @@ class ChatRequestFactory(
         val providers = settings.providers.filter { it.enabled }
         val model = providers.findModelById(fallbackModelId)?.takeIf { it.type == ModelType.CHAT } ?: return null
         val provider = model.findProvider(providers) ?: return null
-        return createContext(settings, conversation, model, provider)
+        return createContext(settings, conversation, settings.applyFallbackSearchMode(conversation, model), provider)
     }
 
     private suspend fun createContext(
@@ -174,6 +175,7 @@ class ChatRequestFactory(
      * 本轮交给 runAgent 的请求和钩子。[messages] 的最后一条是助手消息时从它继续，否则新建一条助手消息。
      * [processingStatus] 用来显示 OCR 这类输入转换的进度；[takePendingParts] 取出要在请求模型前写进助手消息的通知。
      * [pauseAfterTools] 在一批工具执行完之后调用，返回 true 时这次运行以 Paused 结束。
+     * [fallbackReply] 用来复用降级前的助手气泡，其占位内容不计入上下文额度。
      */
     fun createAgent(
         turn: ChatTurnContext,
@@ -181,10 +183,12 @@ class ChatRequestFactory(
         processingStatus: MutableStateFlow<String?>,
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
+        fallbackReply: UIMessage? = null,
     ): Pair<AgentRequest, AgentHooks> {
         turn.eligibleHistoryMessageIds.set(eligibleHistoryMessageIds(messages, turn.assistant.contextMessageLimit))
+        val agentMessages = fallbackReply?.let { messages + it } ?: messages
         val conversationMessageCount =
-            messages.size + if (messages.lastOrNull()?.role == MessageRole.ASSISTANT) 0 else 1
+            agentMessages.size + if (agentMessages.lastOrNull()?.role == MessageRole.ASSISTANT) 0 else 1
         val request = AgentRequest(
             provider = wrapWithEnhancements(
                 usageRecorder.wrap(
@@ -197,7 +201,7 @@ class ChatRequestFactory(
                 diagnosticsEnabled = ::diagnosticsEnabled
             ),
             providerSetting = turn.providerSetting,
-            messages = messages,
+            messages = agentMessages,
             tools = turn.tools,
             stream = turn.assistant.streamOutput,
             retry = turn.settings.retryPolicy(),
@@ -205,9 +209,13 @@ class ChatRequestFactory(
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                 Log.i(TAG, "prepareStep: ${turn.model.id}")
-                val step = buildStep(turn, messages, processingStatus)
+                val history = messages.withoutFallbackPlaceholder(fallbackReply?.id)
+                val notices = messages.lastOrNull()?.takeIf {
+                    history !== messages && it.parts.isNotEmpty()
+                }
+                val step = buildStep(turn, history, processingStatus, fallbackNotices = notices)
                 turn.eligibleHistoryMessageIds.set(
-                    eligibleHistoryMessageIds(messages, turn.assistant.contextMessageLimit)
+                    eligibleHistoryMessageIds(history, turn.assistant.contextMessageLimit)
                 )
                 return step
             }
@@ -300,6 +308,7 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         ephemeral: Boolean = false,
+        fallbackNotices: UIMessage? = null,
     ): StepRequest {
         val assistant = turn.assistant
         val conversationIdStr = turn.conversationId.toString()
@@ -423,7 +432,9 @@ class ChatRequestFactory(
         val requestMessages = TransientContextPruner.pruneUpTo(
             messages = withAnchors,
             boundaryMessageId = pruningBoundaryId,
-        ).expandNotices()
+        ).let { history ->
+            fallbackNotices?.let { history + it } ?: history
+        }.expandNotices()
         val params = TextGenerationParams(
             model = turn.model,
             temperature = assistant.temperature,
@@ -446,6 +457,22 @@ class ChatRequestFactory(
 
     private fun diagnosticsEnabled(): Boolean =
         get<SettingsStore>().settingsFlow.value.enhancementSetting.enablePromptCacheDiagnostics
+}
+
+internal fun Settings.applyFallbackSearchMode(conversation: Conversation, model: Model): Model {
+    val activeBuiltInSearch = getChatModelOf(conversation)?.tools?.contains(BuiltInTools.Search) == true
+    val allowedByConfig = conversation.config?.builtInSearch != false
+    val builtInSearch = activeBuiltInSearch && allowedByConfig
+    return if (builtInSearch && !getAssistantOf(conversation).enableWebSearch) {
+        model
+    } else {
+        model.copy(tools = model.tools - BuiltInTools.Search)
+    }
+}
+
+internal fun List<UIMessage>.withoutFallbackPlaceholder(replyId: Uuid?): List<UIMessage> {
+    val reply = lastOrNull() ?: return this
+    return if (reply.id == replyId && reply.parts.all { it is UIMessagePart.Notice }) dropLast(1) else this
 }
 
 internal fun eligibleHistoryMessageIds(messages: List<UIMessage>, limit: Int): Set<Uuid> =

@@ -16,7 +16,9 @@ class PendingRestoreTest {
     @get:Rule val temporary = TemporaryFolder()
 
     private fun restore() = PendingRestore(
-        File(temporary.root, "restore"), database(), File(temporary.root, "files")
+        File(temporary.root, "restore"),
+        database(),
+        File(temporary.root, "files")
     )
 
     private fun database() = File(temporary.root, "databases/rikka_hub")
@@ -145,6 +147,33 @@ class PendingRestoreTest {
         assertEquals("new database", database().readText())
         assertFalse(File(database().path + "-wal").exists())
         assertFalse(File(temporary.root, "restore/pending").exists())
+    }
+
+    @Test fun beforeCommitFailureKeepsPendingAndRetriesCleanupOnNextLaunch() = runBlocking {
+        write(database(), "old database")
+        val contextState = write(File(temporary.root, "files/context_state/stale.json"), """{"stale":true}""")
+        stage(restore())
+        try {
+            restore().apply(
+                beforeCommit = { throw SimulatedProcessDeath() },
+                restoreSettings = { assertEquals("new settings", it) },
+            )
+            error("Expected simulated process death")
+        } catch (_: SimulatedProcessDeath) {
+            assertTrue(File(temporary.root, "restore/pending").exists())
+            assertTrue(contextState.exists())
+        }
+
+        val restored = restore().apply(
+            beforeCommit = {
+                assertTrue(contextState.parentFile!!.deleteRecursively())
+            },
+            restoreSettings = { assertEquals("new settings", it) },
+        )
+        assertTrue(restored)
+        assertFalse(contextState.exists())
+        assertFalse(File(temporary.root, "restore/pending").exists())
+        assertEquals("new database", database().readText())
     }
 
     @Test fun filesOnlyRestoreLeavesDatabaseAndWalUntouched() = runBlocking {

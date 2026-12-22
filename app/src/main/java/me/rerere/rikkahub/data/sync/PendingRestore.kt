@@ -31,7 +31,10 @@ internal class PendingRestore(
         move(staging, pending)
     }
 
-    suspend fun apply(restoreSettings: suspend (String) -> Unit): Boolean {
+    suspend fun apply(
+        beforeCommit: suspend () -> Unit = {},
+        restoreSettings: suspend (String) -> Unit,
+    ): Boolean {
         // Completed restores must never be replayed, even if cleanup was interrupted.
         root.listFiles()?.filter {
             it.name.startsWith("completed-") || it.name.startsWith("preparing-")
@@ -78,6 +81,10 @@ internal class PendingRestore(
             throw RestoreFailedException(e)
         }
 
+        // Invalidate derived caches (e.g. context state) before atomically committing the restore.
+        // If this fails or the process dies before the move below, the next launch resumes and retries it.
+        beforeCommit()
+
         // Commit by removing the pending name atomically before any live connection can be opened.
         // If this move fails, startup aborts and the next launch retries the same installation.
         val completed = File(root, "completed-${UUID.randomUUID()}")
@@ -119,8 +126,10 @@ internal class PendingRestore(
             path.startsWith("database/") -> {
                 val name = path.removePrefix("database/")
                 require(name in listOf(
-                    databaseFile.name, databaseFile.name + "-wal",
-                    databaseFile.name + "-shm", databaseFile.name + "-journal"
+                    databaseFile.name,
+                    databaseFile.name + "-wal",
+                    databaseFile.name + "-shm",
+                    databaseFile.name + "-journal"
                 )) {
                     "Invalid restore database path"
                 }
@@ -165,4 +174,6 @@ internal class PendingRestore(
 }
 
 /** Only thrown when original files are intact and the failed import has been isolated. */
-internal class RestoreFailedException(cause: Exception) : Exception("Backup restore failed; original files restored", cause)
+internal class RestoreFailedException(
+    cause: Exception
+) : Exception("Backup restore failed; original files restored", cause)

@@ -2254,6 +2254,9 @@
   <string name="ex_ext_kv_cleared">ล้างข้อมูล KV ทั้งหมดแล้ว</string>
   <string name="ex_ext_clear_failed">ล้างข้อมูลไม่ได้: %1$s</string>
   <string name="ex_ext_clear_kv_confirm">ล้างข้อมูล KV ของ “%1$s” (%2$d รายการ) หรือไม่ การดำเนินการนี้ย้อนกลับไม่ได้</string>
+  <string name="ex_ext_session_kv_label">พื้นที่จัดเก็บเซสชัน (%1$d แชท)</string>
+  <string name="ex_ext_clear_session_kv_title">ล้างพื้นที่จัดเก็บเซสชัน</string>
+  <string name="ex_ext_clear_session_kv_confirm">ล้างข้อมูลเซสชันของ “%1$s” ในทั้ง %2$d แชทหรือไม่ การดำเนินการนี้ย้อนกลับไม่ได้</string>
   <string name="ex_ext_sample_new_version">มีตัวอย่างที่มากับแอปเวอร์ชันใหม่</string>
   <string name="ex_ext_sample_version_change">ปัจจุบัน v%1$s → ล่าสุด v%2$s</string>
   <string name="ex_ext_name">ชื่อ</string>

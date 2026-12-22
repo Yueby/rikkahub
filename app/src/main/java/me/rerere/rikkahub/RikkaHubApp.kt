@@ -74,6 +74,7 @@ const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
 class RikkaHubApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        val contextStateDir = File(filesDir, "context_state")
         // Restore files and settings before eager Koin singletons or workers can access them.
         try {
             val restored = runBlocking(Dispatchers.IO) {
@@ -86,7 +87,7 @@ class RikkaHubApp : Application() {
             Log.e(TAG, "Backup restore rolled back", e)
             Toast.makeText(this, "备份恢复失败，已保留原数据。请重新导入备份。", Toast.LENGTH_LONG).show()
         }
-        ContextStatePersistence.init(File(filesDir, "context_state"))
+        ContextStatePersistence.init(contextStateDir)
         startKoin {
             androidLogger()
             androidContext(this@RikkaHubApp)

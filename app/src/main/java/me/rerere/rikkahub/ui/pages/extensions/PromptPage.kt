@@ -108,7 +108,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.extractContextForMatching
-import me.rerere.rikkahub.data.model.isTriggered
+import me.rerere.rikkahub.data.model.matchesKeyword
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -886,8 +886,8 @@ internal fun simulateLorebookTriggers(book: Lorebook, sampleInput: String): Lore
                 emptyList()
             } else {
                 val context = extractContextForMatching(messages, entry.scanDepth)
-                entry.keywords.filter { keyword ->
-                    entry.copy(keywords = listOf(keyword)).isTriggered(context)
+                (entry.keywords + entry.secondaryKeywords).filter { keyword ->
+                    entry.matchesKeyword(keyword, context)
                 }.distinct()
             }
             LorebookTriggerMatch(entry, matchedKeywords)
@@ -901,7 +901,9 @@ private fun LorebookSimulatorDialog(book: Lorebook, onDismiss: () -> Unit) {
     var sample by rememberSaveable { mutableStateOf("") }
     val simulation by produceState<LorebookSimulation?>(null, book, sample) {
         delay(150)
-        value = withContext(Dispatchers.Default) { simulateLorebookTriggers(book, sample) }
+        value = withContext(Dispatchers.Default) {
+            runCatching { simulateLorebookTriggers(book, sample) }.getOrNull()
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1495,7 +1497,7 @@ private fun RegexInjectionEditDialog(
                 OutlinedTextField(
                     value = entry.scanDepth.toString(),
                     onValueChange = {
-                        it.toIntOrNull()?.let { d -> onEdit(entry.copy(scanDepth = d)) }
+                        it.toIntOrNull()?.let { d -> onEdit(entry.copy(scanDepth = d.coerceAtLeast(0))) }
                     },
                     label = { Text(stringResource(R.string.prompt_page_scan_depth)) },
                     modifier = Modifier.fillMaxWidth(),

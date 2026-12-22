@@ -312,7 +312,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            val body = response.body.string()
+            val body = runCatching { response.body.string() }.getOrNull()
             val exception = response.toHttpException(body, "Failed to get response: ${response.code} $body")
             if (KeyRoulette.isKeyLevelFailureStatus(response.code) && !exception.isAdmissionTimeout()) {
                 keyRoulette.markKeyFailed(
