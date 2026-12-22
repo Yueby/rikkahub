@@ -2337,6 +2337,15 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_agent_delete_entire_skill">删除整个用户技能</string>
   <string name="ex_agent_delete_extension">删除扩展脚本</string>
   <string name="ex_agent_delete_extension_id">删除扩展脚本 %1$s</string>
+  <string name="ex_agent_delete_assistant">删除助手</string>
+  <string name="ex_agent_delete_assistant_name">删除助手 %1$s</string>
+  <string name="ex_agent_assistant_deleted">已删除</string>
+  <string name="ex_agent_assistant_delete_impact">将同时删除 %1$d 个对话 · %2$d 份记忆</string>
+  <string name="ex_agent_assistant_deleted_counts">已删除（%1$d 个对话 · %2$d 份记忆）</string>
+  <string name="ex_agent_assistant_delete_no_data">无关联对话与记忆</string>
+  <string name="ex_agent_assistant_delete_warning">将自动保存配置快照，但已删除的对话和记忆无法通过快照恢复。</string>
+  <string name="ex_agent_assistant_delete_current_blocked">无法删除当前正在对话的助手，请先切换到其他助手。</string>
+  <string name="ex_agent_assistant_delete_last_blocked">至少需要保留一个助手，无法删除最后一个助手。</string>
   <string name="ex_agent_delete_failed">删除失败：%1$s</string>
   <string name="ex_agent_delete_skill">删除技能</string>
   <string name="ex_agent_delete_skill_name">删除技能 %1$s</string>

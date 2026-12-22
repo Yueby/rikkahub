@@ -52,6 +52,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
@@ -59,6 +60,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillValidator
 import me.rerere.rikkahub.enhancement.extensions.ExtensionCapability
@@ -101,6 +104,7 @@ object SettingsAgentToolUI {
         SkillGetToolUI,
         SettingsPatchToolUI,
         SettingsRollbackToolUI,
+        AssistantDeleteToolUI,
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_SEARCH, R.string.ex_agent_lorebook_search),
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY, R.string.ex_agent_lorebook_upsert_entry),
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY, R.string.ex_agent_lorebook_toggle_entry),
@@ -990,6 +994,186 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
     }
 }
 
+private object AssistantDeleteToolUI : ToolUIRenderer {
+    override val toolName: String = SettingsAgentToolNames.ASSISTANT_DELETE
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Delete01
+
+    @Composable
+    override fun title(context: ToolUIContext): String {
+        val resultName = context.content?.jsonObjectOrNull?.strField("assistantName")
+            ?.redactedLorebookText()
+            ?.takeIf { it.isNotBlank() }
+        val selector = context.arguments.strField("assistant_id")?.takeIf { it.isNotBlank() }
+        val resolvedName = if (resultName != null) {
+            resultName
+        } else if (!context.tool.isExecuted && selector != null) {
+            val settingsStore: SettingsStore = koinInject()
+            val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+            runCatching { settings.assistants.resolveAgentAssistant(selector) }.getOrNull()
+                ?.name?.redactedLorebookText()?.takeIf { it.isNotBlank() }
+                ?: selector.redactedLorebookText()
+        } else {
+            selector?.redactedLorebookText()
+        }
+        return if (!resolvedName.isNullOrBlank()) {
+            stringResource(R.string.ex_agent_delete_assistant_name, resolvedName)
+        } else {
+            stringResource(R.string.ex_agent_delete_assistant)
+        }
+    }
+
+    override fun hasSummary(context: ToolUIContext): Boolean = true
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        val navController = LocalNavController.current
+        AssistantDeleteBody(
+            context = context,
+            onNavigateToSnapshot = { snapshotId ->
+                navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
+            },
+        )
+    }
+
+    @Composable
+    override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        val navController = LocalNavController.current
+        SettingsAgentToolPreview(
+            renderer = this,
+            context = context,
+            structuredContent = {
+                AssistantDeleteBody(
+                    context = context,
+                    onNavigateToSnapshot = { snapshotId ->
+                        onDismissRequest()
+                        navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
+                    },
+                )
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssistantDeleteBody(
+    context: ToolUIContext,
+    onNavigateToSnapshot: (String) -> Unit,
+) {
+    val error = context.content.errorText()
+    if (error != null) {
+        ToolErrorBanner(error)
+        return
+    }
+
+    if (context.tool.isExecuted) {
+        val result = context.content?.jsonObjectOrNull
+        val assistantId = result?.strField("assistantId")?.takeIf { it.isNotBlank() }
+        val deletedConversations = result?.intField("deletedConversations") ?: 0
+        val deletedMemories = result?.intField("deletedMemories") ?: 0
+        val snapshotId = result?.strField("snapshotId")?.takeIf { it.isNotBlank() }
+        val statusText = if (deletedConversations > 0 || deletedMemories > 0) {
+            stringResource(R.string.ex_agent_assistant_deleted_counts, deletedConversations, deletedMemories)
+        } else {
+            stringResource(R.string.ex_agent_assistant_deleted)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                assistantId?.let { MonospaceChip(text = it.take(8)) }
+                StatusPill(
+                    text = statusText,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+            if (snapshotId != null) {
+                SnapshotJumpChip(
+                    snapshotId = snapshotId,
+                    label = stringResource(R.string.ex_agent_snapshot),
+                    actionLabel = stringResource(R.string.ex_agent_open_restore),
+                    onClick = { onNavigateToSnapshot(snapshotId) },
+                )
+            }
+        }
+        return
+    }
+
+    val selector = context.arguments.strField("assistant_id")?.takeIf { it.isNotBlank() }
+    val reason = context.arguments.strField("reason")?.redactedLorebookText()?.takeIf { it.isNotBlank() }
+    val settingsStore: SettingsStore = koinInject()
+    val conversationRepository: ConversationRepository = koinInject()
+    val memoryRepository: MemoryRepository = koinInject()
+    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val target = remember(settings.assistants, selector) {
+        selector?.let { runCatching { settings.assistants.resolveAgentAssistant(it) }.getOrNull() }
+    }
+    val isCurrentAssistant = target != null && context.assistant?.id == target.id
+    val isLastAssistant = target != null && settings.assistants.size <= 1
+    val impact by produceState<Pair<Int, Int>?>(null, target?.id) {
+        value = if (target == null) null else withContext(Dispatchers.IO) {
+            val conversations = runCatching {
+                conversationRepository.getConversationsOfAssistant(target.id).first().size
+            }.getOrDefault(0)
+            val memories = runCatching {
+                memoryRepository.getFiles(target.id.toString()).size
+            }.getOrDefault(0)
+            conversations to memories
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val chipLabel = target?.id?.toString()?.take(8) ?: selector?.redactedLorebookText()
+            chipLabel?.let { MonospaceChip(text = it) }
+            impact?.let { (conversations, memories) ->
+                val hasData = conversations > 0 || memories > 0
+                StatusPill(
+                    text = if (hasData) {
+                        stringResource(R.string.ex_agent_assistant_delete_impact, conversations, memories)
+                    } else {
+                        stringResource(R.string.ex_agent_assistant_delete_no_data)
+                    },
+                    containerColor = if (hasData) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    contentColor = if (hasData) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                )
+            }
+        }
+        when {
+            isCurrentAssistant -> ToolErrorBanner(stringResource(R.string.ex_agent_assistant_delete_current_blocked))
+            isLastAssistant -> ToolErrorBanner(stringResource(R.string.ex_agent_assistant_delete_last_blocked))
+            else -> Text(
+                text = stringResource(R.string.ex_agent_assistant_delete_warning),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (reason != null) {
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 private object ExtensionDeleteToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.EXTENSION_DELETE
 
@@ -1180,6 +1364,7 @@ private fun extractMessageSettingsSnapshots(message: UIMessage): List<SettingsSn
         if (part !is UIMessagePart.Tool || !part.isExecuted) return@forEach
         val isRollback = when (part.toolName) {
             SettingsAgentToolNames.SETTINGS_PATCH,
+            SettingsAgentToolNames.ASSISTANT_DELETE,
             SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY,
             SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY -> false
             SettingsAgentToolNames.SETTINGS_ROLLBACK -> true

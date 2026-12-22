@@ -2335,6 +2335,15 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="ex_agent_delete_entire_skill">사용자 스킬 전체 삭제</string>
   <string name="ex_agent_delete_extension">확장 스크립트 삭제</string>
   <string name="ex_agent_delete_extension_id">확장 스크립트 삭제: %1$s</string>
+  <string name="ex_agent_delete_assistant">어시스턴트 삭제</string>
+  <string name="ex_agent_delete_assistant_name">어시스턴트 삭제: %1$s</string>
+  <string name="ex_agent_assistant_deleted">삭제됨</string>
+  <string name="ex_agent_assistant_delete_impact">대화 %1$d개 · 메모리 %2$d개가 함께 삭제됩니다</string>
+  <string name="ex_agent_assistant_deleted_counts">삭제됨 (대화 %1$d개 · 메모리 %2$d개)</string>
+  <string name="ex_agent_assistant_delete_no_data">연결된 대화 및 메모리 없음</string>
+  <string name="ex_agent_assistant_delete_warning">설정 스냅샷은 저장되지만 삭제된 대화와 메모리는 복원할 수 없습니다.</string>
+  <string name="ex_agent_assistant_delete_current_blocked">현재 대화 중인 어시스턴트는 삭제할 수 없습니다. 다른 어시스턴트로 먼저 전환해 주세요.</string>
+  <string name="ex_agent_assistant_delete_last_blocked">마지막 남은 어시스턴트는 삭제할 수 없습니다.</string>
   <string name="ex_agent_delete_failed">스냅샷을 삭제하지 못했습니다: %1$s</string>
   <string name="ex_agent_delete_skill">스킬 삭제</string>
   <string name="ex_agent_delete_skill_name">스킬 삭제: %1$s</string>

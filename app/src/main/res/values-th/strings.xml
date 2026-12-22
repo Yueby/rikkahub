@@ -2335,6 +2335,15 @@
   <string name="ex_agent_delete_entire_skill">ลบทักษะของผู้ใช้ทั้งหมด</string>
   <string name="ex_agent_delete_extension">ลบสคริปต์ส่วนขยาย</string>
   <string name="ex_agent_delete_extension_id">ลบสคริปต์ส่วนขยาย: %1$s</string>
+  <string name="ex_agent_delete_assistant">ลบผู้ช่วย</string>
+  <string name="ex_agent_delete_assistant_name">ลบผู้ช่วย: %1$s</string>
+  <string name="ex_agent_assistant_deleted">ลบแล้ว</string>
+  <string name="ex_agent_assistant_delete_impact">จะลบ %1$d บทสนทนา · %2$d ความทรงจำ</string>
+  <string name="ex_agent_assistant_deleted_counts">ลบแล้ว (%1$d บทสนทนา · %2$d ความทรงจำ)</string>
+  <string name="ex_agent_assistant_delete_no_data">ไม่มีบทสนทนาหรือความทรงจำที่เกี่ยวข้อง</string>
+  <string name="ex_agent_assistant_delete_warning">ระบบจะบันทึกสแนปช็อตการตั้งค่าไว้ แต่ไม่สามารถกู้คืนบทสนทนาและความทรงจำที่ถูกลบได้</string>
+  <string name="ex_agent_assistant_delete_current_blocked">ไม่สามารถลบผู้ช่วยที่กำลังใช้งานในแชตนี้ได้ กรุณาสลับไปใช้ผู้ช่วยอื่นก่อน</string>
+  <string name="ex_agent_assistant_delete_last_blocked">ไม่สามารถลบผู้ช่วยคนสุดท้ายที่เหลืออยู่ได้</string>
   <string name="ex_agent_delete_failed">ลบสแนปช็อตไม่ได้: %1$s</string>
   <string name="ex_agent_delete_skill">ลบทักษะ</string>
   <string name="ex_agent_delete_skill_name">ลบทักษะ: %1$s</string>

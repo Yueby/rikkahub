@@ -2335,6 +2335,15 @@
   <string name="ex_agent_delete_entire_skill">Delete the entire user skill</string>
   <string name="ex_agent_delete_extension">Delete extension script</string>
   <string name="ex_agent_delete_extension_id">Delete extension script: %1$s</string>
+  <string name="ex_agent_delete_assistant">Delete assistant</string>
+  <string name="ex_agent_delete_assistant_name">Delete assistant: %1$s</string>
+  <string name="ex_agent_assistant_deleted">Deleted</string>
+  <string name="ex_agent_assistant_delete_impact">Will delete %1$d conversations · %2$d memories</string>
+  <string name="ex_agent_assistant_deleted_counts">Deleted (%1$d conversations · %2$d memories)</string>
+  <string name="ex_agent_assistant_delete_no_data">No conversations or memories</string>
+  <string name="ex_agent_assistant_delete_warning">A settings snapshot will be saved; deleted conversations and memories cannot be restored.</string>
+  <string name="ex_agent_assistant_delete_current_blocked">Cannot delete the assistant currently hosting this chat. Switch to another assistant first.</string>
+  <string name="ex_agent_assistant_delete_last_blocked">Cannot delete the last remaining assistant.</string>
   <string name="ex_agent_delete_failed">Could not delete snapshot: %1$s</string>
   <string name="ex_agent_delete_skill">Delete skill</string>
   <string name="ex_agent_delete_skill_name">Delete skill: %1$s</string>

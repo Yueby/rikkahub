@@ -2333,6 +2333,15 @@
   <string name="ex_agent_delete_entire_skill">Benutzerdefinierten Skill vollständig löschen</string>
   <string name="ex_agent_delete_extension">Erweiterungsskript löschen</string>
   <string name="ex_agent_delete_extension_id">Erweiterungsskript löschen: %1$s</string>
+  <string name="ex_agent_delete_assistant">Assistent löschen</string>
+  <string name="ex_agent_delete_assistant_name">Assistent löschen: %1$s</string>
+  <string name="ex_agent_assistant_deleted">Gelöscht</string>
+  <string name="ex_agent_assistant_delete_impact">Löscht %1$d Unterhaltungen · %2$d Erinnerungen</string>
+  <string name="ex_agent_assistant_deleted_counts">Gelöscht (%1$d Unterhaltungen · %2$d Erinnerungen)</string>
+  <string name="ex_agent_assistant_delete_no_data">Keine Unterhaltungen oder Erinnerungen</string>
+  <string name="ex_agent_assistant_delete_warning">Ein Einstellungs-Snapshot wird gespeichert; gelöschte Unterhaltungen und Erinnerungen können nicht wiederhergestellt werden.</string>
+  <string name="ex_agent_assistant_delete_current_blocked">Der aktuell in diesem Chat aktive Assistent kann nicht gelöscht werden. Wechseln Sie zuerst zu einem anderen Assistenten.</string>
+  <string name="ex_agent_assistant_delete_last_blocked">Der letzte verbleibende Assistent kann nicht gelöscht werden.</string>
   <string name="ex_agent_delete_failed">Snapshot konnte nicht gelöscht werden: %1$s</string>
   <string name="ex_agent_delete_skill">Skill löschen</string>
   <string name="ex_agent_delete_skill_name">Skill löschen: %1$s</string>

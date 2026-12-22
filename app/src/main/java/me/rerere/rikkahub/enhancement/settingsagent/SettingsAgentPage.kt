@@ -667,7 +667,7 @@ private fun SnapshotItemCard(
     val context = LocalContext.current
     val formattedTime = remember(meta.createdAt) { formatSnapshotTime(meta.createdAt) }
     val (sourceLabel, sourceContainer, sourceContent) = when (meta.source) {
-        "pre_patch" -> Triple(
+        "pre_patch", "lorebook_upsert", "lorebook_toggle", "assistant_delete" -> Triple(
             stringResource(R.string.ex_agent_before_ai_change),
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.onPrimaryContainer,
