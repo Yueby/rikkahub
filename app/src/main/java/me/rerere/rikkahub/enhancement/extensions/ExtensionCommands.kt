@@ -31,7 +31,16 @@ sealed interface ExtensionCommandOutcome {
         val candidates: List<RegisteredExtensionCommand>,
     ) : ExtensionCommandOutcome
 
-    data class Unavailable(val target: String, val reason: String) : ExtensionCommandOutcome
+    data class Unavailable(val target: String, val reason: String) : ExtensionCommandOutcome {
+        internal companion object {
+            const val REPOSITORY_ERROR = "扩展仓库读取失败，已阻止发送至模型"
+            const val NOT_INSTALLED = "扩展未安装"
+            const val GLOBALLY_DISABLED = "扩展已全局停用"
+            const val CHAT_DISABLED = "当前对话未启用此扩展"
+            const val CAPABILITY_MISSING = "扩展未声明命令能力"
+            const val COMMAND_MISSING = "扩展未提供此命令"
+        }
+    }
 }
 
 object ExtensionCommandRunner {
@@ -65,18 +74,18 @@ object ExtensionCommandRunner {
         val installed = try {
             repo.listInstalled()
         } catch (_: IOException) {
-            return ExtensionCommandOutcome.Unavailable("/$target", "扩展仓库读取失败，已阻止发送至模型")
+            return ExtensionCommandOutcome.Unavailable("/$target", ExtensionCommandOutcome.Unavailable.REPOSITORY_ERROR)
         } catch (_: IllegalArgumentException) {
-            return ExtensionCommandOutcome.Unavailable("/$target", "扩展仓库读取失败，已阻止发送至模型")
+            return ExtensionCommandOutcome.Unavailable("/$target", ExtensionCommandOutcome.Unavailable.REPOSITORY_ERROR)
         }
         val matches = if (explicitId.isNotEmpty()) {
             val extension = installed.firstOrNull { it.manifest.id == explicitId }
             val reason = when {
-                extension == null -> "扩展未安装"
-                !extension.enabled -> "扩展已全局停用"
-                explicitId !in enabledIds -> "当前对话未启用此扩展"
-                ExtensionCapability.COMMANDS !in extension.manifest.capabilities -> "扩展未声明命令能力"
-                extension.manifest.commands.none { it.name == name } -> "扩展未提供此命令"
+                extension == null -> ExtensionCommandOutcome.Unavailable.NOT_INSTALLED
+                !extension.enabled -> ExtensionCommandOutcome.Unavailable.GLOBALLY_DISABLED
+                explicitId !in enabledIds -> ExtensionCommandOutcome.Unavailable.CHAT_DISABLED
+                ExtensionCapability.COMMANDS !in extension.manifest.capabilities -> ExtensionCommandOutcome.Unavailable.CAPABILITY_MISSING
+                extension.manifest.commands.none { it.name == name } -> ExtensionCommandOutcome.Unavailable.COMMAND_MISSING
                 else -> null
             }
             if (reason != null) return ExtensionCommandOutcome.Unavailable("/$target", reason)
