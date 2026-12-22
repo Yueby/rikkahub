@@ -22,18 +22,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import me.rerere.ui.toast.ToastType
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.FileExport
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.WebDavConfig
+import me.rerere.rikkahub.data.sync.BackupArchiveSummary
+import me.rerere.rikkahub.data.sync.LocalDataSnapshot
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
 import me.rerere.rikkahub.ui.pages.backup.components.BackupActionIcon
+import me.rerere.rikkahub.ui.pages.backup.components.BackupPreviewDialog
 import me.rerere.rikkahub.ui.pages.backup.components.backupContentItem
 import java.io.File
 import java.io.FileInputStream
@@ -52,11 +62,64 @@ fun ImportExportTab(
     val selectedBackupItems by vm.localBackupItems.collectAsStateWithLifecycle()
     var isExporting by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
-    var showImportConfirmDialog by remember { mutableStateOf(false) }
+    var localPreview by remember { mutableStateOf<LocalRestorePreview?>(null) }
+    var isInspecting by remember { mutableStateOf(false) }
     var deepSeekImportResult by remember { mutableStateOf<DeepSeekImportResult?>(null) }
 
-    // 导入类型：local、chatbox、cherry、deepseek
-    var importType by remember { mutableStateOf("local") }
+    // 导入类型：chatbox、cherry、deepseek
+    var importType by remember { mutableStateOf("") }
+
+    val localBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !isRestoring) {
+            scope.launch {
+                importType = "local"
+                isRestoring = true
+                isInspecting = true
+                var tempFile: File? = null
+                try {
+                    val archive = withContext(Dispatchers.IO) {
+                        File.createTempFile("restore-preview-", ".zip", context.cacheDir).also { file ->
+                            tempFile = file
+                            val coroutineContext = currentCoroutineContext()
+                            checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                                file.outputStream().use { output ->
+                                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                    while (true) {
+                                        coroutineContext.ensureActive()
+                                        val count = input.read(buffer)
+                                        if (count == -1) break
+                                        output.write(buffer, 0, count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val preview = LocalRestorePreview(vm.inspectBackup(archive), vm.localDataSnapshot())
+                    isInspecting = false
+                    localPreview = preview
+                    val confirmed = preview.confirmation.await()
+                    localPreview = null
+                    if (confirmed) {
+                        vm.restoreFromLocalFile(archive)
+                        toaster.show(context.getString(R.string.backup_page_restore_success), type = ToastType.Success)
+                        onShowRestartDialog()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    toaster.show(
+                        context.getString(R.string.backup_page_restore_failed, e.message.orEmpty()),
+                        type = ToastType.Error
+                    )
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) { tempFile?.delete() }
+                    localPreview = null
+                    isInspecting = false
+                    isRestoring = false
+                }
+            }
+        }
+    }
 
     // 创建文件保存的launcher
     val createDocumentLauncher = rememberLauncherForActivityResult(
@@ -104,24 +167,6 @@ fun ImportExportTab(
                 isRestoring = true
                 runCatching {
                     when (importType) {
-                        "local" -> {
-                            // 本地备份导入：处理zip文件
-                            val tempFile =
-                                File(context.cacheDir, "temp_restore_${System.currentTimeMillis()}.zip")
-
-                            context.contentResolver.openInputStream(sourceUri)?.use { inputStream ->
-                                FileOutputStream(tempFile).use { outputStream ->
-                                    inputStream.copyTo(outputStream)
-                                }
-                            }
-
-                            // 从临时文件恢复
-                            vm.restoreFromLocalFile(tempFile)
-
-                            // 清理临时文件
-                            tempFile.delete()
-                        }
-
                         "chatbox" -> {
                             // Chatbox Backup v2：处理 ZIP 文件
                             val tempFile =
@@ -226,16 +271,16 @@ fun ImportExportTab(
             item(
                 onClick = if (!isRestoring) {
                     {
-                        showImportConfirmDialog = true
+                        localBackupLauncher.launch(arrayOf("application/zip"))
                     }
                 } else null,
                 headlineContent = { Text(stringResource(R.string.backup_page_local_backup_import)) },
                 supportingContent = {
                     Text(
-                        if (isRestoring && importType == "local") {
-                            stringResource(R.string.backup_page_importing)
-                        } else {
-                            stringResource(R.string.backup_page_import_desc)
+                        when {
+                            isInspecting -> stringResource(R.string.backup_page_preview_loading)
+                            isRestoring && importType == "local" -> stringResource(R.string.backup_page_importing)
+                            else -> stringResource(R.string.backup_page_import_desc)
                         }
                     )
                 },
@@ -317,27 +362,18 @@ fun ImportExportTab(
         )
     }
 
-    if (showImportConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showImportConfirmDialog = false },
-            title = { Text(stringResource(R.string.backup_page_local_backup_import)) },
-            text = { Text(stringResource(R.string.backup_page_import_overwrite_confirm)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showImportConfirmDialog = false
-                        importType = "local"
-                        openDocumentLauncher.launch(arrayOf("application/zip"))
-                    }
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportConfirmDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+    localPreview?.let { preview ->
+        BackupPreviewDialog(
+            archive = preview.archive,
+            local = preview.local,
+            onConfirm = { preview.confirmation.complete(true) },
+            onDismiss = { preview.confirmation.complete(false) },
         )
     }
 }
+
+private class LocalRestorePreview(
+    val archive: BackupArchiveSummary,
+    val local: LocalDataSnapshot,
+    val confirmation: CompletableDeferred<Boolean> = CompletableDeferred(),
+)

@@ -1,7 +1,7 @@
 package me.rerere.rikkahub.enhancement.cards
 
-import androidx.compose.ui.res.stringResource
-import me.rerere.rikkahub.R
+import android.webkit.WebView
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,24 +30,32 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Refresh03
+import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.WebDesign01
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 
 @Composable
@@ -58,6 +67,9 @@ internal fun CardFullscreenDialog(
 ) {
     var source by rememberSaveable(cardKey.contentHash) { mutableStateOf(false) }
     var reloadEpoch by rememberSaveable(cardKey.contentHash) { mutableIntStateOf(0) }
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -67,7 +79,9 @@ internal fun CardFullscreenDialog(
         ),
     ) {
         val view = LocalView.current
+        val context = LocalContext.current
         val darkMode = LocalDarkMode.current
+        val title = piece.localizedTitle()
         SideEffect {
             val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
             WindowCompat.getInsetsController(window, view).apply {
@@ -109,12 +123,40 @@ internal fun CardFullscreenDialog(
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = piece.localizedTitle(),
+                            text = title,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!source) {
+                            IconButton(
+                                enabled = webView != null && !exporting,
+                                onClick = {
+                                    webView?.let { preview ->
+                                        exporting = true
+                                        scope.launch {
+                                            try {
+                                                val image = captureWebViewToPng(context, preview, title)
+                                                shareCardImage(context, image)
+                                            } catch (error: CancellationException) {
+                                                throw error
+                                            } catch (_: Exception) {
+                                                Toast.makeText(context, "分享图片失败", Toast.LENGTH_SHORT).show()
+                                            } finally {
+                                                exporting = false
+                                            }
+                                        }
+                                    }
+                                },
+                            ) {
+                                if (exporting) {
+                                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(HugeIcons.Share04, "分享图片", Modifier.size(20.dp))
+                                }
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 reloadEpoch++
@@ -171,8 +213,9 @@ internal fun CardFullscreenDialog(
                             config = config,
                             fullscreen = true,
                             modifier = Modifier.fillMaxSize(),
-                            title = piece.localizedTitle(),
+                            title = title,
                             reloadEpoch = reloadEpoch,
+                            onWebViewChanged = { webView = it },
                         )
                     }
                 }

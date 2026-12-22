@@ -17,6 +17,8 @@ data class ExtensionManifest(
     val permissions: ExtensionPermissions = ExtensionPermissions(),
     val tools: List<ExtensionToolSpec> = emptyList(),
     val commands: List<ExtensionCommandSpec> = emptyList(),
+    val homepage: String = "",
+    val updateUrl: String = "",
 )
 
 @Serializable

@@ -43,6 +43,10 @@ class BackupManager(
 ) {
     private val restoreMutex = Mutex()
 
+    suspend fun inspectBackup(archive: File): BackupArchiveSummary = withContext(Dispatchers.IO) {
+        inspectBackupArchive(archive)
+    }
+
     suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File = withContext(Dispatchers.IO) {
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
         val archive = File.createTempFile("backup_${timestamp}_", ".zip", context.cacheDir)

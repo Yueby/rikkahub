@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -36,32 +37,58 @@ class ExtensionJsRuntime(
     private val storage: ExtensionStorage,
     private val isCurrent: (InstalledExtension) -> Boolean = { true },
 ) {
-    suspend fun runRender(ext: InstalledExtension, text: String, depth: Int, role: String): String =
+    suspend fun runRender(
+        ext: InstalledExtension,
+        text: String,
+        depth: Int,
+        role: String,
+        conversationId: String? = null,
+        assistantId: String? = null,
+    ): String =
         capture(ext, Invocation.RENDER) {
-            run(ext, Invocation.RENDER, buildJsonObject {
+            run(ext, Invocation.RENDER, conversationId, assistantId, buildJsonObject {
                 put("text", text)
                 put("depth", depth)
                 put("role", role)
             })
         }.output ?: text
 
-    suspend fun runTool(ext: InstalledExtension, toolName: String, args: JsonObject): String =
+    suspend fun runTool(
+        ext: InstalledExtension,
+        toolName: String,
+        args: JsonObject,
+        conversationId: String? = null,
+        assistantId: String? = null,
+    ): String =
         capture(ext, Invocation.TOOL) {
             require(ext.manifest.tools.any { it.name == toolName }) { "Unknown extension tool: $toolName" }
-            run(ext, Invocation.TOOL, JsonPrimitive(toolName), args)
+            run(ext, Invocation.TOOL, conversationId, assistantId, JsonPrimitive(toolName), args)
         }.output ?: """{"error":"Extension tool failed or returned no result"}"""
 
-    suspend fun runPrompt(ext: InstalledExtension, assistantName: String, messageCount: Int): String? =
+    suspend fun runPrompt(
+        ext: InstalledExtension,
+        assistantName: String,
+        messageCount: Int,
+        conversationId: String? = null,
+        assistantId: String? = null,
+    ): String? =
         capture(ext, Invocation.PROMPT) {
-            run(ext, Invocation.PROMPT, buildJsonObject {
+            run(ext, Invocation.PROMPT, conversationId, assistantId, buildJsonObject {
                 put("assistantName", assistantName)
                 put("messageCount", messageCount)
             })
         }.output
 
-    suspend fun runAfterResponse(ext: InstalledExtension, text: String, assistantName: String, messageCount: Int) {
+    suspend fun runAfterResponse(
+        ext: InstalledExtension,
+        text: String,
+        assistantName: String,
+        messageCount: Int,
+        conversationId: String? = null,
+        assistantId: String? = null,
+    ) {
         capture(ext, Invocation.AFTER_RESPONSE) {
-            run(ext, Invocation.AFTER_RESPONSE, buildJsonObject {
+            run(ext, Invocation.AFTER_RESPONSE, conversationId, assistantId, buildJsonObject {
                 put("text", text)
                 put("assistantName", assistantName)
                 put("messageCount", messageCount)
@@ -69,17 +96,29 @@ class ExtensionJsRuntime(
         }
     }
 
-    suspend fun runCardAction(ext: InstalledExtension, action: String, payload: JsonObject): ExtensionCallResult {
+    suspend fun runCardAction(
+        ext: InstalledExtension,
+        action: String,
+        payload: JsonObject,
+        conversationId: String? = null,
+        assistantId: String? = null,
+    ): ExtensionCallResult {
         require(extensionToolNamePattern.matches(action)) { "Invalid extension action" }
         return capture(ext, Invocation.CARD_ACTION) {
-            run(ext, Invocation.CARD_ACTION, JsonPrimitive(action), payload)
+            run(ext, Invocation.CARD_ACTION, conversationId, assistantId, JsonPrimitive(action), payload)
         }
     }
 
-    suspend fun runCommand(ext: InstalledExtension, commandName: String, args: String): ExtensionCallResult =
+    suspend fun runCommand(
+        ext: InstalledExtension,
+        commandName: String,
+        args: String,
+        conversationId: String? = null,
+        assistantId: String? = null,
+    ): ExtensionCallResult =
         capture(ext, Invocation.COMMAND) {
             require(ext.manifest.commands.any { it.name == commandName }) { "Unknown extension command: $commandName" }
-            run(ext, Invocation.COMMAND, JsonPrimitive(commandName), JsonPrimitive(args))
+            run(ext, Invocation.COMMAND, conversationId, assistantId, JsonPrimitive(commandName), JsonPrimitive(args))
         }
 
     suspend fun validateSyntax(source: String): String? = try {
@@ -99,27 +138,45 @@ class ExtensionJsRuntime(
         e.conciseMessage()
     }
 
-    private suspend fun run(ext: InstalledExtension, invocation: Invocation, vararg args: JsonElement): String? {
+    private suspend fun run(
+        ext: InstalledExtension,
+        invocation: Invocation,
+        conversationId: String?,
+        assistantId: String?,
+        vararg args: JsonElement,
+    ): String? {
         require(ext.enabled && invocation.capability in ext.manifest.capabilities) { "Extension hook is unavailable" }
         val canUseKv = ext.manifest.permissions.kv
+        val context = buildJsonObject {
+            put("conversationId", conversationId?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("assistantId", assistantId?.let { JsonPrimitive(it) } ?: JsonNull)
+        }
         return if (canUseKv && invocation.writesKv) {
-            storage.transaction(ext.manifest.id) { snapshot ->
+            storage.transactionWithSession(ext.manifest.id, conversationId) { snapshot, session ->
                 check(isCurrent(ext)) { "Extension is no longer active" }
-                evaluate(ext, invocation, snapshot, args, writeTarget = snapshot)
+                evaluate(ext, invocation, context, snapshot, session, args, snapshot, session)
             }
         } else {
             val snapshot = if (canUseKv) storage.readSnapshot(ext.manifest.id) else null
+            val session = if (canUseKv && conversationId != null) {
+                storage.readSessionSnapshot(ext.manifest.id, conversationId)
+            } else {
+                null
+            }
             check(isCurrent(ext)) { "Extension is no longer active" }
-            evaluate(ext, invocation, snapshot, args)
+            evaluate(ext, invocation, context, snapshot, session, args)
         }
     }
 
     private suspend fun evaluate(
         ext: InstalledExtension,
         invocation: Invocation,
+        context: JsonObject,
         snapshot: Map<String, JsonElement>?,
+        sessionSnapshot: Map<String, JsonElement>?,
         args: Array<out JsonElement>,
-        writeTarget: MutableMap<String, JsonElement>? = null,
+        writable: MutableMap<String, JsonElement>? = null,
+        sessionWritable: MutableMap<String, JsonElement>? = null,
     ): String? = withContext(Dispatchers.Default) {
         val manifest = ext.manifest
         val script =
@@ -129,7 +186,6 @@ class ExtensionJsRuntime(
             put("name", manifest.name)
             put("version", manifest.version)
         }
-        val writable = writeTarget?.toMutableMap()
         val result = withTimeoutOrNull(invocation.timeoutMillis) {
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(invocation.timeoutMillis)
             quickJs(Dispatchers.Default) {
@@ -151,13 +207,17 @@ class ExtensionJsRuntime(
                     }
                     Unit
                 }
-                if (snapshot != null) {
-                    val valuesByKey = writable ?: snapshot
-                    function("__extKvGet") { values -> valuesByKey[values[0] as String]?.toString() }
-                    function("__extKvKeys") { Json.encodeToString(valuesByKey.keys) }
-                }
-                if (writable != null) {
-                    function("__extKvSet") { values ->
+                fun bindKv(
+                    prefix: String,
+                    valuesByKey: Map<String, JsonElement>?,
+                    draft: MutableMap<String, JsonElement>?
+                ) {
+                    if (valuesByKey != null) {
+                        function("${prefix}Get") { values -> valuesByKey[values[0] as String]?.toString() }
+                        function("${prefix}Keys") { Json.encodeToString(valuesByKey.keys) }
+                    }
+                    if (draft == null) return
+                    function("${prefix}Set") { values ->
                         val key = values[0] as String
                         val encoded = values[1] as String
                         if (key !in ExtensionStorage.prototypeKeys) {
@@ -166,16 +226,18 @@ class ExtensionJsRuntime(
                                     encoded.length <= ExtensionStorage.MAX_KV_BYTES
                             )
                             val value = Json.parseToJsonElement(encoded).withoutPrototypeKeys()
-                            (writable + (key to value)).encodeKv()
-                            writable[key] = value
+                            (draft + (key to value)).encodeKv()
+                            draft[key] = value
                         }
                         Unit
                     }
-                    function("__extKvRemove") { values ->
-                        writable.remove(values[0] as String)
+                    function("${prefix}Remove") { values ->
+                        draft.remove(values[0] as String)
                         Unit
                     }
                 }
+                bindKv("__extKv", snapshot, writable)
+                bindKv("__extSessionKv", sessionSnapshot, sessionWritable)
                 if (invocation.allowsHttp && manifest.permissions.allowedDomains.isNotEmpty()) {
                     function("__extHttp") { values ->
                         request(manifest.permissions, values[0] as String, values[1] as? String, deadline)
@@ -185,22 +247,28 @@ class ExtensionJsRuntime(
                     """
                     (() => {
                         const parse = JSON.parse, stringify = JSON.stringify, asString = String;
-                        const ext = { extension: Object.freeze(parse(${JsonPrimitive(metadata.toString())})) };
-                        const { __extKvGet: get, __extKvSet: set, __extKvRemove: remove, __extKvKeys: keys,
-                            __extHttp: http, __extLog: log } = globalThis;
-                        delete globalThis.__extKvGet;
-                        delete globalThis.__extKvSet;
-                        delete globalThis.__extKvRemove;
-                        delete globalThis.__extKvKeys;
+                        const ext = {
+                            extension: Object.freeze(parse(${JsonPrimitive(metadata.toString())})),
+                            context: Object.freeze(parse(${JsonPrimitive(context.toString())}))
+                        };
+                        const { __extHttp: http, __extLog: log } = globalThis;
                         delete globalThis.__extHttp;
                         delete globalThis.__extLog;
                         ext.log = msg => log(asString(msg).slice(0, 300));
-                        if (get) ext.kv = Object.freeze({
-                            get: key => { const value = get(asString(key)); return value == null ? undefined : parse(value); },
-                            keys: () => parse(keys()),
-                            ...(set ? { set: (key, value) => set(asString(key), stringify(value)),
-                                remove: key => remove(asString(key)) } : {})
-                        });
+                        for (const [name, prefix] of [['kv', '__extKv'], ['sessionKv', '__extSessionKv']]) {
+                            const [get, keys, set, remove] = ['Get', 'Keys', 'Set', 'Remove'].map(suffix => {
+                                const key = prefix + suffix;
+                                const binding = globalThis[key];
+                                delete globalThis[key];
+                                return binding;
+                            });
+                            if (get) ext[name] = Object.freeze({
+                                get: key => { const value = get(asString(key)); return value == null ? undefined : parse(value); },
+                                keys: () => parse(keys()),
+                                ...(set ? { set: (key, value) => set(asString(key), stringify(value)),
+                                    remove: key => remove(asString(key)) } : {})
+                            });
+                        }
                         if (http) ext.http = Object.freeze({
                             get: url => http(asString(url), null),
                             post: (url, body) => http(asString(url), typeof body === 'string' ? body : stringify(body ?? null))
@@ -221,10 +289,6 @@ class ExtensionJsRuntime(
                 Completed(result)
             }
         } ?: error("Extension hook timed out")
-        if (writeTarget != null && writable != null) {
-            writeTarget.clear()
-            writeTarget.putAll(writable)
-        }
         result.output
     }
 

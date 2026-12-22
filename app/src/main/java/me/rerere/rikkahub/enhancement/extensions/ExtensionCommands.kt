@@ -67,6 +67,8 @@ object ExtensionCommandRunner {
         repo: ExtensionRepository,
         enabledIds: Set<String>,
         rawText: String,
+        conversationId: String? = null,
+        assistantId: String? = null,
     ): ExtensionCommandOutcome {
         val (target, args) = parseSlashInput(rawText) ?: return ExtensionCommandOutcome.NotMatched
         val name = target.substringAfter(':')
@@ -109,7 +111,7 @@ object ExtensionCommandRunner {
             return ExtensionCommandOutcome.Ambiguous(name, args, candidates)
         }
         val extension = matches.single()
-        val result = repo.runtime.runCommand(extension, name, args)
+        val result = repo.runtime.runCommand(extension, name, args, conversationId, assistantId)
         return ExtensionCommandOutcome.Executed(
             extension.manifest.id,
             extension.manifest.name,

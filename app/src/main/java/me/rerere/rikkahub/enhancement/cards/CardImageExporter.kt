@@ -1,0 +1,71 @@
+package me.rerere.rikkahub.enhancement.cards
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.webkit.WebView
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val MAX_IMAGE_DIMENSION = 4096
+private const val IMAGE_RETENTION_MILLIS = 24 * 60 * 60 * 1000L
+
+internal suspend fun captureWebViewToPng(context: Context, webView: WebView, title: String): File =
+    withContext(Dispatchers.Main.immediate) {
+        val width = webView.width
+        val height = webView.height
+        check(webView.isAttachedToWindow && width > 0 && height > 0) { "Card preview is unavailable" }
+        val scale = minOf(1f, MAX_IMAGE_DIMENSION.toFloat() / maxOf(width, height))
+        val bitmap = Bitmap.createBitmap(
+            (width * scale).toInt().coerceAtLeast(1),
+            (height * scale).toInt().coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888,
+        )
+        try {
+            bitmap.eraseColor(Color.WHITE)
+            Canvas(bitmap).apply {
+                scale(scale, scale)
+                translate(-webView.scrollX.toFloat(), -webView.scrollY.toFloat())
+                webView.draw(this)
+            }
+            withContext(Dispatchers.IO) {
+                val directory = File(context.cacheDir, "shared_cards")
+                check(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
+                val cutoff = System.currentTimeMillis() - IMAGE_RETENTION_MILLIS
+                directory.listFiles()?.forEach { image ->
+                    if (image.isFile && image.extension == "png" && image.lastModified() < cutoff) {
+                        image.delete()
+                    }
+                }
+                val filename = title.replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").take(32)
+                val file = File.createTempFile("card_${filename}_", ".png", directory)
+                try {
+                    file.outputStream().use { output ->
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+                    }
+                    file
+                } catch (error: Exception) {
+                    file.delete()
+                    throw error
+                }
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+internal fun shareCardImage(context: Context, file: File) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newUri(context.contentResolver, file.name, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(send, null))
+}

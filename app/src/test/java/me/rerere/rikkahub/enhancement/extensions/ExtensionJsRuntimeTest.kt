@@ -24,6 +24,43 @@ class ExtensionJsRuntimeTest {
     @get:Rule val folder = TemporaryFolder()
     private val runtime get() = ExtensionJsRuntime(ExtensionStorage(folder.root))
 
+    @Test fun suppliesFrozenContextAndScopesSessionKvByConversation() = runBlocking {
+        val runtime = runtime
+        val extension = extension(
+            """
+                function runTool(name, args) {
+                    RikkaExt.sessionKv.set("note", args.note);
+                    return { context: RikkaExt.context, frozen: Object.isFrozen(RikkaExt.context) };
+                }
+                function renderMessage() {
+                    return [
+                        RikkaExt.context.conversationId,
+                        RikkaExt.context.assistantId,
+                        RikkaExt.sessionKv?.get("note"),
+                        typeof RikkaExt.sessionKv?.set
+                    ].join("|");
+                }
+            """.trimIndent(),
+            kv = true,
+        )
+        assertEquals(
+            """{"context":{"conversationId":"one","assistantId":"assistant"},"frozen":true}""",
+            runtime.runTool(
+                extension,
+                "test_tool",
+                JsonObject(mapOf("note" to JsonPrimitive("value"))),
+                "one",
+                "assistant"
+            ),
+        )
+        assertEquals(
+            "one|assistant|value|undefined",
+            runtime.runRender(extension, "", 0, "assistant", "one", "assistant")
+        )
+        assertEquals("two|assistant||undefined", runtime.runRender(extension, "", 0, "assistant", "two", "assistant"))
+        assertEquals("|||undefined", runtime.runRender(extension, "", 0, "assistant"))
+    }
+
     @Test fun responseAndCardActionsWriteKvWithoutHttpAndKeepMessagesIntact() = runBlocking {
         val storage = ExtensionStorage(folder.root.resolve("kv"))
         val repo = ExtensionRepository(folder.root.resolve("extensions"), storage)

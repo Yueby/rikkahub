@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.backup
 
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.core.net.toUri
@@ -17,6 +18,9 @@ import me.rerere.rikkahub.data.datastore.WebDavConfig
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.saveUploadFromBytes
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.sync.BackupArchiveSummary
+import me.rerere.rikkahub.data.sync.BackupManager
+import me.rerere.rikkahub.data.sync.LocalDataSnapshot
 import me.rerere.rikkahub.data.sync.S3BackupItem
 import me.rerere.rikkahub.data.sync.S3Sync
 import me.rerere.rikkahub.data.sync.importer.ChatboxImporter
@@ -25,6 +29,7 @@ import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
 import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.utils.UiState
 import java.io.File
 
@@ -37,6 +42,8 @@ class BackupVM(
     private val conversationRepository: ConversationRepository,
     private val filesManager: FilesManager,
     private val deepSeekMigrator: DeepSeekMigrator,
+    private val backupManager: BackupManager,
+    private val context: Context,
 ) : ViewModel() {
     val settings = settingsStore.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -103,6 +110,18 @@ class BackupVM(
         )
         recordBackupTime()
         return file
+    }
+
+    suspend fun inspectBackup(file: File): BackupArchiveSummary = backupManager.inspectBackup(file)
+
+    suspend fun localDataSnapshot(): LocalDataSnapshot {
+        val current = settingsStore.awaitLoaded()
+        return LocalDataSnapshot(
+            assistantCount = current.assistants.size,
+            providerCount = current.providers.size,
+            lorebookCount = current.lorebooks.size,
+            extensionCount = ExtensionRepository.forContext(context).listInstalled().size,
+        )
     }
 
     suspend fun restoreFromLocalFile(file: File) {

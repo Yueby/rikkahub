@@ -46,6 +46,7 @@ import me.rerere.rikkahub.enhancement.context.ContextStatePersistence
 import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
 import me.rerere.rikkahub.enhancement.context.PrefixStabilizer
 import me.rerere.rikkahub.enhancement.context.TransientContextPruner
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.reliability.PromptDebugCache
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.MediaCreationService
@@ -238,6 +239,11 @@ class RikkaHubApp : Application() {
                     store.deleteConversation(id.toString())
                 } catch (e: IOException) {
                     Log.e(TAG, "Cannot delete conversation card state", e)
+                }
+                try {
+                    ExtensionRepository.forContext(this@RikkaHubApp).storage.clearConversation(id.toString())
+                } catch (e: IOException) {
+                    Log.e(TAG, "Cannot delete conversation extension storage", e)
                 }
             }
         }

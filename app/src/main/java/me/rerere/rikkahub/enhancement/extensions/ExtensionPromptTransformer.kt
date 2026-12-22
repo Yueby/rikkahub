@@ -29,7 +29,9 @@ object ExtensionPromptTransformer : InputMessageTransformer {
                 repository.runtime.runPrompt(
                     it,
                     ctx.assistant.name,
-                    messages.size
+                    messages.size,
+                    conversationId = conversationId,
+                    assistantId = ctx.assistant.id.toString(),
                 )?.takeIf(String::isNotBlank)
             }
             .joinToString("\n\n")
