@@ -160,9 +160,11 @@ private fun buildDynamicLorebookScopeKey(
         .sortedBy { it.id.toString() }
         .joinToString("\n") { entry ->
             val triggers = entry.keywords.joinToString("\u001f")
+            val secondaryTriggers = entry.secondaryKeywords.joinToString("\u001f")
             "${entry.id}|${entry.name}|${entry.position}|${entry.priority}|" +
                 "${entry.useRegex}|${entry.caseSensitive}|${entry.scanDepth}|" +
-                "${sha256Hex(triggers)}|${sha256Hex(entry.content)}"
+                "${sha256Hex(triggers)}|${sha256Hex(secondaryTriggers)}|${entry.selectiveLogic}|" +
+                sha256Hex(entry.content)
         }
     return sha256Hex("$placeholderScope\n$activeEntries")
 }

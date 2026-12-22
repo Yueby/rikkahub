@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -80,6 +82,7 @@ import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextSecrets
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -204,7 +207,8 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     var selectedTab by rememberSaveable(extensionId) { mutableStateOf(ExtensionDetailTab.BASIC_INFO) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showUpgradeDialog by remember { mutableStateOf(false) }
-    var showClearKvDialog by remember { mutableStateOf(false) }
+    var clearKvTarget by remember(extensionId) { mutableStateOf<String?>(null) }
+    var debugPrompt by remember(extensionId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(repository) {
         try {
@@ -314,6 +318,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     }
 
     var kvEntries by remember(extensionId) { mutableStateOf<Map<String, JsonElement>>(emptyMap()) }
+    var sessionStorageCount by remember(extensionId) { mutableIntStateOf(0) }
     var manualKvRefreshTick by remember(extensionId) { mutableIntStateOf(0) }
 
     LaunchedEffect(extensionId, renderRevision, manualKvRefreshTick) {
@@ -324,6 +329,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         } catch (_: Exception) {
             kvEntries = emptyMap()
         }
+        sessionStorageCount = repository.storage.countSessionStorages(extensionId)
     }
 
     val logs = remember(extensionId, logRevision) {
@@ -414,12 +420,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                     ) { Text(stringResource(R.string.ex_ext_check_update)) }
                 }
                 FilledTonalButton(onClick = {
-                    scope.launch {
-                        val prompt = buildExtensionDebugPrompt(extension, ExtensionLogStore.logsFor(extensionId))
-                        val label = context.getString(R.string.ex_ext_debug_package)
-                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, prompt)))
-                        toaster.show(context.getString(R.string.ex_ext_debug_package_copied))
-                    }
+                    debugPrompt = buildExtensionDebugPrompt(extension, ExtensionLogStore.logsFor(extensionId))
                 }) { Text(stringResource(R.string.ex_ext_copy_debug_package)) }
             }
 
@@ -536,9 +537,11 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                 ExtensionDetailTab.KV -> ExtensionKvTab(
                     hasKvPermission = manifest.permissions.kv,
                     entries = kvEntries,
+                    sessionStorageCount = sessionStorageCount,
                     busy = isBusy,
                     onRefresh = { manualKvRefreshTick++ },
-                    onRequestClearAll = { showClearKvDialog = true },
+                    onRequestClearAll = { clearKvTarget = "kv" },
+                    onRequestClearSession = { clearKvTarget = "sessionKv" },
                     onDeleteKey = { key ->
                         if (isBusy) return@ExtensionKvTab
                         scope.launch {
@@ -630,17 +633,28 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         )
     }
 
+    val kvTarget = clearKvTarget
     RikkaConfirmDialog(
-        show = showClearKvDialog,
-        title = stringResource(R.string.ex_ext_clear_kv_title),
+        show = kvTarget != null,
+        title = stringResource(
+            if (kvTarget == "sessionKv") {
+                R.string.ex_ext_clear_session_kv_title
+            } else {
+                R.string.ex_ext_clear_kv_title
+            },
+        ),
         confirmText = stringResource(R.string.ex_ext_clear),
         dismissText = stringResource(R.string.ex_ext_cancel),
         onConfirm = {
-            showClearKvDialog = false
+            clearKvTarget = null
             scope.launch {
                 isBusy = true
                 try {
-                    repository.storage.clearExtension(extensionId)
+                    if (kvTarget == "sessionKv") {
+                        repository.storage.clearSessionStorage(extensionId)
+                    } else {
+                        repository.storage.clearGlobalStorage(extensionId)
+                    }
                     manualKvRefreshTick++
                     toaster.show(context.getString(R.string.ex_ext_kv_cleared))
                 } catch (e: CancellationException) {
@@ -652,11 +666,49 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                 }
             }
         },
-        onDismiss = { showClearKvDialog = false },
+        onDismiss = { clearKvTarget = null },
     ) {
         Text(
-            text = stringResource(R.string.ex_ext_clear_kv_confirm, manifest.name, kvEntries.size),
+            text = if (kvTarget == "sessionKv") {
+                stringResource(R.string.ex_ext_clear_session_kv_confirm, manifest.name, sessionStorageCount)
+            } else {
+                stringResource(R.string.ex_ext_clear_kv_confirm, manifest.name, kvEntries.size)
+            },
         )
+    }
+
+    debugPrompt?.let { prompt ->
+        val label = stringResource(R.string.ex_ext_debug_package)
+        RikkaConfirmDialog(
+            show = true,
+            title = label,
+            confirmText = stringResource(R.string.confirm),
+            dismissText = stringResource(R.string.cancel),
+            onConfirm = {
+                debugPrompt = null
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, prompt)))
+                    toaster.show(context.getString(R.string.ex_ext_debug_package_copied))
+                }
+            },
+            onDismiss = { debugPrompt = null },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = prompt,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1256,9 +1308,11 @@ private fun ExtensionCodeTab(
 private fun ExtensionKvTab(
     hasKvPermission: Boolean,
     entries: Map<String, JsonElement>,
+    sessionStorageCount: Int,
     busy: Boolean,
     onRefresh: () -> Unit,
     onRequestClearAll: () -> Unit,
+    onRequestClearSession: () -> Unit,
     onDeleteKey: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1275,7 +1329,7 @@ private fun ExtensionKvTab(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = stringResource(R.string.ex_ext_kv_count, entryList.size),
+                text = "kv · " + stringResource(R.string.ex_ext_kv_count, entryList.size),
                 style = MaterialTheme.typography.titleSmallEmphasized.copy(
                     fontFeatureSettings = "tnum",
                 ),
@@ -1313,6 +1367,26 @@ private fun ExtensionKvTab(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.ex_ext_clear_all), maxLines = 1)
+                }
+            }
+        }
+
+        if (sessionStorageCount > 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.ex_ext_session_kv_label, sessionStorageCount),
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                )
+                TextButton(
+                    onClick = onRequestClearSession,
+                    enabled = !busy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(stringResource(R.string.ex_ext_clear))
                 }
             }
         }
@@ -1591,26 +1665,29 @@ private fun ExtensionLogsTab(
     }
 }
 
+private fun redactDebugCredentials(text: String): String = redactFreeTextSecrets(text)
+
 internal fun buildExtensionDebugPrompt(extension: InstalledExtension, logs: List<ExtensionLogEntry>): String =
     buildString {
         val manifest = extension.manifest
+        appendLine("隐私提醒：常见凭据已脱敏。分享前请检查脚本和日志中是否仍有敏感信息。")
         appendLine("请根据扩展清单、脚本和近期日志定位问题，并给出修复建议。")
         appendLine()
         appendLine("## 扩展清单摘要")
         appendLine("标识：${manifest.id}")
-        appendLine("名称：${manifest.name.take(200)}")
-        appendLine("版本：${manifest.version.take(100)}")
+        appendLine("名称：${redactDebugCredentials(manifest.name).take(200)}")
+        appendLine("版本：${redactDebugCredentials(manifest.version).take(100)}")
         appendLine("能力：${manifest.capabilities.joinToString()}")
         appendLine("KV 权限：${manifest.permissions.kv}")
         appendLine("HTTP 允许域名（最多 10 项）：${manifest.permissions.allowedDomains.take(10).joinToString()}")
         appendLine()
         appendLine("## 当前已保存的脚本")
-        appendLine(extension.scriptSource)
+        appendLine(redactDebugCredentials(extension.scriptSource))
         appendLine()
         appendLine("## 最近日志（最新在前）")
         if (logs.isEmpty()) appendLine("暂无日志")
         for (entry in logs) {
-            appendLine("${java.time.Instant.ofEpochMilli(entry.timestampMs)} [${entry.level}] ${entry.hook}: ${entry.message}")
+            appendLine("${java.time.Instant.ofEpochMilli(entry.timestampMs)} [${entry.level}] ${redactDebugCredentials(entry.hook)}: ${redactDebugCredentials(entry.message)}")
         }
     }
 

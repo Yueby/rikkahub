@@ -2254,6 +2254,9 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="ex_ext_kv_cleared">すべての KV データを消去しました</string>
   <string name="ex_ext_clear_failed">消去に失敗しました：%1$s</string>
   <string name="ex_ext_clear_kv_confirm">「%1$s」に保存された %2$d 件の KV データをすべて消去しますか？ この操作は元に戻せません。</string>
+  <string name="ex_ext_session_kv_label">セッションストレージ（%1$d 件のチャット）</string>
+  <string name="ex_ext_clear_session_kv_title">セッションストレージを消去</string>
+  <string name="ex_ext_clear_session_kv_confirm">「%1$s」の %2$d 件のチャットに保存されたセッションデータをすべて消去しますか？ この操作は元に戻せません。</string>
   <string name="ex_ext_sample_new_version">組み込みサンプル拡張機能に新しいバージョンがあります</string>
   <string name="ex_ext_sample_version_change">現在 v%1$s → 最新 v%2$s</string>
   <string name="ex_ext_name">名前</string>

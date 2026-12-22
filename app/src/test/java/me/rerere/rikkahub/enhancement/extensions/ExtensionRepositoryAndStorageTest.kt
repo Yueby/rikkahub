@@ -64,6 +64,72 @@ class ExtensionRepositoryAndStorageTest {
         assertEquals(public, validateExtensionDownloadUrl(public).toString())
     }
 
+    @Test fun clearsGlobalAndSessionStorageIndependently() = runBlocking {
+        val storage = ExtensionStorage(folder.newFolder())
+        val id = "test-kit"
+        val note = JsonPrimitive("saved")
+        storage.transaction(id) { it["note"] = note }
+        storage.sessionTransaction(id, "first") { it["note"] = note }
+        storage.sessionTransaction(id, "second") { it["note"] = note }
+        storage.sessionTransaction("other-kit", "first") { it["note"] = note }
+
+        storage.clearGlobalStorage(id)
+        assertTrue(storage.readSnapshot(id).isEmpty())
+        assertEquals(2, storage.countSessionStorages(id))
+        assertEquals(note, storage.readSessionSnapshot(id, "first")["note"])
+
+        storage.transaction(id) { it["note"] = note }
+        storage.clearSessionStorage(id)
+        assertEquals(0, storage.countSessionStorages(id))
+        assertTrue(storage.readSessionSnapshot(id, "first").isEmpty())
+        assertTrue(storage.readSessionSnapshot(id, "second").isEmpty())
+        assertEquals(note, storage.readSnapshot(id)["note"])
+        assertEquals(note, storage.readSessionSnapshot("other-kit", "first")["note"])
+    }
+
+    @Test fun urlUpdateRejectsNewCapabilitiesAndAllowsRemovingExistingOnes() = runBlocking {
+        val repo = ExtensionRepository(folder.newFolder(), ExtensionStorage(folder.newFolder()))
+        val baseline = repo.createExtension(
+            ExtensionManifest("update-kit", "Update kit", capabilities = setOf(ExtensionCapability.RENDER)),
+            "const version = 1;",
+        )
+        suspend fun update(candidate: ExtensionManifest) = repo.checkAndUpdateFromUrl(candidate.id) {
+            "update.js" to "// @rikka-ext ${Json.encodeToString(candidate)}\nconst version = 2;".encodeToByteArray()
+        }
+
+        val error = runCatching {
+            update(baseline.manifest.copy(capabilities = setOf(ExtensionCapability.RENDER, ExtensionCapability.CARD_ACTIONS)))
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertEquals("Extension update requests new capabilities: CARD_ACTIONS", error?.message)
+        assertEquals(baseline, repo.listInstalled().single())
+        assertEquals(UpdateExtensionResult.UPDATED, update(baseline.manifest.copy(capabilities = emptySet())))
+    }
+
+    @Test fun rendererIsolatesSessionKvAndAssistantContextInCache() = runBlocking {
+        val storage = ExtensionStorage(folder.newFolder())
+        val repo = ExtensionRepository(folder.newFolder(), storage)
+        val id = "render-kit"
+        repo.createExtension(
+            ExtensionManifest(id, "Render kit", capabilities = setOf(ExtensionCapability.RENDER), permissions = ExtensionPermissions(kv = true)),
+            """
+                function renderMessage(input) {
+                    return input.text + '|' + RikkaExt.sessionKv.get('note') + '|' + RikkaExt.context.assistantId;
+                }
+            """.trimIndent(),
+        )
+        storage.sessionTransaction(id, "first") { it["note"] = JsonPrimitive("A") }
+        storage.sessionTransaction(id, "second") { it["note"] = JsonPrimitive("B") }
+
+        suspend fun render(conversationId: String, assistantId: String) =
+            ExtensionMessageRenderer.render(repo, setOf(id), "same", 0, "assistant", conversationId, assistantId).text
+
+        assertEquals("same|A|one", render("first", "one"))
+        assertEquals("same|B|one", render("second", "one"))
+        assertEquals("same|B|two", render("second", "two"))
+        assertEquals("same|A|one", render("first", "one"))
+    }
+
     @Test fun debugPromptIncludesManifestSourceAndRecentLogs() {
         val source = "function renderMessage(input) { return input.text; }"
         val extension = InstalledExtension(ExtensionManifest("debug-kit", "Debug Kit", "2.0"), true, source, 0)
@@ -74,6 +140,52 @@ class ExtensionRepositoryAndStorageTest {
         assertTrue(prompt.contains(source))
         assertTrue(prompt.contains("[ERROR] render: Missing field"))
         assertTrue(prompt.indexOf("Missing field") < prompt.indexOf("[INFO] prompt: Starting"))
+    }
+
+    @Test fun debugPromptRedactsCredentialsInSourceAndLogs() {
+        val source = """
+            // Basic setup helper for Basic HTML
+            const url = "https://demo-user:demo-pass@example.org";
+            const api_key = 'private key with spaces';
+            const access_token = "private-access-value";
+            const client_secret = "private-client-value";
+            const queryUrl = "https://example.org/api?key=query-api-key";
+            fetch("/v1/chat?api_key=quoted-relative-key");
+            const body = {"password": "escaped \"quote\" here", "secret": "my-secret-value"};
+            const keys = ["sk-test_key", "ghp_test123", "AIzaTest123", "xoxb-test-123"];
+        """.trimIndent()
+        val extension = InstalledExtension(ExtensionManifest("debug-kit", "Debug Kit"), true, source, 0)
+        val log = ExtensionLogEntry(
+            1,
+            ExtensionLogLevel.ERROR,
+            "render",
+            "Bearer opaque.value-1 https://example.org/?token=queryvalue&other=keep\n" +
+                "Authorization: Basic dXNlcjpwYXNz\n" +
+                "Basic YTpi\n" +
+                """Digest username="alice", nonce="n-secret", response="abc123"""",
+        )
+        val truncatedLog = log.copy(message = """token="truncated credential""")
+
+        val prompt = buildExtensionDebugPrompt(extension, listOf(log, truncatedLog))
+        assertTrue(prompt.startsWith("隐私提醒"))
+        for (credential in listOf(
+            "demo-user", "demo-pass", "private key with spaces", "private-access-value",
+            "private-client-value", "query-api-key", "quoted-relative-key", "dXNlcjpwYXNz",
+            "YTpi", "alice", "n-secret", "abc123",
+            "escaped", "my-secret-value",
+            "sk-test_key", "ghp_test123", "AIzaTest123", "xoxb-test-123", "opaque.value-1", "queryvalue",
+            "truncated credential",
+        )) {
+            assertFalse(credential, prompt.contains(credential))
+        }
+        assertTrue(prompt.contains("// Basic setup helper for Basic HTML"))
+        assertTrue(prompt.contains("https://[REDACTED]@example.org"))
+        assertTrue(prompt.contains("Bearer [REDACTED]"))
+        assertTrue(prompt.contains("Basic [REDACTED]"))
+        assertTrue(prompt.contains("Digest [REDACTED]"))
+        assertTrue(prompt.contains("token=[REDACTED]&other=keep"))
+        assertTrue(prompt.contains("https://example.org/api?key=[REDACTED]"))
+        assertTrue(prompt.contains("""fetch("/v1/chat?api_key=[REDACTED]")"""))
     }
 
     @Test fun staleSourceEditCannotOverwriteAgentUpdate() = runBlocking {

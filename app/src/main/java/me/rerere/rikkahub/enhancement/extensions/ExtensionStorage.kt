@@ -24,9 +24,35 @@ class ExtensionStorage(private val rootDir: File) {
     suspend fun clearExtension(id: String) = withContext(Dispatchers.IO) {
         locks.lockFor(id).withLock {
             Files.deleteIfExists(file(id).toPath())
-            sessionsDir.listFiles().orEmpty().filter(File::isDirectory).forEach { directory ->
-                Files.deleteIfExists(directory.resolve("$id.json").toPath())
-            }
+            clearSessionFiles(id)
+        }
+    }
+
+    suspend fun clearGlobalStorage(id: String) = withContext(Dispatchers.IO) {
+        locks.lockFor(id).withLock {
+            Files.deleteIfExists(file(id).toPath())
+            ExtensionMessageRenderer.invalidate()
+        }
+    }
+
+    suspend fun clearSessionStorage(id: String) = withContext(Dispatchers.IO) {
+        locks.lockFor(id).withLock { clearSessionFiles(id) }
+    }
+
+    suspend fun countSessionStorages(id: String): Int = withContext(Dispatchers.IO) {
+        locks.lockFor(id).withLock { sessionFiles(id).count(File::isFile) }
+    }
+
+    private fun sessionFiles(id: String): Sequence<File> {
+        val name = file(id).name
+        return sessionsDir.listFiles().orEmpty().asSequence()
+            .filter(File::isDirectory).map { it.resolve(name) }
+    }
+
+    private fun clearSessionFiles(id: String) {
+        try {
+            sessionFiles(id).forEach { Files.deleteIfExists(it.toPath()) }
+        } finally {
             ExtensionMessageRenderer.invalidate()
         }
     }

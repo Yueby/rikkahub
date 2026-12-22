@@ -248,7 +248,11 @@ private fun parseLorebook(book: JsonObject, characterName: String): Lorebook? {
             else -> MessageRole.USER
         }
         val keys = (entry["keys"] ?: entry["key"]).nonBlankStrings()
-        val secondaryKeys = (entry["secondary_keys"] ?: entry["keysecondary"]).nonBlankStrings()
+        val secondaryKeys = if (entry.primitive("selective")?.booleanOrNull == true) {
+            (entry["secondary_keys"] ?: entry["keysecondary"]).nonBlankStrings().distinct()
+        } else {
+            emptyList()
+        }
         PromptInjection.RegexInjection(
             name = entry.string("name").orEmpty().ifBlank { entry.string("comment").orEmpty() },
             enabled = entry.primitive("enabled")?.booleanOrNull ?: (entry.primitive("disable")?.booleanOrNull != true),
@@ -257,7 +261,9 @@ private fun parseLorebook(book: JsonObject, characterName: String): Lorebook? {
             content = content,
             injectDepth = entry.int("depth") ?: extensions?.int("depth") ?: 4,
             role = role,
-            keywords = (keys + secondaryKeys).distinct(),
+            keywords = keys.distinct(),
+            secondaryKeywords = secondaryKeys,
+            selectiveLogic = entry.int("selectiveLogic") ?: extensions?.int("selectiveLogic") ?: 0,
             useRegex = entry.primitive("use_regex")?.booleanOrNull ?: false,
             caseSensitive = entry.primitive("case_sensitive")?.booleanOrNull ?: false,
             scanDepth = scanDepth.coerceAtLeast(0),
@@ -276,7 +282,8 @@ private fun parseAssistantRegex(script: JsonObject): AssistantRegex? {
     val rawPattern = script.string("findRegex")?.takeIf(String::isNotBlank) ?: return null
     val lastSlash = rawPattern.lastIndexOf('/')
     val flags = rawPattern.substring(lastSlash + 1)
-    val pattern = if (rawPattern.startsWith('/') && lastSlash > 0 && flags.all { it in "dgimsuvy" }) {
+    val isLiteral = rawPattern.startsWith('/') && lastSlash > 0 && flags.all { it in "dgimsuvy" }
+    val pattern = if (isLiteral) {
         val body = rawPattern.substring(1, lastSlash).takeIf(String::isNotBlank) ?: return null
         val kotlinFlags = flags.filter { it in "ims" }.toList().distinct().joinToString("")
         if (kotlinFlags.isEmpty()) body else "(?$kotlinFlags)$body"
@@ -285,23 +292,27 @@ private fun parseAssistantRegex(script: JsonObject): AssistantRegex? {
     }
     if (runCatching { Regex(pattern) }.isFailure) return null
 
-    val scopes = (script["placement"] as? JsonArray).orEmpty().mapNotNull {
+    val placement = script["placement"] as? JsonArray
+    val scopes = placement.orEmpty().mapNotNull {
         when ((it as? JsonPrimitive)?.intOrNull) {
             1 -> AssistantAffectScope.USER
             2 -> AssistantAffectScope.ASSISTANT
             else -> null
         }
     }.toSet()
+    if (placement != null && scopes.isEmpty()) return null
     return AssistantRegex(
         id = Uuid.random(),
         name = script.string("scriptName").orEmpty(),
         findRegex = pattern,
         replaceString = script.string("replaceString").orEmpty(),
-        enabled = script.primitive("disabled")?.booleanOrNull != true,
+        enabled = script.primitive("disabled")?.booleanOrNull != true &&
+            script.primitive("promptOnly")?.booleanOrNull != true,
         affectingScope = scopes.ifEmpty { setOf(AssistantAffectScope.ASSISTANT) },
         visualOnly = script.primitive("markdownOnly")?.booleanOrNull ?: false,
         minDepth = script.int("minDepth"),
         maxDepth = script.int("maxDepth"),
+        replaceAll = !isLiteral || 'g' in flags,
     )
 }
 

@@ -413,7 +413,7 @@ private fun ChatPageContent(
     }
     val cardHostActions = remember(
         conversation.id, setting.displaySetting.enableHtmlCardInteraction, vm, inputState, toaster,
-        extensionRepository,
+        extensionRepository, assistant.id,
     ) {
         CardHostActions(
             conversationId = conversation.id.toString(),

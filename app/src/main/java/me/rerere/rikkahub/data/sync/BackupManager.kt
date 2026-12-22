@@ -24,6 +24,7 @@ import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.MediaCreationFiles
+import me.rerere.rikkahub.enhancement.context.ContextStatePersistence
 import me.rerere.rikkahub.enhancement.distribution.BackupPathMigrator
 import java.io.File
 import java.io.FileOutputStream
@@ -256,7 +257,11 @@ class BackupManager(
 
         /** Must finish before Koin, Room, SettingsStore or any background consumers are initialized. */
         suspend fun applyPendingRestore(context: Context, json: Json): Boolean = withContext(Dispatchers.IO) {
-            pendingRestore(context).apply { settingsJson ->
+            pendingRestore(context).apply(
+                beforeCommit = {
+                    ContextStatePersistence.clearAfterRestore(File(context.filesDir, "context_state"))
+                },
+            ) { settingsJson ->
                 SettingsStore.restoreBeforeInitialization(
                     context = context,
                     settings = json.decodeFromString<Settings>(settingsJson),

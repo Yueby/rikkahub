@@ -19,6 +19,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Link01
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.WebDesign01
@@ -161,7 +163,7 @@ fun ScriptExtensionsContent(
 }
 
 @Composable
-internal fun ExtensionUrlImportButton() {
+internal fun ExtensionUrlImportButton(enabled: Boolean = true, compact: Boolean = false) {
     val context = LocalContext.current
     val repository = remember(context) { ExtensionRepository.forContext(context) }
     val toaster = LocalToaster.current
@@ -171,8 +173,14 @@ internal fun ExtensionUrlImportButton() {
     var importing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    FilledTonalButton(onClick = { showDialog = true }) {
-        Text(stringResource(R.string.ex_ext_import_link))
+    if (compact) {
+        IconButton(onClick = { showDialog = true }, enabled = enabled) {
+            Icon(HugeIcons.Link01, contentDescription = stringResource(R.string.ex_ext_import_link))
+        }
+    } else {
+        FilledTonalButton(onClick = { showDialog = true }, enabled = enabled) {
+            Text(stringResource(R.string.ex_ext_import_link))
+        }
     }
     if (showDialog) {
         AlertDialog(

@@ -2252,6 +2252,9 @@
   <string name="ex_ext_kv_cleared">Alle KV-Daten gelöscht</string>
   <string name="ex_ext_clear_failed">Daten konnten nicht gelöscht werden: %1$s</string>
   <string name="ex_ext_clear_kv_confirm">KV-Daten von „%1$s“ löschen (%2$d Einträge)? Das lässt sich nicht rückgängig machen.</string>
+  <string name="ex_ext_session_kv_label">Sitzungsspeicher (%1$d Chats)</string>
+  <string name="ex_ext_clear_session_kv_title">Sitzungsspeicher löschen</string>
+  <string name="ex_ext_clear_session_kv_confirm">Alle chatbezogenen Sitzungsdaten von „%1$s“ in %2$d Chats löschen? Das lässt sich nicht rückgängig machen.</string>
   <string name="ex_ext_sample_new_version">Neue Version des integrierten Beispiels verfügbar</string>
   <string name="ex_ext_sample_version_change">Aktuell v%1$s → Neueste Version v%2$s</string>
   <string name="ex_ext_name">Name</string>

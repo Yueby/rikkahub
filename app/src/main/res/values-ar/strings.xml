@@ -2252,6 +2252,9 @@
   <string name="ex_ext_kv_cleared">تم مسح كل بيانات KV</string>
   <string name="ex_ext_clear_failed">تعذّر مسح البيانات: %1$s</string>
   <string name="ex_ext_clear_kv_confirm">هل تريد مسح بيانات KV الخاصة بـ «%1$s» (عدد السجلات: %2$d)؟ لا يمكن التراجع عن هذا الإجراء.</string>
+  <string name="ex_ext_session_kv_label">تخزين الجلسات (%1$d محادثات)</string>
+  <string name="ex_ext_clear_session_kv_title">مسح تخزين الجلسات</string>
+  <string name="ex_ext_clear_session_kv_confirm">هل تريد مسح جميع بيانات الجلسات الخاصة بـ «%1$s» عبر %2$d محادثات؟ لا يمكن التراجع عن هذا الإجراء.</string>
   <string name="ex_ext_sample_new_version">يتوفر إصدار جديد من المثال المضمّن</string>
   <string name="ex_ext_sample_version_change">الإصدار الحالي %1$s ← أحدث إصدار %2$s</string>
   <string name="ex_ext_name">الاسم</string>

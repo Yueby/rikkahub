@@ -27,6 +27,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import me.rerere.ai.agent.isAdmissionTimeout
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
@@ -62,11 +63,12 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.removeElements
-import me.rerere.ai.util.stringSafe
-import me.rerere.ai.util.logResponseContent
+import me.rerere.ai.util.sseFailure
+import me.rerere.ai.util.toHttpException
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
@@ -232,7 +234,9 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            if (KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+            val body = runCatching { response.body.string() }.getOrNull()
+            val exception = response.toHttpException(body)
+            if (KeyRoulette.isKeyLevelFailureStatus(response.code) && !exception.isAdmissionTimeout()) {
                 val failedKey = request.header("x-goog-api-key") ?: request.url.queryParameter("key")
                 if (!failedKey.isNullOrBlank()) {
                     keyRoulette.markKeyFailed(
@@ -243,7 +247,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                     )
                 }
             }
-            throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
+            throw exception
         }
 
         val bodyStr = response.body?.string() ?: ""
@@ -336,44 +340,22 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 t: Throwable?,
                 response: Response?
             ) {
-                var exception = t
-                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                val exception = sseFailure(t, response)
+                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code) &&
+                    !exception.isAdmissionTimeout()
+                ) {
                     val failedKey = request.header("x-goog-api-key") ?: request.url.queryParameter("key")
                     if (!failedKey.isNullOrBlank()) {
                         keyRoulette.markKeyFailed(
-                        providerSetting.apiKey,
-                        providerSetting.id.toString(),
-                        params.sessionId,
-                        failedKey,
-                    )
+                            providerSetting.apiKey,
+                            providerSetting.id.toString(),
+                            params.sessionId,
+                            failedKey,
+                        )
                     }
                 }
 
-                t?.printStackTrace()
-                println("[onFailure] 发生错误: ${t?.message}")
-
-                try {
-                    if (t == null && response != null) {
-                        val bodyStr = response.body.stringSafe()
-                        if (!bodyStr.isNullOrEmpty()) {
-                            val bodyElement = json.parseToJsonElement(bodyStr)
-                            logResponseContent(TAG) { "onFailure: $bodyElement" }
-                            if (bodyElement is JsonObject) {
-                                exception = Exception(
-                                    bodyElement["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content
-                                        ?: "unknown"
-                                )
-                            }
-                        } else {
-                            exception = Exception("Unknown error: ${response.code}")
-                        }
-                    }
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                    exception = e
-                } finally {
-                    close(exception ?: Exception("Stream failed"))
-                }
+                close(exception)
             }
 
             override fun onClosed(eventSource: EventSource) {

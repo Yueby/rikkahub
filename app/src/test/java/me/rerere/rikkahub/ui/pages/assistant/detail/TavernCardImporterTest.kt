@@ -5,8 +5,12 @@ import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
+import me.rerere.rikkahub.data.model.AssistantRegex
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.InjectionPosition
+import me.rerere.rikkahub.data.model.PromptInjection.RegexInjection
+import me.rerere.rikkahub.data.model.isTriggered
+import me.rerere.rikkahub.data.model.replaceRegexes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -78,7 +82,8 @@ class TavernCardImporterTest {
         val (lighthouse, boats) = lorebook.entries
         assertEquals("Lighthouse", lighthouse.name)
         assertEquals("A red tower.", lighthouse.content)
-        assertEquals(listOf("light", "tower"), lighthouse.keywords)
+        assertEquals(listOf("light"), lighthouse.keywords)
+        assertTrue(lighthouse.secondaryKeywords.isEmpty())
         assertEquals(12, lighthouse.priority)
         assertEquals(6, lighthouse.scanDepth)
         assertEquals(InjectionPosition.BEFORE_SYSTEM_PROMPT, lighthouse.position)
@@ -159,6 +164,78 @@ class TavernCardImporterTest {
         assertEquals("(?ms)^word.$", spacing.findRegex)
         assertEquals(setOf(AssistantAffectScope.ASSISTANT), spacing.affectingScope)
         assertFalse(spacing.enabled)
+    }
+
+    @Test
+    fun importsSelectiveKeywordsWithoutMakingThemPrimaryTriggers() {
+        val card = parseTavernCard(
+            Json.parseToJsonElement(
+                """
+                {"spec":"chara_card_v3","data":{"name":"River","character_book":{"entries":[
+                  {"content":"Both","keys":["bridge"],"secondary_keys":["river"],"selective":true,
+                   "selectiveLogic":3,"extensions":{"selectiveLogic":2}},
+                  {"content":"Neither","keys":["bridge"],"keysecondary":["river"],"selective":true,
+                   "extensions":{"selectiveLogic":2}},
+                  {"content":"Primary only","keys":["bridge"],"secondary_keys":["river"],"selective":false},
+                  {"content":"Default","keys":["bridge"],"secondary_keys":["river"],"selective":true}
+                ]}}}
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        val (both, neither, primaryOnly, defaultLogic) = requireNotNull(card.lorebook).entries
+        assertEquals(listOf("bridge"), both.keywords)
+        assertEquals(listOf("river"), both.secondaryKeywords)
+        assertEquals(3, both.selectiveLogic)
+        assertEquals(2, neither.selectiveLogic)
+        assertEquals(0, defaultLogic.selectiveLogic)
+        assertTrue(primaryOnly.secondaryKeywords.isEmpty())
+        assertFalse(both.isTriggered("river"))
+        assertFalse(both.isTriggered("bridge"))
+        assertTrue(both.isTriggered("bridge over the river"))
+        assertTrue(neither.isTriggered("bridge"))
+        assertFalse(neither.isTriggered("bridge over the river"))
+        assertTrue(primaryOnly.isTriggered("bridge"))
+    }
+
+    @Test
+    fun importsRegexReplacementCountAndSupportedChatPlacements() {
+        val assistant = parseTavernCard(
+            Json.parseToJsonElement(
+                """
+                {"spec":"chara_card_v3","data":{"name":"River","extensions":{"regex_scripts":[
+                  {"findRegex":"/hello/i","replaceString":"hi","placement":[1,3]},
+                  {"findRegex":"/world/g","replaceString":"earth","placement":[2]},
+                  {"findRegex":"plain","replaceString":"raw","placement":[1]},
+                  {"findRegex":"private","replaceString":"changed","placement":[1],"promptOnly":true},
+                  {"findRegex":"other","replaceString":"changed","placement":[3]},
+                  {"findRegex":"empty","replaceString":"changed","placement":[]}
+                ]}}}
+                """.trimIndent(),
+            ).jsonObject,
+        ).assistant
+        assertEquals(4, assistant.regexes.size)
+        assertEquals(setOf(AssistantAffectScope.USER), assistant.regexes.first().affectingScope)
+        assertFalse(assistant.regexes.last().enabled)
+        assertEquals(
+            "hi hello raw raw private",
+            "HELLO hello plain plain private".replaceRegexes(assistant, AssistantAffectScope.USER),
+        )
+        assertEquals(
+            "earth earth other empty",
+            "world world other empty".replaceRegexes(assistant, AssistantAffectScope.ASSISTANT),
+        )
+    }
+
+    @Test
+    fun deserializesLegacyEntriesAndRegexesWithCompatibleDefaults() {
+        val entry = Json.decodeFromString<RegexInjection>("""{"keywords":["bridge"]}""")
+        val regex = Json.decodeFromString<AssistantRegex>(
+            """{"id":"00000000-0000-0000-0000-000000000001","findRegex":"bridge"}""",
+        )
+
+        assertTrue(entry.secondaryKeywords.isEmpty())
+        assertEquals(0, entry.selectiveLogic)
+        assertTrue(regex.replaceAll)
     }
 
     @Test

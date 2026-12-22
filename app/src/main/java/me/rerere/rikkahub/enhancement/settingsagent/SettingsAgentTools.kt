@@ -388,14 +388,14 @@ private fun searchLorebooks(lorebooks: List<Lorebook>, input: JsonObject): JsonO
     val maxContentChars = input.number("max_content_chars", 800).coerceIn(1, 8000)
     val limit = input.number("limit", 20).coerceIn(1, 50)
     val books = lorebooks.filter { book ->
-        (!enabledOnly || book.enabled) && (id?.let { book.id == it } ?: book.name.contains(selector, true))
+        (!enabledOnly || book.enabled) && (id?.let { book.id == it } ?: book.name.redactedLorebookText().contains(selector, true))
     }
     val bookMetadata = books.map { book ->
-        redactJson(buildJsonObject {
+        buildJsonObject {
             put("lorebookId", book.id.toString())
-            put("lorebookName", book.name)
+            put("lorebookName", book.name.redactedLorebookText())
             put("lorebookEnabled", book.enabled)
-        })
+        }
     }
     val matches = books.asSequence().flatMap { book ->
         book.entries.asSequence()
@@ -522,7 +522,7 @@ private fun lorebookWriteResult(snapshot: SettingsSnapshotMeta, result: JsonObje
         result.forEach { (key, value) -> put(key, redactJson(value)) }
     }
 
-internal fun String.redactedLorebookText(): String = redactJson(JsonPrimitive(this)).jsonPrimitive.content
+internal fun String.redactedLorebookText(): String = redactFreeTextSecrets(this)
 
 internal suspend fun upsertAgentExtension(
     extensions: ExtensionRepository,

@@ -238,6 +238,7 @@ fun ScriptExtensionsPage() {
                             Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                             Text(stringResource(R.string.ex_ext_import))
                         }
+                        ExtensionUrlImportButton(enabled = !isBusy, compact = true)
                     }
                 },
                 scrollBehavior = scrollBehavior,

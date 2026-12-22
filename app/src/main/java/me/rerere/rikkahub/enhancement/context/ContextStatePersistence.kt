@@ -64,8 +64,10 @@ internal class ContextStatePersistence(private var baseDir: File? = null) {
 
     private fun flush(discardOnFailure: Boolean) {
         if (pending.isEmpty()) return
-        pending.forEach { (id, snapshot) ->
-            val file = fileFor(id) ?: return@forEach
+        val entries = pending.iterator()
+        while (entries.hasNext()) {
+            val (id, snapshot) = entries.next()
+            val file = fileFor(id) ?: continue
             val temp = File(file.parentFile, "${file.name}.tmp")
             try {
                 file.parentFile?.mkdirs()
@@ -73,13 +75,13 @@ internal class ContextStatePersistence(private var baseDir: File? = null) {
                 if (!temp.renameTo(file)) {
                     Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 }
+                entries.remove()
             } catch (_: IOException) {
                 temp.delete()
                 // A failed deletion rewrite must not leave a snapshot containing removed memory.
                 if (discardOnFailure) file.delete()
             }
         }
-        pending.clear()
         stateFiles()
             .sortedByDescending { it.lastModified() }
             .drop(128)
@@ -136,7 +138,14 @@ internal class ContextStatePersistence(private var baseDir: File? = null) {
             }
         }
 
-        fun init(baseDir: File) {
+        fun clearAfterRestore(baseDir: File) {
+            if (!baseDir.exists()) return
+            if (!baseDir.deleteRecursively() || baseDir.exists()) {
+                throw IOException("Failed to clear context state directory: ${baseDir.path}")
+            }
+        }
+
+        fun init(baseDir: File?) {
             synchronized(app) {
                 app.baseDir = baseDir
             }

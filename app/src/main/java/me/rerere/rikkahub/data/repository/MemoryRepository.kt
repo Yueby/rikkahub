@@ -1,9 +1,12 @@
 package me.rerere.rikkahub.data.repository
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
 import me.rerere.rikkahub.data.model.Assistant
@@ -97,13 +100,17 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
             return MemoryWriteResult.Conflict(current)
         }
         memoryDAO.deleteFile(assistantId, normalized)
-        ConversationContextAnchors.invalidateMemoryPath(assistantId, normalized)
+        withContext(Dispatchers.IO + NonCancellable) {
+            ConversationContextAnchors.invalidateMemoryPath(assistantId, normalized)
+        }
         MemoryWriteResult.Success(null)
     }
 
     suspend fun deleteFilesOfAssistant(assistantId: String) {
         memoryDAO.deleteFilesOfAssistant(assistantId)
-        ConversationContextAnchors.invalidateMemoryLibrary(assistantId)
+        withContext(Dispatchers.IO + NonCancellable) {
+            ConversationContextAnchors.invalidateMemoryLibrary(assistantId)
+        }
     }
 
     suspend fun copyFiles(fromAssistantId: String, toAssistantId: String) {
