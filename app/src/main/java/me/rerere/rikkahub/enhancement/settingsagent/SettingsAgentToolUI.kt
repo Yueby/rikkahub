@@ -57,6 +57,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillValidator
 import me.rerere.rikkahub.enhancement.extensions.ExtensionCapability
@@ -99,6 +100,9 @@ object SettingsAgentToolUI {
         SkillGetToolUI,
         SettingsPatchToolUI,
         SettingsRollbackToolUI,
+        LorebookToolUI(SettingsAgentToolNames.LOREBOOK_SEARCH, "搜索世界书"),
+        LorebookToolUI(SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY, "新增或更新世界书条目"),
+        LorebookToolUI(SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY, "切换世界书条目状态"),
         ExtensionUpsertToolUI,
         ExtensionDeleteToolUI,
         SkillWriteToolUI,
@@ -367,6 +371,155 @@ private object SettingsPatchToolUI : ToolUIRenderer {
             },
         )
     }
+}
+
+private class LorebookToolUI(
+    override val toolName: String,
+    private val label: String,
+) : ToolUIRenderer {
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Layers01
+
+    @Composable
+    override fun title(context: ToolUIContext): String = label
+
+    override fun hasSummary(context: ToolUIContext): Boolean = true
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        LorebookToolBody(context, MAX_INLINE_PATCH_ITEMS)
+    }
+
+    @Composable
+    override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        SettingsAgentToolPreview(this, context) {
+            LorebookToolBody(context, Int.MAX_VALUE, onDismissRequest)
+        }
+    }
+}
+
+@Composable
+private fun LorebookToolBody(
+    context: ToolUIContext,
+    maxItems: Int,
+    onNavigate: () -> Unit = {},
+) {
+    val error = context.content.errorText()
+    if (error != null) {
+        ToolErrorBanner(error)
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val result = context.content?.jsonObjectOrNull
+        if (context.tool.isExecuted && result != null) {
+            val snapshotId = result.strField("snapshotId")
+            if (snapshotId != null) {
+                val navController = LocalNavController.current
+                result.strField("summary")?.let { LorebookToolLine(it) }
+                if (result.strField("summary") == null) {
+                    result.strField("lorebookName")?.let { LorebookToolLine(it) }
+                }
+                result.strField("entryName")?.takeIf { it.isNotBlank() }?.let { LorebookToolLine(it) }
+                val entries = (result["updatedEntries"] as? JsonArray).orEmpty()
+                entries.take(maxItems).forEach { entry ->
+                    entry.strField("entryName")?.let { LorebookToolLine(it) }
+                }
+                LorebookToolOverflow(entries.size, maxItems)
+                SnapshotJumpChip(
+                    snapshotId = snapshotId,
+                    label = stringResource(R.string.ex_agent_snapshot),
+                    actionLabel = stringResource(R.string.ex_agent_open_restore),
+                    onClick = {
+                        onNavigate()
+                        navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
+                    },
+                )
+            } else {
+                val books = (result["lorebooks"] as? JsonArray).orEmpty()
+                val entries = (result["entries"] as? JsonArray).orEmpty()
+                LorebookToolLine("返回 ${books.size} 本世界书、${entries.size} 个条目")
+                entries.take(maxItems).forEach { entry ->
+                    val unnamed = stringResource(R.string.prompt_page_unnamed_entry)
+                    val name = entry.strField("name")?.takeIf { it.isNotBlank() } ?: unnamed
+                    LorebookToolLine(listOfNotNull(entry.strField("lorebookName"), name).joinToString(" / "))
+                }
+                if (entries.isEmpty()) books.take(maxItems).forEach { book ->
+                    book.strField("lorebookName")?.let { LorebookToolLine(it) }
+                }
+                LorebookToolOverflow(if (entries.isEmpty()) books.size else entries.size, maxItems)
+            }
+        } else {
+            LorebookToolArguments(context, maxItems)
+        }
+    }
+}
+
+@Composable
+private fun LorebookToolArguments(context: ToolUIContext, maxItems: Int) {
+    val args = redactToolArguments(context.tool.toolName, context.arguments).jsonObjectOrNull ?: return
+    val bookSelector = args.strField("lorebook_id")
+    if (context.tool.toolName == SettingsAgentToolNames.LOREBOOK_SEARCH) {
+        bookSelector?.let { LorebookToolLine(it) }
+        args.strField("query")?.let { LorebookToolLine(it) }
+        return
+    }
+
+    val settingsStore: SettingsStore = koinInject()
+    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val book = bookSelector?.let { runCatching { settings.lorebooks.resolveAgentLorebook(it) }.getOrNull() }
+    (book?.name?.redactedLorebookText()?.takeIf { it.isNotBlank() } ?: bookSelector)?.let { LorebookToolLine("世界书 $it") }
+    val entrySelector = args.strField("entry_id")
+    val targets = if (entrySelector != null) listOf(entrySelector) else
+        (args["entry_ids"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull }
+    targets.take(maxItems).forEach { selector ->
+        val entry = runCatching { book?.entries?.resolveAgentEntry(selector) }.getOrNull()
+        LorebookToolLine(entry?.name?.redactedLorebookText()?.takeIf { it.isNotBlank() } ?: selector)
+    }
+    LorebookToolOverflow(targets.size, maxItems)
+    if (context.tool.toolName == SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY) {
+        val unnamed = stringResource(R.string.prompt_page_unnamed_entry)
+        val newName = args.strField("name")?.ifBlank { unnamed }
+        if (entrySelector == null) {
+            LorebookToolLine("${stringResource(R.string.prompt_page_add_entry)} · ${newName ?: unnamed}")
+        } else if (newName != null) {
+            LorebookToolLine("名称改为 $newName")
+        }
+    }
+
+    val fieldLabels = mapOf(
+        "name" to "名称",
+        "content" to stringResource(R.string.prompt_page_injection_content),
+        "keywords" to stringResource(R.string.prompt_page_keywords_label),
+        "enabled" to stringResource(R.string.prompt_page_enabled),
+        "constant_active" to stringResource(R.string.prompt_page_constant_active),
+        "position" to stringResource(R.string.prompt_page_injection_position),
+        "depth" to stringResource(R.string.prompt_page_inject_depth),
+        "priority" to stringResource(R.string.prompt_page_priority_label),
+        "scan_depth" to stringResource(R.string.prompt_page_scan_depth),
+        "use_regex" to stringResource(R.string.prompt_page_use_regex),
+        "case_sensitive" to stringResource(R.string.prompt_page_case_sensitive),
+    )
+    val fields = fieldLabels.filterKeys { it in args }
+    if (fields.isNotEmpty()) {
+        LorebookToolLine(fields.entries.joinToString("、") { (key, label) ->
+            args.boolField(key)?.let { "$label · ${if (it) "开" else "关"}" } ?: label
+        })
+    }
+    args.strField("reason")?.takeIf { it.isNotBlank() }?.let { LorebookToolLine(it) }
+}
+
+@Composable
+private fun LorebookToolLine(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun LorebookToolOverflow(count: Int, maxItems: Int) {
+    if (count > maxItems) LorebookToolLine("另有 ${count - maxItems} 个条目")
 }
 
 private data class PlannedPatchOp(
@@ -1017,7 +1170,9 @@ private fun extractMessageSettingsSnapshots(message: UIMessage): List<SettingsSn
     message.parts.forEach { part ->
         if (part !is UIMessagePart.Tool || !part.isExecuted) return@forEach
         val isRollback = when (part.toolName) {
-            SettingsAgentToolNames.SETTINGS_PATCH -> false
+            SettingsAgentToolNames.SETTINGS_PATCH,
+            SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY,
+            SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY -> false
             SettingsAgentToolNames.SETTINGS_ROLLBACK -> true
             else -> return@forEach
         }

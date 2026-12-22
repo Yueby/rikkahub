@@ -2513,4 +2513,19 @@
   <string name="ex_reliability_tool_calls">Tool-Aufrufe</string>
   <string name="ex_reliability_truncate_results">Tool- und Webergebnisse kürzen</string>
   <string name="ex_reliability_truncate_results_description">Behält bei langen Tool- und Webergebnissen die ersten und letzten 20.000 Zeichen bei.</string>
+  <string name="prompt_page_lorebook_filter_all">Alle</string>
+  <string name="prompt_page_lorebook_filter_keyword">Durch Schlüsselwörter ausgelöst</string>
+  <string name="prompt_page_lorebook_simulator">Auslösesimulator</string>
+  <string name="prompt_page_lorebook_sample">Beispieldialog</string>
+  <string name="prompt_page_lorebook_sample_hint">Eine Nachricht pro Zeile eingeben, älteste zuerst.</string>
+  <string name="prompt_page_lorebook_match_count">Treffer: %1$d</string>
+  <string name="prompt_page_lorebook_estimated_characters">Geschätzte Zeichenanzahl: %1$d</string>
+  <string name="prompt_page_lorebook_position_depth">Einfügetiefe: %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">Passende reguläre Ausdrücke: %1$s</string>
+  <string name="prompt_page_lorebook_characters">Zeichen: %1$d</string>
+  <string name="prompt_page_lorebook_close_simulator">Schließen</string>
+  <string name="prompt_page_lorebook_enable_visible">Alle angezeigten Einträge aktivieren</string>
+  <string name="prompt_page_lorebook_disable_visible">Alle angezeigten Einträge deaktivieren</string>
+  <string name="prompt_page_lorebook_search_entries">Einträge suchen</string>
+  <string name="prompt_page_lorebook_no_entries">Keine passenden Einträge</string>
 </resources>

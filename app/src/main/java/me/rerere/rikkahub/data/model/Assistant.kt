@@ -55,6 +55,7 @@ data class Assistant(
     val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
     val htmlCardMode: AssistantHtmlCardMode = AssistantHtmlCardMode.FOLLOW_GLOBAL,
     val enabledExtensionIds: Set<String> = emptySet(),
+    val alternateGreetings: List<String> = emptyList(),
 )
 
 @Serializable

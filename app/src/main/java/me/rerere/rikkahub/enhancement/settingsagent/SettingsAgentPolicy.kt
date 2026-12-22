@@ -12,6 +12,19 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.concurrent.ConcurrentHashMap
 
+private val settingsAgentWriteTools = setOf(
+    SettingsAgentToolNames.SETTINGS_PATCH,
+    SettingsAgentToolNames.SETTINGS_ROLLBACK,
+    SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY,
+    SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY,
+    SettingsAgentToolNames.EXTENSION_UPSERT,
+    SettingsAgentToolNames.EXTENSION_DELETE,
+    SettingsAgentToolNames.SKILL_WRITE,
+    SettingsAgentToolNames.SKILL_DELETE,
+)
+
+internal fun settingsAgentToolNeedsApproval(name: String): Boolean = name in settingsAgentWriteTools
+
 class SettingsAgentPolicyStore private constructor(
     private val state: MutableStateFlow<Boolean>,
     private val persist: (Boolean) -> Unit,

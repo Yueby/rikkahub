@@ -2515,4 +2515,19 @@
   <string name="ex_reliability_tool_calls">Вызовы инструментов</string>
   <string name="ex_reliability_truncate_results">Сокращать результаты инструментов и веб-запросов</string>
   <string name="ex_reliability_truncate_results_description">Сохранять первые и последние 20 тыс. символов длинных результатов инструментов и веб-запросов</string>
+  <string name="prompt_page_lorebook_filter_all">Все</string>
+  <string name="prompt_page_lorebook_filter_keyword">По ключевым словам</string>
+  <string name="prompt_page_lorebook_simulator">Симулятор срабатывания</string>
+  <string name="prompt_page_lorebook_sample">Пример диалога</string>
+  <string name="prompt_page_lorebook_sample_hint">Введите по одному сообщению на строку, начиная с самого раннего.</string>
+  <string name="prompt_page_lorebook_match_count">Совпадений: %1$d</string>
+  <string name="prompt_page_lorebook_estimated_characters">Примерное число символов: %1$d</string>
+  <string name="prompt_page_lorebook_position_depth">Глубина вставки: %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">Совпавшие регулярные выражения: %1$s</string>
+  <string name="prompt_page_lorebook_characters">Символов: %1$d</string>
+  <string name="prompt_page_lorebook_close_simulator">Закрыть</string>
+  <string name="prompt_page_lorebook_enable_visible">Включить все показанные записи</string>
+  <string name="prompt_page_lorebook_disable_visible">Отключить все показанные записи</string>
+  <string name="prompt_page_lorebook_search_entries">Поиск записей</string>
+  <string name="prompt_page_lorebook_no_entries">Подходящих записей нет</string>
 </resources>

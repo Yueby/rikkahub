@@ -2517,4 +2517,19 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_reliability_tool_calls">工具调用</string>
   <string name="ex_reliability_truncate_results">工具与网页结果截断</string>
   <string name="ex_reliability_truncate_results_description">超长工具与抓取结果保留头尾 20K</string>
+  <string name="prompt_page_lorebook_filter_all">全部</string>
+  <string name="prompt_page_lorebook_filter_keyword">关键词触发</string>
+  <string name="prompt_page_lorebook_simulator">触发模拟器</string>
+  <string name="prompt_page_lorebook_sample">模拟对话</string>
+  <string name="prompt_page_lorebook_sample_hint">每行输入一条消息，较早的消息放在前面。</string>
+  <string name="prompt_page_lorebook_match_count">命中 %1$d 条</string>
+  <string name="prompt_page_lorebook_estimated_characters">预计 %1$d 个字符</string>
+  <string name="prompt_page_lorebook_position_depth">注入深度 %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">命中正则：%1$s</string>
+  <string name="prompt_page_lorebook_characters">%1$d 个字符</string>
+  <string name="prompt_page_lorebook_close_simulator">关闭</string>
+  <string name="prompt_page_lorebook_enable_visible">启用全部可见条目</string>
+  <string name="prompt_page_lorebook_disable_visible">禁用全部可见条目</string>
+  <string name="prompt_page_lorebook_search_entries">搜索条目</string>
+  <string name="prompt_page_lorebook_no_entries">没有符合条件的条目</string>
 </resources>

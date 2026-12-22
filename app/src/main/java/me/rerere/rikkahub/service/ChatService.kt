@@ -356,11 +356,18 @@ class ChatService(
     private suspend fun newConversation(conversationId: Uuid, assistantId: Uuid? = null): Conversation {
         val settings = settingsStore.awaitLoaded()
         val assistant = assistantId?.let { settings.getAssistantById(it) } ?: settings.getCurrentAssistant()
-        return Conversation.ofId(
+        val conversation = Conversation.ofId(
             id = conversationId,
             assistantId = assistant.id,
             newConversation = true
-        ).updateCurrentMessages(assistant.presetMessages)
+        )
+        val firstGreeting = assistant.presetMessages.singleOrNull()
+        if (firstGreeting?.role == MessageRole.ASSISTANT && assistant.alternateGreetings.isNotEmpty()) {
+            val alternatives = assistant.alternateGreetings.filter(String::isNotBlank).map { UIMessage.assistant(it) }
+            val greetingNode = firstGreeting.toMessageNode().copy(messages = listOf(firstGreeting) + alternatives)
+            return conversation.copy(messageNodes = listOf(greetingNode))
+        }
+        return conversation.updateCurrentMessages(assistant.presetMessages)
     }
 
     // 引入会话配置之前创建的会话没有固定配置，加载时按助手当前的值补上，之后不再随助手变化。

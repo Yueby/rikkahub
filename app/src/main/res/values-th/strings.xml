@@ -2515,4 +2515,19 @@
   <string name="ex_reliability_tool_calls">การเรียกเครื่องมือ</string>
   <string name="ex_reliability_truncate_results">ตัดทอนผลลัพธ์จากเครื่องมือและเว็บ</string>
   <string name="ex_reliability_truncate_results_description">เก็บส่วนแรกและส่วนท้ายอย่างละ 20K สำหรับผลลัพธ์จากเครื่องมือและเว็บที่มีขนาดใหญ่</string>
+  <string name="prompt_page_lorebook_filter_all">ทั้งหมด</string>
+  <string name="prompt_page_lorebook_filter_keyword">ทริกเกอร์ด้วยคีย์เวิร์ด</string>
+  <string name="prompt_page_lorebook_simulator">จำลองการทริกเกอร์</string>
+  <string name="prompt_page_lorebook_sample">บทสนทนาตัวอย่าง</string>
+  <string name="prompt_page_lorebook_sample_hint">ป้อนหนึ่งข้อความต่อบรรทัด โดยเริ่มจากข้อความเก่าสุด</string>
+  <string name="prompt_page_lorebook_match_count">รายการที่ตรงกัน: %1$d</string>
+  <string name="prompt_page_lorebook_estimated_characters">จำนวนอักขระโดยประมาณ: %1$d</string>
+  <string name="prompt_page_lorebook_position_depth">ความลึกในการแทรก: %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">นิพจน์ปกติที่ตรงกัน: %1$s</string>
+  <string name="prompt_page_lorebook_characters">%1$d อักขระ</string>
+  <string name="prompt_page_lorebook_close_simulator">ปิด</string>
+  <string name="prompt_page_lorebook_enable_visible">เปิดใช้ทุกรายการที่แสดง</string>
+  <string name="prompt_page_lorebook_disable_visible">ปิดใช้ทุกรายการที่แสดง</string>
+  <string name="prompt_page_lorebook_search_entries">ค้นหารายการ</string>
+  <string name="prompt_page_lorebook_no_entries">ไม่พบรายการที่ตรงกัน</string>
 </resources>

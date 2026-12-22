@@ -2515,4 +2515,19 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="ex_reliability_tool_calls">도구 호출</string>
   <string name="ex_reliability_truncate_results">도구 및 웹 결과 줄이기</string>
   <string name="ex_reliability_truncate_results_description">긴 도구 및 웹 결과에서 앞뒤 2만 자씩 유지합니다.</string>
+  <string name="prompt_page_lorebook_filter_all">전체</string>
+  <string name="prompt_page_lorebook_filter_keyword">키워드로 발동</string>
+  <string name="prompt_page_lorebook_simulator">발동 시뮬레이터</string>
+  <string name="prompt_page_lorebook_sample">예시 대화</string>
+  <string name="prompt_page_lorebook_sample_hint">오래된 메시지부터 한 줄에 하나씩 입력하세요.</string>
+  <string name="prompt_page_lorebook_match_count">일치 항목 %1$d개</string>
+  <string name="prompt_page_lorebook_estimated_characters">예상 글자 수 %1$d자</string>
+  <string name="prompt_page_lorebook_position_depth">삽입 깊이 %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">일치한 정규식: %1$s</string>
+  <string name="prompt_page_lorebook_characters">%1$d자</string>
+  <string name="prompt_page_lorebook_close_simulator">닫기</string>
+  <string name="prompt_page_lorebook_enable_visible">표시된 항목 모두 활성화</string>
+  <string name="prompt_page_lorebook_disable_visible">표시된 항목 모두 비활성화</string>
+  <string name="prompt_page_lorebook_search_entries">항목 검색</string>
+  <string name="prompt_page_lorebook_no_entries">일치하는 항목이 없습니다</string>
 </resources>

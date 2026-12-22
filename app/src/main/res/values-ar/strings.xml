@@ -2513,4 +2513,19 @@
   <string name="ex_reliability_tool_calls">استدعاءات الأدوات</string>
   <string name="ex_reliability_truncate_results">اختصار نتائج الأدوات والويب</string>
   <string name="ex_reliability_truncate_results_description">الاحتفاظ بأول 20 ألف محرف وآخر 20 ألف محرف من نتائج الأدوات والويب الطويلة</string>
+  <string name="prompt_page_lorebook_filter_all">الكل</string>
+  <string name="prompt_page_lorebook_filter_keyword">تفعيل بالكلمات المفتاحية</string>
+  <string name="prompt_page_lorebook_simulator">محاكي التفعيل</string>
+  <string name="prompt_page_lorebook_sample">محادثة تجريبية</string>
+  <string name="prompt_page_lorebook_sample_hint">أدخل رسالة واحدة في كل سطر، بدءًا بالأقدم.</string>
+  <string name="prompt_page_lorebook_match_count">عدد المطابقات: %1$d</string>
+  <string name="prompt_page_lorebook_estimated_characters">عدد الأحرف التقديري: %1$d</string>
+  <string name="prompt_page_lorebook_position_depth">عمق الإدراج: %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">التعبيرات النمطية المطابقة: %1$s</string>
+  <string name="prompt_page_lorebook_characters">عدد الأحرف: %1$d</string>
+  <string name="prompt_page_lorebook_close_simulator">إغلاق</string>
+  <string name="prompt_page_lorebook_enable_visible">تفعيل كل المدخلات المعروضة</string>
+  <string name="prompt_page_lorebook_disable_visible">تعطيل كل المدخلات المعروضة</string>
+  <string name="prompt_page_lorebook_search_entries">البحث في المدخلات</string>
+  <string name="prompt_page_lorebook_no_entries">لا توجد مدخلات مطابقة</string>
 </resources>

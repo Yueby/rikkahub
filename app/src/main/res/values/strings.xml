@@ -2515,4 +2515,19 @@
   <string name="ex_reliability_tool_calls">Tool calls</string>
   <string name="ex_reliability_truncate_results">Trim tool and web results</string>
   <string name="ex_reliability_truncate_results_description">Keep the first and last 20K of long tool and web results</string>
+  <string name="prompt_page_lorebook_filter_all">All</string>
+  <string name="prompt_page_lorebook_filter_keyword">Keyword-triggered</string>
+  <string name="prompt_page_lorebook_simulator">Trigger simulator</string>
+  <string name="prompt_page_lorebook_sample">Sample conversation</string>
+  <string name="prompt_page_lorebook_sample_hint">Enter one message per line, oldest first.</string>
+  <string name="prompt_page_lorebook_match_count">Matches: %1$d</string>
+  <string name="prompt_page_lorebook_estimated_characters">Estimated characters: %1$d</string>
+  <string name="prompt_page_lorebook_position_depth">At depth %1$d</string>
+  <string name="prompt_page_lorebook_matched_regex">Matched regex: %1$s</string>
+  <string name="prompt_page_lorebook_characters">Characters: %1$d</string>
+  <string name="prompt_page_lorebook_close_simulator">Close</string>
+  <string name="prompt_page_lorebook_enable_visible">Enable all shown</string>
+  <string name="prompt_page_lorebook_disable_visible">Disable all shown</string>
+  <string name="prompt_page_lorebook_search_entries">Search entries</string>
+  <string name="prompt_page_lorebook_no_entries">No entries match</string>
 </resources>

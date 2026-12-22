@@ -9,7 +9,11 @@ import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.InjectionPosition
+import me.rerere.rikkahub.data.model.Lorebook
+import me.rerere.rikkahub.data.model.PromptInjection.RegexInjection
 import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
@@ -22,6 +26,7 @@ import me.rerere.rikkahub.enhancement.extensions.readBounded
 import me.rerere.rikkahub.enhancement.extensions.writeAtomically
 import me.rerere.rikkahub.utils.JsonInstant
 import java.io.File
+import kotlin.uuid.Uuid
 
 object SettingsAgentToolNames {
     const val SETTINGS_OVERVIEW = "settings_overview"
@@ -29,6 +34,9 @@ object SettingsAgentToolNames {
     const val SETTINGS_GET = "settings_get"
     const val SETTINGS_PATCH = "settings_patch"
     const val SETTINGS_ROLLBACK = "settings_rollback"
+    const val LOREBOOK_SEARCH = "lorebook_search"
+    const val LOREBOOK_UPSERT_ENTRY = "lorebook_upsert_entry"
+    const val LOREBOOK_TOGGLE_ENTRY = "lorebook_toggle_entry"
     const val EXTENSION_GET = "extension_get"
     const val EXTENSION_UPSERT = "extension_upsert"
     const val EXTENSION_DELETE = "extension_delete"
@@ -38,6 +46,7 @@ object SettingsAgentToolNames {
 
     val ALL = setOf(
         SETTINGS_OVERVIEW, SETTINGS_SCHEMA, SETTINGS_GET, SETTINGS_PATCH, SETTINGS_ROLLBACK,
+        LOREBOOK_SEARCH, LOREBOOK_UPSERT_ENTRY, LOREBOOK_TOGGLE_ENTRY,
         EXTENSION_GET, EXTENSION_UPSERT, EXTENSION_DELETE, SKILL_GET, SKILL_WRITE, SKILL_DELETE,
     )
 }
@@ -237,9 +246,283 @@ object SettingsAgentTools {
                 }
                 success()
             },
-        )
+        ) + createLorebookAgentTools(settingsStore, policy, snapshots, mutationLock)
     }
 }
+
+internal fun createLorebookAgentTools(
+    settingsStore: SettingsStore,
+    policy: SettingsAgentPolicyStore,
+    snapshots: SettingsSnapshotStore,
+    mutationLock: Mutex = Mutex(),
+): List<Tool> = listOf(
+    tool(
+        SettingsAgentToolNames.LOREBOOK_SEARCH,
+        "Search lorebooks by UUID or partial name and entries by name, keyword, or content. Matching is case-insensitive. " +
+            "enabled_only requires both the lorebook and entry to be enabled. " +
+            "Entries default to 20 (limit: 1..50). Set include_content for previews up to max_content_chars (default 800).",
+        properties = mapOf(
+            "lorebook_id" to string, "query" to string, "enabled_only" to bool, "include_content" to bool,
+            "max_content_chars" to integer, "limit" to integer,
+        ),
+    ) { searchLorebooks(settingsStore.awaitLoaded().lorebooks, it) },
+    tool(
+        SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY,
+        "Append a lorebook entry or update only the supplied fields of an existing entry. " +
+            "Use the lorebook UUID or unique full name, and the entry UUID for an update. " +
+            "Entries need keywords unless constant_active is true. Optionally give a concise Chinese reason.",
+        mutationLock,
+        mapOf(
+            "lorebook_id" to string, "entry_id" to string, "name" to string, "content" to string,
+            "keywords" to stringArray, "enabled" to bool, "constant_active" to bool,
+            "position" to buildJsonObject {
+                put("type", "string")
+                put("enum", JsonArray(InjectionPosition.entries.map { JsonPrimitive(it.name) }))
+            },
+            "depth" to integer, "priority" to integer, "scan_depth" to integer,
+            "use_regex" to bool, "case_sensitive" to bool, "reason" to string,
+        ),
+        listOf("lorebook_id"),
+    ) { input ->
+        val book = settingsStore.awaitLoaded().lorebooks.resolveAgentLorebook(input.requireText("lorebook_id"))
+        val entryId = input.text("entry_id")?.let {
+            requireNotNull(Uuid.parseOrNull(it)) { "entry_id must be a UUID" }
+        }
+        val entry = entryId?.let { book.entries.requireAgentEntry(it) } ?: RegexInjection()
+        val action = if (entryId == null) "created" else "updated"
+        val verb = if (entryId == null) "新增" else "更新"
+        val entryName = (input.text("name") ?: entry.name).redactedLorebookText().ifBlank { "未命名" }
+        val summary = input.lorebookSummary("${verb}世界书「${book.name.redactedLorebookText()}」的条目「$entryName」")
+        val (snapshot, result) = snapshots.updateWithSnapshot(settingsStore, "lorebook_upsert", summary) { before ->
+            val current = before.lorebooks.resolveAgentLorebook(book.id.toString())
+            val original = entryId?.let { current.entries.requireAgentEntry(it) } ?: entry
+            val updated = original.updateFromAgent(input)
+            if (entryId == null || "keywords" in input || "constant_active" in input || "use_regex" in input) {
+                updated.requireAgentKeywords()
+            }
+            if (!policy.isAllowSensitiveWrites()) {
+                val oldJson = buildJsonObject { put("entry", JsonInstant.encodeToJsonElement(original)) }
+                val newJson = buildJsonObject { put("entry", JsonInstant.encodeToJsonElement(updated)) }
+                require(sensitiveSettingsChanged(oldJson, newJson) == null) { "Sensitive settings writes are disabled" }
+            }
+            val entries = if (entryId == null) current.entries + updated else current.entries.map {
+                if (it.id == entryId) updated else it
+            }
+            val changed = lorebookEntryFields.filter { (field, value) ->
+                field in input && (entryId == null || value(original) != value(updated))
+            }.keys
+            val path = "/lorebooks[id=${current.id}]/entries" + (entryId?.let { "[id=$it]" } ?: "/-")
+            SnapshotUpdate(before.withAgentLorebook(current.copy(entries = entries)), listOf(path), buildJsonObject {
+                put("action", action)
+                put("lorebookId", current.id.toString())
+                put("lorebookName", current.name)
+                put("entryId", updated.id.toString())
+                put("entryName", updated.name)
+                put("changedFields", JsonArray(changed.map(::JsonPrimitive)))
+            })
+        }
+        lorebookWriteResult(snapshot, result)
+    },
+    tool(
+        SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY,
+        "Set enabled and/or constant_active on multiple entries in one lorebook. " +
+            "Use a lorebook UUID or unique full name and entry UUIDs or unique full names. Optionally give a concise Chinese reason.",
+        mutationLock,
+        mapOf(
+            "lorebook_id" to string, "entry_ids" to stringArray, "enabled" to bool,
+            "constant_active" to bool, "reason" to string,
+        ),
+        listOf("lorebook_id", "entry_ids"),
+    ) { input ->
+        val enabled = input.flag("enabled")
+        val constantActive = input.flag("constant_active")
+        require(enabled != null || constantActive != null) { "Provide enabled or constant_active" }
+        val selectors = input.stringList("entry_ids").orEmpty()
+        require(selectors.isNotEmpty()) { "Provide at least one entry in entry_ids" }
+        val book = settingsStore.awaitLoaded().lorebooks.resolveAgentLorebook(input.requireText("lorebook_id"))
+        val ids = selectors.map { book.entries.resolveAgentEntry(it).id }.toSet()
+        val changes = listOfNotNull(
+            enabled?.let { if (it) "启用" else "停用" },
+            constantActive?.let { if (it) "设为常驻" else "取消常驻" },
+        ).joinToString("、")
+        val summary = input.lorebookSummary("${changes}世界书「${book.name.redactedLorebookText()}」的 ${ids.size} 个条目")
+        val (snapshot, result) = snapshots.updateWithSnapshot(settingsStore, "lorebook_toggle", summary) { before ->
+            val current = before.lorebooks.resolveAgentLorebook(book.id.toString())
+            val updated = ids.associateWith { id ->
+                val original = current.entries.requireAgentEntry(id)
+                val entry = original.copy(
+                    enabled = enabled ?: original.enabled,
+                    constantActive = constantActive ?: original.constantActive,
+                )
+                if (constantActive == false && original.constantActive) entry.requireAgentKeywords()
+                entry
+            }
+            val entries = current.entries.map { updated[it.id] ?: it }
+            val paths = ids.map { "/lorebooks[id=${current.id}]/entries[id=$it]" }
+            SnapshotUpdate(before.withAgentLorebook(current.copy(entries = entries)), paths, buildJsonObject {
+                put("lorebookId", current.id.toString())
+                put("lorebookName", current.name)
+                put("updatedCount", updated.size)
+                putJsonArray("updatedEntries") {
+                    updated.values.forEach { entry ->
+                        add(buildJsonObject {
+                            put("entryId", entry.id.toString())
+                            put("entryName", entry.name)
+                            put("enabled", entry.enabled)
+                            put("constantActive", entry.constantActive)
+                        })
+                    }
+                }
+            })
+        }
+        lorebookWriteResult(snapshot, result)
+    },
+)
+
+private fun searchLorebooks(lorebooks: List<Lorebook>, input: JsonObject): JsonObject {
+    val selector = input.text("lorebook_id")?.trim().orEmpty()
+    val id = Uuid.parseOrNull(selector)
+    val query = input.text("query")?.trim().orEmpty()
+    val enabledOnly = input.flag("enabled_only") == true
+    val includeContent = input.flag("include_content") == true
+    val maxContentChars = input.number("max_content_chars", 800).coerceIn(1, 8000)
+    val limit = input.number("limit", 20).coerceIn(1, 50)
+    val books = lorebooks.filter { book ->
+        (!enabledOnly || book.enabled) && (id?.let { book.id == it } ?: book.name.contains(selector, true))
+    }
+    val bookMetadata = books.map { book ->
+        redactJson(buildJsonObject {
+            put("lorebookId", book.id.toString())
+            put("lorebookName", book.name)
+            put("lorebookEnabled", book.enabled)
+        })
+    }
+    val matches = books.asSequence().flatMap { book ->
+        book.entries.asSequence()
+            .filter { !enabledOnly || it.enabled }
+            .filter { entry ->
+                query.isEmpty() || entry.name.redactedLorebookText().contains(query, true) ||
+                    entry.keywords.any { it.redactedLorebookText().contains(query, true) } ||
+                    entry.content.redactedLorebookText().contains(query, true)
+            }
+            .map { book to it }
+    }.take(limit + 1).toList()
+    val entries = matches.take(limit).map { (book, entry) ->
+        buildJsonObject {
+            put("lorebookId", book.id.toString())
+            put("lorebookName", book.name.redactedLorebookText())
+            put("lorebookEnabled", book.enabled)
+            put("entryId", entry.id.toString())
+            put("name", entry.name.redactedLorebookText())
+            put("enabled", entry.enabled)
+            put("constantActive", entry.constantActive)
+            put("position", entry.position.name)
+            put("depth", entry.injectDepth)
+            put("priority", entry.priority)
+            put("keywords", JsonArray(entry.keywords.map { JsonPrimitive(it.redactedLorebookText()) }))
+            put("contentChars", entry.content.length)
+            if (includeContent) put("contentPreview", entry.content.redactedLorebookText().take(maxContentChars))
+        }
+    }
+    var bookCount = bookMetadata.size
+    var entryCount = entries.size
+    while (true) {
+        val result = buildJsonObject {
+            put("lorebooks", JsonArray(bookMetadata.take(bookCount)))
+            put("entries", JsonArray(entries.take(entryCount)))
+            put("hasMoreLorebooks", bookCount < bookMetadata.size)
+            put("hasMore", entryCount < matches.size)
+        }
+        if (boundedSettingsResult(result) == result) return result
+        if (entryCount > 0) entryCount-- else bookCount /= 2
+    }
+}
+
+internal fun List<Lorebook>.resolveAgentLorebook(selector: String): Lorebook =
+    resolveLorebookTarget(selector, "lorebook", Lorebook::id, Lorebook::name)
+
+internal fun List<RegexInjection>.resolveAgentEntry(selector: String): RegexInjection =
+    resolveLorebookTarget(selector, "entry", RegexInjection::id, RegexInjection::name)
+
+private fun <T> List<T>.resolveLorebookTarget(
+    selector: String,
+    target: String,
+    idOf: (T) -> Uuid,
+    nameOf: (T) -> String,
+): T {
+    val key = selector.trim()
+    require(key.isNotEmpty()) { "Provide a $target UUID or name" }
+    val id = Uuid.parseOrNull(key)
+    val matches = filter { item -> id?.let { idOf(item) == it } ?: nameOf(item).equals(key, true) }
+    require(matches.size <= 1) { "Ambiguous $target. Use a unique UUID." }
+    return requireNotNull(matches.singleOrNull()) { "$target does not exist" }
+}
+
+private fun List<RegexInjection>.requireAgentEntry(id: Uuid): RegexInjection = resolveAgentEntry(id.toString())
+
+private fun Settings.withAgentLorebook(book: Lorebook) =
+    copy(lorebooks = lorebooks.map { if (it.id == book.id) book else it })
+
+private fun RegexInjection.updateFromAgent(input: JsonObject): RegexInjection {
+    val position = input.text("position")?.let { name ->
+        requireNotNull(InjectionPosition.entries.find { it.name == name }) { "Invalid position: $name" }
+    }
+    val keywords = input.stringList("keywords")
+    require(keywords.orEmpty().none { it.isBlank() }) { "Keywords must not be blank" }
+    val depth = input.optionalNumber("depth")
+    val scanDepth = input.optionalNumber("scan_depth")
+    require(depth == null || depth >= 0) { "depth must be non-negative" }
+    require(scanDepth == null || scanDepth >= 0) { "scan_depth must be non-negative" }
+    return copy(
+        name = input.text("name") ?: name,
+        content = input.text("content") ?: content,
+        keywords = keywords ?: this.keywords,
+        enabled = input.flag("enabled") ?: enabled,
+        constantActive = input.flag("constant_active") ?: constantActive,
+        position = position ?: this.position,
+        injectDepth = depth ?: injectDepth,
+        priority = input.optionalNumber("priority") ?: priority,
+        scanDepth = scanDepth ?: this.scanDepth,
+        useRegex = input.flag("use_regex") ?: useRegex,
+        caseSensitive = input.flag("case_sensitive") ?: caseSensitive,
+    )
+}
+
+private fun RegexInjection.requireAgentKeywords() {
+    if (constantActive) return
+    require(keywords.any { it.isNotBlank() }) { "Provide keywords or set constant_active to true" }
+    if (useRegex) {
+        keywords.forEachIndexed { index, keyword ->
+            require(runCatching { Regex(keyword) }.isSuccess) { "Invalid regular expression in keywords[$index]" }
+        }
+    }
+}
+
+private val lorebookEntryFields: Map<String, (RegexInjection) -> Any> = mapOf(
+    "name" to RegexInjection::name,
+    "content" to RegexInjection::content,
+    "keywords" to RegexInjection::keywords,
+    "enabled" to RegexInjection::enabled,
+    "constant_active" to RegexInjection::constantActive,
+    "position" to RegexInjection::position,
+    "depth" to RegexInjection::injectDepth,
+    "priority" to RegexInjection::priority,
+    "scan_depth" to RegexInjection::scanDepth,
+    "use_regex" to RegexInjection::useRegex,
+    "case_sensitive" to RegexInjection::caseSensitive,
+)
+
+private fun JsonObject.lorebookSummary(fallback: String): String =
+    (text("reason")?.takeIf { it.isNotBlank() } ?: fallback).replace(Regex("\\s+"), " ").trim().take(120)
+
+private fun lorebookWriteResult(snapshot: SettingsSnapshotMeta, result: JsonObject): JsonObject =
+    buildJsonObject {
+        put("snapshotId", snapshot.id)
+        put("summary", snapshot.summary)
+        result.forEach { (key, value) -> put(key, redactJson(value)) }
+    }
+
+internal fun String.redactedLorebookText(): String = redactJson(JsonPrimitive(this)).jsonPrimitive.content
 
 internal suspend fun upsertAgentExtension(
     extensions: ExtensionRepository,
@@ -353,7 +636,7 @@ private fun tool(
     name = name,
     description = description,
     parameters = { InputSchema.Obj(JsonObject(properties), required) },
-    needsApproval = { mutationLock != null },
+    needsApproval = { settingsAgentToolNeedsApproval(name) },
     execute = { input ->
         withContext(Dispatchers.IO) {
             val result = try {
@@ -387,6 +670,14 @@ private fun JsonObject.optionalNumber(key: String): Int? = get(key)?.let {
 }
 private fun JsonObject.flag(key: String): Boolean? = get(key)?.let {
     requireNotNull((it as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull) { "Expected a boolean for $key" }
+}
+
+private fun JsonObject.stringList(key: String): List<String>? = get(key)?.let {
+    require(it is JsonArray) { "Expected a string array for $key" }
+    it.map { element ->
+        require(element is JsonPrimitive && element.isString) { "Expected a string array for $key" }
+        element.content
+    }
 }
 
 private fun textPage(text: String, input: JsonObject): JsonObject {
@@ -447,6 +738,10 @@ private val integer = type("integer")
 private val bool = type("boolean")
 private val obj = type("object")
 private val array = type("array")
+private val stringArray = buildJsonObject {
+    put("type", "array")
+    put("items", string)
+}
 private val skillProperties = mapOf("name" to string, "relativePath" to string)
 internal val manifestProperties = mapOf(
     "id" to string, "name" to string, "version" to string, "description" to string, "author" to string,
