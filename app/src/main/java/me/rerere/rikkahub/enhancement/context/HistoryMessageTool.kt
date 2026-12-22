@@ -21,6 +21,7 @@ import java.net.URI
 import kotlin.uuid.Uuid
 
 const val READ_HISTORY_MESSAGE_TOOL_NAME = "read_history_message"
+private const val IMAGE_PAGE_SIZE = 4
 
 fun createReadHistoryMessageTool(
     conversationRepository: ConversationRepository,
@@ -44,7 +45,9 @@ internal fun createReadHistoryMessageTool(
     loadConversation: suspend (Uuid) -> Conversation?,
 ): Tool = Tool(
     name = READ_HISTORY_MESSAGE_TOOL_NAME,
-    description = "Read a folded message from the current conversation. Use offset and limit to page through its text.",
+    description =
+    "Read a folded message from the current conversation. Use offset and limit to page through its text, " +
+        "and mediaOffset to page through its images (4 per page).",
     parameters = {
         InputSchema.Obj(
             buildJsonObject {
@@ -58,6 +61,10 @@ internal fun createReadHistoryMessageTool(
                     put("minimum", 1)
                     put("maximum", 20_000)
                 })
+                put("mediaOffset", buildJsonObject {
+                    put("type", "integer")
+                    put("minimum", 0)
+                })
             },
             required = listOf("messageId"),
         )
@@ -69,10 +76,12 @@ internal fun createReadHistoryMessageTool(
             ?: return@read listOf(UIMessagePart.Text("[ERROR, messageId is required]"))
         val message = loadConversation(conversationId)?.takeIf { it.id == conversationId }
             ?.messageNodes?.asSequence()?.map { it.currentMessage }
-            ?.firstOrNull { it.id.toString() == id && it.id in eligibleMessageIds() }
+            ?.firstOrNull { it.id.toString() == id }
+            ?.takeIf { it.id in eligibleMessageIds() }
             ?: return@read listOf(UIMessagePart.Text("[ERROR, message not found in this conversation]"))
         val offset = ((args["offset"] as? JsonPrimitive)?.intOrNull ?: 0).coerceAtLeast(0)
         val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 12_000).coerceIn(1, 20_000)
+        val mediaOffset = ((args["mediaOffset"] as? JsonPrimitive)?.intOrNull ?: 0).coerceAtLeast(0)
         withContext(Dispatchers.IO) {
             val parts = message.parts.flatMap(::expandToolOutput).map { part ->
                 when {
@@ -89,7 +98,8 @@ internal fun createReadHistoryMessageTool(
                     else -> part
                 }
             }
-            val images = parts.filterIsInstance<UIMessagePart.Image>().take(4)
+            val allImages = parts.filterIsInstance<UIMessagePart.Image>()
+            val images = allImages.drop(mediaOffset).take(IMAGE_PAGE_SIZE)
             val text = parts.mapNotNull { part ->
                 when (part) {
                     is UIMessagePart.Text -> part.text
@@ -106,8 +116,14 @@ internal fun createReadHistoryMessageTool(
             val start = offset.coerceAtMost(full.length)
             val end = start + limit.coerceAtMost(full.length - start)
             val next = if (end < full.length) "\n[Next offset: $end]" else ""
-            listOf(UIMessagePart.Text(full.substring(start, end) + next)) +
-                if (supportsImageInput && offset == 0) images else emptyList()
+            val nextMediaOffset = mediaOffset + images.size
+            val nextMedia = if (nextMediaOffset < allImages.size) {
+                "\n[Next mediaOffset: $nextMediaOffset]"
+            } else {
+                ""
+            }
+            listOf(UIMessagePart.Text(full.substring(start, end) + next + nextMedia)) +
+                if (supportsImageInput && (offset == 0 || "mediaOffset" in args)) images else emptyList()
         }
     },
 )

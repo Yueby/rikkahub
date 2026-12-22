@@ -11,6 +11,19 @@ import org.junit.Test
 
 class ToolOutputTruncatorTest {
     @Test
+    fun keepsStructuredToolEnvelopesIntact() = runBlocking {
+        val json = """{"contents":"${"x".repeat(24_000)}"}"""
+        val array = "[$json]"
+        assertEquals(json, truncateToolText(json))
+        assertEquals(array, truncateToolText(array))
+        val raw = ("x".repeat(1_000) + "\n").repeat(30)
+        val tool = Tool("scrape_web", "") { listOf(UIMessagePart.Text(json), UIMessagePart.Text(raw)) }
+        val output = wrapToolWithInlineTruncation(tool).execute(JsonNull)
+        assertEquals(UIMessagePart.Text(json), output.first())
+        assertEquals(UIMessagePart.Text(truncateToolText(raw)), output.last())
+    }
+
+    @Test
     fun capsLongLinesAndKeepsBothEnds() {
         val text = "head" + "a".repeat(5_000) + "tail"
         val result = truncateToolText(text)

@@ -42,6 +42,7 @@ import me.rerere.rikkahub.data.ai.transformers.transformThinkTags
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
@@ -57,6 +58,8 @@ import me.rerere.rikkahub.enhancement.context.TransientContextPruner
 import me.rerere.rikkahub.enhancement.extensions.ExtensionPromptTransformer
 import me.rerere.rikkahub.enhancement.extensions.ExtensionResponseTransformer
 import me.rerere.rikkahub.enhancement.reliability.wrapWithEnhancements
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -91,7 +94,7 @@ class ChatRequestFactory(
     private val memoryRepository: MemoryRepository,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
-) {
+) : KoinComponent {
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
         PromptInjectionTransformer,
@@ -102,8 +105,6 @@ class ChatRequestFactory(
         templateTransformer,
         WorkspaceReminderTransformer(workspaceRepository),
         ExtensionPromptTransformer,
-        MemoryPreRecall,
-        TransientContextPruner,
     )
 
     private val outputTransformers: List<OutputMessageTransformer> = listOf(
@@ -154,14 +155,20 @@ class ChatRequestFactory(
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
     ): Pair<AgentRequest, AgentHooks> {
-        turn.eligibleHistoryMessageIds.set(messages.mapTo(HashSet()) { it.id })
+        turn.eligibleHistoryMessageIds.set(eligibleHistoryMessageIds(messages, turn.assistant.contextMessageLimit))
         val conversationMessageCount =
             messages.size + if (messages.lastOrNull()?.role == MessageRole.ASSISTANT) 0 else 1
         val request = AgentRequest(
-            provider = wrapWithEnhancements(usageRecorder.wrap(
-                providerManager.getProviderByType(turn.providerSetting),
-                UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
-            ), turn.conversationId, turn.settings.enhancementSetting, processingStatus),
+            provider = wrapWithEnhancements(
+                usageRecorder.wrap(
+                    providerManager.getProviderByType(turn.providerSetting),
+                    UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
+                ),
+                turn.conversationId,
+                turn.settings.enhancementSetting,
+                processingStatus,
+                diagnosticsEnabled = ::diagnosticsEnabled
+            ),
             providerSetting = turn.providerSetting,
             messages = messages,
             tools = turn.tools,
@@ -172,7 +179,9 @@ class ChatRequestFactory(
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                 Log.i(TAG, "prepareStep: ${turn.model.id}")
                 val step = buildStep(turn, messages, processingStatus)
-                turn.eligibleHistoryMessageIds.set(step.messages.mapTo(HashSet()) { it.id })
+                turn.eligibleHistoryMessageIds.set(
+                    eligibleHistoryMessageIds(messages, turn.assistant.contextMessageLimit)
+                )
                 return step
             }
 
@@ -236,10 +245,16 @@ class ChatRequestFactory(
             policy = turn.settings.retryPolicy(),
             onRetry = { Log.w(TAG, "Compression request failed, retrying in ${it.delay}", it.cause) },
         ) {
-            wrapWithEnhancements(usageRecorder.wrap(
-                providerManager.getProviderByType(turn.providerSetting),
-                UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
-            ), turn.conversationId, turn.settings.enhancementSetting).generateText(
+            wrapWithEnhancements(
+                usageRecorder.wrap(
+                    providerManager.getProviderByType(turn.providerSetting),
+                    UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
+                ),
+                turn.conversationId,
+                turn.settings.enhancementSetting,
+                allowReasoningPromotion = false,
+                diagnosticsEnabled = ::diagnosticsEnabled
+            ).generateText(
                 providerSetting = turn.providerSetting,
                 messages = requestMessages + UIMessage.user(compressPrompt),
                 // 助手的输出上限是给聊天回复定的，结构化摘要写不完会被截断；max_tokens 不属于请求前缀，改了不影响缓存
@@ -258,7 +273,11 @@ class ChatRequestFactory(
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     ): StepRequest {
         val assistant = turn.assistant
-        val requestMessages = buildList {
+        val contextMessages = messages.limitContext(assistant.contextMessageLimit)
+        val recallEnabled = assistant.enableMemory && turn.settings.enhancementSetting.enableMemoryPreRecall
+        val recallQuery = if (recallEnabled) MemoryPreRecall.rawQuery(contextMessages) else ""
+        val pruningEnabled = turn.settings.enhancementSetting.enableTransientContextPruning
+        val transformedMessages = buildList {
             val system = buildString {
                 val effectiveSystemPrompt =
                     if (assistant.allowConversationSystemPrompt && !turn.conversationSystemPrompt.isNullOrBlank()) {
@@ -284,7 +303,13 @@ class ChatRequestFactory(
             if (system.isNotBlank()) {
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
             }
-            addAll(messages.limitContext(assistant.contextMessageLimit).withContinuationHint())
+            addAll(
+                TransientContextPruner.foldAttachments(
+                    contextMessages,
+                    pruningEnabled,
+                    turn.model
+                ).withContinuationHint()
+            )
         }.transforms(
             transformers = inputTransformers,
             context = context,
@@ -295,7 +320,13 @@ class ChatRequestFactory(
             workspaceCwd = turn.workspaceCwd,
             conversationId = turn.conversationId,
             memories = turn.memories,
-        ).expandNotices()
+        )
+        val withRecall = if (recallEnabled) {
+            MemoryPreRecall.recall(transformedMessages, turn.memories, recallQuery)
+        } else {
+            transformedMessages
+        }
+        val requestMessages = TransientContextPruner.prune(withRecall, pruningEnabled, turn.model).expandNotices()
         val params = TextGenerationParams(
             model = turn.model,
             temperature = assistant.temperature,
@@ -315,7 +346,13 @@ class ChatRequestFactory(
         )
         return StepRequest(requestMessages, params)
     }
+
+    private fun diagnosticsEnabled(): Boolean =
+        get<SettingsStore>().settingsFlow.value.enhancementSetting.enablePromptCacheDiagnostics
 }
+
+internal fun eligibleHistoryMessageIds(messages: List<UIMessage>, limit: Int): Set<Uuid> =
+    messages.limitContext(limit).mapTo(HashSet()) { it.id }
 
 private const val CONTINUATION_HINT =
     "The conversation history before this point was replaced by the summary above. " +

@@ -1,9 +1,12 @@
 package me.rerere.rikkahub.enhancement.reliability
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.enhancement.context.maskInlineBinary
+import me.rerere.rikkahub.enhancement.settingsagent.redactToolArguments
 import kotlin.math.ceil
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -75,8 +78,17 @@ object PromptDebugCache {
     private val entries = object : LinkedHashMap<String, Entry>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 8
     }
+    private var generation = 0L
 
-    fun record(conversationId: String, modelId: String, messages: List<UIMessage>) {
+    internal fun generation(): Long = synchronized(entries) { generation }
+
+    internal fun record(
+        conversationId: String,
+        modelId: String,
+        messages: List<UIMessage>,
+        expectedGeneration: Long = generation(),
+        enabled: () -> Boolean = { true },
+    ) {
         val fingerprints = messages.map { message -> message.parts.map { it.fingerprint() } }
         var remaining = MAX_SNAPSHOT_CHARS
         val snapshots = messages.map { message ->
@@ -94,6 +106,7 @@ object PromptDebugCache {
         }
         val tokenBreakdown = breakdown(messages, snapshots)
         synchronized(entries) {
+            if (generation != expectedGeneration || !enabled()) return
             val current = PromptDebugSnapshot(conversationId, modelId, Clock.System.now(), snapshots)
             entries[conversationId] =
                 Entry(RecordedPrompt(current, fingerprints, tokenBreakdown), entries[conversationId]?.current)
@@ -102,7 +115,12 @@ object PromptDebugCache {
 
     fun clear(conversationId: String? = null) {
         synchronized(entries) {
-            if (conversationId == null) entries.clear() else entries.remove(conversationId)
+            if (conversationId == null) {
+                generation++
+                entries.clear()
+            } else {
+                entries.remove(conversationId)
+            }
         }
     }
 
@@ -139,12 +157,19 @@ object PromptDebugCache {
         val appendedParts = beforeFingerprints.size < afterFingerprints.size &&
             afterFingerprints.take(beforeFingerprints.size) == beforeFingerprints &&
             retainedAfter.regionMatches(0, retainedBefore, 0, retainedPrefixLength)
+        val textType = UIMessagePart.Text::class.java.hashCode()
+        val trailingTextGrew = !beforeTruncated &&
+            beforeFingerprints.size == afterFingerprints.size &&
+            beforeFingerprints.lastOrNull()?.firstOrNull() == textType &&
+            afterFingerprints.lastOrNull()?.firstOrNull() == textType &&
+            beforeFingerprints.dropLast(1) == afterFingerprints.dropLast(1) &&
+            retainedAfter.startsWith(beforeText)
         val kind = when {
             previous == null -> PrefixDivergenceKind.FIRST_REQUEST
             !sameModel -> PrefixDivergenceKind.CONTENT_CHANGED
             prefix == old.size -> PrefixDivergenceKind.APPEND_ONLY
             before != null && after != null && before.role == after.role && after.charCount > before.charCount &&
-                (appendedParts || (!beforeTruncated && after.fullText.startsWith(before.fullText))) ->
+                (appendedParts || trailingTextGrew) ->
                 PrefixDivergenceKind.PREFIX_APPENDED
             old.size != new.size && (after == null ||
                 new.drop(prefix + 1).contains(before) || old.drop(prefix + 1).contains(after)) ->
@@ -279,6 +304,12 @@ object PromptDebugCache {
         is UIMessagePart.Document -> listOf(url.hashCode(), mime.hashCode(), fileName.hashCode())
         is UIMessagePart.Tool -> listOf(toolName.hashCode(), toolCallId.hashCode(), input.hashCode()) +
             output.map { it.fingerprint().hashCode() }
+        is UIMessagePart.ServerTool -> listOf(
+            toolName.hashCode(),
+            toolCallId.hashCode(),
+            input.hashCode(),
+            output.hashCode()
+        )
         else -> listOf(debugText().hashCode())
     }
 
@@ -301,8 +332,20 @@ object PromptDebugCache {
         is UIMessagePart.Image -> "[image]"
         is UIMessagePart.Video, is UIMessagePart.Audio -> "[binary]"
         is UIMessagePart.Document -> "[document: $fileName]"
-        is UIMessagePart.Tool -> "[$toolName:$toolCallId] $input\n" + output.joinToString("\n") { it.debugText() }
-        is UIMessagePart.ServerTool -> "[$toolName:$toolCallId] $input\n$output"
+        is UIMessagePart.Tool -> {
+            val args = runCatching { Json.parseToJsonElement(input) }.getOrNull()
+            val safeInput = args?.let { safeToolArguments(toolName, it) } ?: "[unavailable]"
+            "[$toolName:$toolCallId] $safeInput\n" + output.joinToString("\n") { it.debugText() }
+        }
+        is UIMessagePart.ServerTool -> "[$toolName:$toolCallId] ${input?.let {
+            safeToolArguments(
+                toolName,
+                it
+            )
+        }}\n$output"
         else -> ""
     }
+
+    private fun safeToolArguments(toolName: String, input: JsonElement): String =
+        redactToolArguments(toolName, input).toString()
 }

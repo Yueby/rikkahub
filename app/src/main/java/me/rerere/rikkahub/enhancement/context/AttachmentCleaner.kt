@@ -8,6 +8,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.dao.FavoriteDAO
 import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.files.FileFolders
@@ -16,6 +17,7 @@ import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.service.ConversationSessionManager
 import me.rerere.rikkahub.utils.JsonInstant
+import org.koin.core.context.GlobalContext
 import java.io.File
 import java.io.IOException
 import java.net.URLDecoder
@@ -52,6 +54,7 @@ class AttachmentCleaner internal constructor(
     private val settingsReferencedText: suspend () -> String = { "" },
     private val favoriteReferencedText: suspend () -> List<String> = { emptyList() },
     private val liveReferencedText: () -> List<String> = ::readLiveReferences,
+    private val memoryReferencedText: suspend () -> List<String> = { emptyList() },
 ) {
     constructor(
         context: Context,
@@ -75,6 +78,18 @@ class AttachmentCleaner internal constructor(
             favoriteReferencedText = {
                 favoriteDAO.listAll().first().flatMap { listOfNotNull(it.snapshotJson, it.refJson, it.metaJson) }
             },
+            memoryReferencedText = {
+                // The DAO only exposes per-assistant queries. Include every row, even orphaned assistant IDs.
+                val database = GlobalContext.get().get<AppDatabase>()
+                database.openHelper.readableDatabase.query("SELECT path, content FROM memory_file").use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) {
+                            add(cursor.getString(0))
+                            add(cursor.getString(1))
+                        }
+                    }
+                }
+            },
         )
 
     suspend fun scanOrphans(
@@ -90,7 +105,7 @@ class AttachmentCleaner internal constructor(
         }
         val cutoff = cutoff(minAgeMillis)
         val drafts = readDrafts()
-        val referencedText = readReferencedText()
+        val referencedText = readReferencedText() ?: return@withContext OrphanScanResult(emptyList(), files.size, 0)
         val orphans = buildList {
             for (file in files) {
                 val modified = file.lastModified()
@@ -128,7 +143,7 @@ class AttachmentCleaner internal constructor(
                 val managedId = findManagedId(orphan.relativePath)
                 val references = referenceTokens(file, orphan.relativePath)
                 if (isReferencedInDb(file, references) || readDrafts().references(file) ||
-                    references.appearIn(readReferencedText()) ||
+                    readReferencedText()?.let { references.appearIn(it) } != false ||
                     !isDirectFile(file, directory) || !matchesScan(orphan, cutoff) || !file.delete()
                 ) {
                     failed++
@@ -159,6 +174,7 @@ class AttachmentCleaner internal constructor(
 
     private fun checkedFolder(folder: String): File? {
         if (folder.isEmpty() || folder == "." || folder == ".." || folder == FileFolders.CHAT_DRAFTS ||
+            folder in SNAPSHOT_FOLDERS ||
             '/' in folder || '\\' in folder
         ) {
             return null
@@ -185,8 +201,32 @@ class AttachmentCleaner internal constructor(
         hasFileReference(fileUri(file)) || hasFileReference(file.absolutePath) ||
             references.any { hasMessageReference(it) }
 
-    private suspend fun readReferencedText(): List<String> =
-        favoriteReferencedText() + settingsReferencedText() + liveReferencedText()
+    private suspend fun readReferencedText(): List<String>? {
+        val references = favoriteReferencedText() + settingsReferencedText() + liveReferencedText() +
+            memoryReferencedText()
+        val snapshots = try {
+            SNAPSHOT_FOLDERS.flatMap { name ->
+                val directory = filesDir.resolve(name)
+                if (!directory.exists()) {
+                    emptyList()
+                } else {
+                    val files = directory.listFiles() ?: return null
+                    files.filter { it.name.endsWith(".json") || it.name.endsWith(".tmp") }.map { file ->
+                        val raw = file.readText()
+                        // Normalize JSON string escapes while retaining the original text for conservative matching.
+                        raw + "\n" + JsonInstant.parseToJsonElement(raw).toString()
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        } catch (_: SecurityException) {
+            return null
+        }
+        return references + snapshots
+    }
 
     private fun Set<String>.appearIn(texts: List<String>): Boolean = any { token ->
         val escaped = JsonInstant.encodeToString(token).removeSurrounding("\"")
@@ -237,6 +277,7 @@ class AttachmentCleaner internal constructor(
 
     companion object {
         const val DEFAULT_GRACE_MILLIS = 10L * 60 * 1000
+        private val SNAPSHOT_FOLDERS = setOf("settings_snapshots", "settings_agent_snapshots")
     }
 }
 

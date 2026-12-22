@@ -6,6 +6,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -69,12 +70,36 @@ class ConversationConfigTest {
                 mcpServers = setOf(mcpServer),
                 workspaceId = workspace,
                 enabledSkills = setOf("skill"),
+                enabledExtensionIds = emptySet(),
             ),
             bound.config,
         )
         assertEquals(setOf(injection), bound.modeInjectionIds)
         assertEquals(setOf(lorebook), bound.lorebookIds)
         assertSame(bound, bound.bindConfig(settings(assistant.copy(reasoningLevel = ReasoningLevel.OFF))))
+    }
+
+    @Test
+    fun `extension changes do not leak between persisted conversations`() {
+        fun persist(conversation: Conversation): Conversation =
+            JsonInstant.decodeFromString(JsonInstant.encodeToString(conversation))
+
+        val first = persist(conversation().bindConfig(settings()))
+        val second = persist(conversation().bindConfig(settings()))
+        val enabled = setOf("test-extension")
+        val updated = settings().getAssistantOf(first).copy(enabledExtensionIds = enabled)
+        val stored = updated.withoutConversationFields(first, assistant)
+        val changed = persist(first.withAssistantUpdate(updated, settings()))
+
+        assertEquals(emptySet<String>(), stored.enabledExtensionIds)
+        assertEquals(enabled, settings(stored).getAssistantOf(changed).enabledExtensionIds)
+        assertEquals(emptySet<String>(), second.config?.enabledExtensionIds)
+        assertEquals(emptySet<String>(), settings(stored).getAssistantOf(second).enabledExtensionIds)
+        assertEquals(emptySet<String>(), settings(updated).getAssistantOf(second).enabledExtensionIds)
+
+        val legacy = persist(second.copy(config = second.config?.copy(enabledExtensionIds = null)))
+        assertNull(legacy.config?.enabledExtensionIds)
+        assertEquals(enabled, settings(updated).getAssistantOf(legacy).enabledExtensionIds)
     }
 
     @Test
@@ -202,7 +227,10 @@ class ConversationConfigTest {
         val bound = conversation().bindConfig(settings()).copy(workspaceCwd = "/workspace/project")
         val assistantView = settings().getAssistantOf(bound)
 
-        val sameWorkspace = bound.withAssistantUpdate(assistantView.copy(reasoningLevel = ReasoningLevel.LOW), settings())
+        val sameWorkspace = bound.withAssistantUpdate(
+            assistantView.copy(reasoningLevel = ReasoningLevel.LOW),
+            settings()
+        )
         val otherWorkspace = bound.withAssistantUpdate(assistantView.copy(workspaceId = Uuid.random()), settings())
 
         assertEquals("/workspace/project", sameWorkspace.workspaceCwd)
