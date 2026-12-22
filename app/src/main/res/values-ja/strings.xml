@@ -2335,6 +2335,15 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="ex_agent_delete_entire_skill">ユーザースキル全体を削除</string>
   <string name="ex_agent_delete_extension">拡張スクリプトを削除</string>
   <string name="ex_agent_delete_extension_id">拡張スクリプト %1$s を削除</string>
+  <string name="ex_agent_delete_assistant">アシスタントを削除</string>
+  <string name="ex_agent_delete_assistant_name">アシスタント %1$s を削除</string>
+  <string name="ex_agent_assistant_deleted">削除済み</string>
+  <string name="ex_agent_assistant_delete_impact">%1$d 件の会話と %2$d 件のメモリを削除します</string>
+  <string name="ex_agent_assistant_deleted_counts">削除済み（会話 %1$d 件 · メモリ %2$d 件）</string>
+  <string name="ex_agent_assistant_delete_no_data">関連する会話・メモリなし</string>
+  <string name="ex_agent_assistant_delete_warning">設定スナップショットは保存されますが、削除された会話とメモリは復元できません。</string>
+  <string name="ex_agent_assistant_delete_current_blocked">現在このチャットで使用中のアシスタントは削除できません。別のアシスタントに切り替えてください。</string>
+  <string name="ex_agent_assistant_delete_last_blocked">最後のアシスタントは削除できません。</string>
   <string name="ex_agent_delete_failed">削除に失敗しました：%1$s</string>
   <string name="ex_agent_delete_skill">スキルを削除</string>
   <string name="ex_agent_delete_skill_name">スキル %1$s を削除</string>

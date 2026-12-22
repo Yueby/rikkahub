@@ -35,7 +35,18 @@ val appModule = module {
     }
 
     single {
-        LocalTools(get(), get(), get(), get(), get(), get(), get())
+        LocalTools(
+            context = get(),
+            eventBus = get(),
+            ttsManager = get(),
+            settingsStore = get(),
+            phoneUseManager = get(),
+            filesManager = get(),
+            skillManager = get(),
+            memoryRepository = get(),
+            lazyChatService = lazy { get() },
+            appScope = get(),
+        )
     }
 
     single {

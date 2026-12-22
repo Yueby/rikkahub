@@ -284,13 +284,13 @@ object SettingsPathEngine {
             findBlockedSensitivePath(emptyList(), listOf(operation), allowSensitiveWrites)?.let { throw sensitiveWriteError() }
             if (path.firstOrNull() == PathSegment.Key("assistants")) {
                 if (path.size == 3 && path[2] == PathSegment.Key("id")) {
-                    throw IllegalArgumentException("不能通过通用设置补丁删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话")
+                    throw IllegalArgumentException("不能通过通用设置补丁删除助手或修改助手 ID；如需删除助手请改用 assistant_delete 工具以同步清理关联记忆和对话")
                 }
                 if (path.size == 2 && operation.op in setOf("replace", "merge")) {
                     val existingId = (current.at(path) as? JsonObject)?.get("id")
                     val proposedId = (operation.value as? JsonObject)?.get("id")
                     if (existingId != null && proposedId != null && proposedId != existingId) {
-                        throw IllegalArgumentException("不能通过通用设置补丁删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话")
+                        throw IllegalArgumentException("不能通过通用设置补丁删除助手或修改助手 ID；如需删除助手请改用 assistant_delete 工具以同步清理关联记忆和对话")
                     }
                 }
             }
@@ -348,7 +348,7 @@ internal fun removedAssistants(before: Settings, after: Settings) =
 
 private fun requireAssistantsPreserved(before: Settings, after: Settings) {
     require(removedAssistants(before, after).isEmpty()) {
-        "不能通过设置助手删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话"
+        "不能通过通用设置补丁删除助手或修改助手 ID；如需删除助手请改用 assistant_delete 工具以同步清理关联记忆和对话"
     }
 }
 

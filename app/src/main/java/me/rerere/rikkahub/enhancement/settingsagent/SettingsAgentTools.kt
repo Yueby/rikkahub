@@ -2,6 +2,7 @@ package me.rerere.rikkahub.enhancement.settingsagent
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -11,6 +12,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.normalized
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.InjectionPosition
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection.RegexInjection
@@ -34,6 +37,7 @@ object SettingsAgentToolNames {
     const val SETTINGS_GET = "settings_get"
     const val SETTINGS_PATCH = "settings_patch"
     const val SETTINGS_ROLLBACK = "settings_rollback"
+    const val ASSISTANT_DELETE = "assistant_delete"
     const val LOREBOOK_SEARCH = "lorebook_search"
     const val LOREBOOK_UPSERT_ENTRY = "lorebook_upsert_entry"
     const val LOREBOOK_TOGGLE_ENTRY = "lorebook_toggle_entry"
@@ -46,9 +50,19 @@ object SettingsAgentToolNames {
 
     val ALL = setOf(
         SETTINGS_OVERVIEW, SETTINGS_SCHEMA, SETTINGS_GET, SETTINGS_PATCH, SETTINGS_ROLLBACK,
+        ASSISTANT_DELETE,
         LOREBOOK_SEARCH, LOREBOOK_UPSERT_ENTRY, LOREBOOK_TOGGLE_ENTRY,
         EXTENSION_GET, EXTENSION_UPSERT, EXTENSION_DELETE, SKILL_GET, SKILL_WRITE, SKILL_DELETE,
     )
+}
+
+data class AssistantCleanupResult(
+    val deletedConversations: Int = 0,
+    val deletedMemories: Int = 0,
+)
+
+fun interface AssistantDeletionCleaner {
+    suspend fun cleanup(deleted: Assistant, remaining: List<Assistant>): AssistantCleanupResult
 }
 
 object SettingsAgentTools {
@@ -58,9 +72,12 @@ object SettingsAgentTools {
         skills: SkillManager,
         policy: SettingsAgentPolicyStore,
         snapshots: SettingsSnapshotStore,
+        currentAssistantId: Uuid? = null,
+        assistantCleaner: AssistantDeletionCleaner = AssistantDeletionCleaner { _, _ -> AssistantCleanupResult() },
+        mutationLock: Mutex = Mutex(),
+        includeAssistantDelete: Boolean = true,
     ): List<Tool> {
-        val mutationLock = Mutex()
-        return listOf(
+        val baseTools = listOf(
             tool(SettingsAgentToolNames.SETTINGS_OVERVIEW, "List settings sections, extensions, skills and recent snapshots.") {
                 SettingsPathEngine.buildOverview(
                     settingsStore.awaitLoaded(), extensions.listInstalled(), skills.listSkills(), snapshots.listSnapshots(),
@@ -81,7 +98,7 @@ object SettingsAgentTools {
                 )
             },
             tool(
-                SettingsAgentToolNames.SETTINGS_PATCH, "Apply replace, add, remove or merge operations atomically. Use /- to append to an array. Provide a concise Chinese reason describing what changed so it appears clearly in the snapshot history UI.",
+                SettingsAgentToolNames.SETTINGS_PATCH, "Apply replace, add, remove or merge operations atomically. Use /- to append to an array. To delete an assistant along with its conversations and memories, use assistant_delete instead. Provide a concise Chinese reason describing what changed so it appears clearly in the snapshot history UI.",
                 mutationLock,
                 mapOf(
                     "operations" to operationArray,
@@ -97,6 +114,7 @@ object SettingsAgentTools {
                     SettingsPatchOperation(op.requireText("op"), op.requireText("path"), op["value"])
                 }
                 val summary = input.text("reason")
+                    ?.redactedLorebookText()
                     ?.replace(Regex("\\s+"), " ")
                     ?.trim()
                     ?.take(120)
@@ -247,8 +265,91 @@ object SettingsAgentTools {
                 success()
             },
         ) + createLorebookAgentTools(settingsStore, policy, snapshots, mutationLock)
+        return if (includeAssistantDelete) {
+            baseTools + createAssistantDeleteTool(
+                settingsStore = settingsStore,
+                snapshots = snapshots,
+                currentAssistantId = currentAssistantId,
+                assistantCleaner = assistantCleaner,
+                mutationLock = mutationLock,
+            )
+        } else {
+            baseTools
+        }
     }
 }
+
+internal fun createAssistantDeleteTool(
+    settingsStore: SettingsStore,
+    snapshots: SettingsSnapshotStore,
+    currentAssistantId: Uuid? = null,
+    assistantCleaner: AssistantDeletionCleaner = AssistantDeletionCleaner { _, _ -> AssistantCleanupResult() },
+    mutationLock: Mutex = Mutex(),
+): Tool = tool(
+    SettingsAgentToolNames.ASSISTANT_DELETE,
+    "Delete an assistant by UUID or unique full name and clean up its conversations, memory files, and custom avatar/background. " +
+        "Cannot delete the assistant currently hosting this chat or the last remaining assistant. " +
+        "Saves a settings snapshot before deletion; conversations and memories cannot be restored by snapshot rollback. " +
+        "Optionally provide a concise Chinese reason.",
+    mutationLock,
+    mapOf(
+        "assistant_id" to string,
+        "reason" to string,
+    ),
+    listOf("assistant_id"),
+) { input ->
+    val selector = input.requireText("assistant_id")
+    val initialSettings = settingsStore.awaitLoaded()
+    val resolved = initialSettings.assistants.resolveAgentAssistant(selector)
+    require(currentAssistantId == null || resolved.id != currentAssistantId) {
+        "Cannot delete the assistant currently hosting this chat. Switch to another assistant first."
+    }
+    require(initialSettings.assistants.size > 1) {
+        "Cannot delete the last remaining assistant."
+    }
+    val redactedName = resolved.name.redactedLorebookText().ifBlank { resolved.id.toString().take(8) }
+    val summary = input.lorebookSummary("删除助手「$redactedName」")
+    val (snapshot, deletedPair) = snapshots.updateWithSnapshot(
+        settingsStore,
+        "assistant_delete",
+        summary,
+    ) { before ->
+        val target = before.assistants.resolveAgentAssistant(resolved.id.toString())
+        require(currentAssistantId == null || target.id != currentAssistantId) {
+            "Cannot delete the assistant currently hosting this chat. Switch to another assistant first."
+        }
+        require(before.assistants.size > 1) {
+            "Cannot delete the last remaining assistant."
+        }
+        val updated = before.copy(
+            assistants = before.assistants.filterNot { it.id == target.id },
+        ).normalized()
+        SnapshotUpdate(
+            settings = updated,
+            paths = listOf("/assistants[id=${target.id}]"),
+            result = target to updated.assistants,
+        )
+    }
+    val (deleted, remaining) = deletedPair
+    val cleanup = withContext(NonCancellable) {
+        assistantCleaner.cleanup(deleted, remaining)
+    }
+    buildJsonObject {
+        put("snapshotId", snapshot.id)
+        put("summary", snapshot.summary)
+        put("assistantId", deleted.id.toString())
+        put("assistantName", deleted.name.redactedLorebookText())
+        put("deletedConversations", cleanup.deletedConversations)
+        put("deletedMemories", cleanup.deletedMemories)
+        put(
+            "note",
+            "Assistant configuration was backed up in the snapshot. Deleted conversations and memories cannot be restored by snapshot rollback.",
+        )
+    }
+}
+
+internal fun List<Assistant>.resolveAgentAssistant(selector: String): Assistant =
+    resolveLorebookTarget(selector, "assistant", Assistant::id, Assistant::name)
 
 internal fun createLorebookAgentTools(
     settingsStore: SettingsStore,
@@ -513,7 +614,10 @@ private val lorebookEntryFields: Map<String, (RegexInjection) -> Any> = mapOf(
 )
 
 private fun JsonObject.lorebookSummary(fallback: String): String =
-    (text("reason")?.takeIf { it.isNotBlank() } ?: fallback).replace(Regex("\\s+"), " ").trim().take(120)
+    (text("reason")?.takeIf { it.isNotBlank() }?.redactedLorebookText() ?: fallback)
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(120)
 
 private fun lorebookWriteResult(snapshot: SettingsSnapshotMeta, result: JsonObject): JsonObject =
     buildJsonObject {

@@ -2333,6 +2333,15 @@
   <string name="ex_agent_delete_entire_skill">刪除整個使用者技能</string>
   <string name="ex_agent_delete_extension">刪除擴充腳本</string>
   <string name="ex_agent_delete_extension_id">刪除擴充腳本 %1$s</string>
+  <string name="ex_agent_delete_assistant">刪除助手</string>
+  <string name="ex_agent_delete_assistant_name">刪除助手 %1$s</string>
+  <string name="ex_agent_assistant_deleted">已刪除</string>
+  <string name="ex_agent_assistant_delete_impact">將同時刪除 %1$d 個對話 · %2$d 份記憶</string>
+  <string name="ex_agent_assistant_deleted_counts">已刪除（%1$d 個對話 · %2$d 份記憶）</string>
+  <string name="ex_agent_assistant_delete_no_data">無關聯對話與記憶</string>
+  <string name="ex_agent_assistant_delete_warning">將自動儲存設定快照，但已刪除的對話與記憶無法透過快照還原。</string>
+  <string name="ex_agent_assistant_delete_current_blocked">無法刪除目前正在對話的助手，請先切換到其他助手。</string>
+  <string name="ex_agent_assistant_delete_last_blocked">至少需要保留一個助手，無法刪除最後一個助手。</string>
   <string name="ex_agent_delete_failed">刪除失敗：%1$s</string>
   <string name="ex_agent_delete_skill">刪除技能</string>
   <string name="ex_agent_delete_skill_name">刪除技能 %1$s</string>

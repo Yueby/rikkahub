@@ -2335,6 +2335,15 @@
   <string name="ex_agent_delete_entire_skill">Удалить пользовательский навык целиком</string>
   <string name="ex_agent_delete_extension">Удалить скрипт расширения</string>
   <string name="ex_agent_delete_extension_id">Удалить скрипт расширения: %1$s</string>
+  <string name="ex_agent_delete_assistant">Удалить ассистента</string>
+  <string name="ex_agent_delete_assistant_name">Удалить ассистента: %1$s</string>
+  <string name="ex_agent_assistant_deleted">Удалено</string>
+  <string name="ex_agent_assistant_delete_impact">Будет удалено: %1$d чатов · %2$d записей памяти</string>
+  <string name="ex_agent_assistant_deleted_counts">Удалено (%1$d чатов · %2$d записей памяти)</string>
+  <string name="ex_agent_assistant_delete_no_data">Нет связанных чатов и памяти</string>
+  <string name="ex_agent_assistant_delete_warning">Снимок настроек будет сохранён, но удалённые чаты и память восстановить нельзя.</string>
+  <string name="ex_agent_assistant_delete_current_blocked">Нельзя удалить ассистента, который используется в текущем чате. Сначала переключитесь на другого.</string>
+  <string name="ex_agent_assistant_delete_last_blocked">Нельзя удалить последнего оставшегося ассистента.</string>
   <string name="ex_agent_delete_failed">Не удалось удалить снимок: %1$s</string>
   <string name="ex_agent_delete_skill">Удалить навык</string>
   <string name="ex_agent_delete_skill_name">Удалить навык: %1$s</string>

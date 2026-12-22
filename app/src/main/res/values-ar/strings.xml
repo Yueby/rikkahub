@@ -2333,6 +2333,15 @@
   <string name="ex_agent_delete_entire_skill">حذف مهارة المستخدم بالكامل</string>
   <string name="ex_agent_delete_extension">حذف البرنامج النصي للإضافة</string>
   <string name="ex_agent_delete_extension_id">حذف البرنامج النصي للإضافة: %1$s</string>
+  <string name="ex_agent_delete_assistant">حذف المساعد</string>
+  <string name="ex_agent_delete_assistant_name">حذف المساعد: %1$s</string>
+  <string name="ex_agent_assistant_deleted">تم الحذف</string>
+  <string name="ex_agent_assistant_delete_impact">سيتم حذف %1$d محادثات · %2$d ذكريات</string>
+  <string name="ex_agent_assistant_deleted_counts">تم الحذف (%1$d محادثات · %2$d ذكريات)</string>
+  <string name="ex_agent_assistant_delete_no_data">لا توجد محادثات أو ذكريات مرتبطة</string>
+  <string name="ex_agent_assistant_delete_warning">سيتم حفظ لقطة للإعدادات، لكن لا يمكن استعادة المحادثات والذكريات المحذوفة.</string>
+  <string name="ex_agent_assistant_delete_current_blocked">لا يمكن حذف المساعد المستخدم في المحادثة الحالية. انتقل إلى مساعد آخر أولاً.</string>
+  <string name="ex_agent_assistant_delete_last_blocked">لا يمكن حذف المساعد الأخير المتبقي.</string>
   <string name="ex_agent_delete_failed">تعذّر حذف اللقطة: %1$s</string>
   <string name="ex_agent_delete_skill">حذف المهارة</string>
   <string name="ex_agent_delete_skill_name">حذف المهارة: %1$s</string>

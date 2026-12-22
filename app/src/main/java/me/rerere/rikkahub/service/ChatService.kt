@@ -1519,12 +1519,14 @@ class ChatService(
         appScope.launch { backgroundShellManager.killConversation(conversationId) }
     }
 
-    suspend fun deleteConversationsOfAssistant(assistantId: Uuid) {
+    suspend fun deleteConversationsOfAssistant(assistantId: Uuid): Int {
         val persisted = conversationRepo.getConversationsOfAssistant(assistantId).first().map { it.id }
         val loaded = sessionManager.snapshot()
             .filter { it.isInitialized && it.state.value.assistantId == assistantId }
             .map { it.id }
-        (persisted + loaded).distinct().forEach { deleteConversation(it) }
+        val ids = (persisted + loaded).distinct()
+        ids.forEach { deleteConversation(it) }
+        return ids.size
     }
 
     private fun discardQueuedMessages(session: ConversationSession) {
