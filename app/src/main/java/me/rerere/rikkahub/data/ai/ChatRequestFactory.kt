@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -11,17 +12,20 @@ import me.rerere.ai.agent.AgentRequest
 import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.expandNotices
+import me.rerere.ai.agent.isAdmissionTimeout
 import me.rerere.ai.agent.withRetry
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
+import me.rerere.ai.util.HttpException
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
@@ -43,6 +47,7 @@ import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
@@ -62,6 +67,7 @@ import me.rerere.rikkahub.enhancement.extensions.ExtensionResponseTransformer
 import me.rerere.rikkahub.enhancement.reliability.wrapWithEnhancements
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -118,11 +124,30 @@ class ChatRequestFactory(
 
     /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
     suspend fun createContext(settings: Settings, conversation: Conversation): ChatTurnContext {
-        // 模型、思考级别、搜索、工具等以会话上固定的配置为准
-        val assistant = settings.getAssistantOf(conversation)
         val model = settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
+        return createContext(settings, conversation, model, provider)
+    }
+
+    suspend fun createFallbackContext(
+        settings: Settings,
+        conversation: Conversation,
+        fallbackModelId: Uuid,
+    ): ChatTurnContext? {
+        val providers = settings.providers.filter { it.enabled }
+        val model = providers.findModelById(fallbackModelId)?.takeIf { it.type == ModelType.CHAT } ?: return null
+        val provider = model.findProvider(providers) ?: return null
+        return createContext(settings, conversation, model, provider)
+    }
+
+    private suspend fun createContext(
+        settings: Settings,
+        conversation: Conversation,
+        model: Model,
+        provider: ProviderSetting,
+    ): ChatTurnContext {
+        val assistant = settings.getAssistantOf(conversation)
         val eligibleHistoryMessageIds = AtomicReference<Set<Uuid>>(emptySet())
         return ChatTurnContext(
             settings = settings,
@@ -489,3 +514,12 @@ internal fun backgroundTextGenerationParams(
 
 internal fun Settings.retryPolicy() =
     if (networkSetting.enableAutoRetry) RetryPolicy.NETWORK else RetryPolicy.NONE
+
+private val fallbackStatusCodes = setOf(429, 500, 502, 503, 504, 529)
+
+internal fun Throwable.isFallbackEligible(admissionRetriesExhausted: Boolean = false): Boolean = when (this) {
+    is CancellationException -> false
+    is HttpException -> statusCode in fallbackStatusCodes && (!isAdmissionTimeout() || admissionRetriesExhausted)
+    is IOException -> true
+    else -> false
+}

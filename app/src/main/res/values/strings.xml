@@ -2515,4 +2515,12 @@
   <string name="ex_reliability_tool_calls">Tool calls</string>
   <string name="ex_reliability_truncate_results">Trim tool and web results</string>
   <string name="ex_reliability_truncate_results_description">Keep the first and last 20K of long tool and web results</string>
+  <string name="ex_reliability_cache_trend">Cache hit trend</string>
+  <string name="ex_reliability_average_hit_rate">Average hit rate: %1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">Estimated tokens reused in this session: %1$d</string>
+  <string name="ex_reliability_lorebook">Lorebook</string>
+  <string name="ex_reliability_extensions">Extensions</string>
+  <string name="ex_reliability_fallback_model">Fallback model</string>
+  <string name="ex_reliability_fallback_description">Try this model if a request fails before the reply starts. Clear the selection to turn off fallback.</string>
+  <string name="ex_reliability_fallback_switched">Primary model failed. Switched to %1$s.</string>
 </resources>

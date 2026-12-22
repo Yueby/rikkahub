@@ -2515,4 +2515,12 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="ex_reliability_tool_calls">ツール呼び出し</string>
   <string name="ex_reliability_truncate_results">ツールとウェブの結果を切り詰める</string>
   <string name="ex_reliability_truncate_results_description">長すぎるツールの出力やウェブ取得結果は先頭と末尾の 20K を残します</string>
+  <string name="ex_reliability_cache_trend">キャッシュヒット率の推移</string>
+  <string name="ex_reliability_average_hit_rate">平均ヒット率：%1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">この会話で再利用された推定トークン数：%1$d</string>
+  <string name="ex_reliability_lorebook">ロアブック</string>
+  <string name="ex_reliability_extensions">拡張機能</string>
+  <string name="ex_reliability_fallback_model">フォールバックモデル</string>
+  <string name="ex_reliability_fallback_description">応答が始まる前にリクエストが失敗した場合に、このモデルを試します。選択を解除すると無効になります。</string>
+  <string name="ex_reliability_fallback_switched">メインモデルのリクエストが失敗したため、%1$s に切り替えました。</string>
 </resources>

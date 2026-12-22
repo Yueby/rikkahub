@@ -240,7 +240,9 @@ class ChatCompletionsAPI(
         // trySend 在缓冲满时会静默丢弃 delta，导致回复中间缺字 (#1295)，因此缓冲必须无界
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
-    private fun buildChatCompletionRequest(
+    // Keep the JVM name used by existing request tests.
+    @JvmName("buildChatCompletionRequest")
+    internal fun buildChatCompletionRequest(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         providerSetting: ProviderSetting.OpenAI,
@@ -248,6 +250,7 @@ class ChatCompletionsAPI(
     ): JsonObject {
         val host = providerSetting.baseUrl.toHttpUrl().host
         val isOpenRouter = host == "openrouter.ai"
+        val cacheClaudePrompt = isOpenRouter && params.model.modelId.startsWith("anthropic/", ignoreCase = true)
         return buildJsonObject {
             put("model", params.model.modelId)
             put(
@@ -261,7 +264,7 @@ class ChatCompletionsAPI(
                         else -> ReasoningReplayFormat.REASONING_CONTENT
                     },
                     supportInputModalities = params.model.inputModalities,
-                )
+                ).let { if (cacheClaudePrompt) addClaudeCacheBreakpoints(it) else it }
             )
 
             if (isModelAllowTemperature(params.model)) {
@@ -277,6 +280,10 @@ class ChatCompletionsAPI(
                         put("include_usage", true)
                     })
                 }
+            }
+
+            if (host == "api.openai.com") {
+                params.sessionId?.let { put("prompt_cache_key", it) }
             }
 
             // open router适配
@@ -491,6 +498,54 @@ class ChatCompletionsAPI(
                 addNonAssistantMessage(message)
             }
         }
+    }
+
+    private fun addClaudeCacheBreakpoints(messages: JsonArray): JsonArray {
+        val systemIndex = messages.indexOfLast { it.jsonObject["role"] == JsonPrimitive("system") }
+        val userIndices = messages.indices.filter { messages[it].jsonObject["role"] == JsonPrimitive("user") }
+        val previousUserIndex = userIndices.getOrNull(userIndices.size - 2)
+
+        return JsonArray(messages.mapIndexed { index, message ->
+            when (index) {
+                systemIndex -> message.jsonObject.withClaudeCacheBreakpoint(textOnly = true)
+                previousUserIndex -> message.jsonObject.withClaudeCacheBreakpoint(textOnly = false)
+                else -> message
+            }
+        })
+    }
+
+    private fun JsonObject.withClaudeCacheBreakpoint(textOnly: Boolean): JsonObject {
+        val blocks = when (val content = this["content"]) {
+            is JsonArray -> content
+            is JsonPrimitive -> {
+                if (!content.isString || content.content.isBlank()) return this
+                buildJsonArray {
+                    add(buildJsonObject {
+                        put("type", "text")
+                        put("text", content)
+                    })
+                }
+            }
+            else -> return this
+        }
+        val targetIndex = if (textOnly) {
+            blocks.indexOfLast { it.jsonObjectOrNull?.get("type") == JsonPrimitive("text") }
+        } else {
+            blocks.lastIndex
+        }
+        val block = blocks.getOrNull(targetIndex)?.jsonObjectOrNull ?: return this
+        val type = block["type"]?.jsonPrimitiveOrNull?.contentOrNull
+        val cacheable = when (type) {
+            "text" -> !block["text"]?.jsonPrimitiveOrNull?.contentOrNull.isNullOrBlank()
+            "image_url" -> !textOnly && block["image_url"] is JsonObject
+            else -> false
+        }
+        if (!cacheable || "cache_control" in block) return this
+
+        val cacheControl = buildJsonObject { put("type", "ephemeral") }
+        val updatedBlocks = blocks.toMutableList()
+        updatedBlocks[targetIndex] = JsonObject(block + ("cache_control" to cacheControl))
+        return JsonObject(this + ("content" to JsonArray(updatedBlocks)))
     }
 
     private fun JsonArrayBuilder.addAssistantMessages(

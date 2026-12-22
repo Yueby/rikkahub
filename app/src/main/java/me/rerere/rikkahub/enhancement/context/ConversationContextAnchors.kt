@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.enhancement.context
 
+import kotlinx.serialization.Serializable
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import java.security.MessageDigest
@@ -12,6 +13,7 @@ internal enum class AnchorSlot {
     MEMORY_RECALL,
 }
 
+@Serializable
 internal data class AnchorBlock(
     val slot: AnchorSlot,
     val anchorMessageId: Uuid,
@@ -42,8 +44,10 @@ internal data class RenderedAnchor(
  */
 class ConversationAnchorStore internal constructor(
     private val maxConversations: Int = 64,
+    private val persistence: ContextStatePersistence? = null,
 ) {
-    private class ConversationState(
+    @Serializable
+    internal data class ConversationState(
         var assistantScope: String? = null,
         val slotScopes: MutableMap<AnchorSlot, String> = mutableMapOf(),
         val blocks: MutableList<AnchorBlock> = mutableListOf(),
@@ -51,7 +55,7 @@ class ConversationAnchorStore internal constructor(
         var turnDepthUserId: Uuid? = null,
         val turnDepthAnchors: MutableMap<String, String> = mutableMapOf(),
     ) {
-        fun copy(): ConversationState = ConversationState(
+        fun copyForUpdate(): ConversationState = ConversationState(
             assistantScope = assistantScope,
             slotScopes = HashMap(slotScopes),
             blocks = blocks.toMutableList(),
@@ -65,13 +69,40 @@ class ConversationAnchorStore internal constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ConversationState>?): Boolean =
             size > maxConversations
     }
+    private val lock = persistence ?: conversations
+
+    private fun findState(conversationId: String): ConversationState? =
+        persistence?.load(conversationId)?.anchors ?: conversations[conversationId]
+
+    private inline fun <T> updateState(
+        conversationId: String,
+        create: Boolean = true,
+        update: (ConversationState?) -> T,
+    ): T = synchronized(lock) {
+        val snapshot = persistence?.load(conversationId)
+        if (snapshot == null) {
+            val state = if (create) {
+                conversations.getOrPut(conversationId, ::ConversationState)
+            } else {
+                conversations[conversationId]
+            }
+            return@synchronized update(state)
+        }
+        val original = snapshot.anchors
+        val state = original?.copyForUpdate() ?: if (create) ConversationState() else null
+        val result = update(state)
+        if (state != null && state != original && (original != null || state != ConversationState())) {
+            persistence?.save(conversationId, snapshot.copy(anchors = state))
+        }
+        result
+    }
 
     /**
      * 校验会话当前绑定的助手作用域；切换助手时立即清空全部旧锚点与深度固定，防止跨助手泄漏。
      */
     internal fun ensureAssistantScope(conversationId: String, assistantScope: String) {
-        synchronized(conversations) {
-            val state = conversations.getOrPut(conversationId, ::ConversationState)
+        updateState(conversationId) {
+            val state = checkNotNull(it)
             if (state.assistantScope != null && state.assistantScope != assistantScope) {
                 state.blocks.clear()
                 state.slotScopes.clear()
@@ -87,8 +118,8 @@ class ConversationAnchorStore internal constructor(
      * 校验某槽位的配置作用域；作用域变化时立即清空该槽位旧块与冻结记录。
      */
     internal fun ensureSlotScope(conversationId: String, slot: AnchorSlot, scopeKey: String) {
-        synchronized(conversations) {
-            val state = conversations.getOrPut(conversationId, ::ConversationState)
+        updateState(conversationId) {
+            val state = checkNotNull(it)
             val prev = state.slotScopes[slot]
             if (prev != null && prev != scopeKey) {
                 state.blocks.removeAll { it.slot == slot }
@@ -102,8 +133,8 @@ class ConversationAnchorStore internal constructor(
      * 移除引用了已被删除文件路径的旧锚点块（例如用户删除了某记忆文件）。
      */
     internal fun retainSourcePaths(conversationId: String, slot: AnchorSlot, existingPaths: Set<String>) {
-        synchronized(conversations) {
-            val state = conversations[conversationId] ?: return
+        updateState(conversationId, create = false) {
+            val state = it ?: return@updateState
             val removed = state.blocks.removeAll { block ->
                 block.slot == slot && block.sourcePaths.any { it !in existingPaths }
             }
@@ -118,44 +149,35 @@ class ConversationAnchorStore internal constructor(
      * 避免同轮工具调用或「删后同路径重建」时历史快照继续发送已删除内容。
      */
     internal fun invalidateMemoryPath(memoryId: String, path: String) {
-        synchronized(conversations) {
-            conversations.values.forEach { state ->
-                if (scopeMatchesMemoryId(state.slotScopes[AnchorSlot.MEMORY_STATE], memoryId)) {
-                    val removed = state.blocks.removeAll { block ->
-                        block.slot == AnchorSlot.MEMORY_STATE && path in block.sourcePaths
-                    }
-                    if (removed) state.frozenTurnBySlot.remove(AnchorSlot.MEMORY_STATE)
-                }
-                if (scopeMatchesMemoryId(state.slotScopes[AnchorSlot.MEMORY_RECALL], memoryId)) {
-                    val removed = state.blocks.removeAll { block ->
-                        block.slot == AnchorSlot.MEMORY_RECALL && path in block.sourcePaths
-                    }
-                    if (removed) state.frozenTurnBySlot.remove(AnchorSlot.MEMORY_RECALL)
-                }
-            }
-        }
+        invalidateMemory(memoryId, path)
     }
 
     /**
      * 清空指定记忆库在全部会话中的 MEMORY_STATE / MEMORY_RECALL 锚点块。
      */
     internal fun invalidateMemoryLibrary(memoryId: String) {
-        synchronized(conversations) {
-            conversations.values.forEach { state ->
-                if (scopeMatchesMemoryId(state.slotScopes[AnchorSlot.MEMORY_STATE], memoryId)) {
-                    state.blocks.removeAll { it.slot == AnchorSlot.MEMORY_STATE }
-                    state.frozenTurnBySlot.remove(AnchorSlot.MEMORY_STATE)
-                }
-                if (scopeMatchesMemoryId(state.slotScopes[AnchorSlot.MEMORY_RECALL], memoryId)) {
-                    state.blocks.removeAll { it.slot == AnchorSlot.MEMORY_RECALL }
-                    state.frozenTurnBySlot.remove(AnchorSlot.MEMORY_RECALL)
-                }
-            }
-        }
+        invalidateMemory(memoryId, path = null)
     }
 
-    internal fun activeDedupKeys(conversationId: String, slot: AnchorSlot): Set<String> = synchronized(conversations) {
-        val state = conversations[conversationId] ?: return@synchronized emptySet()
+    private fun invalidateMemory(memoryId: String, path: String?) = synchronized(lock) {
+        fun update(state: ConversationState): Boolean {
+            var changed = false
+            for (slot in listOf(AnchorSlot.MEMORY_STATE, AnchorSlot.MEMORY_RECALL)) {
+                if (!scopeMatchesMemoryId(state.slotScopes[slot], memoryId)) continue
+                val removed = state.blocks.removeAll { it.slot == slot && (path == null || path in it.sourcePaths) }
+                if (removed || path == null) {
+                    val unfrozen = state.frozenTurnBySlot.remove(slot) != null
+                    changed = changed || removed || unfrozen
+                }
+            }
+            return changed
+        }
+        conversations.values.forEach { update(it) }
+        persistence?.updateAllAnchors(::update)
+    }
+
+    internal fun activeDedupKeys(conversationId: String, slot: AnchorSlot): Set<String> = synchronized(lock) {
+        val state = findState(conversationId) ?: return@synchronized emptySet()
         state.blocks
             .asSequence()
             .filter { it.slot == slot }
@@ -179,8 +201,8 @@ class ConversationAnchorStore internal constructor(
         maxSnapshots: Int = 2,
         scopeKey: String? = null,
         sourcePaths: Set<String> = emptySet(),
-    ): Boolean = synchronized(conversations) {
-        val state = conversations.getOrPut(conversationId, ::ConversationState)
+    ): Boolean = updateState(conversationId) {
+        val state = checkNotNull(it)
         if (scopeKey != null) {
             val prev = state.slotScopes[slot]
             if (prev != null && prev != scopeKey) {
@@ -193,30 +215,30 @@ class ConversationAnchorStore internal constructor(
         if (!active) {
             state.blocks.removeAll { it.slot == slot }
             state.frozenTurnBySlot.remove(slot)
-            return@synchronized true
+            return@updateState true
         }
-        val latestUserId = latestRealUserId(messages) ?: return@synchronized false
+        val latestUserId = latestRealUserId(messages) ?: return@updateState false
         val normalized = text?.trim().orEmpty()
         if (normalized.isEmpty()) {
             state.blocks.removeAll { it.slot == slot }
             state.frozenTurnBySlot[slot] = latestUserId
-            return@synchronized true
+            return@updateState true
         }
         val hash = sha256Hex(normalized)
         val existing = state.blocks.filter { it.slot == slot }
         if (existing.isNotEmpty() && existing.last().contentHash == hash) {
             state.frozenTurnBySlot[slot] = latestUserId
-            return@synchronized true
+            return@updateState true
         }
         if (existing.isNotEmpty() && state.frozenTurnBySlot[slot] == latestUserId) {
-            return@synchronized true
+            return@updateState true
         }
         state.blocks.add(
             AnchorBlock(
                 slot = slot,
                 anchorMessageId = latestUserId,
                 text = normalized,
-                sourcePaths = sourcePaths,
+                sourcePaths = sourcePaths.toSet(),
                 contentHash = hash,
             )
         )
@@ -253,8 +275,8 @@ class ConversationAnchorStore internal constructor(
         scopeKey: String? = null,
         evictOldestOnOverflow: Boolean = false,
         render: (freshItems: List<T>, remainingChars: Int) -> RenderedAnchor?,
-    ): Boolean = synchronized(conversations) {
-        val state = conversations.getOrPut(conversationId, ::ConversationState)
+    ): Boolean = updateState(conversationId) {
+        val state = checkNotNull(it)
         if (scopeKey != null) {
             val prev = state.slotScopes[slot]
             if (prev != null && prev != scopeKey) {
@@ -264,9 +286,9 @@ class ConversationAnchorStore internal constructor(
             state.slotScopes[slot] = scopeKey
         }
         pruneInvalidated(state, messages)
-        val latestUserId = latestRealUserId(messages) ?: return@synchronized false
+        val latestUserId = latestRealUserId(messages) ?: return@updateState false
         if (state.frozenTurnBySlot[slot] == latestUserId) {
-            return@synchronized true
+            return@updateState true
         }
         val alreadyInjected = state.blocks
             .asSequence()
@@ -320,8 +342,8 @@ class ConversationAnchorStore internal constructor(
                         slot = slot,
                         anchorMessageId = latestUserId,
                         text = bestRendered.text,
-                        dedupKeys = bestRendered.includedKeys,
-                        sourcePaths = bestRendered.sourcePaths,
+                        dedupKeys = bestRendered.includedKeys.toSet(),
+                        sourcePaths = bestRendered.sourcePaths.toSet(),
                     )
                 )
             }
@@ -331,8 +353,8 @@ class ConversationAnchorStore internal constructor(
     }
 
     internal fun clearSlot(conversationId: String, slot: AnchorSlot) {
-        synchronized(conversations) {
-            val state = conversations[conversationId] ?: return
+        updateState(conversationId, create = false) {
+            val state = it ?: return@updateState
             state.blocks.removeAll { it.slot == slot }
             state.slotScopes.remove(slot)
             state.frozenTurnBySlot.remove(slot)
@@ -347,8 +369,8 @@ class ConversationAnchorStore internal constructor(
         messages: List<UIMessage>,
         activeSlots: Set<AnchorSlot> = AnchorSlot.entries.toSet(),
     ): List<UIMessage> {
-        val grouped: Map<Uuid, List<AnchorBlock>> = synchronized(conversations) {
-            val state = conversations[conversationId] ?: return messages
+        val grouped: Map<Uuid, List<AnchorBlock>> = updateState(conversationId, create = false) {
+            val state = it ?: return messages
             pruneInvalidated(state, messages)
             state.blocks
                 .filter { it.slot in activeSlots }
@@ -372,9 +394,9 @@ class ConversationAnchorStore internal constructor(
         messages: List<UIMessage>,
         positionKey: String,
         computedIndex: Int,
-    ): Int = synchronized(conversations) {
-        val latestUserId = latestRealUserId(messages) ?: return@synchronized computedIndex
-        val state = conversations.getOrPut(conversationId, ::ConversationState)
+    ): Int = updateState(conversationId) {
+        val latestUserId = latestRealUserId(messages) ?: return@updateState computedIndex
+        val state = checkNotNull(it)
         if (state.turnDepthUserId != latestUserId) {
             state.turnDepthUserId = latestUserId
             state.turnDepthAnchors.clear()
@@ -385,14 +407,14 @@ class ConversationAnchorStore internal constructor(
             val id = existing.substringAfter(':')
             val idx = messages.indexOfFirst { it.id.toString() == id }
             if (idx >= 0) {
-                return@synchronized if (mode == "after") idx + 1 else idx
+                return@updateState if (mode == "after") idx + 1 else idx
             }
         }
         if (messages.isNotEmpty()) {
             val clamped = computedIndex.coerceIn(0, messages.size)
             val forwardStable = (clamped until messages.size).firstOrNull { !messages[it].isSynthetic }
             val backwardStable = ((clamped - 1) downTo 0).firstOrNull { !messages[it].isSynthetic }
-            return@synchronized when {
+            return@updateState when {
                 forwardStable != null -> {
                     state.turnDepthAnchors[positionKey] = "before:${messages[forwardStable].id}"
                     forwardStable
@@ -410,26 +432,27 @@ class ConversationAnchorStore internal constructor(
     }
 
     internal fun isTurnFrozen(conversationId: String, messages: List<UIMessage>, slot: AnchorSlot): Boolean =
-        synchronized(conversations) {
-            val state = conversations[conversationId] ?: return@synchronized false
+        updateState(conversationId, create = false) {
+            val state = it ?: return@updateState false
             pruneInvalidated(state, messages)
-            val latestUserId = latestRealUserId(messages) ?: return@synchronized false
+            val latestUserId = latestRealUserId(messages) ?: return@updateState false
             state.frozenTurnBySlot[slot] == latestUserId
         }
 
     /**
      * 生成指定会话锚点状态的独立只读/临时副本，供部分压缩等操作使用，避免污染正式会话锚点。
      */
-    internal fun snapshotCopy(conversationId: String): ConversationAnchorStore = synchronized(conversations) {
+    internal fun snapshotCopy(conversationId: String): ConversationAnchorStore = synchronized(lock) {
         val copy = ConversationAnchorStore(maxConversations = 4)
-        conversations[conversationId]?.let { existing ->
-            copy.conversations[conversationId] = existing.copy()
+        findState(conversationId)?.let { existing ->
+            copy.conversations[conversationId] = existing.copyForUpdate()
         }
         copy
     }
 
     internal fun clear(conversationId: String? = null) {
-        synchronized(conversations) {
+        synchronized(lock) {
+            persistence?.clear(conversationId)
             if (conversationId == null) {
                 conversations.clear()
             } else {
@@ -461,7 +484,7 @@ class ConversationAnchorStore internal constructor(
 }
 
 object ConversationContextAnchors {
-    internal val defaultStore = ConversationAnchorStore()
+    internal val defaultStore = ConversationAnchorStore(persistence = ContextStatePersistence.app)
 
     internal fun ensureAssistantScope(conversationId: String, assistantScope: String) =
         defaultStore.ensureAssistantScope(conversationId, assistantScope)
