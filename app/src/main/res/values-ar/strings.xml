@@ -2513,4 +2513,12 @@
   <string name="ex_reliability_tool_calls">استدعاءات الأدوات</string>
   <string name="ex_reliability_truncate_results">اختصار نتائج الأدوات والويب</string>
   <string name="ex_reliability_truncate_results_description">الاحتفاظ بأول 20 ألف محرف وآخر 20 ألف محرف من نتائج الأدوات والويب الطويلة</string>
+  <string name="ex_reliability_cache_trend">اتجاه معدل إصابة ذاكرة التخزين المؤقت</string>
+  <string name="ex_reliability_average_hit_rate">متوسط معدل الإصابة: %1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">العدد التقديري للرموز المعاد استخدامها في هذه المحادثة: %1$d</string>
+  <string name="ex_reliability_lorebook">كتاب العالم</string>
+  <string name="ex_reliability_extensions">الإضافات</string>
+  <string name="ex_reliability_fallback_model">النموذج الاحتياطي</string>
+  <string name="ex_reliability_fallback_description">يُجرّب هذا النموذج إذا فشل الطلب قبل بدء الرد. امسح الاختيار لإيقاف التبديل التلقائي.</string>
+  <string name="ex_reliability_fallback_switched">فشل طلب النموذج الأساسي. تم التبديل إلى %1$s.</string>
 </resources>

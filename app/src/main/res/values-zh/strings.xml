@@ -2517,4 +2517,12 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_reliability_tool_calls">工具调用</string>
   <string name="ex_reliability_truncate_results">工具与网页结果截断</string>
   <string name="ex_reliability_truncate_results_description">超长工具与抓取结果保留头尾 20K</string>
+  <string name="ex_reliability_cache_trend">缓存命中走势</string>
+  <string name="ex_reliability_average_hit_rate">平均命中率：%1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">本会话累计估算复用：%1$d Token</string>
+  <string name="ex_reliability_lorebook">世界书</string>
+  <string name="ex_reliability_extensions">扩展</string>
+  <string name="ex_reliability_fallback_model">请求失败自动降级模型</string>
+  <string name="ex_reliability_fallback_description">回复开始前若请求失败，将尝试此模型。清除选择即可关闭。</string>
+  <string name="ex_reliability_fallback_switched">主模型请求失败，已自动切换至 %1$s。</string>
 </resources>

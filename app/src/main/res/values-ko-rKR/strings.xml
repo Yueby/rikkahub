@@ -2515,4 +2515,12 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="ex_reliability_tool_calls">도구 호출</string>
   <string name="ex_reliability_truncate_results">도구 및 웹 결과 줄이기</string>
   <string name="ex_reliability_truncate_results_description">긴 도구 및 웹 결과에서 앞뒤 2만 자씩 유지합니다.</string>
+  <string name="ex_reliability_cache_trend">캐시 적중률 추이</string>
+  <string name="ex_reliability_average_hit_rate">평균 적중률: %1$d%%</string>
+  <string name="ex_reliability_cumulative_reuse">이 대화에서 재사용한 토큰 추정치: %1$d개</string>
+  <string name="ex_reliability_lorebook">로어북</string>
+  <string name="ex_reliability_extensions">확장 기능</string>
+  <string name="ex_reliability_fallback_model">대체 모델</string>
+  <string name="ex_reliability_fallback_description">응답이 시작되기 전에 요청이 실패하면 이 모델을 시도합니다. 선택을 지우면 기능이 꺼집니다.</string>
+  <string name="ex_reliability_fallback_switched">기본 모델 요청이 실패하여 %1$s 모델로 전환했습니다.</string>
 </resources>

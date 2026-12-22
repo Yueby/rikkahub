@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -48,6 +50,7 @@ import me.rerere.rikkahub.data.ai.ChatTurnContext
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.TranslationHandler
+import me.rerere.rikkahub.data.ai.isFallbackEligible
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
@@ -101,6 +104,14 @@ private const val TAG = "ChatService"
 
 // 一轮回复里连续调用工具可以跑很久，每隔这么久把已经执行完的步骤落一次库
 private val TurnCheckpointInterval = 30.seconds
+
+private fun UIMessage.hasFallbackBlockingContent(): Boolean = parts.any { part ->
+    when (part) {
+        is UIMessagePart.Text -> part.text.isNotBlank()
+        is UIMessagePart.Reasoning, is UIMessagePart.Notice -> false
+        else -> true
+    }
+}
 
 data class ChatError(
     val id: Uuid = Uuid.random(),
@@ -735,7 +746,11 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(settings, conversation)
+            val continuedReply = target.history.lastOrNull()?.takeIf { it.id == target.continuedMessageId }
+            val resumedFallback = settings.enhancementSetting.fallbackModelId
+                ?.takeIf { it == continuedReply?.modelId && it != settings.getChatModelOf(conversation)?.id }
+                ?.let { requestFactory.createFallbackContext(settings, conversation, it) }
+            var turn = resumedFallback ?: requestFactory.createContext(settings, conversation)
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
@@ -748,12 +763,19 @@ class ChatService(
             var afterCompression = false
             var compressionUseless = false
             var lastCheckpoint = TimeSource.Monotonic.markNow()
+            var usedFallback = resumedFallback != null
+            var hasReplyContent = continuedReply?.hasFallbackBlockingContent() == true
             try {
                 while (true) {
+                    val activeTurn = turn
                     val replyNodeId = target.nodeId
                     val freshReply = afterCompression
+                    var lastReply: UIMessage? = target.history.lastOrNull()
+                        ?.takeIf { it.id == target.continuedMessageId }
+                    var fallback: ChatTurnContext? = null
+                    var retriesExhausted = false
                     val (request, hooks) = requestFactory.createAgent(
-                        turn = turn,
+                        turn = activeTurn,
                         messages = target.history,
                         processingStatus = session.processingStatus,
                         takePendingParts = session.inbox::takeNotices,
@@ -761,7 +783,7 @@ class ChatService(
                             if (!canCompress || compressionUseless) return@pause false
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
                             if (message.id == session.autoCompressedReplyId) return@pause false
-                            if (!reachesAutoCompressThreshold(turn.model, message.contextTokens())) return@pause false
+                            if (!reachesAutoCompressThreshold(activeTurn.model, message.contextTokens())) return@pause false
                             if (freshReply && (message.stepCount ?: 0) <= 1) {
                                 compressionUseless = true
                                 return@pause false
@@ -770,9 +792,20 @@ class ChatService(
                         },
                     )
                     finishReason = null
-                    runAgent(request, hooks).flowOn(Dispatchers.IO).collect { event ->
+                    runAgent(request, hooks).flowOn(Dispatchers.IO).catch { error ->
+                        currentCoroutineContext().ensureActive()
+                        val fallbackSettings = settingsStore.settingsFlow.value
+                        val fallbackId = fallbackSettings.enhancementSetting.fallbackModelId
+                        if (usedFallback || hasReplyContent || fallbackId == null || fallbackId == activeTurn.model.id ||
+                            !error.isFallbackEligible(admissionRetriesExhausted = retriesExhausted)
+                        ) throw error
+                        fallback = requestFactory.createFallbackContext(fallbackSettings, conversation, fallbackId)
+                            ?: throw error
+                    }.collect { event ->
                         when (event) {
                             is AgentEvent.MessageUpdated -> {
+                                lastReply = event.message
+                                hasReplyContent = hasReplyContent || event.message.hasFallbackBlockingContent()
                                 // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
                                 session.processingStatus.value = null
                                 session.update { it.upsertMessage(replyNodeId, event.message) }
@@ -793,6 +826,7 @@ class ChatService(
                             }
 
                             is AgentEvent.Retrying -> {
+                                retriesExhausted = event.attempt.retry == event.attempt.maxRetries
                                 logRetry(event.attempt)
                                 session.processingStatus.value = retryStatus(event.attempt)
                             }
@@ -802,6 +836,35 @@ class ChatService(
                                 finishReason = event.reason
                             }
                         }
+                    }
+                    val fallbackTurn = fallback
+                    if (fallbackTurn != null) {
+                        usedFallback = true
+                        turn = fallbackTurn
+                        if (!turn.assistant.useAssistantAvatar) senderName = turn.model.displayName
+                        lastReply?.let { reply ->
+                            // Reuse the same bubble and keep pending notices, dropping the failed attempt's reasoning.
+                            val restart = UIMessage(
+                                id = reply.id,
+                                role = MessageRole.ASSISTANT,
+                                parts = reply.parts.filterIsInstance<UIMessagePart.Notice>(),
+                                createdAt = reply.createdAt,
+                                modelId = turn.model.id,
+                            )
+                            session.update { it.upsertMessage(replyNodeId, restart) }
+                            val history = if (target.continuedMessageId == reply.id) {
+                                target.history.dropLast(1)
+                            } else {
+                                target.history
+                            }
+                            target = ReplyTarget(history + restart, replyNodeId)
+                        }
+                        warnIfToolsUnavailable(turn, conversationId)
+                        session.processingStatus.value = context.getString(
+                            R.string.ex_reliability_fallback_switched,
+                            turn.model.displayName,
+                        )
+                        continue
                     }
                     if (finishReason != AgentFinishReason.Paused) break
 

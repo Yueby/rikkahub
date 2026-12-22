@@ -2513,4 +2513,12 @@
   <string name="ex_reliability_tool_calls">Tool-Aufrufe</string>
   <string name="ex_reliability_truncate_results">Tool- und Webergebnisse kürzen</string>
   <string name="ex_reliability_truncate_results_description">Behält bei langen Tool- und Webergebnissen die ersten und letzten 20.000 Zeichen bei.</string>
+  <string name="ex_reliability_cache_trend">Verlauf der Cache-Trefferquote</string>
+  <string name="ex_reliability_average_hit_rate">Durchschnittliche Trefferquote: %1$d %%</string>
+  <string name="ex_reliability_cumulative_reuse">Geschätzte wiederverwendete Token in diesem Chat: %1$d</string>
+  <string name="ex_reliability_lorebook">Lorebook</string>
+  <string name="ex_reliability_extensions">Erweiterungen</string>
+  <string name="ex_reliability_fallback_model">Ersatzmodell</string>
+  <string name="ex_reliability_fallback_description">Wenn eine Anfrage vor Beginn der Antwort fehlschlägt, wird dieses Modell versucht. Auswahl löschen, um die Funktion zu deaktivieren.</string>
+  <string name="ex_reliability_fallback_switched">Anfrage an das Hauptmodell fehlgeschlagen. Zu %1$s gewechselt.</string>
 </resources>

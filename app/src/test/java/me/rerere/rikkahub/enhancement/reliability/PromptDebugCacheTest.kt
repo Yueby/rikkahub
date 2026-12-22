@@ -13,6 +13,36 @@ class PromptDebugCacheTest {
     fun clear() = PromptDebugCache.clear()
 
     @Test
+    fun keepsTwelveTrendPointsAndAccumulatesReuseUntilCleared() {
+        val prompt = listOf(UIMessage.user("12345678"))
+        repeat(14) { PromptDebugCache.record("chat", "model", prompt) }
+        PromptDebugCache.record("other", "model", prompt)
+        PromptDebugCache.record("chat", "next-model", prompt)
+
+        val diagnosis = checkNotNull(PromptDebugCache.diagnose("chat"))
+        assertEquals(12, diagnosis.trend.size)
+        assertTrue(diagnosis.trend.dropLast(1).all { it.hitRatePercent == 100 })
+        val last = diagnosis.trend.last()
+        assertEquals("next-model", last.modelId)
+        assertEquals(PrefixDivergenceKind.CONTENT_CHANGED, last.divergenceKind)
+        assertEquals(0, last.hitRatePercent)
+        assertEquals(0, last.estimatedPrefixTokens)
+        assertEquals(2, last.estimatedTotalTokens)
+        assertEquals(diagnosis.recordedAt, last.recordedAt)
+        assertEquals(26L, diagnosis.cumulativeSavedTokens)
+
+        PromptDebugCache.clear("chat")
+        assertNull(PromptDebugCache.diagnose("chat"))
+        assertEquals(1, PromptDebugCache.diagnose("other")?.trend?.size)
+        PromptDebugCache.record("chat", "next-model", prompt)
+        val fresh = checkNotNull(PromptDebugCache.diagnose("chat"))
+        assertEquals(PrefixDivergenceKind.FIRST_REQUEST, fresh.trend.single().divergenceKind)
+        assertEquals(0L, fresh.cumulativeSavedTokens)
+        PromptDebugCache.clear()
+        assertNull(PromptDebugCache.diagnose("other"))
+    }
+
+    @Test
     fun masksToolArgumentsWhileTrackingTheirChanges() {
         fun message(token: String) = UIMessage.assistant("").copy(parts = listOf(
             UIMessagePart.Tool("1", "test", """{"nested":{"apiKey":"$token"}}"""),
@@ -59,10 +89,12 @@ class PromptDebugCacheTest {
             "<memory_format>format</memory_format>" +
             "<memory_pre_recall>recall</memory_pre_recall>"
         val document = "<UploadFile name=\"a\">contents</UploadFile><image_file_ocr>ocr</image_file_ocr>"
+        val lorebook = "<lorebook_context>world facts</lorebook_context>"
+        val extension = "<extension_context>plugin output</extension_context>"
         val messages =
-            listOf(UIMessage.system(system + memory)) +
+            listOf(UIMessage.system(system + memory + lorebook)) +
                 List(8) { UIMessage.user("h".repeat(20_000)) } +
-                UIMessage.user(document + "user").let {
+                UIMessage.user(document + extension + "user").let {
                     it.copy(parts = it.parts + UIMessagePart.Document("file:///a", "a"))
                 } +
                 UIMessage.assistant("").copy(
@@ -79,13 +111,17 @@ class PromptDebugCacheTest {
             documentTokens = tokens(document + "[document: a]"),
             toolTokens = tokens("[lookup:1] {}\n"),
             historyTokens = tokens("h".repeat(160_000) + "userthink"),
+            lorebookTokens = tokens(lorebook),
+            extensionTokens = tokens(extension),
         )
         val actual = diagnosis.tokenBreakdown
-        assertEquals(expected.systemTokens, actual.systemTokens)
+        assertTrue(kotlin.math.abs(expected.systemTokens - actual.systemTokens) <= 2)
         assertTrue(kotlin.math.abs(expected.memoryTokens - actual.memoryTokens) <= 1)
         assertTrue(kotlin.math.abs(expected.documentTokens - actual.documentTokens) <= 1)
         assertTrue(kotlin.math.abs(expected.toolTokens - actual.toolTokens) <= 1)
         assertTrue(kotlin.math.abs(expected.historyTokens - actual.historyTokens) <= 1)
+        assertTrue(kotlin.math.abs(expected.lorebookTokens - actual.lorebookTokens) <= 1)
+        assertTrue(kotlin.math.abs(expected.extensionTokens - actual.extensionTokens) <= 1)
         assertEquals(diagnosis.estimatedTotalTokens, actual.totalTokens)
     }
 

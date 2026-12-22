@@ -40,9 +40,22 @@ data class PromptTokenBreakdown(
     val documentTokens: Int,
     val toolTokens: Int,
     val historyTokens: Int,
+    val lorebookTokens: Int = 0,
+    val extensionTokens: Int = 0,
 ) {
-    val totalTokens: Int get() = systemTokens + memoryTokens + documentTokens + toolTokens + historyTokens
+    val totalTokens: Int
+        get() = systemTokens + memoryTokens + lorebookTokens + extensionTokens + documentTokens + toolTokens +
+            historyTokens
 }
+
+data class PromptCacheTrendPoint(
+    val recordedAt: Instant,
+    val modelId: String,
+    val hitRatePercent: Int,
+    val estimatedPrefixTokens: Int,
+    val estimatedTotalTokens: Int,
+    val divergenceKind: PrefixDivergenceKind,
+)
 
 data class PromptCacheDiagnosis(
     val conversationId: String,
@@ -61,11 +74,14 @@ data class PromptCacheDiagnosis(
     val afterSnippet: String?,
     val messages: List<DiagnosedMessage>,
     val tokenBreakdown: PromptTokenBreakdown,
+    val trend: List<PromptCacheTrendPoint>,
+    val cumulativeSavedTokens: Long,
 )
 
 object PromptDebugCache {
     private const val MAX_MESSAGE_CHARS = 16_000
     private const val MAX_SNAPSHOT_CHARS = 128_000
+    private const val MAX_HISTORY_ROUNDS = 12
     private const val TRUNCATED = "… [truncated]"
 
     private data class RecordedPrompt(
@@ -74,7 +90,7 @@ object PromptDebugCache {
         val tokenBreakdown: PromptTokenBreakdown,
         val toolsFingerprint: String = "",
     )
-    private data class Entry(val current: RecordedPrompt, val previous: RecordedPrompt?)
+    private data class Entry(val current: RecordedPrompt, val diagnosis: PromptCacheDiagnosis)
 
     private val entries = object : LinkedHashMap<String, Entry>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 8
@@ -109,12 +125,10 @@ object PromptDebugCache {
         val tokenBreakdown = breakdown(messages, snapshots)
         synchronized(entries) {
             if (generation != expectedGeneration || !enabled()) return
-            val current = PromptDebugSnapshot(conversationId, modelId, Clock.System.now(), snapshots)
-            entries[conversationId] =
-                Entry(
-                    RecordedPrompt(current, fingerprints, tokenBreakdown, toolsFingerprint),
-                    entries[conversationId]?.current,
-                )
+            val snapshot = PromptDebugSnapshot(conversationId, modelId, Clock.System.now(), snapshots)
+            val current = RecordedPrompt(snapshot, fingerprints, tokenBreakdown, toolsFingerprint)
+            val previous = entries[conversationId]
+            entries[conversationId] = Entry(current, compare(current, previous))
         }
     }
 
@@ -129,19 +143,22 @@ object PromptDebugCache {
         }
     }
 
-    fun diagnose(conversationId: String): PromptCacheDiagnosis? {
-        val entry = synchronized(entries) { entries[conversationId] } ?: return null
-        val current = entry.current.snapshot
-        val previous = entry.previous?.snapshot
+    fun diagnose(conversationId: String): PromptCacheDiagnosis? =
+        synchronized(entries) { entries[conversationId]?.diagnosis }
+
+    private fun compare(prompt: RecordedPrompt, previousEntry: Entry?): PromptCacheDiagnosis {
+        val current = prompt.snapshot
+        val previousPrompt = previousEntry?.current
+        val previous = previousPrompt?.snapshot
         val old = previous?.messages.orEmpty()
         val new = current.messages
         val sameModel = previous?.modelId == current.modelId
-        val sameTools = entry.previous == null || entry.previous.toolsFingerprint == entry.current.toolsFingerprint
+        val sameTools = previousPrompt == null || previousPrompt.toolsFingerprint == prompt.toolsFingerprint
         val limit = minOf(old.size, new.size)
         val prefix = if (sameModel && sameTools) {
-            val previousFingerprints = checkNotNull(entry.previous).fingerprints
+            val previousFingerprints = checkNotNull(previousPrompt).fingerprints
             (0 until limit).firstOrNull {
-                old[it] != new[it] || previousFingerprints[it] != entry.current.fingerprints[it]
+                old[it] != new[it] || previousFingerprints[it] != prompt.fingerprints[it]
             } ?: limit
         } else {
             0
@@ -149,8 +166,8 @@ object PromptDebugCache {
         val before = old.getOrNull(prefix)
         val after = new.getOrNull(prefix)
         val beforeTruncated = before != null && before.fullText.length < before.charCount
-        val beforeFingerprints = entry.previous?.fingerprints?.getOrNull(prefix).orEmpty()
-        val afterFingerprints = entry.current.fingerprints.getOrNull(prefix).orEmpty()
+        val beforeFingerprints = previousPrompt?.fingerprints?.getOrNull(prefix).orEmpty()
+        val afterFingerprints = prompt.fingerprints.getOrNull(prefix).orEmpty()
         val beforeText = before?.fullText.orEmpty()
         val afterText = after?.fullText.orEmpty()
         val retainedBefore = if (beforeTruncated) beforeText.removeSuffix(TRUNCATED) else beforeText
@@ -192,25 +209,28 @@ object PromptDebugCache {
         val prefixTokens = new.take(prefix).sumOf { it.estimatedTokens } +
             if (kind == PrefixDivergenceKind.PREFIX_APPENDED) (before?.estimatedTokens ?: 0) else 0
         val previousTokens = old.sumOf { it.estimatedTokens }
+        val totalTokens = prompt.tokenBreakdown.totalTokens
+        val hitRate = if (previousTokens == 0) {
+            if (kind == PrefixDivergenceKind.APPEND_ONLY) 100 else 0
+        } else {
+            (prefixTokens.toLong() * 100 / previousTokens).toInt()
+        }
+        val point = PromptCacheTrendPoint(current.timestamp, current.modelId, hitRate, prefixTokens, totalTokens, kind)
         val divergenceIndex = prefix.takeUnless {
             kind == PrefixDivergenceKind.FIRST_REQUEST || kind == PrefixDivergenceKind.APPEND_ONLY
         }
         val showSnippets = sameModel && sameTools && divergenceIndex != null &&
             !(kind == PrefixDivergenceKind.PREFIX_APPENDED && beforeTruncated)
         return PromptCacheDiagnosis(
-            conversationId = conversationId,
+            conversationId = current.conversationId,
             modelId = current.modelId,
             recordedAt = current.timestamp,
             currentCount = new.size,
             previousCount = old.size,
             commonPrefixMessages = prefix,
             estimatedPrefixTokens = prefixTokens,
-            estimatedTotalTokens = new.sumOf { it.estimatedTokens },
-            hitRatePercent = if (previousTokens == 0) {
-                if (kind == PrefixDivergenceKind.APPEND_ONLY) 100 else 0
-            } else {
-                (prefixTokens.toLong() * 100 / previousTokens).toInt()
-            },
+            estimatedTotalTokens = totalTokens,
+            hitRatePercent = hitRate,
             divergenceKind = kind,
             divergenceIndex = divergenceIndex,
             divergenceSummary = when (kind) {
@@ -231,7 +251,9 @@ object PromptDebugCache {
             beforeSnippet = beforeText.drop(snippetStart).take(120).takeIf { showSnippets && before != null },
             afterSnippet = afterText.drop(snippetStart).take(120).takeIf { showSnippets && after != null },
             messages = new.mapIndexed { index, message -> DiagnosedMessage(index, message, index < prefix) },
-            tokenBreakdown = entry.current.tokenBreakdown,
+            tokenBreakdown = prompt.tokenBreakdown,
+            trend = (previousEntry?.diagnosis?.trend.orEmpty() + point).takeLast(MAX_HISTORY_ROUNDS),
+            cumulativeSavedTokens = (previousEntry?.diagnosis?.cumulativeSavedTokens ?: 0L) + prefixTokens,
         )
     }
 
@@ -240,7 +262,7 @@ object PromptDebugCache {
         RegexOption.DOT_MATCHES_ALL,
     )
 
-    private enum class TokenCategory { SYSTEM, MEMORY, DOCUMENT, TOOL, HISTORY }
+    private enum class TokenCategory { SYSTEM, MEMORY, LOREBOOK, EXTENSION, DOCUMENT, TOOL, HISTORY }
 
     private fun breakdown(
         messages: List<UIMessage>,
@@ -269,10 +291,10 @@ object PromptDebugCache {
                         var ordinary = 0.0
                         for (match in attributedBlock.findAll(text)) {
                             ordinary += tokenWeight(text.substring(start, match.range.first))
-                            val category = when {
-                                match.groupValues[1].startsWith("memory_") -> TokenCategory.MEMORY
-                                match.groupValues[1] == "lorebook_context" ||
-                                    match.groupValues[1] == "extension_context" -> TokenCategory.SYSTEM
+                            val category = when (match.groupValues[1]) {
+                                "memory_system", "memory_format", "memory_pre_recall" -> TokenCategory.MEMORY
+                                "lorebook_context" -> TokenCategory.LOREBOOK
+                                "extension_context" -> TokenCategory.EXTENSION
                                 else -> TokenCategory.DOCUMENT
                             }
                             weights[category.ordinal] += tokenWeight(match.value)
@@ -298,6 +320,8 @@ object PromptDebugCache {
         return PromptTokenBreakdown(
             systemTokens = totals[TokenCategory.SYSTEM.ordinal],
             memoryTokens = totals[TokenCategory.MEMORY.ordinal],
+            lorebookTokens = totals[TokenCategory.LOREBOOK.ordinal],
+            extensionTokens = totals[TokenCategory.EXTENSION.ordinal],
             documentTokens = totals[TokenCategory.DOCUMENT.ordinal],
             toolTokens = totals[TokenCategory.TOOL.ordinal],
             historyTokens = totals[TokenCategory.HISTORY.ordinal],
