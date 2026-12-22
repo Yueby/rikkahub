@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.enhancement.cards
 
+import com.dokar.quickjs.quickJs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -7,6 +10,51 @@ import org.junit.Test
 
 class CardDocumentBuilderTest {
     private val theme = CardTheme(true, mapOf("--md-surface" to "#111111"))
+
+    @Test
+    fun readsLiveMediaMatchesAndUpdatesRetentionWithSubscriptions() = runTest {
+        val html = CardDocumentBuilder.build("<div>Card</div>", theme, false)
+        val runtime = html.substringAfter("<script>").substringBefore("</script>")
+        quickJs(Dispatchers.Default) {
+            evaluate<Unit>(
+                """
+                const window = globalThis;
+                const document = { documentElement: {
+                  dataset: { theme: 'dark' }, classList: { toggle() {} }, style: { setProperty() {} },
+                } };
+                const addEventListener = () => {};
+                let evaluations = 0;
+                window.matchMedia = query => {
+                  evaluations++;
+                  return { matches: query !== 'not all' };
+                };
+                $runtime
+                const query = '(prefers-color-scheme: dark)';
+                const readOnly = matchMedia(query);
+                for (let i = 0; i < 100; i++) matchMedia(query);
+                if (!readOnly.matches) throw new Error('initial dark match');
+                evaluations = 0;
+                __rikkaApplyTheme('light');
+                if (evaluations !== 0 || readOnly.matches) throw new Error('read-only queries must stay live without subscriptions');
+
+                const observed = matchMedia(query);
+                const events = [];
+                const listener = event => events.push(event.matches);
+                observed.addListener(listener);
+                observed.onchange = listener;
+                __rikkaApplyTheme('dark');
+                observed.removeEventListener('change', listener);
+                __rikkaApplyTheme('light');
+                observed.onchange = null;
+                evaluations = 0;
+                __rikkaApplyTheme('dark');
+                if (evaluations !== 0 || events.join(',') !== 'true,true,false') {
+                  throw new Error('only active subscriptions should be retained and notified');
+                }
+                """.trimIndent(),
+            )
+        }
+    }
 
     @Test
     fun injectsOnlyEnabledBridgeApisBeforeCardCode() {

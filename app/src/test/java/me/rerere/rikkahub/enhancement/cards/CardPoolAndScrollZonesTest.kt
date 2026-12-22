@@ -8,6 +8,47 @@ import org.junit.Test
 
 class CardPoolAndScrollZonesTest {
     @Test
+    fun materialBoundsChangesInvalidateSettledVisibility() {
+        val pool = CardPoolManager()
+        val key = CardKey("chat:node:message", 0, "")
+        pool.updateBounds(key, 0f, 50f)
+        val initial = pool.boundsVersion
+        pool.updateBounds(key, 1f, 52f)
+        assertEquals(initial, pool.boundsVersion)
+        pool.updateBounds(key, 0f, 75f)
+        assertEquals(initial + 1, pool.boundsVersion)
+        pool.clearBounds(key)
+        assertEquals(initial + 2, pool.boundsVersion)
+    }
+
+    @Test
+    fun grantsOneShortLivedAuthorizationOnlyForCompletedClicks() {
+        val click = CardClickAuthorization(touchSlopPx = 8f)
+        click.down(10f, 10f)
+        assertFalse(click.consume(100, 3_000))
+        click.up(11f, 12f, 110)
+        assertTrue(click.consume(120, 3_000))
+        assertFalse(click.consume(121, 3_000))
+
+        click.down(10f, 10f)
+        click.move(19f, 10f)
+        click.up(10f, 10f, 200)
+        assertFalse(click.consume(210, 3_000))
+
+        click.down(10f, 10f)
+        click.up(10f, 19f, 210)
+        assertFalse(click.consume(220, 3_000))
+        click.down(10f, 10f)
+        click.cancel()
+        click.up(10f, 10f, 220)
+        assertFalse(click.consume(230, 3_000))
+
+        click.down(10f, 10f)
+        click.up(10f, 10f, 300)
+        assertFalse(click.consume(3_301, 3_000))
+    }
+
+    @Test
     fun scrollingWithinOneMessageWakesCardsInTheViewport() {
         val pool = CardPoolManager()
         val cards = List(5) { CardKey.of("conv:node:msg:0", it, "<div>Card $it</div>") }

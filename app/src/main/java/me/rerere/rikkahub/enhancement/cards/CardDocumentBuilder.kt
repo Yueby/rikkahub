@@ -275,19 +275,40 @@ object CardDocumentBuilder {
               schemeQueryRe.lastIndex = 0;
               const listeners = new Set();
               const evaluate = theme => nativeMatchMedia(rewriteSchemeQuery(text, theme)).matches;
-              const rec = { media: text, matches: evaluate(currentTheme), evaluate, listeners, mql: null };
+              const rec = { media: text, matches: false, evaluate, listeners, mql: null };
+              let onchange = null;
+              const updateSubscription = () => {
+                if (listeners.size || onchange !== null) {
+                  if (!matchMediaRecords.has(rec)) {
+                    rec.matches = evaluate(currentTheme);
+                    matchMediaRecords.add(rec);
+                  }
+                } else {
+                  matchMediaRecords.delete(rec);
+                }
+              };
               const mql = {
                 get media() { return text; },
-                get matches() { return rec.matches; },
-                onchange: null,
-                addEventListener(type, fn) { if (type === 'change' && typeof fn === 'function') listeners.add(fn); },
-                removeEventListener(type, fn) { if (type === 'change') listeners.delete(fn); },
-                addListener(fn) { if (typeof fn === 'function') listeners.add(fn); },
-                removeListener(fn) { listeners.delete(fn); },
+                get matches() { return evaluate(currentTheme); },
+                get onchange() { return onchange; },
+                set onchange(fn) {
+                  onchange = typeof fn === 'function' ? fn : null;
+                  updateSubscription();
+                },
+                addEventListener(type, fn) { if (type === 'change') mql.addListener(fn); },
+                removeEventListener(type, fn) { if (type === 'change') mql.removeListener(fn); },
+                addListener(fn) {
+                  if (typeof fn !== 'function') return;
+                  listeners.add(fn);
+                  updateSubscription();
+                },
+                removeListener(fn) {
+                  listeners.delete(fn);
+                  updateSubscription();
+                },
                 dispatchEvent() { return true; },
               };
               rec.mql = mql;
-              matchMediaRecords.add(rec);
               return mql;
             };
           }

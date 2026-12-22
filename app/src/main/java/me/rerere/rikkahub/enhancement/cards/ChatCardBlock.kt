@@ -87,6 +87,7 @@ private data class ScrollReconcileSnapshot(
     val visibleKeys: Set<String>,
     val viewport: VerticalBounds?,
     val edge: ScrollEdge,
+    val boundsVersion: Int,
 )
 
 private val LocalCardRuntime = staticCompositionLocalOf<CardRuntime?> { null }
@@ -126,6 +127,7 @@ internal fun HtmlCardHost(
                     visibleKeys = listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet(),
                     viewport = runtime.viewportBounds,
                     edge = edge,
+                    boundsVersion = runtime.pool.boundsVersion,
                 )
             }.collectLatest { state ->
                 if (!state.scrolling) {
@@ -535,7 +537,7 @@ internal fun CardPreview(
                                     },
                                     onExpand = { latestExpand() },
                                     allowExternalResources = config.allowExternalResources,
-                                    hasRecentUserInteraction = { slot.card?.hasRecentUserInteraction() == true },
+                                    consumeRecentUserInteraction = { slot.card?.consumeRecentUserInteraction() == true },
                                 )
                             } else {
                                 null

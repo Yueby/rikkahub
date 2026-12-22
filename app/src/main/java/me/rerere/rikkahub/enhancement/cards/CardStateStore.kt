@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -13,6 +14,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 private const val MAX_STATE_BYTES = 64 * 1024
 internal const val MAX_VARS_BYTES = 128 * 1024
@@ -64,6 +67,7 @@ class CardStateStore(private val dir: File) {
         val file = safeConversationFile(conversationId)
         mutex.withLock {
             val temp = dir.resolve("${file.name}.tmp")
+            Files.deleteIfExists(quarantineFile(file).toPath())
             val deleted = file.delete() || !file.exists()
             val tempDeleted = temp.delete() || !temp.exists()
             if (!deleted || !tempDeleted) throw IOException("Cannot delete conversation card state")
@@ -118,15 +122,30 @@ class CardStateStore(private val dir: File) {
     }
 
     private fun read(file: File): ConversationStore {
-        if (!file.exists()) return ConversationStore()
-        if (file.length() > MAX_STORE_BYTES) throw IOException("Card store exceeds 512 KB")
-        val json = Json.parseToJsonElement(file.readText()) as? JsonObject
-            ?: throw IOException("Invalid card store")
+        val path = file.toPath()
+        if (Files.notExists(path)) return ConversationStore()
+        if (Files.size(path) > MAX_STORE_BYTES) return quarantine(file)
+        val text = file.readText()
+        val json = try {
+            Json.parseToJsonElement(text) as? JsonObject
+        } catch (_: SerializationException) {
+            null
+        } ?: return quarantine(file)
+        val cards = json["cards"]
+        val vars = json["vars"]
+        if (cards != null && cards !is JsonObject || vars != null && vars !is JsonObject) return quarantine(file)
         return ConversationStore(
-            cards = LinkedHashMap((json["cards"] as? JsonObject).orEmpty()),
-            vars = (json["vars"] as? JsonObject) ?: emptyObject,
+            cards = LinkedHashMap(cards.orEmpty()),
+            vars = vars ?: emptyObject,
         )
     }
+
+    private fun quarantine(file: File): ConversationStore {
+        Files.move(file.toPath(), quarantineFile(file).toPath(), StandardCopyOption.REPLACE_EXISTING)
+        return ConversationStore()
+    }
+
+    private fun quarantineFile(file: File): File = dir.resolve("${file.name}.corrupt")
 
     private fun write(file: File, store: ConversationStore) {
         while (store.cards.size > MAX_CARDS) store.cards.remove(store.cards.keys.first())

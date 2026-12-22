@@ -9,6 +9,36 @@ class MarkdownTextHighlighterTest {
     private val enabledConfig = TextHighlightConfig(enabled = true)
 
     @Test
+    fun enablesChatHighlightingOnlyForConversationMessagesAndAllowedAssistants() {
+        val restricted = enabledConfig.copy(assistantIds = setOf("allowed"))
+        assertFalse(enabledConfig.isActiveInChat(inConversation = false, assistantId = null))
+        assertFalse(restricted.isActiveInChat(inConversation = false, assistantId = "allowed"))
+        assertFalse(restricted.isActiveInChat(inConversation = true, assistantId = "other"))
+        assertTrue(restricted.isActiveInChat(inConversation = true, assistantId = "allowed"))
+    }
+
+    @Test
+    fun preservesSlashDelimitedMathAndHighlightsSurroundingProse() {
+        val inline = """\(【inline】\)"""
+        val display = """\[【first】
+            |【second】\]""".trimMargin()
+        val output = MarkdownTextHighlighter.highlight("【before】 $inline $display 【after】", enabledConfig, dark = false)
+        assertTrue(output.contains(inline))
+        assertTrue(output.contains(display))
+        assertTrue(output.contains("【before】</span>"))
+        assertTrue(output.contains("【after】</span>"))
+    }
+
+    @Test(timeout = 2000)
+    fun repeatedUnclosedDestinationsDoNotPreventHighlightingOrHideValidLinks() {
+        val malformed = "x](".repeat(30_000)
+        val valid = """[link](uri/(x)/"【title】 )")"""
+        val output = MarkdownTextHighlighter.highlight("$malformed $valid 【prose】", enabledConfig, dark = false)
+        assertTrue(output.contains(valid))
+        assertTrue(output.endsWith("【prose】</span>"))
+    }
+
+    @Test
     fun returnsOriginalTextWhenDisabled() {
         val raw = "“台词”【系统】（动作）《书名》〔特殊〕"
         assertEquals(raw, MarkdownTextHighlighter.highlight(raw, TextHighlightConfig(enabled = false), dark = false))

@@ -21,6 +21,25 @@ class CardStateStoreTest {
     val folder = TemporaryFolder()
 
     @Test
+    fun quarantinesCorruptAndOversizedFilesAndRecoversOnWrite() = runTest {
+        val dir = folder.newFolder()
+        val store = CardStateStore(dir)
+        val file = dir.resolve("chat.json")
+        val quarantine = dir.resolve("chat.json.corrupt")
+        val state = obj("""{"count":1}""")
+        for (bad in listOf("{", "[]", """{"vars":[]}""", "x".repeat(512 * 1024 + 1))) {
+            file.writeText(bad)
+            assertTrue(store.getVars("chat").isEmpty())
+            assertFalse(file.exists())
+            assertEquals(bad, quarantine.readText())
+            store.setVars("chat", state)
+            assertEquals(state, store.getVars("chat"))
+        }
+        store.deleteConversation("chat")
+        assertFalse(quarantine.exists())
+    }
+
+    @Test
     fun persistsAndIsolatesConversationsAndCards() = runTest {
         val dir = folder.newFolder()
         val first = CardStateStore(dir)
