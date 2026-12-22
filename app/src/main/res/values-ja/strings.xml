@@ -466,6 +466,10 @@
   <string name="prompt_page_constant_active_desc">キーワード一致なしでトリガー</string>
   <string name="prompt_page_delete">削除</string>
   <string name="prompt_page_description">説明</string>
+  <string name="prompt_page_duplicate_entry">項目を複製</string>
+  <string name="prompt_page_entry_copy_name_format">%s（コピー）</string>
+  <string name="prompt_page_set_constant_active">常に有効にする</string>
+  <string name="prompt_page_unset_constant_active">常に有効を解除</string>
   <string name="prompt_page_disabled">無効</string>
   <string name="prompt_page_edit">編集</string>
   <string name="prompt_page_edit_entry">エントリを編集</string>

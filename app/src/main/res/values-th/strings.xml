@@ -505,6 +505,10 @@
   <string name="prompt_page_constant_active_desc">ทริกเกอร์โดยไม่ต้องจับคู่คำสำคัญ</string>
   <string name="prompt_page_delete">ลบ</string>
   <string name="prompt_page_description">คำอธิบาย</string>
+  <string name="prompt_page_duplicate_entry">ทำสำเนารายการ</string>
+  <string name="prompt_page_entry_copy_name_format">%s (สำเนา)</string>
+  <string name="prompt_page_set_constant_active">ตั้งค่าเปิดใช้งานตลอดเวลา</string>
+  <string name="prompt_page_unset_constant_active">ยกเลิกเปิดใช้งานตลอดเวลา</string>
   <string name="prompt_page_disabled">ปิดใช้งาน</string>
   <string name="prompt_page_edit">แก้ไข</string>
   <string name="prompt_page_edit_entry">แก้ไขรายการ</string>

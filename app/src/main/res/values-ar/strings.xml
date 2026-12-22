@@ -569,6 +569,10 @@
   <string name="prompt_page_constant_active_desc">التشغيل دون مطابقة الكلمات المفتاحية</string>
   <string name="prompt_page_delete">حذف</string>
   <string name="prompt_page_description">الوصف</string>
+  <string name="prompt_page_duplicate_entry">تكرار الإدخال</string>
+  <string name="prompt_page_entry_copy_name_format">%s (نسخة)</string>
+  <string name="prompt_page_set_constant_active">تعيين كنشط دائمًا</string>
+  <string name="prompt_page_unset_constant_active">إلغاء التنشيط الدائم</string>
   <string name="prompt_page_disabled">معطّل</string>
   <string name="prompt_page_edit">تعديل</string>
   <string name="prompt_page_edit_entry">تعديل المدخل</string>

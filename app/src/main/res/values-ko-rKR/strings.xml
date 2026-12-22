@@ -466,6 +466,10 @@
   <string name="prompt_page_constant_active_desc">키워드 일치 없이 트리거</string>
   <string name="prompt_page_delete">삭제</string>
   <string name="prompt_page_description">설명</string>
+  <string name="prompt_page_duplicate_entry">항목 복제</string>
+  <string name="prompt_page_entry_copy_name_format">%s (사본)</string>
+  <string name="prompt_page_set_constant_active">항상 활성 설정</string>
+  <string name="prompt_page_unset_constant_active">항상 활성 해제</string>
   <string name="prompt_page_disabled">비활성화됨</string>
   <string name="prompt_page_edit">편집</string>
   <string name="prompt_page_edit_entry">항목 편집</string>

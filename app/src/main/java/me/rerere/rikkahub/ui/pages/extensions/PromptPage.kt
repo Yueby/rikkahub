@@ -72,17 +72,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import kotlin.uuid.Uuid
 import me.rerere.ai.core.MessageRole
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Download01
 import me.rerere.hugeicons.stroke.FileDownload
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.MagicWand01
+import me.rerere.hugeicons.stroke.Pin
+import me.rerere.hugeicons.stroke.PinOff
 import me.rerere.hugeicons.stroke.Share03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.export.LorebookSerializer
@@ -823,6 +827,7 @@ private fun LorebookEditSheet(
 ) {
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
+    val copyNameFormat = stringResource(R.string.prompt_page_entry_copy_name_format)
     val entryEditState = useEditState<PromptInjection.RegexInjection> { edited ->
         val index = book.entries.indexOfFirst { it.id == edited.id }
         if (index >= 0) {
@@ -927,8 +932,49 @@ private fun LorebookEditSheet(
                                     enabled = book.entries.size > 1,
                                 ),
                                 onEdit = { entryEditState.open(entry) },
+                                onToggleEnabled = { enabled ->
+                                    onEdit(
+                                        book.copy(
+                                            entries = book.entries.map {
+                                                if (it.id == entry.id) it.copy(enabled = enabled) else it
+                                            }
+                                        )
+                                    )
+                                },
+                                onToggleConstantActive = { constantActive ->
+                                    onEdit(
+                                        book.copy(
+                                            entries = book.entries.map {
+                                                if (it.id == entry.id) {
+                                                    it.copy(constantActive = constantActive)
+                                                } else {
+                                                    it
+                                                }
+                                            }
+                                        )
+                                    )
+                                },
+                                onDuplicate = {
+                                    val insertIndex = book.entries.indexOfFirst { it.id == entry.id }
+                                    val duplicated = entry.copy(
+                                        id = Uuid.random(),
+                                        name = if (entry.name.isNotBlank()) {
+                                            copyNameFormat.format(entry.name)
+                                        } else {
+                                            ""
+                                        },
+                                    )
+                                    val updated = book.entries.toMutableList().apply {
+                                        if (insertIndex >= 0) {
+                                            add(insertIndex + 1, duplicated)
+                                        } else {
+                                            add(duplicated)
+                                        }
+                                    }
+                                    onEdit(book.copy(entries = updated))
+                                },
                                 onDelete = {
-                                    onEdit(book.copy(entries = book.entries - entry))
+                                    onEdit(book.copy(entries = book.entries.filterNot { it.id == entry.id }))
                                 }
                             )
                         }
@@ -968,6 +1014,9 @@ private fun RegexInjectionEntryCard(
     shape: Shape,
     modifier: Modifier = Modifier,
     onEdit: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onToggleConstantActive: (Boolean) -> Unit,
+    onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) {
     Surface(
@@ -979,7 +1028,7 @@ private fun RegexInjectionEntryCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
+                .padding(start = 16.dp, top = 10.dp, end = 4.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -990,7 +1039,12 @@ private fun RegexInjectionEntryCard(
                 Text(
                     text = entry.name.ifEmpty { stringResource(R.string.prompt_page_unnamed_entry) },
                     style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
+                    color = if (entry.enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (entry.keywords.isNotEmpty()) {
@@ -1002,22 +1056,47 @@ private fun RegexInjectionEntryCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (!entry.enabled) {
-                    Tag(type = TagType.WARNING) {
-                        Text(stringResource(R.string.prompt_page_disabled))
+                if (entry.constantActive) {
+                    Tag(type = if (entry.enabled) TagType.INFO else TagType.DEFAULT) {
+                        Text(stringResource(R.string.prompt_page_constant_active))
                     }
                 }
             }
-            ItemActionMenu(
-                actions = listOf(
-                    ItemAction(
-                        text = stringResource(R.string.prompt_page_delete),
-                        icon = HugeIcons.Delete01,
-                        destructive = true,
-                        onClick = onDelete,
-                    ),
+            Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Switch(
+                    checked = entry.enabled,
+                    onCheckedChange = onToggleEnabled,
                 )
-            )
+                ItemActionMenu(
+                    actions = listOf(
+                        ItemAction(
+                            text = stringResource(
+                                if (entry.constantActive) {
+                                    R.string.prompt_page_unset_constant_active
+                                } else {
+                                    R.string.prompt_page_set_constant_active
+                                }
+                            ),
+                            icon = if (entry.constantActive) HugeIcons.PinOff else HugeIcons.Pin,
+                            enabled = !entry.constantActive || entry.keywords.isNotEmpty(),
+                            onClick = { onToggleConstantActive(!entry.constantActive) },
+                        ),
+                        ItemAction(
+                            text = stringResource(R.string.prompt_page_duplicate_entry),
+                            icon = HugeIcons.Copy01,
+                            onClick = onDuplicate,
+                        ),
+                        ItemAction(
+                            text = stringResource(R.string.prompt_page_delete),
+                            icon = HugeIcons.Delete01,
+                            destructive = true,
+                            onClick = onDelete,
+                        ),
+                    )
+                )
+            }
         }
     }
 }
