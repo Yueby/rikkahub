@@ -87,4 +87,30 @@ class SettingsPathEngineTest {
             }
         }
     }
+
+    @Test
+    fun genericPatchCannotChangeNativeFontPathEvenWithSensitiveWrites() {
+        val path = JsonPrimitive("fonts/custom.ttf")
+        val display = buildJsonObject { put("chatCustomFontPath", path) }
+        for (operation in listOf(
+            SettingsPatchOperation("replace", "/displaySetting/chatCustomFontPath", path),
+            SettingsPatchOperation("add", "/chatCustomFontPath", path),
+            SettingsPatchOperation("merge", "/displaySetting", display),
+            SettingsPatchOperation("merge", "", buildJsonObject { put("displaySetting", display) }),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SettingsPathEngine.applyPatch(settings, listOf(operation), true)
+            }
+        }
+        val customFont = settings.copy(displaySetting = settings.displaySetting.copy(chatCustomFontPath = path.content))
+        assertThrows(IllegalArgumentException::class.java) {
+            SettingsPathEngine.applyPatch(
+                customFont,
+                listOf(SettingsPatchOperation("merge", "", buildJsonObject {
+                    put("displaySetting", buildJsonObject { put("fontSizeRatio", JsonPrimitive(1.2)) })
+                })),
+                true,
+            )
+        }
+    }
 }

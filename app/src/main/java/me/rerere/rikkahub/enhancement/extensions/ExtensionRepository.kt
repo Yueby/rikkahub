@@ -41,6 +41,7 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
         if (existing != null) {
             throw IllegalArgumentException("已存在同 ID 扩展「${existing.manifest.name}」（${manifest.id}），请先删除旧版本后再导入")
         }
+        validateSource(source)
         install(manifest, source)
     }
 
@@ -60,8 +61,15 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
         install(manifest, source, enableOnInstall = manifest.id !in readDisabled())
     }
 
-    suspend fun updateSource(id: String, newSource: String): InstalledExtension = access {
+    suspend fun updateSource(
+        id: String,
+        newSource: String,
+        baselineSource: String? = null,
+    ): InstalledExtension = access {
         val existing = requireNotNull(installedWithId(id)) { "Unknown extension: $id" }
+        require(baselineSource == null || existing.scriptSource == baselineSource) {
+            "脚本源码已被其他操作修改，请重新载入后再编辑"
+        }
         validateSource(newSource)
         install(existing.manifest, newSource, existing.installedAt)
     }
@@ -91,8 +99,7 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
     }
 
     private suspend fun validateSource(source: String) {
-        require(source.isNotBlank()) { "Extension entry is empty" }
-        require(source.encodeToByteArray().size <= MAX_ENTRY_BYTES) { "Extension entry is too large" }
+        validateSourceSize(source)
         runtime.validateSyntax(source)?.let { throw IllegalArgumentException(it) }
     }
 
@@ -143,13 +150,19 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
     }
 
     private fun readDisabled(): Set<String> =
-        if (disabledFile.exists()) Json.decodeFromString(disabledFile.readText()) else emptySet()
+        if (disabledFile.exists()) {
+            decodeDisabledExtensions(disabledFile.readExtensionText(MAX_DISABLED_EXTENSIONS_BYTES))
+        } else {
+            emptySet()
+        }
 
     private fun writeEnabled(id: String, enabled: Boolean) {
         val disabled = readDisabled()
         val updated = if (enabled) disabled - id else disabled + id
         if (updated != disabled) {
-            disabledFile.writeAtomically(Json.encodeToString(updated).encodeToByteArray())
+            val encoded = Json.encodeToString(updated).encodeToByteArray()
+            require(encoded.size <= MAX_DISABLED_EXTENSIONS_BYTES) { "Disabled extensions file is too large" }
+            disabledFile.writeAtomically(encoded)
         }
     }
 
@@ -165,9 +178,10 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
             .sortedBy { it.name }
             .mapNotNull { directory ->
                 runCatching {
-                    val record = Json.decodeFromString<PackageRecord>(directory.resolve(PACKAGE_FILE).readText())
-                    validateManifest(record.manifest)
-                    require(record.manifest.id == directory.name)
+                    val record = decodeExtensionPackage(
+                        directory.name,
+                        directory.resolve(PACKAGE_FILE).readExtensionText(MAX_EXTENSION_PACKAGE_BYTES),
+                    )
                     record.installed(record.manifest.id !in disabled)
                 }.getOrNull()
             }
@@ -184,23 +198,16 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
         enabled: Boolean? = enableOnInstall,
     ): InstalledExtension {
         validateManifest(manifest)
-        require(source.isNotBlank()) { "Extension entry is empty" }
+        validateSourceSize(source)
         val record = PackageRecord(manifest, source, installedAt)
+        val encoded = Json.encodeToString(record).encodeToByteArray()
+        require(encoded.size <= MAX_EXTENSION_PACKAGE_BYTES) { "Extension package is too large" }
         if (enabled == false) writeEnabled(manifest.id, false)
         rootDir.resolve(manifest.id).resolve(PACKAGE_FILE)
-            .writeAtomically(Json.encodeToString(record).encodeToByteArray())
+            .writeAtomically(encoded)
         if (enabled == true) writeEnabled(manifest.id, true)
         refresh()
         return installed.value.first { it.manifest.id == manifest.id }
-    }
-
-    @Serializable
-    private data class PackageRecord(
-        val manifest: ExtensionManifest,
-        val source: String,
-        val installedAt: Long,
-    ) {
-        fun installed(enabled: Boolean) = InstalledExtension(manifest, enabled, source, installedAt)
     }
 
     companion object {
@@ -214,6 +221,40 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
             }
         }
     }
+}
+
+@Serializable
+internal data class PackageRecord(
+    val manifest: ExtensionManifest,
+    val source: String,
+    val installedAt: Long,
+) {
+    fun installed(enabled: Boolean) = InstalledExtension(manifest, enabled, source, installedAt)
+}
+
+internal const val MAX_EXTENSION_PACKAGE_BYTES = 2 * 1024 * 1024
+internal const val MAX_DISABLED_EXTENSIONS_BYTES = 256 * 1024
+
+internal fun File.readExtensionText(limit: Int): String {
+    require(length() <= limit) { "Extension data exceeds $limit bytes" }
+    return inputStream().use { it.readBounded(limit) }.decodeToString(throwOnInvalidSequence = true)
+}
+
+internal fun decodeDisabledExtensions(text: String): Set<String> =
+    Json.decodeFromString<Set<String>>(text).also { ids ->
+        require(ids.all(extensionIdPattern::matches)) { "Invalid disabled extension ID" }
+    }
+
+internal fun decodeExtensionPackage(id: String, text: String): PackageRecord =
+    Json.decodeFromString<PackageRecord>(text).also { record ->
+        validateManifest(record.manifest)
+        require(record.manifest.id == id) { "Extension IDs disagree" }
+        validateSourceSize(record.source)
+    }
+
+private fun validateSourceSize(source: String) {
+    require(source.isNotBlank()) { "Extension entry is empty" }
+    require(source.encodeToByteArray().size <= MAX_ENTRY_BYTES) { "Extension entry is too large" }
 }
 
 private const val MAX_ENTRY_BYTES = 256 * 1024

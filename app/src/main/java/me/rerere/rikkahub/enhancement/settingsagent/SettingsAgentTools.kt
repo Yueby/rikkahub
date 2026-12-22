@@ -114,7 +114,7 @@ object SettingsAgentTools {
                 } else {
                     val extension = requireNotNull(installed.find { it.manifest.id == id }) { "Extension does not exist" }
                     val keys = extensions.storage.listEntries(id).keys
-                        .filterNot { isSensitiveKey(it) || isSensitiveHeader(it) }
+                        .filterNot(::isCredentialName)
                     buildJsonObject {
                         put("manifest", redactJson(JsonInstant.encodeToJsonElement(extension.manifest)))
                         put("enabled", extension.enabled)

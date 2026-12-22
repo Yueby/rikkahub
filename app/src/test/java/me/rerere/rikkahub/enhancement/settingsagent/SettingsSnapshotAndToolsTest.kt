@@ -23,7 +23,7 @@ class SettingsSnapshotAndToolsTest {
     val folder = TemporaryFolder()
 
     @Test
-    fun snapshotsPruneReloadAndKeepFullSettings() {
+    fun snapshotsPruneReloadAndKeepFullSettings() = runBlocking {
         val root = folder.newFolder()
         val snapshots = SettingsSnapshotStore(root)
         val captured = (0..20).map { index ->

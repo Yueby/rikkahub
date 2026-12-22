@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -66,7 +68,9 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.LookTop
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.normalized
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -107,6 +111,7 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
 
     val allowSensitiveWrites by policy.allowSensitiveWritesFlow.collectAsStateWithLifecycle()
     val snapshots by snapshotStore.snapshotsFlow.collectAsStateWithLifecycle()
+    val currentSettings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     var loaded by remember(snapshotStore) { mutableStateOf(false) }
     LaunchedEffect(snapshotStore) {
         try {
@@ -308,13 +313,38 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
     }
 
     restoreTarget?.let { target ->
+        var restoredSettings by remember(target.id) { mutableStateOf<Settings?>(null) }
+        LaunchedEffect(snapshotStore, target.id) {
+            try {
+                restoredSettings = withContext(Dispatchers.IO) {
+                    requireNotNull(snapshotStore.readSnapshotSettings(target.id)) { "快照已不存在" }.second.normalized()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                restoreTarget = null
+                toaster.show("读取快照失败：${e.message ?: "未知错误"}", ToastType.Error)
+            }
+        }
+        val removed = restoredSettings?.let { removedAssistants(currentSettings, it) }.orEmpty()
         AlertDialog(
             onDismissRequest = { if (!isBusy) restoreTarget = null },
             icon = { Icon(HugeIcons.DatabaseRestore, contentDescription = null) },
             title = { Text("还原配置快照") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text("还原前会自动备份当前配置，随后恢复到以下时间点的全部应用设置：")
+                    if (removed.isNotEmpty()) {
+                        Text(
+                            text = removed.joinToString("\n", prefix = "还原将移除以下助手：\n") {
+                                "• ${it.name.ifBlank { it.id.toString() }}"
+                            },
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -341,13 +371,13 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
             },
             confirmButton = {
                 Button(
-                    enabled = !isBusy,
+                    enabled = !isBusy && !currentSettings.init && restoredSettings != null && snapshots.any { it.id == target.id },
                     onClick = {
                         restoreTarget = null
                         scope.launch {
                             isBusy = true
                             try {
-                                val result = snapshotStore.restore(target.id, settingsStore)
+                                val result = snapshotStore.restore(target.id, settingsStore, removed.map { it.id }.toSet())
                                 result.onSuccess {
                                     toaster.show("已还原配置（当前配置已自动备份）", ToastType.Success)
                                 }.onFailure { error ->

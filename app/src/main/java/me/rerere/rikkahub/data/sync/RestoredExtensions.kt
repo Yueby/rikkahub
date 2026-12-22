@@ -1,12 +1,27 @@
 package me.rerere.rikkahub.data.sync
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.enhancement.cards.MAX_VARS_BYTES
+import me.rerere.rikkahub.enhancement.extensions.ExtensionStorage
+import me.rerere.rikkahub.enhancement.extensions.ExtensionStorage.Companion.withoutPrototypeKeys
+import me.rerere.rikkahub.enhancement.extensions.MAX_DISABLED_EXTENSIONS_BYTES
+import me.rerere.rikkahub.enhancement.extensions.MAX_EXTENSION_PACKAGE_BYTES
+import me.rerere.rikkahub.enhancement.extensions.decodeDisabledExtensions
+import me.rerere.rikkahub.enhancement.extensions.decodeExtensionPackage
 import me.rerere.rikkahub.enhancement.extensions.extensionIdPattern
+import me.rerere.rikkahub.enhancement.extensions.readBounded
+import me.rerere.rikkahub.enhancement.extensions.readExtensionText
 import java.io.File
+import java.io.InputStream
 
 private const val DISABLED_EXTENSIONS_FILE = "disabled_extensions.json"
-private const val MAX_DISABLED_EXTENSIONS_BYTES = 256 * 1024
+private const val MAX_CARD_STORE_BYTES = 512 * 1024
+private const val MAX_CARD_STATE_BYTES = 64 * 1024
+internal const val MAX_RESTORED_EX_BYTES = 64 * 1024 * 1024
+internal const val MAX_RESTORED_EX_FILES = 4096
+private val conversationIdPattern = Regex("[A-Za-z0-9_-]{1,128}")
 
 internal fun isExBackupAttachment(folder: String, relative: String): Boolean = when (folder) {
     FileFolders.EXTENSIONS -> relative == DISABLED_EXTENSIONS_FILE ||
@@ -16,9 +31,49 @@ internal fun isExBackupAttachment(folder: String, relative: String): Boolean = w
         ) == "package.json" && extensionIdPattern.matches(relative.substringBefore('/')))
     FileFolders.EXTENSIONS_KV -> relative.endsWith(".json") &&
         extensionIdPattern.matches(relative.removeSuffix(".json"))
-    FileFolders.CARD_STATES -> relative.endsWith(".json") && relative.removeSuffix(".json").isNotBlank() &&
-        ".." !in relative && relative.none { it in "/\\:*?\"<>|" || it.isISOControl() }
+    FileFolders.CARD_STATES -> relative.endsWith(".json") &&
+        conversationIdPattern.matches(relative.removeSuffix(".json"))
     else -> false
+}
+
+internal fun readRestoredExAsset(path: String, input: InputStream, remainingBytes: Int): ByteArray? {
+    val folder = path.substringBefore('/')
+    val relative = path.substringAfter('/')
+    if (!isExBackupAttachment(folder, relative)) return null
+    val limit = when (folder) {
+        FileFolders.EXTENSIONS -> if (relative == DISABLED_EXTENSIONS_FILE) {
+            MAX_DISABLED_EXTENSIONS_BYTES
+        } else {
+            MAX_EXTENSION_PACKAGE_BYTES
+        }
+        FileFolders.EXTENSIONS_KV -> ExtensionStorage.MAX_KV_BYTES
+        else -> MAX_CARD_STORE_BYTES
+    }
+    val bytes = input.readBounded(minOf(limit, remainingBytes))
+    val text = bytes.decodeToString(throwOnInvalidSequence = true)
+    when (folder) {
+        FileFolders.EXTENSIONS -> if (relative == DISABLED_EXTENSIONS_FILE) {
+            decodeDisabledExtensions(text)
+        } else {
+            decodeExtensionPackage(relative.substringBefore('/'), text)
+        }
+        FileFolders.EXTENSIONS_KV -> Json.decodeFromString<JsonObject>(text).withoutPrototypeKeys()
+        FileFolders.CARD_STATES -> validateCardStore(Json.decodeFromString<JsonObject>(text))
+    }
+    return bytes
+}
+
+private fun validateCardStore(store: JsonObject) {
+    val cards = requireNotNull(store["cards"] as? JsonObject) { "Invalid restored cards" }
+    val vars = requireNotNull(store["vars"] as? JsonObject) { "Invalid restored card variables" }
+    vars.withoutPrototypeKeys(maxDepth = 17)
+    require(cards.size <= 64 && vars.toString().encodeToByteArray().size <= MAX_VARS_BYTES)
+    for ((id, state) in cards) {
+        require(id.isNotBlank() && id.length <= 256 && id !in ExtensionStorage.prototypeKeys)
+        require(state is JsonObject)
+        state.withoutPrototypeKeys(maxDepth = 17)
+        require(state.toString().encodeToByteArray().size <= MAX_CARD_STATE_BYTES)
+    }
 }
 
 internal fun disableRestoredExtensions(stagedFiles: File, liveFiles: File) {
@@ -34,21 +89,12 @@ internal fun disableRestoredExtensions(stagedFiles: File, liveFiles: File) {
     val liveDisabled = liveFiles.resolve(FileFolders.EXTENSIONS).resolve(DISABLED_EXTENSIONS_FILE)
     val disabled = readDisabled(liveDisabled) + readDisabled(stagedDisabled) + restoredIds
     check(extensions.isDirectory || extensions.mkdirs()) { "Cannot create staged extensions directory" }
-    PendingRestore.writeDurably(stagedDisabled, Json.encodeToString(disabled.sorted()))
+    val encoded = Json.encodeToString(disabled.sorted())
+    require(encoded.encodeToByteArray().size <= MAX_DISABLED_EXTENSIONS_BYTES)
+    PendingRestore.writeDurably(stagedDisabled, encoded)
 }
 
 private fun readDisabled(file: File): Set<String> {
     if (!file.isFile) return emptySet()
-    val bytes = ByteArray(MAX_DISABLED_EXTENSIONS_BYTES + 1)
-    val size = file.inputStream().use { input ->
-        var total = 0
-        while (total < bytes.size) {
-            val count = input.read(bytes, total, bytes.size - total)
-            if (count == -1) break
-            total += count
-        }
-        total
-    }
-    require(size <= MAX_DISABLED_EXTENSIONS_BYTES) { "Disabled extensions file exceeds the size limit" }
-    return Json.decodeFromString(bytes.decodeToString(endIndex = size))
+    return decodeDisabledExtensions(file.readExtensionText(MAX_DISABLED_EXTENSIONS_BYTES))
 }

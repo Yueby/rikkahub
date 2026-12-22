@@ -208,6 +208,10 @@ object SettingsPathEngine {
             require(operation.op in setOf("add", "remove", "replace", "merge")) { "Unknown patch operation" }
             val path = parseSettingsPath(operation.path)
             val lastKey = (path.lastOrNull() as? PathSegment.Key)?.name
+            require(
+                path.firstOrNull() != PathSegment.Key("chatCustomFontPath") &&
+                    path.take(2) != listOf(PathSegment.Key("displaySetting"), PathSegment.Key("chatCustomFontPath"))
+            ) { "自定义字体路径只能通过原生字体导入修改" }
             if (operation.op == "remove" && lastKey != null) {
                 val parentPath = path.dropLast(1)
                 val parent = current.at(parentPath) as? JsonObject
@@ -233,6 +237,7 @@ object SettingsPathEngine {
             val edit = current.edit(path, operation) as? JsonObject
                 ?: throw IllegalArgumentException("Settings must remain a JSON object")
             val next = restoreRedactedSecrets(current, edit).jsonObject
+            require(!nativeFontPathChanged(current, next)) { "自定义字体路径只能通过原生字体导入修改" }
             rejectHeaderSecretReclassification(current, next)
             if (!allowSensitiveWrites && sensitiveSettingsChanged(current, next) != null) throw sensitiveWriteError()
             val afterPath = if (path.lastOrNull() == PathSegment.Key("-")) {
@@ -242,10 +247,7 @@ object SettingsPathEngine {
             afterPath
         }
         val candidate = decodeSettingsStrict(current)
-        val candidateIds = candidate.assistants.mapTo(mutableSetOf()) { it.id }
-        require(settings.assistants.all { it.id in candidateIds }) {
-            "不能通过通用设置补丁删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话"
-        }
+        requireAssistantsPreserved(settings, candidate)
         val decoded = candidate.normalized()
         validateEffectiveAgentSettings(settings, decoded)
         val final = encodeSettingsJson(decoded)
@@ -265,6 +267,7 @@ object SettingsPathEngine {
 }
 
 internal fun validateEffectiveAgentSettings(before: Settings, after: Settings) {
+    requireAssistantsPreserved(before, after)
     val existing = before.assistants.associateBy { it.id }
     for (assistant in after.assistants) {
         val oldPresets = existing[assistant.id]?.presetMessages.orEmpty().toMutableList()
@@ -275,6 +278,17 @@ internal fun validateEffectiveAgentSettings(before: Settings, after: Settings) {
                     message.parts.all { it is UIMessagePart.Text },
             ) { "助手预设消息仅支持用户或助手角色的纯文本内容" }
         }
+    }
+}
+
+internal fun removedAssistants(before: Settings, after: Settings) =
+    after.assistants.mapTo(mutableSetOf()) { it.id }.let { retained ->
+        before.assistants.filterNot { it.id in retained }
+    }
+
+private fun requireAssistantsPreserved(before: Settings, after: Settings) {
+    require(removedAssistants(before, after).isEmpty()) {
+        "不能通过设置助手删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话"
     }
 }
 
