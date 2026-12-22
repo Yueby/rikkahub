@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.enhancement.extensions
 
+import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -188,6 +191,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     val context = LocalContext.current
     val navController = LocalNavController.current
     val toaster = LocalToaster.current
+    val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
     val repository = remember(context) { ExtensionRepository.forContext(context) }
@@ -378,6 +382,44 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                     selected = selected,
                     icon = tab.icon,
                 )
+            }
+
+            FlowRow(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (manifest.updateUrl.isNotBlank()) {
+                    FilledTonalButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            isBusy = true
+                            scope.launch {
+                                try {
+                                    val result = repository.checkAndUpdateFromUrl(extensionId)
+                                    toaster.show(
+                                        when (result) {
+                                            UpdateExtensionResult.UPDATED -> "扩展已更新"
+                                            UpdateExtensionResult.UP_TO_DATE -> "当前已是最新版本"
+                                        }
+                                    )
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    toaster.show("检查更新失败：${e.message.orEmpty()}")
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        },
+                    ) { Text("检查更新") }
+                }
+                FilledTonalButton(onClick = {
+                    scope.launch {
+                        val prompt = buildExtensionDebugPrompt(extension, ExtensionLogStore.logsFor(extensionId))
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("扩展 AI 调试包", prompt)))
+                        toaster.show("已复制 AI 调试包")
+                    }
+                }) { Text("复制 AI 调试包") }
             }
 
             when (selectedTab) {
@@ -1547,6 +1589,29 @@ private fun ExtensionLogsTab(
         }
     }
 }
+
+internal fun buildExtensionDebugPrompt(extension: InstalledExtension, logs: List<ExtensionLogEntry>): String =
+    buildString {
+        val manifest = extension.manifest
+        appendLine("请根据扩展清单、脚本和近期日志定位问题，并给出修复建议。")
+        appendLine()
+        appendLine("## 扩展清单摘要")
+        appendLine("标识：${manifest.id}")
+        appendLine("名称：${manifest.name.take(200)}")
+        appendLine("版本：${manifest.version.take(100)}")
+        appendLine("能力：${manifest.capabilities.joinToString()}")
+        appendLine("KV 权限：${manifest.permissions.kv}")
+        appendLine("HTTP 允许域名（最多 10 项）：${manifest.permissions.allowedDomains.take(10).joinToString()}")
+        appendLine()
+        appendLine("## 当前已保存的脚本")
+        appendLine(extension.scriptSource)
+        appendLine()
+        appendLine("## 最近日志（最新在前）")
+        if (logs.isEmpty()) appendLine("暂无日志")
+        for (entry in logs) {
+            appendLine("${java.time.Instant.ofEpochMilli(entry.timestampMs)} [${entry.level}] ${entry.hook}: ${entry.message}")
+        }
+    }
 
 private fun formatKvPreview(element: JsonElement): String = when (element) {
     is JsonPrimitive -> if (element.isString) element.content else element.toString()

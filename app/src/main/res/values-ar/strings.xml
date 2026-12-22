@@ -2513,4 +2513,20 @@
   <string name="ex_reliability_tool_calls">استدعاءات الأدوات</string>
   <string name="ex_reliability_truncate_results">اختصار نتائج الأدوات والويب</string>
   <string name="ex_reliability_truncate_results_description">الاحتفاظ بأول 20 ألف محرف وآخر 20 ألف محرف من نتائج الأدوات والويب الطويلة</string>
+  <string name="backup_page_preview_title">مراجعة النسخة الاحتياطية قبل الاستعادة</string>
+  <string name="backup_page_preview_loading">جارٍ قراءة النسخة الاحتياطية…</string>
+  <string name="backup_page_preview_source_ex">نسخة احتياطية من RikkaHub Ex</string>
+  <string name="backup_page_preview_source_official">نسخة احتياطية من RikkaHub الرسمي</string>
+  <string name="backup_page_preview_source_unknown">مصدر النسخة الاحتياطية غير معروف</string>
+  <string name="backup_page_preview_settings_present">تتضمن الإعدادات</string>
+  <string name="backup_page_preview_settings_unreadable">تعذرت قراءة الإعدادات</string>
+  <string name="backup_page_preview_settings_missing">لا توجد إعدادات</string>
+  <string name="backup_page_preview_database_size">قاعدة البيانات: %1$s</string>
+  <string name="backup_page_preview_database_missing">لا توجد قاعدة بيانات</string>
+  <string name="backup_page_preview_attachments">المرفقات: %1$d</string>
+  <string name="backup_page_preview_comparison">على هذا الجهاز ← في النسخة الاحتياطية</string>
+  <string name="backup_page_preview_count">%1$d ← %2$s</string>
+  <string name="backup_page_preview_count_unknown">غير معروف</string>
+  <string name="backup_page_preview_warning">ستستبدل الاستعادة البيانات المحلية المحددة. أعد تشغيل التطبيق لتطبيق التغييرات.</string>
+  <string name="backup_page_preview_restore">استعادة</string>
 </resources>

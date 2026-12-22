@@ -8,7 +8,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 
 object ExtensionToolProvider {
-    suspend fun createTools(context: Context, assistant: Assistant): List<Tool> {
+    suspend fun createTools(context: Context, assistant: Assistant, conversationId: String? = null): List<Tool> {
         if (assistant.enabledExtensionIds.isEmpty()) return emptyList()
         val repository = ExtensionRepository.forContext(context)
         val tools = repository.selected(assistant.enabledExtensionIds, ExtensionCapability.TOOLS).flatMap { ext ->
@@ -20,7 +20,7 @@ object ExtensionToolProvider {
                     needsApproval = { true },
                     execute = { input ->
                         val result = if (input is JsonObject) {
-                            repository.runtime.runTool(ext, spec.name, input)
+                            repository.runtime.runTool(ext, spec.name, input, conversationId, assistant.id.toString())
                         } else {
                             """{"error":"Expected an object for extension tool arguments"}"""
                         }

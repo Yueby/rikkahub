@@ -2,6 +2,7 @@ package me.rerere.rikkahub.enhancement.cards
 
 import androidx.compose.ui.res.stringResource
 import me.rerere.rikkahub.R
+import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -315,6 +316,7 @@ internal fun CardPreview(
     onReloadHandled: () -> Unit = {},
     messageDepth: Int = 0,
     onRequestExpand: () -> Unit = {},
+    onWebViewChanged: ((WebView?) -> Unit)? = null,
 ) {
     val runtime = LocalCardRuntime.current ?: remember(config.allowExternalResources) { CardRuntime() }
     val pool = runtime.pool
@@ -553,6 +555,7 @@ internal fun CardPreview(
                             )
                             slot.card = card
                             addView(card.view, FrameLayout.LayoutParams(-1, -1))
+                            onWebViewChanged?.invoke(card.view)
                             card.onResize = {
                                 height = it
                                 pool.saveHeight(slotKey, it)
@@ -573,6 +576,7 @@ internal fun CardPreview(
                         }
                     },
                     onRelease = {
+                        onWebViewChanged?.invoke(null)
                         pool.unmount(slotKey, slot.dispose)
                     },
                 )

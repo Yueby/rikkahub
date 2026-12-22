@@ -15,30 +15,42 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.WebDesign01
 import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.extendColors
 
 private val orderedCapabilities = listOf(
@@ -130,18 +142,86 @@ fun ScriptExtensionsContent(
                         .padding(top = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FilledTonalButton(onClick = onManage) {
-                        Icon(
-                            imageVector = HugeIcons.Settings03,
-                            contentDescription = null,
-                            modifier = Modifier.size(ButtonDefaults.IconSize),
-                        )
-                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                        Text(stringResource(R.string.ex_ext_manage))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = onManage) {
+                            Icon(
+                                imageVector = HugeIcons.Settings03,
+                                contentDescription = null,
+                                modifier = Modifier.size(ButtonDefaults.IconSize),
+                            )
+                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                            Text(stringResource(R.string.ex_ext_manage))
+                        }
+                        ExtensionUrlImportButton()
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ExtensionUrlImportButton() {
+    val context = LocalContext.current
+    val repository = remember(context) { ExtensionRepository.forContext(context) }
+    val toaster = LocalToaster.current
+    val scope = rememberCoroutineScope()
+    var showDialog by remember { mutableStateOf(false) }
+    var url by remember { mutableStateOf("") }
+    var importing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    FilledTonalButton(onClick = { showDialog = true }) {
+        Text("从链接导入")
+    }
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!importing) showDialog = false },
+            title = { Text("从链接导入扩展") },
+            text = {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = {
+                        url = it
+                        error = null
+                    },
+                    label = { Text("HTTPS 直链（.js 或 .zip）") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !importing,
+                    isError = error != null,
+                    supportingText = error?.let { message -> { Text(message) } },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !importing && url.isNotBlank(),
+                    onClick = {
+                        importing = true
+                        error = null
+                        scope.launch {
+                            try {
+                                val extension = repository.installFromUrl(url)
+                                showDialog = false
+                                url = ""
+                                toaster.show("已导入「${extension.manifest.name}」")
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: "扩展导入失败"
+                            } finally {
+                                importing = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (importing) "正在导入…" else "导入")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !importing, onClick = { showDialog = false }) { Text("取消") }
+            },
+        )
     }
 }
 

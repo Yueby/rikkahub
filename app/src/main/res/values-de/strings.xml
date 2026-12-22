@@ -2513,4 +2513,20 @@
   <string name="ex_reliability_tool_calls">Tool-Aufrufe</string>
   <string name="ex_reliability_truncate_results">Tool- und Webergebnisse kürzen</string>
   <string name="ex_reliability_truncate_results_description">Behält bei langen Tool- und Webergebnissen die ersten und letzten 20.000 Zeichen bei.</string>
+  <string name="backup_page_preview_title">Sicherung vor der Wiederherstellung prüfen</string>
+  <string name="backup_page_preview_loading">Sicherung wird gelesen…</string>
+  <string name="backup_page_preview_source_ex">RikkaHub-Ex-Sicherung</string>
+  <string name="backup_page_preview_source_official">Offizielle RikkaHub-Sicherung</string>
+  <string name="backup_page_preview_source_unknown">Quelle der Sicherung unbekannt</string>
+  <string name="backup_page_preview_settings_present">Einstellungen enthalten</string>
+  <string name="backup_page_preview_settings_unreadable">Einstellungen konnten nicht gelesen werden</string>
+  <string name="backup_page_preview_settings_missing">Keine Einstellungen</string>
+  <string name="backup_page_preview_database_size">Datenbank: %1$s</string>
+  <string name="backup_page_preview_database_missing">Keine Datenbank</string>
+  <string name="backup_page_preview_attachments">Anhänge: %1$d</string>
+  <string name="backup_page_preview_comparison">Auf diesem Gerät → In der Sicherung</string>
+  <string name="backup_page_preview_count">%1$d → %2$s</string>
+  <string name="backup_page_preview_count_unknown">Unbekannt</string>
+  <string name="backup_page_preview_warning">Die Wiederherstellung überschreibt die ausgewählten lokalen Daten. Starte die App neu, um die Änderungen zu übernehmen.</string>
+  <string name="backup_page_preview_restore">Wiederherstellen</string>
 </resources>

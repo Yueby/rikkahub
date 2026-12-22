@@ -3,6 +3,8 @@ package me.rerere.rikkahub.enhancement.extensions
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -10,14 +12,25 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import me.rerere.rikkahub.enhancement.cards.CardDocumentBuilder
+import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.net.Proxy
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
+
+enum class UpdateExtensionResult { UPDATED, UP_TO_DATE }
 
 class ExtensionRepository(private val rootDir: File, val storage: ExtensionStorage) {
     private val lock = Mutex()
@@ -32,17 +45,41 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
     }
 
     suspend fun importFromBytes(fileName: String, bytes: ByteArray): InstalledExtension = access {
-        val (manifest, source) = when (fileName.substringAfterLast('.').lowercase(Locale.ROOT)) {
-            "zip" -> readZip(bytes)
-            "js" -> readScript(bytes)
-            else -> throw IllegalArgumentException("Expected a .zip or .js extension")
-        }
+        val (manifest, source) = readImport(fileName, bytes)
         val existing = installedWithId(manifest.id)
         if (existing != null) {
             throw IllegalArgumentException("已存在同 ID 扩展「${existing.manifest.name}」（${manifest.id}），请先删除旧版本后再导入")
         }
         validateSource(source)
         install(manifest, source)
+    }
+
+    suspend fun installFromUrl(url: String): InstalledExtension {
+        val (fileName, bytes) = downloadExtension(url)
+        return importFromBytes(fileName, bytes)
+    }
+
+    suspend fun checkAndUpdateFromUrl(id: String): UpdateExtensionResult {
+        val baseline = access { requireNotNull(installedWithId(id)) { "Unknown extension: $id" } }
+        val (fileName, bytes) = downloadExtension(baseline.manifest.updateUrl)
+        return access {
+            val current = installedWithId(id)
+            check(current == baseline) { "检查期间扩展已发生变化，请重试" }
+            val (manifest, source) = readImport(fileName, bytes)
+            require(manifest.id == id) { "更新包的扩展 ID 与当前扩展不一致" }
+            if (manifest == baseline.manifest && source == baseline.scriptSource) {
+                return@access UpdateExtensionResult.UP_TO_DATE
+            }
+            val granted = baseline.manifest.permissions
+            require(
+                (!manifest.permissions.kv || granted.kv) &&
+                    granted.allowedDomains.containsAll(manifest.permissions.allowedDomains)
+            ) { "更新包请求了额外权限，请先检查并授权" }
+            validateManifest(manifest)
+            validateSource(source)
+            install(manifest, source, baseline.installedAt)
+            UpdateExtensionResult.UPDATED
+        }
     }
 
     suspend fun installSampleExtension(): InstalledExtension = access {
@@ -259,10 +296,71 @@ private fun validateSourceSize(source: String) {
 
 private const val MAX_ENTRY_BYTES = 256 * 1024
 private const val MAX_TOTAL_BYTES = 1024 * 1024
+private const val MAX_ARCHIVE_BYTES = MAX_TOTAL_BYTES + 128 * 1024
 private const val MAX_ENTRIES = 32
+private const val MAX_REDIRECTS = 5
 private val lineHeader = Regex("""\A\s*//\s*@rikka-ext[ \t]+([^\r\n]+)(?:\r\n|\n|\r|\z)""")
 private val blockHeader = Regex("""\A\s*/\*\s*@rikka-ext\s+([\s\S]*?)\*/""")
 private val domainLabel = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+private val extensionDownloadClient = OkHttpClient.Builder()
+    .proxy(Proxy.NO_PROXY)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .callTimeout(10, TimeUnit.SECONDS)
+    .dns { host ->
+        Dns.SYSTEM.lookup(host).also { addresses ->
+            if (addresses.isEmpty() || addresses.any { !CardDocumentBuilder.isPublicAddress(it) }) {
+                throw UnknownHostException("扩展链接必须指向公网地址")
+            }
+        }
+    }
+    .build()
+
+internal fun validateExtensionDownloadUrl(url: String): HttpUrl {
+    require(CardDocumentBuilder.isAllowedExternalResourceUrl(url)) { "扩展链接必须使用 HTTPS 公网地址" }
+    return url.toHttpUrl().also {
+        require(CardDocumentBuilder.isAllowedExternalResourceUrl(it.toString())) {
+            "扩展链接必须使用 HTTPS 公网地址"
+        }
+    }
+}
+
+private fun importLimit(fileName: String): Int = when (fileName.substringAfterLast('.').lowercase(Locale.ROOT)) {
+    "zip" -> MAX_ARCHIVE_BYTES
+    "js" -> MAX_ENTRY_BYTES
+    else -> throw IllegalArgumentException("请选择 .js 或 .zip 扩展")
+}
+
+private suspend fun downloadExtension(rawUrl: String): Pair<String, ByteArray> = withContext(Dispatchers.IO) {
+    var url = validateExtensionDownloadUrl(rawUrl.trim())
+    val fileName = url.pathSegments.last()
+    val limit = importLimit(fileName)
+    repeat(MAX_REDIRECTS + 1) { hop ->
+        currentCoroutineContext().ensureActive()
+        val request = Request.Builder().url(url).build()
+        extensionDownloadClient.newCall(request).execute().use { response ->
+            if (response.code in setOf(301, 302, 303, 307, 308)) {
+                require(hop < MAX_REDIRECTS) { "扩展下载重定向次数过多" }
+                val location = response.header("Location")
+                val target = requireNotNull(location?.let(url::resolve)) { "无效的扩展下载重定向" }
+                url = validateExtensionDownloadUrl(target.toString())
+            } else {
+                check(response.isSuccessful) { "扩展下载失败（HTTP ${response.code}）" }
+                val body = checkNotNull(response.body) { "扩展下载内容为空" }
+                require(body.contentLength() <= limit) { "扩展下载文件过大" }
+                return@withContext fileName to body.byteStream().readBounded(limit)
+            }
+        }
+    }
+    error("扩展下载重定向次数过多")
+}
+
+private fun readImport(fileName: String, bytes: ByteArray): Pair<ExtensionManifest, String> {
+    require(bytes.size <= importLimit(fileName)) { "扩展包过大" }
+    return if (fileName.endsWith(".zip", ignoreCase = true)) readZip(bytes) else readScript(bytes)
+}
 
 private fun validateManifest(manifest: ExtensionManifest) {
     require(extensionIdPattern.matches(manifest.id)) { "Invalid extension ID" }
@@ -294,7 +392,7 @@ private fun validateEntryPath(name: String) {
 }
 
 private fun readZip(bytes: ByteArray): Pair<ExtensionManifest, String> {
-    require(bytes.size <= MAX_TOTAL_BYTES + 128 * 1024) { "Extension archive is too large" }
+    require(bytes.size <= MAX_ARCHIVE_BYTES) { "Extension archive is too large" }
     val names = readCentralDirectory(bytes)
     val entries = mutableMapOf<String, ByteArray>()
     var total = 0

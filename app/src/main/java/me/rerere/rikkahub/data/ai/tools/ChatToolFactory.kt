@@ -113,7 +113,7 @@ class ChatToolFactory(
                     )
                 )
             }
-            addAll(ExtensionToolProvider.createTools(context, assistant))
+            addAll(ExtensionToolProvider.createTools(context, assistant, conversationId.toString()))
         }
         // 本地 shell 可以按需读取完整输出；其他情况可以在消息中截断过长输出。
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到

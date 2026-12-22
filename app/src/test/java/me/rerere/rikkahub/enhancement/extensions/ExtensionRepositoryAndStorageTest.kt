@@ -24,6 +24,58 @@ import java.util.zip.ZipOutputStream
 class ExtensionRepositoryAndStorageTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test fun separatesSessionKvAndClearsOnlyTheTargetConversation() = runBlocking {
+        val storage = ExtensionStorage(folder.root.resolve("kv"))
+        val id = "test-kit"
+        val first = "../../first"
+        storage.sessionTransaction(id, first) {
+            it["note"] = JsonPrimitive("first")
+            it["__proto__"] = JsonPrimitive("filtered")
+        }
+        storage.sessionTransaction(id, "second") { it["note"] = JsonPrimitive("second") }
+        storage.sessionTransaction("other-kit", first) { it["note"] = JsonPrimitive("other") }
+        storage.transaction(id) { it["note"] = JsonPrimitive("global") }
+
+        assertEquals(mapOf("note" to JsonPrimitive("first")), storage.readSessionSnapshot(id, first))
+        storage.clearConversation(first)
+        assertTrue(storage.readSessionSnapshot(id, first).isEmpty())
+        assertTrue(storage.readSessionSnapshot("other-kit", first).isEmpty())
+        assertEquals(JsonPrimitive("second"), storage.readSessionSnapshot(id, "second")["note"])
+        assertEquals(JsonPrimitive("global"), storage.readSnapshot(id)["note"])
+
+        storage.clearExtension(id)
+        assertTrue(storage.readSessionSnapshot(id, "second").isEmpty())
+        assertTrue(storage.readSnapshot(id).isEmpty())
+    }
+
+    @Test fun rejectsNonHttpsAndPrivateDownloadUrls() {
+        for (url in listOf(
+            "http://example.com/extension.js",
+            "https://127.0.0.1/extension.js",
+            "https://192.168.1.1/extension.zip",
+            "https://100.64.0.1/extension.zip",
+            "https://[::1]/extension.js",
+            "https://sub.localhost/extension.js",
+            "https://user@example.com/extension.js",
+        )) {
+            assertTrue(url, runCatching { validateExtensionDownloadUrl(url) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        val public = "https://raw.githubusercontent.com/org/repo/main/extension.js"
+        assertEquals(public, validateExtensionDownloadUrl(public).toString())
+    }
+
+    @Test fun debugPromptIncludesManifestSourceAndRecentLogs() {
+        val source = "function renderMessage(input) { return input.text; }"
+        val extension = InstalledExtension(ExtensionManifest("debug-kit", "Debug Kit", "2.0"), true, source, 0)
+        val error = ExtensionLogEntry(1, ExtensionLogLevel.ERROR, "render", "Missing field")
+        val info = ExtensionLogEntry(0, ExtensionLogLevel.INFO, "prompt", "Starting")
+        val prompt = buildExtensionDebugPrompt(extension, listOf(error, info))
+        assertTrue(prompt.contains("debug-kit") && prompt.contains("2.0"))
+        assertTrue(prompt.contains(source))
+        assertTrue(prompt.contains("[ERROR] render: Missing field"))
+        assertTrue(prompt.indexOf("Missing field") < prompt.indexOf("[INFO] prompt: Starting"))
+    }
+
     @Test fun staleSourceEditCannotOverwriteAgentUpdate() = runBlocking {
         val repo = ExtensionRepository(folder.newFolder(), ExtensionStorage(folder.newFolder()))
         val manifest = ExtensionManifest("edit-kit", "Edit kit")

@@ -77,6 +77,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.DashboardSpeed02
 import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.GitFork
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
@@ -85,6 +86,7 @@ import me.rerere.hugeicons.stroke.Share04
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ChatScrollMode
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.model.Assistant
@@ -333,6 +335,7 @@ private fun ChatPageContent(
     val selectionState = rememberChatSelectionState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPromptDebugSheet by remember { mutableStateOf(false) }
+    var showBranchTree by remember(conversation.id) { mutableStateOf(false) }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
     val attachmentPickerActions = rememberChatAttachmentPickerActions(
@@ -434,7 +437,13 @@ private fun ChatPageContent(
                     extensionRepository.selected(setOf(extensionId), ExtensionCapability.CARD_ACTIONS).singleOrNull()
                 ) { "Extension actions are unavailable" }
                 require(extensionId in enabledExtensionIds) { "Extension is not enabled for this chat" }
-                val result = extensionRepository.runtime.runCardAction(extension, action, payload)
+                val result = extensionRepository.runtime.runCardAction(
+                    ext = extension,
+                    action = action,
+                    payload = payload,
+                    conversationId = conversation.id.toString(),
+                    assistantId = assistant.id.toString(),
+                )
                 require(result.ok) { result.error ?: "Extension action failed" }
                 result.output?.let { output ->
                     try {
@@ -498,6 +507,7 @@ private fun ChatPageContent(
                     onShowPromptDebug = if (setting.enhancementSetting.enablePromptCacheDiagnostics) {
                         { showPromptDebugSheet = true }
                     } else null,
+                    onShowBranchTree = { showBranchTree = true },
                     onDelete = {
                         showDeleteConfirm = true
                     },
@@ -552,7 +562,13 @@ private fun ChatPageContent(
                         commandResult = ExtensionCommandOutcome.Unavailable("/$target", context.getString(R.string.ex_core_command_text_only))
                     } else if (target != null && (qualified || answer && textOnly)) {
                         commandJob = scope.launch {
-                            val outcome = ExtensionCommandRunner.tryExecute(extensionRepository, enabledExtensionIds, text)
+                            val outcome = ExtensionCommandRunner.tryExecute(
+                                repo = extensionRepository,
+                                enabledIds = enabledExtensionIds,
+                                rawText = text,
+                                conversationId = conversation.id.toString(),
+                                assistantId = assistant.id.toString(),
+                            )
                             if (vm.conversation.value.id != conversation.id) return@launch
                             when (outcome) {
                                 ExtensionCommandOutcome.NotMatched -> sendMessage()
@@ -726,6 +742,15 @@ private fun ChatPageContent(
             )
         }
 
+        if (showBranchTree) {
+            ChatBranchTreeSheet(
+                nodes = conversation.messageNodes,
+                resolveModelName = { setting.findModelById(it)?.displayName },
+                onSelect = vm::selectMessageNode,
+                onDismiss = { showBranchTree = false },
+            )
+        }
+
         if (showPromptDebugSheet) {
             PromptDebugSheet(
                 conversationId = conversation.id.toString(),
@@ -822,6 +847,7 @@ private fun TopBar(
     onShowOverview: () -> Unit,
     onExport: () -> Unit,
     onShowPromptDebug: (() -> Unit)? = null,
+    onShowBranchTree: () -> Unit,
     onDelete: () -> Unit,
     onUpdateTitle: (String) -> Unit
 ) {
@@ -915,6 +941,8 @@ private fun TopBar(
                     onShowOverview = onShowOverview,
                     onExport = onExport,
                     onShowPromptDebug = onShowPromptDebug,
+                    branchCount = conversation.messageNodes.count { it.messages.size > 1 },
+                    onShowBranchTree = onShowBranchTree,
                     onDelete = onDelete,
                 )
             }
@@ -965,6 +993,8 @@ private fun ChatPageMenu(
     onShowOverview: () -> Unit,
     onExport: () -> Unit,
     onShowPromptDebug: (() -> Unit)? = null,
+    branchCount: Int,
+    onShowBranchTree: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -1005,7 +1035,7 @@ private fun ChatPageMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            val primaryCount = if (onShowPromptDebug != null) 3 else 2
+            val primaryCount = if (onShowPromptDebug != null) 4 else 3
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 2)) {
                 MenuItem(
                     text = stringResource(R.string.chat_page_conversation_map),
@@ -1031,6 +1061,14 @@ private fun ChatPageMenu(
                         onClick = onShowPromptDebug,
                     )
                 }
+                MenuItem(
+                    text = if (branchCount > 0) "分支树（$branchCount）" else "分支树",
+                    icon = HugeIcons.GitFork,
+                    index = primaryCount - 1,
+                    count = primaryCount,
+                    itemEnabled = true,
+                    onClick = onShowBranchTree,
+                )
             }
             Spacer(Modifier.height(MenuDefaults.GroupSpacing))
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 1, count = 2)) {
