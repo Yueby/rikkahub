@@ -3,12 +3,10 @@ package me.rerere.rikkahub.enhancement.context
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
-import me.rerere.rikkahub.data.ai.transformers.TransformerContext
 import me.rerere.rikkahub.data.model.MemoryFile
 import kotlin.math.ln
 
-object MemoryPreRecall : InputMessageTransformer {
+object MemoryPreRecall {
     private const val MAX_FILES = 2
     private const val MAX_PER_FILE_CHARS = 1400
     private const val MAX_TOTAL_CHARS = 2400
@@ -21,19 +19,21 @@ object MemoryPreRecall : InputMessageTransformer {
     private data class Token(val text: String, val strong: Boolean = true)
     private data class Candidate(val file: MemoryFile, val frequencies: Map<Token, Int>, val length: Int)
 
-    override suspend fun transform(ctx: TransformerContext, messages: List<UIMessage>): List<UIMessage> {
-        if (!ctx.settings.enhancementSetting.enableMemoryPreRecall || !ctx.assistant.enableMemory) return messages
-        return recall(messages, ctx.memories)
-    }
-
-    internal fun recall(messages: List<UIMessage>, memories: List<MemoryFile>): List<UIMessage> {
+    internal fun rawQuery(messages: List<UIMessage>): String {
         val users = messages.asReversed().asSequence()
-            .filter { it.role == MessageRole.USER && !it.isSynthetic }
+            .filter { it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint }
             .take(2)
             .map { message -> message.parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text } }
             .toList()
-        val latest = users.firstOrNull() ?: return messages
-        val queryText = if (latest.count { !it.isWhitespace() } < 12) users.joinToString("\n") else latest
+        val latest = users.firstOrNull().orEmpty()
+        return if (latest.count { !it.isWhitespace() } < 12) users.joinToString("\n") else latest
+    }
+
+    internal fun recall(
+        messages: List<UIMessage>,
+        memories: List<MemoryFile>,
+        queryText: String = rawQuery(messages),
+    ): List<UIMessage> {
         val query = tokenize(queryText).toSet()
         if (query.isEmpty()) return messages
 

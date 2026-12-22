@@ -105,6 +105,8 @@ class BackupManager(
                     val stagedWal = File(stagedDatabase.path + "-wal")
                     val seen = mutableSetOf<String>()
                     var restoredEntries = 0
+                    var exFiles = 0
+                    var exBytes = 0
                     ZipFile(archive).use { zip ->
                         for (entry in zip.entries()) {
                             currentCoroutineContext().ensureActive()
@@ -125,8 +127,13 @@ class BackupManager(
                                 "Cannot create backup staging directory"
                             }
                             zip.getInputStream(entry).use { input ->
+                                val exAsset = readRestoredExAsset(entry.name, input, MAX_RESTORED_EX_BYTES - exBytes)
+                                if (exAsset != null) {
+                                    require(++exFiles <= MAX_RESTORED_EX_FILES) { "Too many extension and card files" }
+                                    exBytes += exAsset.size
+                                }
                                 FileOutputStream(target).use { output ->
-                                    input.copyTo(output)
+                                    if (exAsset == null) input.copyTo(output) else output.write(exAsset)
                                     output.fd.sync()
                                 }
                             }

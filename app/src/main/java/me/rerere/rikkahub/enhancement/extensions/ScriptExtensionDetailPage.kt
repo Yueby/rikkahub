@@ -297,11 +297,11 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     var lastSavedSource by remember(manifest.id) { mutableStateOf(extension.scriptSource) }
     var codeError by remember(manifest.id) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(extension.scriptSource) {
+    LaunchedEffect(extension.scriptSource, draftSource == lastSavedSource) {
         if (draftSource == lastSavedSource) {
             draftSource = extension.scriptSource
+            lastSavedSource = extension.scriptSource
         }
-        lastSavedSource = extension.scriptSource
     }
 
     var kvEntries by remember(extensionId) { mutableStateOf<Map<String, JsonElement>>(emptyMap()) }
@@ -454,15 +454,17 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                     },
                     onRestore = {
                         draftSource = extension.scriptSource
+                        lastSavedSource = extension.scriptSource
                         codeError = null
                     },
                     onSave = {
                         if (isBusy) return@ExtensionCodeTab
                         val submitted = draftSource
+                        val baseline = lastSavedSource
                         scope.launch {
                             isBusy = true
                             try {
-                                val updated = repository.updateSource(manifest.id, submitted)
+                                val updated = repository.updateSource(manifest.id, submitted, baseline)
                                 if (draftSource == submitted) draftSource = updated.scriptSource
                                 lastSavedSource = updated.scriptSource
                                 codeError = null

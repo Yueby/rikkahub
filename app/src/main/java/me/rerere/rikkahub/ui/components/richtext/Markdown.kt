@@ -156,6 +156,7 @@ fun MarkdownBlock(
     cardMessageKey: String = "",
     cardMessageDepth: Int = 0,
     enableTextHighlight: Boolean = false,
+    cardPieces: List<MessagePiece>? = null,
 ) {
     val displaySetting = LocalSettings.current.displaySetting
     val enableLatexRendering = displaySetting.enableLatexRendering
@@ -224,7 +225,7 @@ fun MarkdownBlock(
     }
 
     if (!streaming && cardRenderConfig?.enabled == true) {
-        val pieces = remember(content, cardRenderConfig.autoRenderFencedHtml) {
+        val pieces = cardPieces ?: remember(content, cardRenderConfig.autoRenderFencedHtml) {
             HtmlCardSplitter.split(content, cardRenderConfig.autoRenderFencedHtml)
         }
         if (pieces.any { it is MessagePiece.HtmlCard }) {

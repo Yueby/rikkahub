@@ -12,6 +12,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
+import me.rerere.ai.core.MessageRole
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.enhancement.extensions.extensionIdPattern
 import me.rerere.rikkahub.enhancement.extensions.extensionToolNamePattern
 
@@ -36,6 +38,18 @@ private const val MAX_TOAST_LENGTH = 200
 private const val MAX_MESSAGE_LENGTH = 2_000
 private const val MAX_MESSAGES = 20
 internal const val MAX_RPC_PAYLOAD = MAX_VARS_BYTES + 1024
+
+internal fun recentCardChatMessages(nodes: List<MessageNode>, limit: Int): List<CardChatMessageSummary> =
+    ((nodes.size - limit.coerceIn(1, MAX_MESSAGES)).coerceAtLeast(0) until nodes.size).mapNotNull { index ->
+        val message = nodes[index].currentMessage
+        if (message.isContextCheckpoint || message.isSynthetic || message.isNoticeOnly ||
+            (message.role != MessageRole.USER && message.role != MessageRole.ASSISTANT)
+        ) {
+            null
+        } else {
+            CardChatMessageSummary(index, message.role.name.lowercase(), message.toText().take(MAX_MESSAGE_LENGTH))
+        }
+    }
 
 internal sealed interface SlashAction {
     data class Send(val text: String) : SlashAction
@@ -136,7 +150,7 @@ internal class CardBridgeDispatcher(
     private val onExpand: () -> Unit,
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
     private val allowExternalResources: Boolean = false,
-    private val hasRecentUserInteraction: () -> Boolean = { true },
+    private val consumeRecentUserInteraction: () -> Boolean,
 ) : CardBridgeHandler {
     private val cardStateId = if (allowExternalResources) "ext:$cardStateId" else cardStateId
     private val calls = ArrayDeque<Long>()
@@ -217,6 +231,7 @@ internal class CardBridgeDispatcher(
                 host.onCallExtension(extensionId, action, data)
             }
             "getChatMessages" -> {
+                require(enableCommunityCompat) { "开启社区前端卡兼容 API 后才允许卡片读取聊天记录" }
                 require(!allowExternalResources) { "开启外部网络资源时禁止卡片读取聊天记录，以防隐私泄露" }
                 val rawLimit = payload["limit"]
                 val limit = if (rawLimit == null) {
@@ -283,7 +298,7 @@ internal class CardBridgeDispatcher(
 
     @Synchronized
     private fun requireUiAction(count: Int = 1) {
-        require(hasRecentUserInteraction()) { "仅允许在用户点击卡片后触发此操作" }
+        require(consumeRecentUserInteraction()) { "仅允许在用户点击卡片后触发此操作" }
         val now = nowMillis()
         val previous = lastUiActionMs
         require(count == 1 && (previous == null || now - previous >= 500L)) { "操作过于频繁，请稍候" }

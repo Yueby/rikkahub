@@ -3,6 +3,7 @@ package me.rerere.rikkahub.enhancement.settingsagent
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -55,14 +56,13 @@ class SettingsSnapshotStore private constructor(private val rootDir: File, eager
         return state.value
     }
 
-    @Synchronized
-    fun capture(settings: Settings, source: String, summary: String, changedPaths: List<String>): SettingsSnapshotMeta {
-        val meta = record(settings, source, summary, changedPaths)
-        prune()
-        return meta
-    }
+    suspend fun capture(settings: Settings, source: String, summary: String, changedPaths: List<String>) =
+        withContext(Dispatchers.IO) {
+            mutationLock.withLock {
+                record(settings, source, summary, changedPaths).also { prune() }
+            }
+        }
 
-    @Synchronized
     private fun record(
         settings: Settings,
         source: String,
@@ -81,7 +81,6 @@ class SettingsSnapshotStore private constructor(private val rootDir: File, eager
         )
         val snapshot = Snapshot(meta, encodeSettingsJson(settings))
         file(meta.id).writeAtomically(JsonInstant.encodeToString(snapshot).encodeToByteArray())
-        state.value = listOf(meta) + state.value
         return meta
     }
 
@@ -95,26 +94,41 @@ class SettingsSnapshotStore private constructor(private val rootDir: File, eager
         return snapshot.meta to decodeSettingsStrict(snapshot.settings)
     }
 
-    suspend fun restore(id: String, settingsStore: SettingsStore): Result<SettingsSnapshotMeta> =
-        restore(id, settingsStore, isAgentRollback = false) { true }
+    suspend fun restore(
+        id: String,
+        settingsStore: SettingsStore,
+        confirmedRemovedIds: Set<Uuid> = emptySet(),
+    ): Result<SettingsSnapshotMeta> =
+        restore(id, settingsStore, isAgentRollback = false, confirmedRemovedIds = confirmedRemovedIds) { true }
 
     internal suspend fun restore(
         id: String,
         settingsStore: SettingsStore,
         isAgentRollback: Boolean = true,
+        confirmedRemovedIds: Set<Uuid> = emptySet(),
         allowSensitiveWrites: () -> Boolean,
     ): Result<SettingsSnapshotMeta> = withContext(Dispatchers.IO) {
         try {
-            val (meta, restored) = requireNotNull(readSnapshotSettings(id)) { "Snapshot does not exist" }
-            val normalized = restored.normalized()
-            updateWithSnapshot(settingsStore, "pre_rollback", "Before restoring snapshot ${meta.id}") { current ->
-                if (isAgentRollback) validateEffectiveAgentSettings(current, normalized)
+            val (_, meta) = updateWithSnapshot(
+                settingsStore,
+                "pre_rollback",
+                "还原快照 #${id.take(8)} 前自动备份"
+            ) { current ->
+                val (target, restored) = requireNotNull(readSnapshotSettings(id)) { "Snapshot does not exist" }
+                val normalized = restored.normalized()
+                if (isAgentRollback) {
+                    validateEffectiveAgentSettings(current, normalized)
+                } else {
+                    require(removedAssistants(current, normalized).all { it.id in confirmedRemovedIds }) {
+                        "待移除的助手已变更，请重新打开快照确认"
+                    }
+                }
                 val before = encodeSettingsJson(current)
                 val after = encodeSettingsJson(normalized)
                 if (!allowSensitiveWrites() && sensitiveSettingsChanged(before, after) != null) {
                     throw sensitiveWriteError()
                 }
-                SnapshotUpdate(normalized, before.keys.filter { before[it] != after[it] }.map { "/$it" }, Unit)
+                SnapshotUpdate(normalized, before.keys.filter { before[it] != after[it] }.map { "/$it" }, target)
             }
             Result.success(meta)
         } catch (e: CancellationException) {
@@ -136,48 +150,49 @@ class SettingsSnapshotStore private constructor(private val rootDir: File, eager
                 val before = settingsStore.awaitLoaded()
                 val candidate = prepare(before)
                 val snapshot = record(before, source, summary, candidate.paths)
-                var applied = false
                 try {
-                    settingsStore.update { latest ->
-                        if (latest !== before) throw SettingsChanged()
-                        applied = true
-                        candidate.settings
+                    withContext(NonCancellable) {
+                        settingsStore.update { latest ->
+                            if (latest !== before) throw SettingsChanged()
+                            candidate.settings
+                        }
                     }
-                    prune()
-                    return@withLock snapshot to candidate.result
                 } catch (_: SettingsChanged) {
-                    delete(snapshot.id)
+                    Files.deleteIfExists(file(snapshot.id).toPath())
                     check(allowRetryOnConflict) {
                         "设置已发生并发变更，已中止按数字下标修改以防改错目标，请重新读取或改用 [id=...] 路径后再试"
                     }
+                    return@repeat
                 } catch (e: Exception) {
-                    if (!applied) {
-                        try {
-                            delete(snapshot.id)
-                        } catch (cleanup: Exception) {
-                            e.addSuppressed(cleanup)
-                        }
+                    try {
+                        Files.deleteIfExists(file(snapshot.id).toPath())
+                    } catch (cleanup: Exception) {
+                        e.addSuppressed(cleanup)
                     }
                     throw e
                 }
+                prune()
+                return@withLock snapshot to candidate.result
             }
             error("Settings changed while preparing the snapshot. Try again.")
         }
     }
 
-    @Synchronized
-    fun delete(id: String): Boolean {
-        loadAndPruneIfNeeded()
-        val deleted = Files.deleteIfExists(file(id).toPath())
-        state.value = state.value.filterNot { it.id == id }
-        return deleted
+    suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
+        mutationLock.withLock {
+            loadAndPruneIfNeeded()
+            val deleted = Files.deleteIfExists(file(id).toPath())
+            state.value = state.value.filterNot { it.id == id }
+            deleted
+        }
     }
 
-    @Synchronized
-    fun clear() {
-        loadAndPruneIfNeeded()
-        snapshotFiles().forEach { Files.deleteIfExists(it.toPath()) }
-        state.value = emptyList()
+    suspend fun clear() = withContext(Dispatchers.IO) {
+        mutationLock.withLock {
+            loadAndPruneIfNeeded()
+            snapshotFiles().forEach { Files.deleteIfExists(it.toPath()) }
+            state.value = emptyList()
+        }
     }
 
     @Synchronized

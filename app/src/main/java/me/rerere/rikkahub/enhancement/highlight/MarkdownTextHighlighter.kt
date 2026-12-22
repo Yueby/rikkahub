@@ -37,6 +37,8 @@ object MarkdownTextHighlighter {
         var fenceChar = '\u0000'
         var fenceLen = 0
         var inDisplayMathBlock = false
+        var bracketMathEnd = -1
+        var noBracketCloser = false
 
         while (i < content.length) {
             val lineEnd = content.indexOf('\n', i).let { if (it < 0) content.length else it }
@@ -51,19 +53,38 @@ object MarkdownTextHighlighter {
                     fenceChar = '\u0000'
                 }
             } else {
-                val fenceMatch = FENCE_START_RE.find(line)
+                val fenceMatch = if (bracketMathEnd > i) null else FENCE_START_RE.find(line)
                 if (fenceMatch != null) {
                     val marker = fenceMatch.groupValues[1]
                     fenceChar = marker[0]
                     fenceLen = marker.length
                     out.append(line)
-                } else if (line.trim() == "$$") {
+                } else if (bracketMathEnd <= i && line.trim() == "$$") {
                     inDisplayMathBlock = !inDisplayMathBlock
                     out.append(line)
                 } else if (inDisplayMathBlock) {
                     out.append(line)
+                } else if ("\\[" !in line && line.none { it in index.byFirstChar }) {
+                    out.append(line)
                 } else {
-                    out.append(highlightLine(line, index, allowUnclosedTail = streaming && isLastLine))
+                    val protectedPrefix = (bracketMathEnd - i).coerceIn(0, line.length)
+                    val protected = computeProtectedRanges(line, protectedPrefix) { from ->
+                        if (noBracketCloser) {
+                            -1
+                        } else {
+                            val close = findClosingSlashMath(content, i + from, content.length, ']')
+                            noBracketCloser = close < 0
+                            if (close < 0) {
+                                -1
+                            } else {
+                                bracketMathEnd = close + 2
+                                (bracketMathEnd - i).coerceAtMost(line.length)
+                            }
+                        }
+                    }
+                    out.append(
+                        highlightSlice(line, 0, line.length, index, protected, streaming && isLastLine, depth = 0)
+                    )
                 }
             }
 
@@ -116,24 +137,6 @@ object MarkdownTextHighlighter {
             idx++
         }
         return true
-    }
-
-    private fun highlightLine(
-        line: String,
-        index: CompiledIndex,
-        allowUnclosedTail: Boolean,
-    ): String {
-        if (line.isEmpty()) return line
-        var hasPotentialOpener = false
-        for (k in 0 until line.length) {
-            if (line[k] in index.byFirstChar) {
-                hasPotentialOpener = true
-                break
-            }
-        }
-        if (!hasPotentialOpener) return line
-        val protected = computeProtectedRanges(line)
-        return highlightSlice(line, 0, line.length, index, protected, allowUnclosedTail, depth = 0)
     }
 
     private fun highlightSlice(
@@ -313,14 +316,37 @@ object MarkdownTextHighlighter {
      * Marks character indices that belong to inline code spans, LaTeX math spans, inline HTML tags/comments,
      * or Markdown link/image destinations `](...)` so punctuation highlighting never alters syntax tokens.
      */
-    private fun computeProtectedRanges(line: String): BooleanArray {
+    private fun computeProtectedRanges(
+        line: String,
+        protectedPrefix: Int,
+        closeBracketMath: (Int) -> Int,
+    ): BooleanArray {
         val n = line.length
         val mask = BooleanArray(n)
-        var i = 0
+        val linkEnds by lazy(LazyThreadSafetyMode.NONE) { indexLinkDestinationEnds(line) }
+        var noInlineMathCloser = false
+        mark(mask, 0, protectedPrefix)
+        var i = protectedPrefix
         while (i < n) {
             val ch = line[i]
             // Escaped character
             if (ch == '\\' && i + 1 < n) {
+                val end = when (line[i + 1]) {
+                    '(' -> if (noInlineMathCloser) {
+                        -1
+                    } else {
+                        val close = findClosingSlashMath(line, i + 2, n, ')')
+                        noInlineMathCloser = close < 0
+                        if (close < 0) -1 else close + 2
+                    }
+                    '[' -> closeBracketMath(i + 2)
+                    else -> -1
+                }
+                if (end >= 0) {
+                    mark(mask, i, end)
+                    i = end
+                    continue
+                }
                 i += 2
                 continue
             }
@@ -374,7 +400,7 @@ object MarkdownTextHighlighter {
             }
             // Markdown link/image destination: ](...)
             if (ch == ']' && i + 1 < n && line[i + 1] == '(') {
-                val close = findLinkDestinationEnd(line, i + 2)
+                val close = linkEnds[i + 2]
                 if (close >= 0) {
                     mark(mask, i + 1, close + 1)
                     i = close + 1
@@ -384,6 +410,19 @@ object MarkdownTextHighlighter {
             i++
         }
         return mask
+    }
+
+    private fun findClosingSlashMath(text: String, from: Int, end: Int, closer: Char): Int {
+        var i = from
+        while (i + 1 < end) {
+            if (text[i] == '\\') {
+                if (text[i + 1] == closer) return i
+                i += 2
+            } else {
+                i++
+            }
+        }
+        return -1
     }
 
     private fun findClosingBackticks(line: String, from: Int, count: Int): Int {
@@ -458,31 +497,35 @@ object MarkdownTextHighlighter {
         return -1
     }
 
-    private fun findLinkDestinationEnd(line: String, from: Int): Int {
-        var parenDepth = 1
-        var quote = '\u0000'
-        var i = from
+    private fun indexLinkDestinationEnds(line: String): IntArray {
+        val escaped = BooleanArray(line.length)
+        var i = 0
         while (i < line.length) {
-            val c = line[i]
-            if (c == '\\' && i + 1 < line.length) {
+            if (line[i] == '\\' && i + 1 < line.length) {
+                escaped[i + 1] = true
                 i += 2
-                continue
-            }
-            if (quote != '\u0000') {
-                if (c == quote) quote = '\u0000'
             } else {
-                when (c) {
-                    '"', '\'' -> quote = c
-                    '(' -> parenDepth++
-                    ')' -> {
-                        parenDepth--
-                        if (parenDepth == 0) return i
-                    }
+                i++
+            }
+        }
+        // Each suffix points to its first unmatched closing parenthesis outside quotes.
+        val ends = IntArray(line.length + 1) { -1 }
+        var singleQuote = -1
+        var doubleQuote = -1
+        for (position in line.indices.reversed()) {
+            ends[position] = if (escaped[position]) {
+                ends[position + 1]
+            } else {
+                when (line[position]) {
+                    ')' -> position
+                    '(' -> ends[position + 1].let { if (it < 0) -1 else ends[it + 1] }
+                    '\'' -> (if (singleQuote < 0) -1 else ends[singleQuote + 1]).also { singleQuote = position }
+                    '"' -> (if (doubleQuote < 0) -1 else ends[doubleQuote + 1]).also { doubleQuote = position }
+                    else -> ends[position + 1]
                 }
             }
-            i++
         }
-        return -1
+        return ends
     }
 
     private fun mark(mask: BooleanArray, start: Int, endExclusive: Int) {

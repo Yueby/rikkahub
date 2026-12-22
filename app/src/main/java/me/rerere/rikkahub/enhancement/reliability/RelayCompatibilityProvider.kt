@@ -22,13 +22,22 @@ fun <T : ProviderSetting> wrapWithEnhancements(
     conversationId: Uuid,
     setting: EnhancementSetting,
     processingStatus: MutableStateFlow<String?>? = null,
+    allowReasoningPromotion: Boolean = true,
+    diagnosticsEnabled: () -> Boolean = { setting.enablePromptCacheDiagnostics },
 ): Provider<T> {
     if (!setting.enableSystemPromptInChat && !setting.enablePromptCacheDiagnostics &&
         !setting.enableProxyReplyFix && !setting.enableAntiEmptyResponse
     ) {
         return delegate
     }
-    return RelayCompatibilityProvider(delegate, conversationId, setting, processingStatus)
+    return RelayCompatibilityProvider(
+        delegate,
+        conversationId,
+        setting,
+        processingStatus,
+        allowReasoningPromotion,
+        diagnosticsEnabled,
+    )
 }
 
 private class RelayCompatibilityProvider<T : ProviderSetting>(
@@ -36,7 +45,10 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
     private val conversationId: Uuid,
     private val setting: EnhancementSetting,
     private val processingStatus: MutableStateFlow<String?>?,
+    private val allowReasoningPromotion: Boolean,
+    private val diagnosticsEnabled: () -> Boolean,
 ) : Provider<T> by delegate {
+    private val diagnosticsGeneration = PromptDebugCache.generation()
     override suspend fun generateText(
         providerSetting: T,
         messages: List<UIMessage>,
@@ -51,7 +63,8 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
                 val result = delegate.generateText(providerSetting, outbound, params)
                 val message = result.message
                 if (message.hasVisibleReply()) return result
-                if (setting.enableProxyReplyFix) {
+                if (!result.finishReason.allowsReasoningPromotion()) return result
+                if (setting.enableProxyReplyFix && allowReasoningPromotion) {
                     val reasoning = message.parts.filterIsInstance<UIMessagePart.Reasoning>()
                         .joinToString("\n") { it.reasoning }
                     if (reasoning.isNotBlank()) {
@@ -123,8 +136,10 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
                         }
                     }
                     val empty = !qualified && !text.toString().hasResponseText()
-                    val promote = empty && setting.enableProxyReplyFix && reasoning.isNotBlank()
-                    val next = if (empty && !promote) retryMessages(base, attempt) else null
+                    val completed = finish?.finishReason.allowsReasoningPromotion()
+                    val promote = empty && completed && setting.enableProxyReplyFix && allowReasoningPromotion &&
+                        reasoning.isNotBlank()
+                    val next = if (empty && completed && !promote) retryMessages(base, attempt) else null
                     if (promote) {
                         for (chunk in provisional) if (!chunk.isTextChunk()) emit(chunk)
                         val id = "proxy_promoted"
@@ -148,8 +163,14 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
     }
 
     private fun record(params: TextGenerationParams, messages: List<UIMessage>) {
-        if (setting.enablePromptCacheDiagnostics) {
-            PromptDebugCache.record(conversationId.toString(), params.model.modelId, messages)
+        if (setting.enablePromptCacheDiagnostics && diagnosticsEnabled()) {
+            PromptDebugCache.record(
+                conversationId.toString(),
+                params.model.modelId,
+                messages,
+                diagnosticsGeneration,
+                diagnosticsEnabled,
+            )
         }
     }
 
@@ -201,6 +222,9 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
 }
 
 private fun String.hasResponseText(): Boolean = replaceFirst(responseMarker, "").isNotBlank()
+
+private fun String?.allowsReasoningPromotion(): Boolean =
+    this == null || lowercase() in setOf("stop", "end_turn", "completed")
 
 private fun StreamChunk.isTextChunk(): Boolean =
     this is StreamChunk.TextStart || this is StreamChunk.TextDelta || this is StreamChunk.TextEnd

@@ -137,6 +137,29 @@ object SettingsPathEngine {
                                     ?.take(80)?.let(::JsonPrimitive)
                             }))
                         }
+                        if (name == "assistants") {
+                            (obj["enabledExtensionIds"] as? JsonArray)?.let { put("enabledExtensionIds", it) }
+                            (obj["lorebookIds"] as? JsonArray)?.let { put("lorebookIds", it) }
+                        }
+                        val entries = obj["entries"] as? JsonArray
+                        if (name == "lorebooks" && entries != null) {
+                            put("entryCount", entries.size)
+                            put("entries", JsonArray(entries.take(20).mapNotNull { entryEl ->
+                                val entry = entryEl as? JsonObject ?: return@mapNotNull null
+                                buildJsonObject {
+                                    entry["id"]?.let { put("id", it) }
+                                    val entryLabel = (entry["name"] ?: entry["comment"] ?: entry["title"]) as? JsonPrimitive
+                                    entryLabel?.let { put("name", it.content.take(80)) }
+                                    entry["enabled"]?.let { put("enabled", it) }
+                                    (entry["keys"] as? JsonArray)?.take(5)?.takeIf { it.isNotEmpty() }?.let {
+                                        put("keys", JsonArray(it))
+                                    }
+                                    (entry["content"] as? JsonPrimitive)?.takeIf { it.isString }?.let {
+                                        put("contentLength", it.content.length)
+                                    }
+                                }
+                            }))
+                        }
                     }
                 }))
             }
@@ -171,29 +194,66 @@ object SettingsPathEngine {
         }
     }
 
-    fun readPath(settings: Settings, path: String, maxDepth: Int = 4, offset: Int = 0, limit: Int = 50): JsonObject {
-        require(maxDepth in 0..16 && offset >= 0 && limit in 1..3000) { "Invalid pagination or depth" }
+    fun readPath(settings: Settings, path: String, maxDepth: Int = 4, offset: Int = 0, limit: Int? = null): JsonObject {
+        require(offset >= 0 && (limit == null || limit >= 1)) { "Invalid pagination: offset must be >= 0 and limit >= 1" }
+        val effectiveDepth = maxDepth.coerceIn(0, 16)
         val value = requireNotNull(redactJson(encodeSettingsJson(settings)).at(parseSettingsPath(path))) {
             "Settings path does not exist"
         }
         val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val page = when {
-            value is JsonArray -> JsonArray(value.drop(offset).take(limit.coerceAtMost(250)))
-            text != null && (offset != 0 || text.length > 3000) -> JsonPrimitive(text.drop(offset).take(limit))
-            else -> value
+        if (text != null) {
+            val effectiveLimit = (limit ?: 4000).coerceIn(1, 8000)
+            val safeOffset = offset.coerceAtMost(text.length)
+            val isPaged = safeOffset > 0 || text.length > effectiveLimit
+            val chunk = if (isPaged) text.drop(safeOffset).take(effectiveLimit) else text
+            val nextOffset = safeOffset + chunk.length
+            return boundedSettingsResult(buildJsonObject {
+                put("path", path)
+                put("length", text.length)
+                put("offset", safeOffset)
+                put("hasMore", nextOffset < text.length)
+                put("nextOffset", nextOffset)
+                put("value", JsonPrimitive(chunk))
+            })
         }
-        return boundedSettingsResult(buildJsonObject {
+        val arrayLimit = (limit ?: 50).coerceIn(1, 250)
+        val page = if (value is JsonArray) {
+            val safeOffset = offset.coerceAtMost(value.size)
+            JsonArray(value.drop(safeOffset).take(arrayLimit))
+        } else {
+            value
+        }
+
+        fun buildResponse(depth: Int, maxNestedStringChars: Int?): JsonObject = buildJsonObject {
             put("path", path)
             if (value is JsonArray) {
+                val safeOffset = offset.coerceAtMost(value.size)
+                val nextOffset = (safeOffset + (page as JsonArray).size).coerceAtMost(value.size)
                 put("total", value.size)
-                put("offset", offset)
+                put("offset", safeOffset)
+                put("hasMore", nextOffset < value.size)
+                put("nextOffset", nextOffset)
             }
-            if (text != null && (offset != 0 || text.length > 3000)) {
-                put("length", text.length)
-                put("offset", offset)
+            if (maxNestedStringChars != null) {
+                put("nestedStringsPreviewed", true)
             }
-            put("value", page.truncate(maxDepth, limit.coerceAtMost(250)))
-        })
+            put("value", page.truncate(depth, arrayLimit, maxNestedStringChars))
+        }
+
+        val full = buildResponse(effectiveDepth, maxNestedStringChars = null)
+        if (full.toString().encodeToByteArray().size < SETTINGS_RESULT_MAX_BYTES) return full
+
+        // Gracefully fit large structured objects/arrays (e.g. lorebooks) by previewing long nested strings
+        // and reducing depth before ever dropping the payload.
+        for (stringCap in listOf(280, 100)) {
+            val previewed = buildResponse(effectiveDepth, maxNestedStringChars = stringCap)
+            if (previewed.toString().encodeToByteArray().size < SETTINGS_RESULT_MAX_BYTES) return previewed
+        }
+        for (reducedDepth in (effectiveDepth - 1).coerceAtMost(3) downTo 1) {
+            val compacted = buildResponse(reducedDepth, maxNestedStringChars = 100)
+            if (compacted.toString().encodeToByteArray().size < SETTINGS_RESULT_MAX_BYTES) return compacted
+        }
+        return boundedSettingsResult(full)
     }
 
     fun applyPatch(
@@ -208,6 +268,10 @@ object SettingsPathEngine {
             require(operation.op in setOf("add", "remove", "replace", "merge")) { "Unknown patch operation" }
             val path = parseSettingsPath(operation.path)
             val lastKey = (path.lastOrNull() as? PathSegment.Key)?.name
+            require(
+                path.firstOrNull() != PathSegment.Key("chatCustomFontPath") &&
+                    path.take(2) != listOf(PathSegment.Key("displaySetting"), PathSegment.Key("chatCustomFontPath"))
+            ) { "自定义字体路径只能通过原生字体导入修改" }
             if (operation.op == "remove" && lastKey != null) {
                 val parentPath = path.dropLast(1)
                 val parent = current.at(parentPath) as? JsonObject
@@ -233,6 +297,7 @@ object SettingsPathEngine {
             val edit = current.edit(path, operation) as? JsonObject
                 ?: throw IllegalArgumentException("Settings must remain a JSON object")
             val next = restoreRedactedSecrets(current, edit).jsonObject
+            require(!nativeFontPathChanged(current, next)) { "自定义字体路径只能通过原生字体导入修改" }
             rejectHeaderSecretReclassification(current, next)
             if (!allowSensitiveWrites && sensitiveSettingsChanged(current, next) != null) throw sensitiveWriteError()
             val afterPath = if (path.lastOrNull() == PathSegment.Key("-")) {
@@ -242,10 +307,7 @@ object SettingsPathEngine {
             afterPath
         }
         val candidate = decodeSettingsStrict(current)
-        val candidateIds = candidate.assistants.mapTo(mutableSetOf()) { it.id }
-        require(settings.assistants.all { it.id in candidateIds }) {
-            "不能通过通用设置补丁删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话"
-        }
+        requireAssistantsPreserved(settings, candidate)
         val decoded = candidate.normalized()
         validateEffectiveAgentSettings(settings, decoded)
         val final = encodeSettingsJson(decoded)
@@ -265,6 +327,7 @@ object SettingsPathEngine {
 }
 
 internal fun validateEffectiveAgentSettings(before: Settings, after: Settings) {
+    requireAssistantsPreserved(before, after)
     val existing = before.assistants.associateBy { it.id }
     for (assistant in after.assistants) {
         val oldPresets = existing[assistant.id]?.presetMessages.orEmpty().toMutableList()
@@ -275,6 +338,17 @@ internal fun validateEffectiveAgentSettings(before: Settings, after: Settings) {
                     message.parts.all { it is UIMessagePart.Text },
             ) { "助手预设消息仅支持用户或助手角色的纯文本内容" }
         }
+    }
+}
+
+internal fun removedAssistants(before: Settings, after: Settings) =
+    after.assistants.mapTo(mutableSetOf()) { it.id }.let { retained ->
+        before.assistants.filterNot { it.id in retained }
+    }
+
+private fun requireAssistantsPreserved(before: Settings, after: Settings) {
+    require(removedAssistants(before, after).isEmpty()) {
+        "不能通过设置助手删除助手或修改助手 ID，请在「助手设置」页手动删除以同步清理关联记忆和对话"
     }
 }
 
@@ -342,21 +416,46 @@ private fun withGeneratedId(item: JsonElement, listName: String?): JsonElement =
         JsonObject(item + ("id" to JsonPrimitive(Uuid.random().toString())))
     } else item
 
+private const val SETTINGS_RESULT_MAX_BYTES = 24_000
+
 private fun JsonElement?.summary(): String = when (this) {
     null -> "(missing)"
     is JsonArray -> "Array ($size items)"
-    is JsonObject -> "Object ($size fields)"
+    is JsonObject -> {
+        val hints = buildList {
+            for (field in listOf("id", "name", "title", "comment", "displayName", "modelId", "type", "enabled")) {
+                val raw = (this@summary[field] as? JsonPrimitive)?.content ?: continue
+                if (raw.isBlank()) continue
+                val shown = if (field == "id" && raw.length > 16) raw.take(8) + "…" else raw.take(36)
+                add("$field=$shown")
+                if (size >= 3) break
+            }
+        }
+        if (hints.isEmpty()) "Object ($size fields)" else "Object ($size fields: ${hints.joinToString(", ")})"
+    }
     else -> toString().take(160)
 }
 
-private fun JsonElement.truncate(depth: Int, limit: Int): JsonElement = when (this) {
-    is JsonObject -> if (depth == 0) JsonPrimitive(summary()) else JsonObject(mapValues { it.value.truncate(depth - 1, limit) })
-    is JsonArray -> if (depth == 0) JsonPrimitive(summary()) else JsonArray(take(limit).map { it.truncate(depth - 1, limit) })
-    else -> this
+private fun JsonElement.truncate(depth: Int, limit: Int, maxNestedStringChars: Int? = null): JsonElement = when (this) {
+    is JsonObject -> if (depth == 0) {
+        JsonPrimitive(summary())
+    } else {
+        JsonObject(mapValues { it.value.truncate(depth - 1, limit, maxNestedStringChars) })
+    }
+    is JsonArray -> if (depth == 0) {
+        JsonPrimitive(summary())
+    } else {
+        JsonArray(take(limit).map { it.truncate(depth - 1, limit, maxNestedStringChars) })
+    }
+    is JsonPrimitive -> if (maxNestedStringChars != null && isString && content.length > maxNestedStringChars) {
+        JsonPrimitive(content.take(maxNestedStringChars) + "… (共 ${content.length} 字符，可单独读取此字段路径)")
+    } else {
+        this
+    }
 }
 
 internal fun boundedSettingsResult(result: JsonObject): JsonObject =
-    if (result.toString().encodeToByteArray().size < 24_000) result else buildJsonObject {
+    if (result.toString().encodeToByteArray().size < SETTINGS_RESULT_MAX_BYTES) result else buildJsonObject {
         listOf("snapshotId", "note", "path", "total", "offset").forEach { key ->
             result[key]?.let { put(key, it) }
         }

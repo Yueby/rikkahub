@@ -3,6 +3,8 @@ package me.rerere.rikkahub.utils
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
@@ -36,11 +38,16 @@ import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import android.provider.Settings as AndroidSettings
@@ -49,6 +56,7 @@ private val releaseJson = Json { ignoreUnknownKeys = true }
 private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 private const val UPDATE_CACHE_DIR = "updates"
 private const val PROGRESS_EMIT_INTERVAL_MS = 80L
+private const val MAX_DOWNLOAD_REDIRECTS = 5
 
 sealed interface ManualUpdateCheckResult {
     data class UpdateAvailable(val info: UpdateInfo) : ManualUpdateCheckResult
@@ -57,10 +65,13 @@ sealed interface ManualUpdateCheckResult {
 }
 
 sealed interface UpdateDownloadState {
+    val download: UpdateDownload?
+        get() = null
+
     data object Idle : UpdateDownloadState
 
     data class Downloading(
-        val download: UpdateDownload,
+        override val download: UpdateDownload,
         val bytesDownloaded: Long,
         val totalBytes: Long,
     ) : UpdateDownloadState {
@@ -69,12 +80,14 @@ sealed interface UpdateDownloadState {
     }
 
     data class ReadyToInstall(
-        val download: UpdateDownload,
+        override val download: UpdateDownload,
         val filePath: String,
+        val completionId: Long,
+        val fromCache: Boolean,
     ) : UpdateDownloadState
 
     data class Failed(
-        val download: UpdateDownload,
+        override val download: UpdateDownload,
         val message: String,
     ) : UpdateDownloadState
 }
@@ -90,6 +103,10 @@ class UpdateChecker(
     private val client: OkHttpClient,
     private val appScope: AppScope,
 ) {
+    private val downloadClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
     private val _updateState = MutableStateFlow<UiState<UpdateInfo>>(UiState.Loading)
     private val backgroundCheck = appScope.launch(start = CoroutineStart.LAZY) { checkUpdate() }
     val updateState: StateFlow<UiState<UpdateInfo>> = _updateState
@@ -101,6 +118,7 @@ class UpdateChecker(
 
     private val downloadLock = Any()
     private val downloadGeneration = AtomicLong(0L)
+    private var lastAutoInstallId = 0L
     private var downloadJob: Job? = null
     private var activeCall: Call? = null
 
@@ -120,6 +138,7 @@ class UpdateChecker(
         }
 
     private suspend fun fetchRelease(): UpdateInfo? {
+        if (BuildConfig.IS_PLAY_STORE) return null
         val request = Request.Builder()
             .url(ExDistributionConfig.UPDATE_API_URL)
             .header("Accept", "application/vnd.github+json")
@@ -150,7 +169,6 @@ class UpdateChecker(
         try {
             val current = BuildConfig.VERSION_NAME
             val release = fetchRelease()
-            _updateState.value = release?.let { UiState.Success(it) } ?: UiState.Loading
             if (release != null && Version(release.version) > Version(current)) {
                 ManualUpdateCheckResult.UpdateAvailable(release)
             } else {
@@ -176,8 +194,11 @@ class UpdateChecker(
         download: UpdateDownload,
         forceRedownload: Boolean = false,
     ) {
-        val updatesDir = File(context.applicationContext.cacheDir, UPDATE_CACHE_DIR)
-        startDownloadInto(updatesDir, download, forceRedownload)
+        val appContext = context.applicationContext
+        val updatesDir = File(appContext.cacheDir, UPDATE_CACHE_DIR)
+        startDownloadInto(updatesDir, download, forceRedownload) { file ->
+            validateApkArchive(appContext, file)
+        }
     }
 
     internal fun startDownloadInto(
@@ -185,12 +206,15 @@ class UpdateChecker(
         download: UpdateDownload,
         forceRedownload: Boolean = false,
         allowInsecureLoopback: Boolean = false,
+        validateArchive: (File) -> Boolean,
     ): Job {
-        val runId = downloadGeneration.incrementAndGet()
         synchronized(downloadLock) {
+            if (BuildConfig.IS_PLAY_STORE) return Job().apply { complete() }
+            val runId = downloadGeneration.incrementAndGet()
             activeCall?.cancel()
             activeCall = null
             downloadJob?.cancel()
+            _downloadState.value = UpdateDownloadState.Downloading(download, 0L, download.sizeBytes)
             val job = appScope.launch(Dispatchers.IO) {
                 executeDownload(
                     runId = runId,
@@ -198,6 +222,7 @@ class UpdateChecker(
                     download = download,
                     forceRedownload = forceRedownload,
                     allowInsecureLoopback = allowInsecureLoopback,
+                    validateArchive = validateArchive,
                 )
             }
             downloadJob = job
@@ -206,23 +231,37 @@ class UpdateChecker(
     }
 
     fun cancelDownload() {
-        downloadGeneration.incrementAndGet()
         synchronized(downloadLock) {
+            downloadGeneration.incrementAndGet()
             activeCall?.cancel()
             activeCall = null
             downloadJob?.cancel()
             downloadJob = null
-        }
-        if (_downloadState.value is UpdateDownloadState.Downloading) {
-            _downloadState.value = UpdateDownloadState.Idle
+            if (_downloadState.value is UpdateDownloadState.Downloading) {
+                _downloadState.value = UpdateDownloadState.Idle
+            }
         }
     }
 
-    fun resetDownloadState() {
+    fun resetDownloadState(): Unit = synchronized(downloadLock) {
         if (_downloadState.value !is UpdateDownloadState.Downloading) {
             _downloadState.value = UpdateDownloadState.Idle
         }
     }
+
+    internal fun currentReadyDownloadId(): Long =
+        (_downloadState.value as? UpdateDownloadState.ReadyToInstall)?.completionId ?: 0L
+
+    internal fun claimAutoInstall(info: UpdateInfo, ready: UpdateDownloadState.ReadyToInstall, afterId: Long): Boolean =
+        synchronized(downloadLock) {
+            if (_downloadState.value != ready || !info.matchesDownload(ready.download) ||
+                ready.fromCache || ready.completionId <= maxOf(afterId, lastAutoInstallId)
+            ) {
+                return@synchronized false
+            }
+            lastAutoInstallId = ready.completionId
+            true
+        }
 
     private suspend fun executeDownload(
         runId: Long,
@@ -230,57 +269,33 @@ class UpdateChecker(
         download: UpdateDownload,
         forceRedownload: Boolean,
         allowInsecureLoopback: Boolean,
+        validateArchive: (File) -> Boolean,
     ) {
-        val fileName = sanitizeUpdateApkFileName(download.name)
+        val assetKey = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest("${download.releaseTag}\n${download.url}".toByteArray()),
+        )
+        val fileName = "$assetKey-${sanitizeUpdateApkFileName(download.name)}"
         val targetFile = File(updatesDir, fileName)
-        val partFile = File(updatesDir, "$fileName.part")
+        val partFile = File(updatesDir, "$fileName.$runId.part")
 
         try {
             if (!isAllowedDownloadUrl(download.url, allowInsecureLoopback)) {
-                throw IOException("不支持的下载地址协议，仅允许 HTTPS 安装包链接")
+                throw IOException("仅允许来自 GitHub 的 HTTPS 安装包链接")
             }
 
-            if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+            if (!updatesDir.isDirectory && !updatesDir.mkdirs() && !updatesDir.isDirectory) {
                 throw IOException("无法创建更新缓存目录")
             }
 
-            if (!forceRedownload && isReusableApk(targetFile, download.sizeBytes)) {
+            if (!forceRedownload && isReusableApk(targetFile, download.sizeBytes, validateArchive)) {
                 updateDownloadStateIfCurrent(
                     runId,
-                    UpdateDownloadState.ReadyToInstall(download, targetFile.absolutePath),
+                    UpdateDownloadState.ReadyToInstall(download, targetFile.absolutePath, runId, fromCache = true),
                 )
                 return
             }
 
-            cleanupStaleUpdateFiles(updatesDir, keepNames = setOf(partFile.name))
-            if (partFile.exists()) partFile.delete()
-
-            val initialTotal = download.sizeBytes.takeIf { it > 0L } ?: -1L
-            updateDownloadStateIfCurrent(
-                runId,
-                UpdateDownloadState.Downloading(
-                    download = download,
-                    bytesDownloaded = 0L,
-                    totalBytes = initialTotal,
-                ),
-            )
-
-            val request = Request.Builder()
-                .url(download.url)
-                .header("Accept", "application/octet-stream, $APK_MIME_TYPE, */*")
-                .header("User-Agent", "RikkaHub-Ex/${BuildConfig.VERSION_NAME}")
-                .build()
-
-            val call = client.newCall(request)
-            synchronized(downloadLock) {
-                if (downloadGeneration.get() != runId) {
-                    call.cancel()
-                    return
-                }
-                activeCall = call
-            }
-
-            call.await().use { response ->
+            openDownloadResponse(download.url, runId, allowInsecureLoopback).use { response ->
                 if (!response.isSuccessful) {
                     throw IOException("下载服务器返回 HTTP ${response.code}")
                 }
@@ -329,38 +344,36 @@ class UpdateChecker(
                         "下载不完整（已接收 ${formatAssetSize(bytesWritten)} / ${formatAssetSize(headerLength)}）",
                     )
                 }
-                if (!hasApkZipHeader(partFile)) {
-                    throw IOException("下载的文件不是有效的 APK 安装包")
+                if (download.sizeBytes > 0L && bytesWritten != download.sizeBytes) {
+                    throw IOException("安装包大小与发布记录不符")
+                }
+                if (!isReusableApk(partFile, download.sizeBytes, validateArchive)) {
+                    throw IOException("APK 安装包的格式、包名或签名校验失败")
                 }
 
-                if (targetFile.exists() && !targetFile.delete()) {
-                    throw IOException("无法替换旧更新包缓存")
+                synchronized(downloadLock) {
+                    if (downloadGeneration.get() != runId) return
+                    Files.move(partFile.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    cleanupStaleUpdateFiles(updatesDir, targetFile.name)
+                    _downloadState.value = UpdateDownloadState.ReadyToInstall(
+                        download,
+                        targetFile.absolutePath,
+                        runId,
+                        fromCache = false,
+                    )
                 }
-                if (!partFile.renameTo(targetFile)) {
-                    partFile.copyTo(targetFile, overwrite = true)
-                    partFile.delete()
-                }
-                cleanupStaleUpdateFiles(updatesDir, keepNames = setOf(targetFile.name))
-
-                updateDownloadStateIfCurrent(
-                    runId,
-                    UpdateDownloadState.ReadyToInstall(download, targetFile.absolutePath),
-                )
             }
         } catch (e: CancellationException) {
-            partFile.delete()
-            if (downloadGeneration.get() == runId) {
-                _downloadState.value = UpdateDownloadState.Idle
-            }
+            updateDownloadStateIfCurrent(runId, UpdateDownloadState.Idle)
             throw e
         } catch (e: Exception) {
-            partFile.delete()
             val message = e.message?.takeIf { it.isNotBlank() } ?: "下载失败，请检查网络或代理设置后重试"
             updateDownloadStateIfCurrent(
                 runId,
                 UpdateDownloadState.Failed(download, message),
             )
         } finally {
+            partFile.delete()
             synchronized(downloadLock) {
                 if (downloadGeneration.get() == runId) {
                     activeCall = null
@@ -370,18 +383,45 @@ class UpdateChecker(
         }
     }
 
-    private fun updateDownloadStateIfCurrent(runId: Long, state: UpdateDownloadState) {
+    private fun updateDownloadStateIfCurrent(runId: Long, state: UpdateDownloadState): Unit = synchronized(
+        downloadLock
+    ) {
         if (downloadGeneration.get() == runId) {
             _downloadState.value = state
         }
     }
 
-    fun installApk(context: Context, filePath: String): ApkInstallLaunchResult {
-        val apkFile = File(filePath)
-        if (!apkFile.exists() || !apkFile.isFile || !hasApkZipHeader(apkFile)) {
-            if (_downloadState.value is UpdateDownloadState.ReadyToInstall) {
-                _downloadState.value = UpdateDownloadState.Idle
+    private suspend fun openDownloadResponse(url: String, runId: Long, allowInsecureLoopback: Boolean): Response {
+        var nextUrl = url
+        repeat(MAX_DOWNLOAD_REDIRECTS + 1) { hop ->
+            if (!isAllowedDownloadUrl(nextUrl, allowInsecureLoopback)) {
+                throw IOException("仅允许来自 GitHub 的 HTTPS 安装包链接")
             }
+            val request = Request.Builder()
+                .url(nextUrl)
+                .header("Accept", "application/octet-stream, $APK_MIME_TYPE, */*")
+                .header("User-Agent", "RikkaHub-Ex/${BuildConfig.VERSION_NAME}")
+                .build()
+            val call = synchronized(downloadLock) {
+                if (downloadGeneration.get() != runId) throw CancellationException()
+                downloadClient.newCall(request).also { activeCall = it }
+            }
+            val response = call.await()
+            if (response.code !in setOf(301, 302, 303, 307, 308)) return response
+            nextUrl = response.use {
+                if (hop == MAX_DOWNLOAD_REDIRECTS) throw IOException("下载链接重定向次数过多")
+                val location = it.header("Location") ?: throw IOException("下载链接重定向缺少目标地址")
+                request.url.resolve(location)?.toString() ?: throw IOException("无效的重定向地址")
+            }
+        }
+        error("Download redirect limit was not enforced")
+    }
+
+    fun installApk(context: Context, ready: UpdateDownloadState.ReadyToInstall): ApkInstallLaunchResult {
+        if (BuildConfig.IS_PLAY_STORE || _downloadState.value != ready) return ApkInstallLaunchResult.FileMissing
+        val apkFile = File(ready.filePath)
+        if (!apkFile.exists() || !apkFile.isFile || !hasApkZipHeader(apkFile)) {
+            _downloadState.compareAndSet(ready, UpdateDownloadState.Idle)
             return ApkInstallLaunchResult.FileMissing
         }
 
@@ -428,8 +468,10 @@ internal fun isAllowedDownloadUrl(url: String, allowInsecureLoopback: Boolean = 
     val uri = runCatching { URI(url) }.getOrNull() ?: return false
     val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
     val host = uri.host?.lowercase(Locale.ROOT) ?: return false
-    if (scheme == "https") return true
-    return allowInsecureLoopback && scheme == "http" && (host == "127.0.0.1" || host == "localhost")
+    if (uri.rawUserInfo != null) return false
+    if (allowInsecureLoopback && scheme == "http" && (host == "127.0.0.1" || host == "localhost")) return true
+    return scheme == "https" &&
+        (host == "github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com"))
 }
 
 internal fun hasApkZipHeader(file: File): Boolean {
@@ -441,16 +483,44 @@ internal fun hasApkZipHeader(file: File): Boolean {
     }.getOrDefault(false)
 }
 
-private fun isReusableApk(file: File, expectedSizeBytes: Long): Boolean {
-    if (!hasApkZipHeader(file)) return false
+private fun isReusableApk(file: File, expectedSizeBytes: Long, validateArchive: (File) -> Boolean): Boolean {
+    if (!file.isFile || !hasApkZipHeader(file)) return false
     if (expectedSizeBytes > 0L && file.length() != expectedSizeBytes) return false
-    return true
+    return validateArchive(file)
 }
 
-private fun cleanupStaleUpdateFiles(updatesDir: File, keepNames: Set<String>) {
+private fun cleanupStaleUpdateFiles(updatesDir: File, keepName: String) {
     updatesDir.listFiles()
-        ?.filter { it.isFile && it.name !in keepNames }
+        ?.filter { it.isFile && it.name != keepName && it.extension.equals("apk", ignoreCase = true) }
         ?.forEach { it.delete() }
+}
+
+@Suppress("DEPRECATION")
+private fun validateApkArchive(context: Context, file: File): Boolean {
+    val flags = if (Build.VERSION.SDK_INT >= 28) {
+        // Some Android versions gate archive certificate collection on the legacy flag.
+        PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+    } else {
+        PackageManager.GET_SIGNATURES
+    }
+    val packageManager = context.packageManager
+    val archive = packageManager.getPackageArchiveInfo(file.absolutePath, flags) ?: return false
+    val archiveSigners = archive.signingDigests()
+    if (archiveSigners.isEmpty()) return false
+    if (archive.packageName != context.packageName) {
+        return BuildConfig.DEBUG && context.packageName == "me.rerere.rikkahub.ex.debug" &&
+            archive.packageName == "me.rerere.rikkahub.ex"
+    }
+    return archiveSigners == packageManager.getPackageInfo(context.packageName, flags).signingDigests()
+}
+
+@Suppress("DEPRECATION")
+private fun PackageInfo.signingDigests(): Set<String> {
+    val signers = if (Build.VERSION.SDK_INT >= 28) signingInfo?.apkContentsSigners else signatures
+    val digest = MessageDigest.getInstance("SHA-256")
+    return signers.orEmpty().mapTo(mutableSetOf()) { signature ->
+        Base64.getEncoder().encodeToString(digest.digest(signature.toByteArray()))
+    }
 }
 
 @Serializable
@@ -472,7 +542,7 @@ private data class GitHubReleaseAsset(
 
 internal fun parseGitHubRelease(
     jsonText: String,
-    supportedAbis: List<String> = Build.SUPPORTED_ABIS.toList(),
+    supportedAbis: List<String> = Build.SUPPORTED_ABIS.orEmpty().toList(),
 ): UpdateInfo? {
     val release = releaseJson.decodeFromString<GitHubRelease>(jsonText)
     val publishedAt = release.publishedAt ?: return null
@@ -494,6 +564,7 @@ internal fun parseGitHubRelease(
                 url = asset.url,
                 size = formatAssetSize(asset.size),
                 sizeBytes = asset.size,
+                releaseTag = release.tagName,
             )
         }
 
@@ -517,6 +588,7 @@ data class UpdateDownload(
     val url: String,
     val size: String,
     val sizeBytes: Long = -1L,
+    val releaseTag: String = "",
 )
 
 @Serializable
@@ -526,6 +598,9 @@ data class UpdateInfo(
     val changelog: String,
     val downloads: List<UpdateDownload>
 )
+
+internal fun UpdateInfo.matchesDownload(download: UpdateDownload): Boolean =
+    downloads.any { it.releaseTag == download.releaseTag && it.url == download.url }
 
 /**
  * 版本号值类，封装版本号字符串并提供比较功能

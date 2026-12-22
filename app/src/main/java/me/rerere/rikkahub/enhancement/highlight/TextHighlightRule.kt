@@ -33,6 +33,9 @@ data class TextHighlightConfig(
     /** Empty means apply to all assistants; non-empty restricts highlighting to the listed assistant IDs. */
     val assistantIds: Set<String> = emptySet(),
 ) {
+    internal fun isActiveInChat(inConversation: Boolean, assistantId: String?): Boolean =
+        inConversation && isActiveForAssistant(assistantId)
+
     fun isActiveForAssistant(assistantId: String?): Boolean {
         if (!enabled) return false
         if (assistantIds.isEmpty()) return true

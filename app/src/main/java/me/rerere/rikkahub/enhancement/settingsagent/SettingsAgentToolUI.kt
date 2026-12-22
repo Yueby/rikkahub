@@ -20,6 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -621,11 +623,10 @@ private fun SettingsRollbackBody(
     val targetId = context.content?.jsonObjectOrNull?.strField("snapshotId")
         ?: context.content?.jsonObjectOrNull?.strField("restoredSnapshotId")
         ?: context.arguments.strField("snapshotId")
-    val meta = remember(appContext, targetId) {
-        targetId?.let { id ->
-            SettingsSnapshotStore.forContext(appContext).listSnapshots().find { it.id == id }
-        }
-    }
+    val store = remember(appContext) { SettingsSnapshotStore.forContext(appContext) }
+    val snapshots by store.snapshotsFlow.collectAsState()
+    LaunchedEffect(store) { store.ensureLoaded() }
+    val meta = snapshots.find { it.id == targetId }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!targetId.isNullOrBlank()) {
@@ -1511,14 +1512,32 @@ private fun changesCredentialDestination(path: String, value: JsonElement?): Boo
 }
 
 private fun redactPatchValue(path: String, value: JsonElement): JsonElement {
-    val keys = patchKeys(path)
+    val segments = runCatching { parseSettingsPath(path) }.getOrDefault(emptyList())
+    val keys = segments.filterIsInstance<PathSegment.Key>().map { it.name }
     if (keys.takeLast(2) == listOf("quotaQuery", "body")) {
         val wrapped = JsonObject(mapOf("quotaQuery" to JsonObject(mapOf("body" to value))))
         return redactJson(wrapped).jsonObject.getValue("quotaQuery").jsonObject.getValue("body")
     }
+    val headerIndex = segments.indexOfLast { it is PathSegment.Key && isHeaders(it.name) }
+    if (headerIndex >= 0) {
+        val container = (segments[headerIndex] as PathSegment.Key).name
+        val tail = segments.drop(headerIndex + 1)
+        val field = (tail.lastOrNull() as? PathSegment.Key)?.name
+        fun redactHeader(value: JsonElement) =
+            redactJson(JsonObject(mapOf(container to value))).jsonObject.getValue(container)
+        return when {
+            tail.isEmpty() -> redactHeader(value)
+            tail.size == 1 && field != null && field.toIntOrNull() == null && field != "-" ->
+                redactHeader(JsonObject(mapOf(field to value))).jsonObject.getValue(field)
+            tail.size == 1 && value is JsonObject -> redactHeader(value)
+            tail.size == 2 && (field == "name" || field == "first") && value is JsonPrimitive -> redactJson(value)
+            value == JsonNull || (value is JsonPrimitive && value.content.isBlank()) -> value
+            else -> REDACTED_PRIMITIVE
+        }
+    }
     val targetsSecret = keys.any { key ->
         isSensitiveKey(key) || key.contains("secret", true) ||
-            key.lowercase() in setOf("headers", "customheaders", "custombodies")
+            key.equals("customBodies", true)
     }
     val urlKey = keys.lastOrNull()?.takeIf(::isUrlKey)
     if (!targetsSecret && urlKey != null) redactUrlPreview(value, urlKey)?.let { return it }
@@ -1548,7 +1567,7 @@ private fun redactPreviewJson(value: JsonElement): JsonElement {
         is JsonObject -> {
             val shapes = listOf("first" to "second", "name" to "value", "key" to "value")
             val secret = shapes.firstOrNull { (name, field) ->
-                field in element && element.strField(name)?.let { isSensitiveHeader(it) || isSensitiveKey(it) } == true
+                field in element && element.strField(name)?.let(::isCredentialName) == true
             }?.second
             JsonObject(element.mapValues { (key, child) ->
                 if (key == secret && child != JsonNull) REDACTED_PRIMITIVE else maskDetached(child)
@@ -1563,12 +1582,13 @@ internal fun redactToolArguments(toolName: String, arguments: JsonElement): Json
     val base = redactPreviewJson(arguments)
     if (toolName != SettingsAgentToolNames.SETTINGS_PATCH) return base
     val obj = base as? JsonObject ?: return base
-    val ops = obj["operations"] as? JsonArray ?: return base
+    val ops = (arguments as? JsonObject)?.get("operations") as? JsonArray ?: return base
     val safeOps = JsonArray(ops.map { item ->
-        val opObj = item as? JsonObject ?: return@map item
-        val path = opObj.strField("path") ?: return@map item
-        val value = opObj["value"] ?: return@map item
-        JsonObject(opObj + ("value" to redactPatchValue(path, value)))
+        val opObj = item as? JsonObject ?: return@map redactPreviewJson(item)
+        val safeOp = redactPreviewJson(opObj).jsonObject
+        val path = opObj.strField("path") ?: return@map safeOp
+        val value = opObj["value"] ?: return@map safeOp
+        JsonObject(safeOp + ("value" to redactPatchValue(path, value)))
     })
     return JsonObject(obj + ("operations" to safeOps))
 }

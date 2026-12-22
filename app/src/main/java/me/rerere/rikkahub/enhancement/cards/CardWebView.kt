@@ -67,8 +67,9 @@ internal class CardWebView(
     @Volatile
     private var documentGeneration = 0L
 
-    @Volatile
-    private var lastUserInteractionMs = 0L
+    private val clickAuthorization = CardClickAuthorization(
+        ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+    )
     private var zones = CardScrollZones()
     private var theme = initialTheme
     private var currentHtml = html
@@ -82,7 +83,7 @@ internal class CardWebView(
 
     private fun loadHtml(html: String) {
         documentGeneration++
-        lastUserInteractionMs = 0L
+        clickAuthorization.cancel()
         zones = CardScrollZones()
         bridgeScope.coroutineContext.cancelChildren()
         ready = false
@@ -162,8 +163,11 @@ internal class CardWebView(
             touchSlopPx = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat(),
         )
         view.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) {
-                lastUserInteractionMs = SystemClock.uptimeMillis()
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> clickAuthorization.down(event.rawX, event.rawY)
+                MotionEvent.ACTION_MOVE -> clickAuthorization.move(event.rawX, event.rawY)
+                MotionEvent.ACTION_UP -> clickAuthorization.up(event.rawX, event.rawY, SystemClock.uptimeMillis())
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> clickAuthorization.cancel()
             }
             val parent = view.parent
             val density = view.resources.displayMetrics.density
@@ -208,10 +212,8 @@ internal class CardWebView(
         }
     }
 
-    fun hasRecentUserInteraction(windowMs: Long = 3_000L): Boolean {
-        val lastInteraction = lastUserInteractionMs
-        return lastInteraction > 0L && SystemClock.uptimeMillis() - lastInteraction <= windowMs
-    }
+    fun consumeRecentUserInteraction(windowMs: Long = 3_000L): Boolean =
+        clickAuthorization.consume(SystemClock.uptimeMillis(), windowMs)
 
     fun applyTheme(newTheme: CardTheme) {
         if (destroyed || theme == newTheme) return

@@ -290,7 +290,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     item(
                         onClick = { navController.navigate(Screen.SettingAbout) },
                         leadingContent = { CardGroupIcon(HugeIcons.Clapping01, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text("版本信息、上游致谢与开源协议") },
+                        supportingContent = { Text("版本信息、项目地址与开源协议") },
                         headlineContent = { Text(stringResource(R.string.setting_page_about)) },
                     )
                     item(
