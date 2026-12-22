@@ -8,6 +8,7 @@ import me.rerere.rikkahub.data.db.dao.MemoryDAO
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
 
 sealed interface MemoryWriteResult {
     /** [file] 为 null 表示文件已被删除 */
@@ -96,11 +97,13 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
             return MemoryWriteResult.Conflict(current)
         }
         memoryDAO.deleteFile(assistantId, normalized)
+        ConversationContextAnchors.invalidateMemoryPath(assistantId, normalized)
         MemoryWriteResult.Success(null)
     }
 
     suspend fun deleteFilesOfAssistant(assistantId: String) {
         memoryDAO.deleteFilesOfAssistant(assistantId)
+        ConversationContextAnchors.invalidateMemoryLibrary(assistantId)
     }
 
     suspend fun copyFiles(fromAssistantId: String, toAssistantId: String) {

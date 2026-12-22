@@ -2500,6 +2500,7 @@
   <string name="ex_reliability_reason_full_match">Предыдущий запрос целиком совпал с началом текущего.</string>
   <string name="ex_reliability_reason_inserted_removed">На позиции %1$d вставлено или удалено сообщение.</string>
   <string name="ex_reliability_reason_model_changed">Модель изменилась, поэтому кэш префиксов пересчитан.</string>
+  <string name="ex_reliability_reason_tools_changed">Определения инструментов изменились, поэтому кэш префиксов пересчитан.</string>
   <string name="ex_reliability_recover_reasoning">Восстанавливать ответы из рассуждений</string>
   <string name="ex_reliability_recover_reasoning_description">Если текст ответа отсутствует, использовать рассуждения в качестве ответа</string>
   <string name="ex_reliability_retry_empty">Автоматически повторять запрос при пустом ответе</string>

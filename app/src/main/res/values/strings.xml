@@ -2500,6 +2500,7 @@
   <string name="ex_reliability_reason_full_match">The previous request matched as a full prefix.</string>
   <string name="ex_reliability_reason_inserted_removed">A message was inserted or removed at position %1$d.</string>
   <string name="ex_reliability_reason_model_changed">The model changed, so the prefix cache was recalculated.</string>
+  <string name="ex_reliability_reason_tools_changed">Tool definitions changed, so the prefix cache was recalculated.</string>
   <string name="ex_reliability_recover_reasoning">Recover replies from reasoning</string>
   <string name="ex_reliability_recover_reasoning_description">Use the reasoning as the reply when no reply text is returned</string>
   <string name="ex_reliability_retry_empty">Retry empty replies automatically</string>

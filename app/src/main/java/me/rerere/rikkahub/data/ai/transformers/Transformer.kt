@@ -7,6 +7,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.enhancement.context.ConversationAnchorStore
 import kotlin.uuid.Uuid
 
 class TransformerContext(
@@ -19,6 +20,7 @@ class TransformerContext(
     val conversationMessageCount: Int? = null,
     val conversationId: Uuid? = null,
     val memories: List<MemoryFile> = emptyList(),
+    internal val anchorStore: ConversationAnchorStore? = null,
 )
 
 interface MessageTransformer {
@@ -73,6 +75,7 @@ suspend fun List<UIMessage>.transforms(
     workspaceCwd: String? = null,
     conversationId: Uuid? = null,
     memories: List<MemoryFile> = emptyList(),
+    anchorStore: ConversationAnchorStore? = null,
 ): List<UIMessage> {
     val ctx = TransformerContext(
         context = context,
@@ -83,6 +86,7 @@ suspend fun List<UIMessage>.transforms(
         workspaceCwd = workspaceCwd,
         conversationId = conversationId,
         memories = memories,
+        anchorStore = anchorStore,
     )
     return transformers.fold(this) { acc, transformer ->
         transformer.transform(ctx, acc)

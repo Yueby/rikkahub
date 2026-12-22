@@ -2500,6 +2500,7 @@
   <string name="ex_reliability_reason_full_match">คำขอก่อนหน้าตรงกับส่วนต้นทั้งหมด</string>
   <string name="ex_reliability_reason_inserted_removed">มีการแทรกหรือนำข้อความออกที่ตำแหน่ง %1$d</string>
   <string name="ex_reliability_reason_model_changed">โมเดลเปลี่ยนไป ระบบจึงคำนวณแคชส่วนต้นใหม่</string>
+  <string name="ex_reliability_reason_tools_changed">คำนิยามเครื่องมือเปลี่ยนไป ระบบจึงคำนวณแคชส่วนต้นใหม่</string>
   <string name="ex_reliability_recover_reasoning">ใช้การให้เหตุผลเพื่อกู้คำตอบ</string>
   <string name="ex_reliability_recover_reasoning_description">ใช้การให้เหตุผลเป็นคำตอบเมื่อไม่มีข้อความตอบกลับ</string>
   <string name="ex_reliability_retry_empty">ลองใหม่อัตโนมัติเมื่อคำตอบว่าง</string>

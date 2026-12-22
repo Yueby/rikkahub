@@ -2500,6 +2500,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="ex_reliability_reason_full_match">前回のリクエスト全体がプレフィックスに一致しました</string>
   <string name="ex_reliability_reason_inserted_removed">%1$d 件目の位置でメッセージが追加または削除されました</string>
   <string name="ex_reliability_reason_model_changed">モデルが切り替わったため、プレフィックスのキャッシュを再計算しました</string>
+  <string name="ex_reliability_reason_tools_changed">ツール定義が変更されたため、プレフィックスのキャッシュを再計算しました</string>
   <string name="ex_reliability_recover_reasoning">推論の内容で返信を補完</string>
   <string name="ex_reliability_recover_reasoning_description">本文が空の場合、推論の内容を返信として表示します</string>
   <string name="ex_reliability_retry_empty">返信が空なら自動で再試行</string>

@@ -221,4 +221,117 @@ class TransientContextPrunerTest {
         assertEquals(success.take(16_000), result)
         assertEquals(result, freeze.get(turn, url) { error("Successful OCR should be frozen") })
     }
+
+    @Test
+    fun hysteresisPruningDefersSmallTransientTurnsThenFoldsInBatchWithoutBreakingNextTurnPrefix() {
+        val store = SteppedPruningWatermarks(charsThreshold = 12_000L, mediaThreshold = 2, turnsThreshold = 6)
+        val model = Model(abilities = listOf(ModelAbility.TOOL))
+        val smallTool = UIMessagePart.Tool(
+            "c1",
+            "scrape_web",
+            """{"url":"https://a.example"}""",
+            listOf(UIMessagePart.Text("a".repeat(2_000))),
+        )
+        val bigTool = UIMessagePart.Tool(
+            "c2",
+            "scrape_web",
+            """{"url":"https://b.example"}""",
+            listOf(UIMessagePart.Text("b".repeat(11_000))),
+        )
+
+        val u1 = UIMessage.user("turn 1")
+        val a1 = UIMessage.assistant("").copy(parts = listOf(smallTool))
+        val u2 = UIMessage.user("turn 2")
+        val a2 = UIMessage.assistant("").copy(parts = listOf(bigTool))
+        val u3 = UIMessage.user("turn 3")
+        val a3 = UIMessage.assistant("reply 3")
+        val u4 = UIMessage.user("turn 4")
+        val a4 = UIMessage.assistant("reply 4")
+        val u5 = UIMessage.user("turn 5")
+
+        // Turn 3: pending zone [u1, a1] has only 2,000 chars (< 12,000) -> NOT folded yet, preserves cache!
+        val turn3 = listOf(u1, a1, u2, a2, u3)
+        val pruned3 = TransientContextPruner.pruneWithHysteresis("chat", turn3, true, model, true, store)
+        assertEquals(turn3, pruned3)
+
+        // Turn 4: pending zone [u1, a1, u2, a2] hits 13,000 chars (>= 12,000) -> batch folds u1..a2 at once!
+        val turn4 = listOf(u1, a1, u2, a2, u3, a3, u4)
+        val pruned4 = TransientContextPruner.pruneWithHysteresis("chat", turn4, true, model, true, store)
+        assertTrue("已折叠历史工具结果" in (pruned4[1].getTools().single().output.single() as UIMessagePart.Text).text)
+        assertTrue("已折叠历史工具结果" in (pruned4[3].getTools().single().output.single() as UIMessagePart.Text).text)
+        assertEquals(listOf(u3, a3, u4), pruned4.drop(4))
+
+        // Turn 5: watermark stays at a2 -> u1..a2 stay folded byte-for-byte identical, turn4 is strict prefix of turn5!
+        val turn5 = listOf(u1, a1, u2, a2, u3, a3, u4, a4, u5)
+        val pruned5 = TransientContextPruner.pruneWithHysteresis("chat", turn5, true, model, true, store)
+        assertEquals(pruned4, pruned5.take(pruned4.size))
+    }
+
+    @Test
+    fun singlePassBoundaryPreventsDoubleCountingDocumentAndUploadFileAcrossPhases() {
+        val store = SteppedPruningWatermarks(charsThreshold = 12_000L, mediaThreshold = 2, turnsThreshold = 6)
+        val model = Model(abilities = listOf(ModelAbility.TOOL))
+        val docPart = UIMessagePart.Document("file:///report.txt", "report.txt")
+        val uploadText = UIMessagePart.Text("<UploadFile name=\"report.txt\">" + "d".repeat(8_000) + "</UploadFile>")
+
+        val u1Raw = UIMessage.user("read this").copy(parts = listOf(docPart, UIMessagePart.Text("read this")))
+        val a1 = UIMessage.assistant("done")
+        val u2 = UIMessage.user("next")
+        val a2 = UIMessage.assistant("ok")
+        val u3 = UIMessage.user("latest")
+
+        // Measure on transformed message (Document + UploadFile) must NOT double-count as 2 media items
+        val u1Transformed = u1Raw.copy(parts = listOf(docPart, uploadText, UIMessagePart.Text("read this")))
+        assertEquals(1, TransientContextPruner.measureFoldable(u1Transformed).mediaCount)
+
+        // Single-pass boundary on raw contextMessages is null (< 2 media, < 12k chars), so Phase A and Phase B agree!
+        val rawHistory = listOf(u1Raw, a1, u2, a2, u3)
+        val boundary = TransientContextPruner.resolveStepBoundaryMessageId("chat", rawHistory, true, model, true, store)
+        assertEquals(null, boundary)
+        assertEquals(rawHistory, TransientContextPruner.foldAttachmentsUpTo(rawHistory, boundary))
+        assertEquals(
+            listOf(u1Transformed, a1, u2, a2, u3),
+            TransientContextPruner.pruneUpTo(listOf(u1Transformed, a1, u2, a2, u3), boundary),
+        )
+    }
+
+    @Test
+    fun ephemeralWatermarkSnapshotDoesNotMutateLiveWatermark() {
+        val live = SteppedPruningWatermarks(charsThreshold = 12_000L, mediaThreshold = 2, turnsThreshold = 6)
+        val model = Model(abilities = listOf(ModelAbility.TOOL))
+        val img = UIMessagePart.Image("file:///a.png")
+        val u1 = UIMessage.user("").copy(parts = listOf(img))
+        val u2 = UIMessage.user("").copy(parts = listOf(img))
+        val u3 = UIMessage.user("u3")
+        val u4 = UIMessage.user("u4")
+
+        val history = listOf(u1, u2, u3, u4)
+        val liveBoundary = TransientContextPruner.resolveStepBoundaryMessageId("chat", history, true, model, true, live)
+        assertEquals(u2.id, liveBoundary)
+
+        // Ephemeral compression on prefix [u1, u3] where u2 is absent must NOT reset live watermark!
+        val ephemeral = live.snapshotCopy("chat")
+        TransientContextPruner.resolveStepBoundaryMessageId("chat", listOf(u1, u3), true, model, true, ephemeral)
+        val liveAfter = TransientContextPruner.resolveStepBoundaryMessageId("chat", history, true, model, true, live)
+        assertEquals(u2.id, liveAfter)
+    }
+
+    @Test
+    fun singleLargeDocumentExceedingCharThresholdTriggersSteppedPruning() {
+        val store = SteppedPruningWatermarks(charsThreshold = 12_000L, mediaThreshold = 2, turnsThreshold = 6)
+        val model = Model(abilities = listOf(ModelAbility.TOOL))
+        val largeFile = files.newFile("large.txt").apply { writeText("L".repeat(20_000)) }
+        val docPart = UIMessagePart.Document(largeFile.toURI().toString(), largeFile.name, "text/plain")
+        val u1 = UIMessage.user("read").copy(parts = listOf(docPart, UIMessagePart.Text("read")))
+        val a1 = UIMessage.assistant("ok")
+        val u2 = UIMessage.user("turn 2")
+        val a2 = UIMessage.assistant("ok 2")
+        val u3 = UIMessage.user("turn 3")
+
+        val history = listOf(u1, a1, u2, a2, u3)
+        val boundary = TransientContextPruner.resolveStepBoundaryMessageId("chat", history, true, model, true, store)
+        assertEquals(a1.id, boundary)
+        val folded = TransientContextPruner.foldAttachmentsUpTo(history, boundary)
+        assertTrue((folded[0].parts.first() as UIMessagePart.Text).text.contains("已折叠历史上传文档"))
+    }
 }

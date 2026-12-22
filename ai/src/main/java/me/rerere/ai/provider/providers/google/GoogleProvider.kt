@@ -90,7 +90,16 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
     private val serviceAccountTokenProvider by lazy {
         ServiceAccountTokenProvider(client)
     }
-    private val interactionsAPI = InteractionsAPI(client = client, authorize = ::transformRequest)
+    private val interactionsAPI = InteractionsAPI(
+        client = client,
+        authorize = ::transformRequest,
+        onKeyLevelFailure = { providerSetting, request, sessionId ->
+            val failedKey = request.header("x-goog-api-key") ?: request.url.queryParameter("key")
+            if (!failedKey.isNullOrBlank()) {
+                keyRoulette.markKeyFailed(providerSetting.apiKey, providerSetting.id.toString(), sessionId, failedKey)
+            }
+        },
+    )
 
     override suspend fun getQuota(providerSetting: ProviderSetting.Google): ProviderQuota? =
         client.runQuotaQuery(providerSetting) {
@@ -124,7 +133,11 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 .addHeader("Authorization", "Bearer $accessToken")
                 .build()
         } else {
-            val key = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
+            val key = keyRoulette.next(
+                providerSetting.apiKey,
+                providerSetting.id.toString(),
+                request.header("X-Session-ID"),
+            )
             if (providerSetting.vertexAI) {
                 request.newBuilder()
                     .url(request.url.newBuilder().addQueryParameter("key", key).build())
@@ -219,6 +232,17 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
+            if (KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                val failedKey = request.header("x-goog-api-key") ?: request.url.queryParameter("key")
+                if (!failedKey.isNullOrBlank()) {
+                    keyRoulette.markKeyFailed(
+                        providerSetting.apiKey,
+                        providerSetting.id.toString(),
+                        params.sessionId,
+                        failedKey,
+                    )
+                }
+            }
             throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
         }
 
@@ -313,6 +337,17 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 response: Response?
             ) {
                 var exception = t
+                if (response != null && KeyRoulette.isKeyLevelFailureStatus(response.code)) {
+                    val failedKey = request.header("x-goog-api-key") ?: request.url.queryParameter("key")
+                    if (!failedKey.isNullOrBlank()) {
+                        keyRoulette.markKeyFailed(
+                        providerSetting.apiKey,
+                        providerSetting.id.toString(),
+                        params.sessionId,
+                        failedKey,
+                    )
+                    }
+                }
 
                 t?.printStackTrace()
                 println("[onFailure] 发生错误: ${t?.message}")
