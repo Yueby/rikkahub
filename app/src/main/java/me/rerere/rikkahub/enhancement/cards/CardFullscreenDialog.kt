@@ -57,6 +57,7 @@ import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.WebDesign01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.ui.components.Tooltip
 
 @Composable
 internal fun CardFullscreenDialog(
@@ -122,13 +123,17 @@ internal fun CardFullscreenDialog(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = title,
+                        Tooltip(
                             modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                            tooltip = { Text(title) },
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (!source) {
                             IconButton(
                                 enabled = webView != null && !exporting,
