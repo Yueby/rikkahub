@@ -62,7 +62,7 @@ import java.time.Duration
 /**
  * 显示消息的技术统计信息（如 token 使用量），点击查看详情
  *
- * 多轮工具调用时 usage 是各步累计值，行内只显示最后一次请求的上下文占用，累计值放在详情里。
+ * 多轮工具调用时 usage 是各步累计值，精简样式显示最后一次请求的上下文占用。
  */
 @Composable
 fun ChatMessageNerdLine(
@@ -72,7 +72,8 @@ fun ChatMessageNerdLine(
 ) {
     val settings = LocalSettings.current
     val usage = message.usage
-    if (!settings.displaySetting.showTokenUsage || usage == null) return
+    val displaySetting = settings.displaySetting
+    if (!displaySetting.showTokenUsage || usage == null) return
 
     val stats = remember(message) { message.nerdStats(usage) }
     // 消息里的模型快照不带上下文窗口，只能从设置里按 ID 找；模型被删了就不显示窗口大小
@@ -91,28 +92,34 @@ fun ChatMessageNerdLine(
                     .clickable { showDetails = true }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
-                if (stats.steps > 1) {
-                    StatsItem(
-                        icon = { StatsIcon(HugeIcons.Repeat, stringResource(R.string.chat_message_usage_step_count)) },
-                        content = { Text(text = stringResource(R.string.chat_message_usage_steps, stats.steps)) }
-                    )
-                }
-                if (stats.tps != null) {
-                    StatsItem(
-                        icon = { StatsIcon(HugeIcons.Zap, stringResource(R.string.chat_message_usage_speed)) },
-                        content = { Text(text = "${stats.tps.toFixed(1)} tok/s") }
-                    )
-                }
-                StatsItem(
-                    icon = { StatsIcon(HugeIcons.Layers01, stringResource(R.string.chat_message_usage_context)) },
-                    content = {
-                        Text(text = stringResource(R.string.chat_message_usage_context_short, stats.contextTokens.formatNumber()))
-                        val cached = stats.lastUsage.cachedTokens
-                        if (cached > 0) {
-                            Text(text = stringResource(R.string.chat_message_usage_cached_short, cached.formatNumber()))
-                        }
+                if (displaySetting.showFullUsageStats) {
+                    stats.fullUsageMetrics().forEach { (label, value) ->
+                        Text(text = "${stringResource(label)} $value")
                     }
-                )
+                } else {
+                    if (stats.steps > 1) {
+                        StatsItem(
+                            icon = { StatsIcon(HugeIcons.Repeat, stringResource(R.string.chat_message_usage_step_count)) },
+                            content = { Text(text = stringResource(R.string.chat_message_usage_steps, stats.steps)) }
+                        )
+                    }
+                    if (stats.tps != null) {
+                        StatsItem(
+                            icon = { StatsIcon(HugeIcons.Zap, stringResource(R.string.chat_message_usage_speed)) },
+                            content = { Text(text = "${stats.tps.toFixed(1)} tok/s") }
+                        )
+                    }
+                    StatsItem(
+                        icon = { StatsIcon(HugeIcons.Layers01, stringResource(R.string.chat_message_usage_context)) },
+                        content = {
+                            Text(text = stringResource(R.string.chat_message_usage_context_short, stats.contextTokens.formatNumber()))
+                            val cached = stats.lastUsage.cachedTokens
+                            if (cached > 0) {
+                                Text(text = stringResource(R.string.chat_message_usage_cached_short, cached.formatNumber()))
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -309,16 +316,27 @@ fun StatsItem(
     }
 }
 
-private data class NerdStats(
+internal data class NerdStats(
     val total: TokenUsage,
     val lastUsage: TokenUsage,
     val steps: Int,
     val contextTokens: Int,
     val durationMillis: Long?,
     val tps: Float?,
-)
+) {
+    fun fullUsageMetrics(): List<Pair<Int, String>> = buildList {
+        add(R.string.chat_message_usage_input to total.promptTokens.exact())
+        if (total.cachedTokens > 0) add(R.string.chat_message_usage_cached to total.cachedTokens.exact())
+        add(R.string.chat_message_usage_output to total.completionTokens.exact())
+        if (tps != null) add(R.string.chat_message_usage_speed to "${tps.toFixed(1)} tok/s")
+        if (durationMillis != null) {
+            add(R.string.chat_message_usage_duration to "${(durationMillis / 1000f).toFixed(1)}s")
+        }
+        if (steps > 1) add(R.string.chat_message_usage_step_count to steps.exact())
+    }
+}
 
-private fun UIMessage.nerdStats(usage: TokenUsage): NerdStats {
+internal fun UIMessage.nerdStats(usage: TokenUsage): NerdStats {
     val last = lastRequestUsage() ?: usage
     // 旧消息没有记录生成耗时，退回用创建到完成的总时长估算
     val durationMillis = finishedAt?.let { finishedAt ->

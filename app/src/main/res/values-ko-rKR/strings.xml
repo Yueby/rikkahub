@@ -89,6 +89,17 @@
   <string name="assistant_page_max_tokens_no_limit">제한 없음</string>
   <string name="assistant_page_max_tokens_no_token_limit">토큰 제한 없음</string>
   <string name="assistant_page_memory">기억 기능</string>
+  <string name="assistant_page_memory_transfer">기억 전송</string>
+  <string name="assistant_page_memory_export">기억 내보내기</string>
+  <string name="assistant_page_memory_import">기억 가져오기</string>
+  <string name="assistant_page_memory_export_success">기억을 내보냈습니다</string>
+  <string name="assistant_page_memory_export_failed">기억을 내보내지 못했습니다</string>
+  <string name="assistant_page_memory_import_read_failed">기억 파일을 읽지 못했습니다</string>
+  <string name="assistant_page_memory_import_failed">기억 가져오기를 완료하지 못했습니다</string>
+  <string name="assistant_page_memory_import_target_global">가져올 위치: 전역 기억 (전역 기억을 켠 어시스턴트 간 공유)</string>
+  <string name="assistant_page_memory_import_target_private">가져올 위치: %1$s의 전용 기억</string>
+  <string name="assistant_page_memory_import_target_private_unnamed">가져올 위치: 이 어시스턴트의 전용 기억</string>
+  <string name="assistant_page_memory_import_counts">추가 %1$d개 · 업데이트 %2$d개\n변경 없음 %3$d개 · 건너뜀 %4$d개</string>
   <string name="assistant_page_memory_count">기억: %d</string>
   <string name="assistant_page_memory_desc">기억 기능이 활성화되면 어시스턴트가 사용자가 알려준 내용을 기억하고 이후 대화에서 활용합니다. 채팅이 잠시 멈추면 기억이 백그라운드에서 정리됩니다. 이 기능이 제대로 작동하려면 모델이 도구 호출을 지원해야 합니다</string>
   <string name="assistant_page_message_template">메시지 내용 템플릿</string>
@@ -220,7 +231,7 @@
   <string name="chain_of_thought_collapse">접기</string>
   <string name="chain_of_thought_show_more_steps">%d단계 더 보기</string>
   <string name="chat_input_placeholder">AI와 채팅하기</string>
-  <string name="chat_input_unsupported_file_type">지원되지 않는 파일 형식: %s</string>
+  <string name="chat_input_unsupported_file_type">%s 파일을 첨부할 수 없습니다. 알 수 없는 형식의 파일은 읽을 수 있는 텍스트여야 하며 5 MiB 이하여야 합니다. 바이너리 파일은 작업 공간에 업로드하거나 PDF 또는 DOCX로 변환하세요.</string>
   <string name="chat_input_file_read_failed">파일 읽기 실패: %s</string>
   <string name="chat_message_add_favorite">즐겨찌기 추가</string>
   <string name="chat_message_remove_favorite">즐겨찾기 제거</string>
@@ -663,6 +674,7 @@
   <string name="setting_display_page_show_thinking_content_title">생각 내용 표시</string>
   <string name="setting_display_page_show_token_usage_desc">토큰 사용량과 메시지 수를 표시합니다</string>
   <string name="setting_display_page_show_token_usage_title">토큰 및 컨텍스트 통계 표시</string>
+  <string name="setting_display_page_show_full_usage_stats">메시지 아래에 전체 사용량 통계 표시</string>
   <string name="setting_display_page_show_updates_desc">앱 업데이트 알림을 표시할지 여부</string>
   <string name="setting_display_page_show_updates_title">업데이트 표시</string>
   <string name="setting_display_page_show_user_avatar_desc">채팅 메시지에 사용자 아바타를 표시할지 여부</string>
@@ -1832,6 +1844,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="workspace_ssh_editor_jump_host_key_confirm">점프 호스트 키 확인</string>
   <string name="workspace_ssh_editor_jump_host_key_changed">점프 호스트 키가 변경됨</string>
   <string name="setting_display_page_auto_compress_title">컨텍스트 자동 압축</string>
+  <string name="setting_display_page_fork_from_last_compression">대화 분기 시 마지막 압축 요약과 이후 메시지만 유지</string>
   <string name="setting_display_page_auto_compress_desc">답변이 완료된 후 컨텍스트 사용량이 설정된 비율을 초과하면 대화 기록을 자동으로 요약으로 압축합니다</string>
   <string name="setting_display_page_auto_compress_threshold_title">발동 비율</string>
   <string name="setting_display_page_auto_compress_threshold_desc">채팅 모델의 컨텍스트 윈도우 기준</string>

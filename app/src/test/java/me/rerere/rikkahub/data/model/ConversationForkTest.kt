@@ -94,6 +94,72 @@ class ConversationForkTest {
     }
 
     @Test
+    fun `compact fork starts at last selected checkpoint before target and only copies retained attachments`() {
+        val oldFile = "file:///data/upload/old.png"
+        val retainedFile = "file:///data/upload/retained.png"
+        val oldMessage = UIMessage.user("old").copy(parts = listOf(UIMessagePart.Image(oldFile)))
+        val firstCheckpoint = UIMessage.user("first summary").copy(isContextCheckpoint = true)
+        val checkpoint = UIMessage.user("second summary").copy(isContextCheckpoint = true)
+        val unselectedCheckpoint = UIMessage.user("unselected summary").copy(isContextCheckpoint = true)
+        val target = UIMessage.assistant("target").copy(parts = listOf(UIMessagePart.Image(retainedFile)))
+        val laterCheckpoint = UIMessage.user("later summary").copy(isContextCheckpoint = true)
+        val source = Conversation.ofId(
+            Uuid.random(),
+            messages = listOf(
+                oldMessage.toMessageNode(),
+                firstCheckpoint.toMessageNode(),
+                MessageNode(messages = listOf(UIMessage.user("alternate"), checkpoint), selectIndex = 1),
+                MessageNode(messages = listOf(unselectedCheckpoint, target), selectIndex = 1),
+                laterCheckpoint.toMessageNode(),
+            ),
+        )
+        val copiedFiles = mutableListOf<String>()
+
+        val fork = source.fork(target.id, emptySet(), fromLastCompression = true) { url ->
+            copiedFiles += url
+            "$url.copy"
+        }!!
+
+        assertEquals(listOf(checkpoint.id, target.id), fork.currentMessages.map { it.id })
+        assertEquals(listOf(retainedFile), copiedFiles)
+        assertEquals(UIMessagePart.Image("$retainedFile.copy"), fork.currentMessages.last().parts.single())
+
+        val defaultFork = source.fork(target.id, emptySet()) { it }!!
+        assertEquals(
+            listOf(oldMessage.id, firstCheckpoint.id, checkpoint.id, target.id),
+            defaultFork.currentMessages.map { it.id },
+        )
+    }
+
+    @Test
+    fun `compact fork keeps only the checkpoint when it is the target`() {
+        val checkpoint = UIMessage.user("summary").copy(isContextCheckpoint = true)
+        val source = Conversation.ofId(
+            Uuid.random(),
+            messages = listOf(UIMessage.user("old").toMessageNode(), checkpoint.toMessageNode()),
+        )
+
+        val fork = source.fork(checkpoint.id, emptySet(), fromLastCompression = true) { it }!!
+
+        assertEquals(listOf(checkpoint.id), fork.currentMessages.map { it.id })
+    }
+
+    @Test
+    fun `compact fork keeps the entire prefix when only later checkpoints exist`() {
+        val question = UIMessage.user("question")
+        val target = UIMessage.assistant("answer")
+        val checkpoint = UIMessage.user("later summary").copy(isContextCheckpoint = true)
+        val source = Conversation.ofId(
+            Uuid.random(),
+            messages = listOf(question.toMessageNode(), target.toMessageNode(), checkpoint.toMessageNode()),
+        )
+
+        val fork = source.fork(target.id, emptySet(), fromLastCompression = true) { it }!!
+
+        assertEquals(listOf(question.id, target.id), fork.currentMessages.map { it.id })
+    }
+
+    @Test
     fun `fork at a missing message gives nothing`() {
         val source = Conversation.ofId(Uuid.random(), messages = listOf(UIMessage.user("hi").toMessageNode()))
 

@@ -11,6 +11,7 @@ import me.rerere.document.EpubParser
 import me.rerere.document.PdfParser
 import me.rerere.document.PptxParser
 import me.rerere.rikkahub.enhancement.context.readBoundedCached
+import me.rerere.rikkahub.utils.hasUtf16Bom
 import java.io.File
 
 object DocumentAsPromptTransformer : InputMessageTransformer {
@@ -72,6 +73,12 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> parseDocxAsText(source)
                     "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> parsePptxAsText(source)
                     "application/epub+zip" -> parseEpubAsText(source)
+                    "text/plain" -> source.inputStream().buffered().use { input ->
+                        input.mark(2)
+                        val charset = if (hasUtf16Bom(input.read(), input.read())) Charsets.UTF_16 else Charsets.UTF_8
+                        input.reset()
+                        input.reader(charset).readText()
+                    }
                     else -> source.readText()
                 }
             }

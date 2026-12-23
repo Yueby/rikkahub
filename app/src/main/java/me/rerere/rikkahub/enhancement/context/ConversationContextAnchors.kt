@@ -149,23 +149,30 @@ class ConversationAnchorStore internal constructor(
      * 避免同轮工具调用或「删后同路径重建」时历史快照继续发送已删除内容。
      */
     internal fun invalidateMemoryPath(memoryId: String, path: String) {
-        invalidateMemory(memoryId, path)
+        invalidateMemory(memoryId, paths = setOf(path))
+    }
+
+    internal fun invalidateMemoryPaths(memoryId: String, paths: Set<String>) {
+        if (paths.isEmpty()) return
+        invalidateMemory(memoryId, paths = paths)
     }
 
     /**
      * 清空指定记忆库在全部会话中的 MEMORY_STATE / MEMORY_RECALL 锚点块。
      */
     internal fun invalidateMemoryLibrary(memoryId: String) {
-        invalidateMemory(memoryId, path = null)
+        invalidateMemory(memoryId, paths = null)
     }
 
-    private fun invalidateMemory(memoryId: String, path: String?) = synchronized(lock) {
+    private fun invalidateMemory(memoryId: String, paths: Set<String>?) = synchronized(lock) {
         fun update(state: ConversationState): Boolean {
             var changed = false
             for (slot in listOf(AnchorSlot.MEMORY_STATE, AnchorSlot.MEMORY_RECALL)) {
                 if (!scopeMatchesMemoryId(state.slotScopes[slot], memoryId)) continue
-                val removed = state.blocks.removeAll { it.slot == slot && (path == null || path in it.sourcePaths) }
-                if (removed || path == null) {
+                val removed = state.blocks.removeAll { block ->
+                    block.slot == slot && (paths == null || block.sourcePaths.any { it in paths })
+                }
+                if (removed || paths == null) {
                     val unfrozen = state.frozenTurnBySlot.remove(slot) != null
                     changed = changed || removed || unfrozen
                 }
@@ -497,6 +504,9 @@ object ConversationContextAnchors {
 
     internal fun invalidateMemoryPath(memoryId: String, path: String) =
         defaultStore.invalidateMemoryPath(memoryId, path)
+
+    internal fun invalidateMemoryPaths(memoryId: String, paths: Set<String>) =
+        defaultStore.invalidateMemoryPaths(memoryId, paths)
 
     internal fun invalidateMemoryLibrary(memoryId: String) =
         defaultStore.invalidateMemoryLibrary(memoryId)

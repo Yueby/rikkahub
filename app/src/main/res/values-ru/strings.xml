@@ -89,6 +89,17 @@
   <string name="assistant_page_max_tokens_no_limit">Без ограничений</string>
   <string name="assistant_page_max_tokens_no_token_limit">Без ограничения токенов</string>
   <string name="assistant_page_memory">Память</string>
+  <string name="assistant_page_memory_transfer">Перенос воспоминаний</string>
+  <string name="assistant_page_memory_export">Экспортировать воспоминания</string>
+  <string name="assistant_page_memory_import">Импортировать воспоминания</string>
+  <string name="assistant_page_memory_export_success">Воспоминания экспортированы</string>
+  <string name="assistant_page_memory_export_failed">Не удалось экспортировать воспоминания</string>
+  <string name="assistant_page_memory_import_read_failed">Не удалось прочитать файл воспоминаний</string>
+  <string name="assistant_page_memory_import_failed">Не удалось завершить импорт воспоминаний</string>
+  <string name="assistant_page_memory_import_target_global">Импорт в глобальную память, общую для ассистентов, у которых она включена</string>
+  <string name="assistant_page_memory_import_target_private">Импорт в личную память ассистента %1$s</string>
+  <string name="assistant_page_memory_import_target_private_unnamed">Импорт в личную память этого ассистента</string>
+  <string name="assistant_page_memory_import_counts">Добавлено %1$d · Обновлено %2$d\nБез изменений %3$d · Пропущено %4$d</string>
   <string name="assistant_page_memory_count">Память: %d</string>
   <string name="assistant_page_memory_desc">Когда память включена, ассистент запоминает, что вы ему сообщаете, и использует это в последующих диалогах. Воспоминания упорядочиваются в фоновом режиме, когда чат приостанавливается. Для корректной работы этой функции модель должна поддерживать вызовы инструментов.</string>
   <string name="assistant_page_message_template">Шаблон содержимого сообщения</string>
@@ -220,7 +231,7 @@
   <string name="chain_of_thought_collapse">Свернуть</string>
   <string name="chain_of_thought_show_more_steps">Показать ещё %d шагов</string>
   <string name="chat_input_placeholder">Общайтесь с ИИ</string>
-  <string name="chat_input_unsupported_file_type">Неподдерживаемый тип файла: %s</string>
+  <string name="chat_input_unsupported_file_type">Не удалось прикрепить %s. Файлы неизвестного типа должны содержать читаемый текст и занимать не более 5 МиБ. Загрузите двоичные файлы в рабочую область или преобразуйте их в PDF или DOCX.</string>
   <string name="chat_input_file_read_failed">Не удалось прочитать файл: %s</string>
   <string name="chat_message_add_favorite">Добавить в избранное</string>
   <string name="chat_message_remove_favorite">Удалить из избранного</string>
@@ -663,6 +674,7 @@
   <string name="setting_display_page_show_thinking_content_title">Показывать содержание размышлений</string>
   <string name="setting_display_page_show_token_usage_desc">Отображать использование токенов и количество сообщений</string>
   <string name="setting_display_page_show_token_usage_title">Показывать статистику токенов и контекста</string>
+  <string name="setting_display_page_show_full_usage_stats">Показывать полную статистику использования под сообщениями</string>
   <string name="setting_display_page_show_updates_desc">Отображать ли уведомления об обновлениях приложения</string>
   <string name="setting_display_page_show_updates_title">Показывать обновления</string>
   <string name="setting_display_page_show_user_avatar_desc">Отображать аватар пользователя в сообщениях чата</string>
@@ -1832,6 +1844,7 @@
   <string name="workspace_ssh_editor_jump_host_key_confirm">Подтвердите ключ промежуточного хоста</string>
   <string name="workspace_ssh_editor_jump_host_key_changed">Ключ промежуточного хоста изменился</string>
   <string name="setting_display_page_auto_compress_title">Автосжатие контекста</string>
+  <string name="setting_display_page_fork_from_last_compression">При ответвлении сохранять только последнюю сводку и сообщения после неё</string>
   <string name="setting_display_page_auto_compress_desc">После ответа автоматически сжимать историю в сводку, когда использование контекста превышает заданную долю</string>
   <string name="setting_display_page_auto_compress_threshold_title">Коэффициент срабатывания</string>
   <string name="setting_display_page_auto_compress_threshold_desc">Относительно контекстного окна модели чата</string>

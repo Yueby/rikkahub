@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import android.content.ContentResolver
+import android.net.Uri
 import android.util.Log
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
@@ -13,23 +15,43 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.files.FilesManager
-import me.rerere.rikkahub.data.skills.SkillManager
-import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.data.skills.SkillMetadata
+import me.rerere.rikkahub.enhancement.memory.ExportedMemoryEntry
+import me.rerere.rikkahub.enhancement.memory.MemoryExportBundle
+import me.rerere.rikkahub.enhancement.memory.MemoryImportPreview
+import me.rerere.rikkahub.enhancement.memory.MemoryScope
+import me.rerere.rikkahub.enhancement.memory.encodeMemoryBundle
+import me.rerere.rikkahub.enhancement.memory.importMemories
+import me.rerere.rikkahub.enhancement.memory.previewImport
+import me.rerere.rikkahub.enhancement.memory.readMemoryBundle
+import java.time.Instant
 import kotlin.uuid.Uuid
 
 private const val TAG = "AssistantDetailVM"
+
+internal data class MemoryTransferTarget(val memoryId: String, val assistantName: String) {
+    val isGlobal: Boolean get() = memoryId == MemoryRepository.GLOBAL_MEMORY_ID
+}
+
+internal data class PendingMemoryImport(
+    val target: MemoryTransferTarget,
+    val bundle: MemoryExportBundle,
+    val preview: MemoryImportPreview,
+)
 
 class AssistantDetailVM(
     private val id: String,
@@ -58,7 +80,9 @@ class AssistantDetailVM(
         .settingsFlow.map { settings ->
             settings.mcpServers
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
         )
 
     val assistant: StateFlow<Assistant> = settingsStore
@@ -66,7 +90,9 @@ class AssistantDetailVM(
         .map { settings ->
             settings.assistants.find { it.id == assistantId } ?: Assistant()
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = Assistant()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = Assistant()
         )
 
     val memories = assistant
@@ -74,7 +100,9 @@ class AssistantDetailVM(
             memoryRepository.getFilesFlow(memoryIdOf(currentAssistant))
         }
         .stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
         )
 
     val memoryConsolidation: StateFlow<MemoryConsolidationStatus> = assistant
@@ -82,7 +110,9 @@ class AssistantDetailVM(
             memoryConsolidationScheduler.statusOf(memoryIdOf(currentAssistant))
         }
         .stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = MemoryConsolidationStatus()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = MemoryConsolidationStatus()
         )
 
     val providers = settingsStore
@@ -90,7 +120,9 @@ class AssistantDetailVM(
         .map { settings ->
             settings.providers
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
         )
 
     val tags = settingsStore
@@ -98,7 +130,9 @@ class AssistantDetailVM(
         .map { settings ->
             settings.assistantTags
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = emptyList()
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
         )
 
     val workspaces: StateFlow<List<WorkspaceEntity>> = workspaceRepository
@@ -167,15 +201,14 @@ class AssistantDetailVM(
         viewModelScope.launch {
             var replaced: Assistant? = null
             settingsStore.update { settings ->
-                settings.copy(
-                    assistants = settings.assistants.map {
-                        if (it.id == assistant.id) {
-                            replaced = it
-                            assistant
-                        } else {
-                            it
-                        }
-                    })
+                settings.copy(assistants = settings.assistants.map {
+                    if (it.id == assistant.id) {
+                        replaced = it
+                        assistant
+                    } else {
+                        it
+                    }
+                })
             }
             replaced?.let { old ->
                 checkAvatarDelete(old = old, new = assistant) // 删除旧头像
@@ -193,6 +226,33 @@ class AssistantDetailVM(
 
     /** 当前助手读写的记忆库 */
     val memoryId: String get() = memoryIdOf(assistant.value)
+
+    internal fun memoryTransferTarget(assistant: Assistant): MemoryTransferTarget? =
+        if (assistant.id == assistantId) MemoryTransferTarget(memoryIdOf(assistant), assistant.name) else null
+
+    internal suspend fun exportMemories(resolver: ContentResolver, uri: Uri, source: MemoryTransferTarget) =
+        withContext(Dispatchers.IO) {
+            val files = memoryRepository.getFiles(source.memoryId)
+            check(files.isNotEmpty())
+            val bundle = MemoryExportBundle(
+                exportedAt = Instant.now().toString(),
+                sourceScope = if (source.isGlobal) MemoryScope.GLOBAL else MemoryScope.ASSISTANT,
+                sourceAssistantName = source.assistantName,
+                files = files.map { ExportedMemoryEntry(it.path, it.content) },
+            )
+            val bytes = encodeMemoryBundle(bundle)
+            checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+        }
+
+    internal suspend fun prepareMemoryImport(resolver: ContentResolver, uri: Uri, target: MemoryTransferTarget) =
+        withContext(Dispatchers.IO) {
+            val bundle = checkNotNull(resolver.openInputStream(uri)).use(::readMemoryBundle)
+            PendingMemoryImport(target, bundle, previewImport(memoryRepository.getFiles(target.memoryId), bundle))
+        }
+
+    internal suspend fun applyMemoryImport(pending: PendingMemoryImport) = withContext(Dispatchers.IO) {
+        importMemories(memoryRepository, pending.target.memoryId, pending.preview.plan)
+    }
 
     /** 整理所有待整理的对话，并把整个记忆库清理一遍 */
     fun organizeMemory() {

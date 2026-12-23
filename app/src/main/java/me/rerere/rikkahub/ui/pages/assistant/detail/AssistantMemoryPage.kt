@@ -1,11 +1,15 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.text.format.DateUtils
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Brain02
 import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Settings03
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +26,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,10 +43,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +62,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -69,6 +78,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
+import java.time.LocalDate
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -109,11 +119,18 @@ fun AssistantMemoryPage(id: String) {
                     BackButton()
                 },
                 actions = {
-                    if (MemoryTab.entries[pagerState.currentPage] == MemoryTab.FILES) {
+                    val showFileActions = MemoryTab.entries[pagerState.currentPage] == MemoryTab.FILES
+                    if (showFileActions) {
                         IconButton(onClick = { navController.navigate(Screen.MemoryFile(vm.memoryId, null)) }) {
                             Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.add))
                         }
                     }
+                    MemoryTransferActions(
+                        vm = vm,
+                        target = vm.memoryTransferTarget(assistant),
+                        hasMemories = memories.isNotEmpty(),
+                        visible = showFileActions,
+                    )
                 },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -159,6 +176,168 @@ fun AssistantMemoryPage(id: String) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MemoryTransferActions(
+    vm: AssistantDetailVM,
+    target: MemoryTransferTarget?,
+    hasMemories: Boolean,
+    visible: Boolean,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var menuExpanded by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<PendingMemoryImport?>(null) }
+    var documentMemoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var documentAssistantName by rememberSaveable { mutableStateOf("") }
+
+    fun takeDocumentTarget(): MemoryTransferTarget? {
+        val selected = documentMemoryId?.let { MemoryTransferTarget(it, documentAssistantName) }
+        documentMemoryId = null
+        return selected
+    }
+
+    fun runTransfer(@StringRes errorMessage: Int, block: suspend () -> Unit) {
+        busy = true
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val source = takeDocumentTarget()
+        if (uri != null && source != null) {
+            runTransfer(R.string.assistant_page_memory_export_failed) {
+                vm.exportMemories(context.contentResolver, uri, source)
+                Toast.makeText(context, R.string.assistant_page_memory_export_success, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val destination = takeDocumentTarget()
+        if (uri != null && destination != null) {
+            runTransfer(R.string.assistant_page_memory_import_read_failed) {
+                pendingImport = vm.prepareMemoryImport(context.contentResolver, uri, destination)
+            }
+        }
+    }
+
+    if (visible) {
+        Box {
+            IconButton(enabled = !busy && target != null, onClick = { menuExpanded = true }) {
+                Icon(HugeIcons.MoreVertical, contentDescription = stringResource(R.string.assistant_page_memory_transfer))
+            }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                DropdownMenuItem(
+                    text = {
+                        val exportLabel = stringResource(R.string.assistant_page_memory_export)
+                        Text(
+                            if (target?.isGlobal == true) {
+                                "$exportLabel (${stringResource(R.string.assistant_page_global_memory)})"
+                            } else {
+                                exportLabel
+                            }
+                        )
+                    },
+                    enabled = hasMemories && target != null,
+                    onClick = {
+                        if (target != null) {
+                            menuExpanded = false
+                            documentMemoryId = target.memoryId
+                            documentAssistantName = target.assistantName
+                            val fileName = if (target.isGlobal) {
+                                "rikkahub-global-memories-${LocalDate.now()}.json"
+                            } else {
+                                val name = target.assistantName
+                                    .replace(Regex("[^\\p{L}\\p{N}_-]+"), "-")
+                                    .take(40)
+                                    .trim('-')
+                                    .ifEmpty { "assistant" }
+                                "rikkahub-memories-$name-${LocalDate.now()}.json"
+                            }
+                            exportLauncher.launch(fileName)
+                        }
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.assistant_page_memory_import)) },
+                    enabled = target != null,
+                    onClick = {
+                        if (target != null) {
+                            menuExpanded = false
+                            documentMemoryId = target.memoryId
+                            documentAssistantName = target.assistantName
+                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    pendingImport?.let { pending ->
+        val counts = pending.preview.counts
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text(stringResource(R.string.assistant_page_memory_import)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = if (pending.target.isGlobal) {
+                            stringResource(R.string.assistant_page_memory_import_target_global)
+                        } else {
+                            if (pending.target.assistantName.isBlank()) {
+                                stringResource(R.string.assistant_page_memory_import_target_private_unnamed)
+                            } else {
+                                stringResource(R.string.assistant_page_memory_import_target_private, pending.target.assistantName)
+                            }
+                        },
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                    )
+                    Text(
+                        stringResource(
+                            R.string.assistant_page_memory_import_counts,
+                            counts.added, counts.updated, counts.unchanged, counts.skipped,
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingImport = null
+                        runTransfer(R.string.assistant_page_memory_import_failed) {
+                            val result = vm.applyMemoryImport(pending)
+                            val summary = context.getString(
+                                R.string.assistant_page_memory_import_counts,
+                                result.added, result.updated, result.unchanged, result.skipped,
+                            )
+                            Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImport = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 }
 

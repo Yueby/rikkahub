@@ -79,6 +79,17 @@
   <string name="assistant_page_max_tokens_no_limit">Kein Limit</string>
   <string name="assistant_page_max_tokens_no_token_limit">Kein Token-Limit</string>
   <string name="assistant_page_memory">Erinnerung</string>
+  <string name="assistant_page_memory_transfer">Erinnerungen übertragen</string>
+  <string name="assistant_page_memory_export">Erinnerungen exportieren</string>
+  <string name="assistant_page_memory_import">Erinnerungen importieren</string>
+  <string name="assistant_page_memory_export_success">Erinnerungen wurden exportiert</string>
+  <string name="assistant_page_memory_export_failed">Erinnerungen konnten nicht exportiert werden</string>
+  <string name="assistant_page_memory_import_read_failed">Die Erinnerungsdatei konnte nicht gelesen werden</string>
+  <string name="assistant_page_memory_import_failed">Der Import der Erinnerungen konnte nicht abgeschlossen werden</string>
+  <string name="assistant_page_memory_import_target_global">Ziel: globaler Speicher, den alle Assistenten mit aktiviertem globalem Speicher gemeinsam nutzen</string>
+  <string name="assistant_page_memory_import_target_private">Ziel: privater Speicher von %1$s</string>
+  <string name="assistant_page_memory_import_target_private_unnamed">Ziel: privater Speicher dieses Assistenten</string>
+  <string name="assistant_page_memory_import_counts">Hinzugefügt %1$d · Aktualisiert %2$d\nUnverändert %3$d · Übersprungen %4$d</string>
   <string name="assistant_page_memory_count">Erinnerungen: %d</string>
   <string name="assistant_page_remove_background">Hintergrund entfernen</string>
   <string name="assistant_page_save">Speichern</string>
@@ -202,7 +213,7 @@
   <string name="chain_of_thought_collapse">Einklappen</string>
   <string name="chain_of_thought_show_more_steps">%d weitere Schritte anzeigen</string>
   <string name="chat_input_placeholder">Mit KI chatten</string>
-  <string name="chat_input_unsupported_file_type">Nicht unterstützter Dateityp: %s</string>
+  <string name="chat_input_unsupported_file_type">%s konnte nicht angehängt werden. Dateien mit unbekanntem Typ müssen lesbaren Text enthalten und dürfen höchstens 5 MiB groß sein. Lade Binärdateien in einen Arbeitsbereich hoch oder konvertiere sie in PDF oder DOCX.</string>
   <string name="chat_input_file_read_failed">Datei konnte nicht gelesen werden: %s</string>
   <string name="chat_message_add_favorite">Zu Favoriten hinzufügen</string>
   <string name="chat_message_remove_favorite">Aus Favoriten entfernen</string>
@@ -709,6 +720,7 @@
   <string name="setting_display_page_show_thinking_content_title">Denkinhalt anzeigen</string>
   <string name="setting_display_page_show_token_usage_desc">Token-Nutzung und Nachrichtenanzahl anzeigen</string>
   <string name="setting_display_page_show_token_usage_title">Token- &amp; Kontext-Statistiken anzeigen</string>
+  <string name="setting_display_page_show_full_usage_stats">Vollständige Nutzungsstatistik unter Nachrichten anzeigen</string>
   <string name="setting_display_page_show_updates_desc">Ob App-Update-Benachrichtigungen angezeigt werden</string>
   <string name="setting_display_page_enable_message_generation_haptic_effect_desc">Haptisches Feedback aktivieren, während Nachrichten generiert werden</string>
   <string name="setting_display_page_enable_message_generation_haptic_effect_title">Haptisches Feedback bei der Nachrichtengenerierung</string>
@@ -1830,6 +1842,7 @@
   <string name="workspace_ssh_editor_jump_host_key_changed">Jump-Host-Schlüssel geändert</string>
   <string name="workspace_ssh_editor_missing_jump_fields">Gib Host, Port und Benutzername des Jump-Hosts ein</string>
   <string name="setting_display_page_auto_compress_title">Kontext automatisch komprimieren</string>
+  <string name="setting_display_page_fork_from_last_compression">Beim Abzweigen nur die letzte Zusammenfassung und spätere Nachrichten behalten</string>
   <string name="setting_display_page_auto_compress_desc">Komprimiert nach einer Antwort den Verlauf automatisch zu einer Zusammenfassung, wenn die Kontextauslastung den festgelegten Anteil überschreitet</string>
   <string name="setting_display_page_auto_compress_threshold_title">Auslöseverhältnis</string>
   <string name="setting_display_page_auto_compress_threshold_desc">Relativ zum Kontextfenster des Chatmodells</string>

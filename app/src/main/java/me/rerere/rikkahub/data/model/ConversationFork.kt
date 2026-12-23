@@ -16,6 +16,7 @@ internal fun forkConversationTitle(sourceTitle: String, existingTitles: Set<Stri
 
 /**
  * 从开头复制到 [messageId] 所在的节点（含），得到一个新会话；没有这条消息时返回 null。
+ * 启用 [fromLastCompression] 时，从目标范围内最后一个压缩检查点开始复制。
  *
  * 继承助手、系统提示词、提示词注入、会话配置、工作目录和文件夹，标题在 [existingTitles] 中顺延编号。
  * 节点换新 id；本地附件经 [copyFile] 复制一份，两个会话之后各删各的文件，互不影响。
@@ -23,15 +24,23 @@ internal fun forkConversationTitle(sourceTitle: String, existingTitles: Set<Stri
 internal fun Conversation.fork(
     messageId: Uuid,
     existingTitles: Set<String>,
+    fromLastCompression: Boolean = false,
     copyFile: (url: String) -> String,
 ): Conversation? {
     val nodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
     if (nodeIndex == -1) return null
+    val prefixNodes = messageNodes.subList(0, nodeIndex + 1)
+    val retainedNodes = if (fromLastCompression) {
+        val checkpointIndex = prefixNodes.indexOfLast { it.currentMessage.isContextCheckpoint }
+        prefixNodes.subList(checkpointIndex.coerceAtLeast(0), prefixNodes.size)
+    } else {
+        prefixNodes
+    }
     return Conversation(
         id = Uuid.random(),
         assistantId = assistantId,
         title = forkConversationTitle(title, existingTitles),
-        messageNodes = messageNodes.take(nodeIndex + 1).map { node ->
+        messageNodes = retainedNodes.map { node ->
             node.copy(
                 id = Uuid.random(),
                 messages = node.messages.map { message ->

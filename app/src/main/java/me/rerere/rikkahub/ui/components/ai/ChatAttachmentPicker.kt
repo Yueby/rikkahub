@@ -26,6 +26,7 @@ import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.utils.isAllowedFileType
+import me.rerere.rikkahub.utils.readUnknownTextAttachment
 import me.rerere.ui.sketch.SketchDialog
 import me.rerere.ui.sketch.SketchResult
 import me.rerere.ui.toast.ToastType
@@ -136,23 +137,45 @@ internal fun rememberChatAttachmentPickerActions(
             }
         }
 
+    val scope = rememberCoroutineScope()
     val filePickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            if (uris.isNotEmpty()) {
+            scope.launch {
                 val documents = uris.mapNotNull { uri ->
-                    val fileName = filesManager.getFileNameFromUri(uri) ?: "file"
-                    val mime = filesManager.getFileMimeType(uri) ?: "text/plain"
-                    if (isAllowedFileType(fileName, mime)) {
-                        val localUri = filesManager.createChatFilesByContents(listOf(uri)).firstOrNull()
-                            ?: run {
-                                toaster.show(
-                                    resources.getString(R.string.chat_input_file_read_failed, fileName),
-                                    type = ToastType.Error
-                                )
-                                return@mapNotNull null
+                    val fileName = withContext(Dispatchers.IO) { filesManager.getFileNameFromUri(uri) ?: "file" }
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val mime = filesManager.getFileMimeType(uri)
+                            val documentMime: String
+                            val localUri: Uri?
+                            if (isAllowedFileType(fileName, mime.orEmpty())) {
+                                documentMime = mime ?: "text/plain"
+                                localUri = filesManager.createChatFilesByContents(listOf(uri)).firstOrNull()
+                            } else {
+                                documentMime = "text/plain"
+                                val stream = checkNotNull(context.contentResolver.openInputStream(uri))
+                                val bytes = stream.use(::readUnknownTextAttachment) ?: return@runCatching null
+                                localUri = filesManager.createChatFilesByByteArrays(
+                                    byteArrays = listOf(bytes),
+                                    displayName = fileName,
+                                    mimeType = documentMime,
+                                ).firstOrNull()
                             }
-                        UIMessagePart.Document(url = localUri.toString(), fileName = fileName, mime = mime)
-                    } else {
+                            UIMessagePart.Document(
+                                url = checkNotNull(localUri).toString(),
+                                fileName = fileName,
+                                mime = documentMime,
+                            )
+                        }
+                    }
+                    result.getOrElse { error ->
+                        Log.w("ChatAttachmentPicker", "Failed to read attachment", error)
+                        toaster.show(
+                            resources.getString(R.string.chat_input_file_read_failed, fileName),
+                            type = ToastType.Error
+                        )
+                        return@mapNotNull null
+                    } ?: run {
                         toaster.show(
                             resources.getString(R.string.chat_input_unsupported_file_type, fileName),
                             type = ToastType.Error
@@ -167,7 +190,6 @@ internal fun rememberChatAttachmentPickerActions(
             }
         }
 
-    val scope = rememberCoroutineScope()
     var showSketch by remember { mutableStateOf(false) }
     if (showSketch) {
         SketchDialog(

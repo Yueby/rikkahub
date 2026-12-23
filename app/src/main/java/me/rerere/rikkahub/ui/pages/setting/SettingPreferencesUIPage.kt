@@ -204,6 +204,23 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_show_token_usage_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_show_token_usage_title)) },
                     )
+                    if (displaySetting.showTokenUsage) {
+                        switchItem(
+                            checked = displaySetting.showFullUsageStats,
+                            onCheckedChange = { updateDisplaySetting(displaySetting.copy(showFullUsageStats = it)) },
+                            headlineContent = { Text(stringResource(R.string.setting_display_page_show_full_usage_stats)) },
+                        )
+                    }
+                }
+            }
+
+            item {
+                CardGroup {
+                    switchItem(
+                        checked = displaySetting.forkFromLastCompression,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(forkFromLastCompression = it)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_fork_from_last_compression)) },
+                    )
                 }
             }
 

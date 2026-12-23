@@ -89,6 +89,17 @@
   <string name="assistant_page_max_tokens_no_limit">無限制</string>
   <string name="assistant_page_max_tokens_no_token_limit">無Token限制</string>
   <string name="assistant_page_memory">記憶</string>
+  <string name="assistant_page_memory_transfer">記憶移轉</string>
+  <string name="assistant_page_memory_export">匯出記憶</string>
+  <string name="assistant_page_memory_import">匯入記憶</string>
+  <string name="assistant_page_memory_export_success">記憶已匯出</string>
+  <string name="assistant_page_memory_export_failed">無法匯出記憶</string>
+  <string name="assistant_page_memory_import_read_failed">無法讀取記憶檔案</string>
+  <string name="assistant_page_memory_import_failed">未能完成記憶匯入</string>
+  <string name="assistant_page_memory_import_target_global">匯入至全域記憶（所有啟用全域記憶的助理共用）</string>
+  <string name="assistant_page_memory_import_target_private">匯入至 %1$s 的私人記憶</string>
+  <string name="assistant_page_memory_import_target_private_unnamed">匯入至此助理的私人記憶</string>
+  <string name="assistant_page_memory_import_counts">新增 %1$d · 更新 %2$d\n未變更 %3$d · 略過 %4$d</string>
   <string name="assistant_page_memory_count">記憶: %d</string>
   <string name="assistant_page_memory_desc">啟用記憶後，助手會記住你告訴它的內容，並在之後的對話中使用。對話停下來後，記憶會在背景自動整理。此功能需要模型支援工具調用才能正常工作</string>
   <string name="assistant_page_message_template">聊天內容模板</string>
@@ -220,7 +231,7 @@
   <string name="chain_of_thought_collapse">收合</string>
   <string name="chain_of_thought_show_more_steps">顯示更多 %d 個步驟</string>
   <string name="chat_input_placeholder">輸入訊息與AI聊天</string>
-  <string name="chat_input_unsupported_file_type">不支援的檔案類型：%s</string>
+  <string name="chat_input_unsupported_file_type">無法附加 %s。未知類型的檔案必須是可讀文字，且大小不得超過 5 MiB。二進位檔案請上傳到工作區，或轉換為 PDF 或 DOCX。</string>
   <string name="chat_input_file_read_failed">檔案讀取失敗：%s</string>
   <string name="chat_message_add_favorite">加入最愛</string>
   <string name="chat_message_remove_favorite">移除最愛</string>
@@ -663,6 +674,7 @@
   <string name="setting_display_page_show_thinking_content_title">顯示思考內容</string>
   <string name="setting_display_page_show_token_usage_desc">顯示token用量和消息數量</string>
   <string name="setting_display_page_show_token_usage_title">顯示Token和上下文統計</string>
+  <string name="setting_display_page_show_full_usage_stats">在訊息下方顯示完整用量統計</string>
   <string name="setting_display_page_show_updates_desc">是否顯示應用更新通知</string>
   <string name="setting_display_page_show_updates_title">顯示更新</string>
   <string name="setting_display_page_show_user_avatar_desc">是否在聊天消息中顯示用戶頭像</string>
@@ -1830,6 +1842,7 @@
   <string name="workspace_ssh_editor_jump_host_key_confirm">確認跳板主機金鑰</string>
   <string name="workspace_ssh_editor_jump_host_key_changed">跳板主機金鑰已變更</string>
   <string name="setting_display_page_auto_compress_title">自動壓縮上下文</string>
+  <string name="setting_display_page_fork_from_last_compression">分叉時僅保留最近一次壓縮摘要及之後的訊息</string>
   <string name="setting_display_page_auto_compress_desc">回覆後，當上下文使用量超過設定比例時，自動將歷史記錄壓縮為摘要</string>
   <string name="setting_display_page_auto_compress_threshold_title">觸發比例</string>
   <string name="setting_display_page_auto_compress_threshold_desc">相對於聊天模型的上下文視窗</string>
