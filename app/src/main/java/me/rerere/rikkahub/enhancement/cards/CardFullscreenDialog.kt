@@ -123,16 +123,21 @@ internal fun CardFullscreenDialog(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Tooltip(
+                        Box(
                             modifier = Modifier.weight(1f),
-                            tooltip = { Text(title) },
+                            contentAlignment = Alignment.CenterStart,
                         ) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Tooltip(
+                                tooltip = { Text(title) },
+                            ) {
+                                Text(
+                                    text = title,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         if (!source) {
                             IconButton(
