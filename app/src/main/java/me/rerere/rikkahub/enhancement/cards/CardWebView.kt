@@ -64,6 +64,9 @@ internal class CardWebView(
     @Volatile
     private var destroyed = false
 
+    val isDestroyed: Boolean
+        get() = destroyed
+
     @Volatile
     private var documentGeneration = 0L
 
@@ -74,6 +77,9 @@ internal class CardWebView(
     private var theme = initialTheme
     private var currentHtml = html
     private var ready = false
+
+    val isReady: Boolean
+        get() = ready
     private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val bridgeSlots = Semaphore(20)
     init {
@@ -243,6 +249,19 @@ internal class CardWebView(
             view.evaluateJavascript("window.__rikkaBridgeResolve?.($id, $ok, $payload)", null)
         }.invokeOnCompletion { bridgeSlots.release() }
         return null
+    }
+
+    fun pauseForDetach() {
+        if (destroyed) return
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.onPause()
+    }
+
+    fun resumeForAttach() {
+        if (destroyed) return
+        view.onResume()
+        view.requestLayout()
+        view.invalidate()
     }
 
     fun dispose() {

@@ -411,4 +411,216 @@ class CardPoolAndScrollZonesTest {
         )
         assertEquals(CardTouchOwnership.CARD, decider.ownership)
     }
+
+    @Test
+    fun activeCardStaysAliveWithinKeepAliveMarginAndHibernatesFarAway() {
+        val pool = CardPoolManager()
+        val card = CardKey.of("conv:n1:m1:0", 0, "<div>Card</div>")
+        val disposed = mutableListOf<CardKey>()
+        val viewport = VerticalBounds(200f, 1000f) // height = 800f, default margin = 1200f -> [-1000, 2200]
+
+        pool.registerCandidate(card, depth = 0)
+        pool.updateBounds(card, 300f, 600f)
+        pool.reconcileVisible(setOf("n1"), limit = 2, viewport = viewport)
+        val activation = checkNotNull(pool.activationOf(card))
+        assertTrue(pool.mount(card, activation) { disposed += card })
+
+        // Card moves just above the strict viewport (e.g., behind top bar / short scroll): stays alive.
+        pool.updateBounds(card, -300f, 100f)
+        pool.reconcileVisible(setOf("n1"), limit = 2, viewport = viewport)
+        assertTrue(pool.isActive(card))
+        assertEquals(activation, pool.activationOf(card))
+        assertTrue(disposed.isEmpty())
+
+        // Card moves far beyond the keep-alive margin: hibernates and disposes mount.
+        pool.updateBounds(card, -1600f, -1200f)
+        pool.reconcileVisible(setOf("n1"), limit = 2, viewport = viewport)
+        assertFalse(pool.isActive(card))
+        assertEquals(listOf(card), disposed)
+    }
+
+    @Test
+    fun imeViewportShrinkPreservesActiveCardsEvenWhenPushedOffscreen() {
+        val pool = CardPoolManager()
+        val card = CardKey.of("conv:n1:m1:0", 0, "<div>Card</div>")
+        val disposed = mutableListOf<CardKey>()
+        val nodeIndex = mapOf("n0" to 0, "n1" to 1, "n2" to 2)
+        val activeMessages = setOf("m0", "m1", "m2")
+
+        pool.registerCandidate(card, depth = 1)
+        pool.updateBounds(card, 300f, 700f)
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n1", "n2"),
+            limit = 2,
+            viewport = VerticalBounds(200f, 1800f),
+            nodeIndexById = nodeIndex,
+            activeMessageIds = activeMessages,
+        )
+        val activation = checkNotNull(pool.activationOf(card))
+        assertTrue(pool.mount(card, activation) { disposed += card })
+
+        // IME pops up while editing n2: viewport shrinks and LazyColumn recycles n1 off-screen.
+        pool.detachCandidate(card)
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n2"),
+            limit = 2,
+            viewport = VerticalBounds(200f, 950f),
+            keepAliveMarginPx = 2400f,
+            nodeIndexById = nodeIndex,
+            activeMessageIds = activeMessages,
+            preserveActiveDuringIme = true,
+        )
+        assertTrue(pool.isActive(card))
+        assertTrue(pool.isDetached(card))
+        assertEquals(activation, pool.activationOf(card))
+        assertTrue(disposed.isEmpty())
+
+        // IME closes and n1 re-enters composition with the exact same activation token.
+        pool.registerCandidate(card, depth = 1)
+        pool.updateBounds(card, 300f, 700f)
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n1", "n2"),
+            limit = 2,
+            viewport = VerticalBounds(200f, 1800f),
+            nodeIndexById = nodeIndex,
+            activeMessageIds = activeMessages,
+            preserveActiveDuringIme = false,
+        )
+        assertTrue(pool.isActive(card))
+        assertFalse(pool.isDetached(card))
+        assertEquals(activation, pool.activationOf(card))
+        assertTrue(disposed.isEmpty())
+    }
+
+    @Test
+    fun detachedActiveCardSurvivesNearbyScrollAndHibernatesWhenFarAway() {
+        val pool = CardPoolManager()
+        val card = CardKey.of("conv:n1:m1:0", 0, "<div>Card</div>")
+        val disposed = mutableListOf<CardKey>()
+        val nodeIndex = (0..12).associate { "n$it" to it }
+        val activeMessages = (0..12).map { "m$it" }.toSet()
+        val viewport = VerticalBounds(200f, 1200f)
+
+        pool.registerCandidate(card, depth = 11)
+        pool.updateBounds(card, 300f, 600f)
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n1", "n2"),
+            limit = 2,
+            viewport = viewport,
+            nodeIndexById = nodeIndex,
+            activeMessageIds = activeMessages,
+            keepAliveNodeDistance = 4,
+        )
+        val activation = checkNotNull(pool.activationOf(card))
+        assertTrue(pool.mount(card, activation) { disposed += card })
+
+        // Scrolled 4 nodes away (within keepAliveNodeDistance = 4): stays alive detached.
+        pool.detachCandidate(card)
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n5", "n6"),
+            limit = 2,
+            viewport = viewport,
+            nodeIndexById = nodeIndex,
+            activeMessageIds = activeMessages,
+            keepAliveNodeDistance = 4,
+        )
+        assertTrue(pool.isActive(card))
+        assertTrue(pool.isDetached(card))
+        assertTrue(disposed.isEmpty())
+
+        // Scrolled 5 nodes away (beyond keepAliveNodeDistance = 4): hibernates and disposes.
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n6", "n7"),
+            limit = 2,
+            viewport = viewport,
+            nodeIndexById = nodeIndex,
+            activeMessageIds = activeMessages,
+            keepAliveNodeDistance = 4,
+        )
+        assertFalse(pool.isActive(card))
+        assertFalse(pool.isDetached(card))
+        assertEquals(listOf(card), disposed)
+    }
+
+    @Test
+    fun detachedCardIsReleasedImmediatelyWhenDeletedOrBranchSwitched() {
+        val pool = CardPoolManager()
+        val cardA = CardKey.of("conv:n1:m1a:0", 0, "<div>A</div>")
+        val cardB = CardKey.of("conv:n2:m2:0", 0, "<div>B</div>")
+        val disposed = mutableListOf<CardKey>()
+        val viewport = VerticalBounds(0f, 1000f)
+
+        pool.registerCandidate(cardA, depth = 1)
+        pool.registerCandidate(cardB, depth = 0)
+        pool.updateBounds(cardA, 100f, 300f)
+        pool.updateBounds(cardB, 400f, 600f)
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n1", "n2"),
+            limit = 2,
+            viewport = viewport,
+            nodeIndexById = mapOf("n1" to 0, "n2" to 1, "n3" to 2),
+            activeMessageIds = setOf("m1a", "m2", "m3"),
+        )
+        assertTrue(pool.mount(cardA, checkNotNull(pool.activationOf(cardA))) { disposed += cardA })
+        assertTrue(pool.mount(cardB, checkNotNull(pool.activationOf(cardB))) { disposed += cardB })
+
+        pool.detachCandidate(cardA)
+        pool.detachCandidate(cardB)
+
+        // Branch switch on n1 (m1a -> m1b) and deletion of n2.
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n3"),
+            limit = 2,
+            viewport = viewport,
+            nodeIndexById = mapOf("n1" to 0, "n3" to 1),
+            activeMessageIds = setOf("m1b", "m3"),
+        )
+        assertFalse(pool.isActive(cardA))
+        assertFalse(pool.isActive(cardB))
+        assertEquals(setOf(cardA, cardB), disposed.toSet())
+    }
+
+    @Test
+    fun visibleAndManualCardsEvictDetachedCardsBeforeOnscreenCards() {
+        val pool = CardPoolManager()
+        val detachedCard = CardKey.of("conv:n1:m1:0", 0, "<div>Detached</div>")
+        val onscreenCard = CardKey.of("conv:n2:m2:0", 0, "<div>Onscreen</div>")
+        val manualCard = CardKey.of("conv:n3:m3:0", 0, "<div>Manual</div>")
+        val disposed = mutableListOf<CardKey>()
+        val nodeIndex = mapOf("n1" to 0, "n2" to 1, "n3" to 2)
+        val activeMessages = setOf("m1", "m2", "m3")
+        val viewport = VerticalBounds(0f, 1000f)
+
+        pool.registerCandidate(detachedCard, depth = 2)
+        pool.registerCandidate(onscreenCard, depth = 1)
+        pool.updateBounds(detachedCard, 100f, 300f)
+        pool.updateBounds(onscreenCard, 400f, 600f)
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n1", "n2"),
+            limit = 2,
+            viewport = viewport,
+            nodeIndexById = nodeIndex,
+            activeMessageIds = activeMessages,
+        )
+        assertTrue(pool.mount(detachedCard, checkNotNull(pool.activationOf(detachedCard))) { disposed += detachedCard })
+        assertTrue(pool.mount(onscreenCard, checkNotNull(pool.activationOf(onscreenCard))) { disposed += onscreenCard })
+
+        // Touch detachedCard so it is MORE recent in LRU, then detach it.
+        pool.touch(detachedCard)
+        pool.detachCandidate(detachedCard)
+
+        // Manually activating a third card evicts the detached off-screen card, keeping the on-screen card.
+        pool.activateManual(manualCard, limit = 2, depth = 0)
+        assertFalse(pool.isActive(detachedCard))
+        assertTrue(pool.isActive(onscreenCard))
+        assertTrue(pool.isActive(manualCard))
+        assertEquals(listOf(detachedCard), disposed)
+
+        // disposeAll cleans up every remaining mounted card.
+        assertTrue(pool.mount(manualCard, checkNotNull(pool.activationOf(manualCard))) { disposed += manualCard })
+        pool.disposeAll()
+        assertFalse(pool.isActive(onscreenCard))
+        assertFalse(pool.isActive(manualCard))
+        assertEquals(setOf(detachedCard, onscreenCard, manualCard), disposed.toSet())
+    }
 }
