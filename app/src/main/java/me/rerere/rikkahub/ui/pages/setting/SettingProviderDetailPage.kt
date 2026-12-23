@@ -61,6 +61,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -70,6 +71,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -97,6 +99,7 @@ import me.rerere.ai.registry.ModelRegistry
 import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Connect
@@ -485,25 +488,41 @@ private fun ModelList(
     // 增删、排序已添加的模型不影响远端列表，去掉 models 再作为 key，避免每次编辑都重新请求
     val listKey = remember(providerSetting) { providerSetting.copyProvider(models = emptyList()) }
     var refreshCount by remember { mutableIntStateOf(0) }
-    val remoteModels by produceState(RemoteModels(), listKey, refreshCount) {
-        value = value.copy(loading = true, error = null)
-        value = try {
-            val models = providerManager.getProviderByType(listKey)
-                .listModels(listKey)
-                .sortedBy { it.modelId }
-            RemoteModels(models = models)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            e.printStackTrace()
-            // 失败时保留上次拿到的列表
-            value.copy(loading = false, error = e)
+    val remoteModels by key(listKey) {
+        produceState(RemoteModels(), refreshCount) {
+            value = value.copy(loading = true, error = null)
+            value = try {
+                val models = providerManager.getProviderByType(listKey)
+                    .listModels(listKey)
+                    .sortedBy { it.modelId }
+                RemoteModels(models = models)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.printStackTrace()
+                // 失败时保留上次拿到的列表
+                value.copy(loading = false, error = e)
+            }
         }
     }
+    val catalog = remoteModels
+    val missingModels = remember(providerSetting.models, catalog) {
+        if (catalog.loading || catalog.error != null) {
+            emptyList()
+        } else {
+            findMissingProviderModels(providerSetting.models, catalog.models.map { it.modelId })
+        }
+    }
+    val missingModelIds = remember(missingModels) { missingModels.mapTo(mutableSetOf()) { it.id } }
+    var warningExpanded by rememberSaveable(providerSetting.id.toString()) { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
     val reorderableLazyListState = rememberReorderableLazyListState(lazyListState) { from, to ->
-        onUpdateProvider(providerSetting.moveMove(from.index, to.index))
+        val fromIndex = providerSetting.models.indexOfFirst { it.id == from.key }
+        val toIndex = providerSetting.models.indexOfFirst { it.id == to.key }
+        if (fromIndex >= 0 && toIndex >= 0) {
+            onUpdateProvider(providerSetting.moveMove(fromIndex, toIndex))
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -527,6 +546,15 @@ private fun ModelList(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 state = lazyListState
             ) {
+                if (missingModels.isNotEmpty()) {
+                    item(key = "missing-provider-models") {
+                        MissingProviderModelsWarning(
+                            models = missingModels,
+                            expanded = warningExpanded,
+                            onToggle = { warningExpanded = !warningExpanded },
+                        )
+                    }
+                }
                 items(providerSetting.models, key = { it.id }) { item ->
                     ReorderableItem(
                         state = reorderableLazyListState,
@@ -534,6 +562,7 @@ private fun ModelList(
                     ) { isDragging ->
                         ModelCard(
                             model = item,
+                            missingFromCatalog = item.id in missingModelIds,
                             onDelete = {
                                 onUpdateProvider(providerSetting.delModel(item))
                             },
@@ -569,6 +598,53 @@ private fun ModelList(
                 onUpdateProvider = onUpdateProvider
             )
         }
+    }
+}
+
+internal fun findMissingProviderModels(addedModels: List<Model>, remoteModelIds: Collection<String>): List<Model> {
+    val catalogIds = remoteModelIds.filterTo(mutableSetOf(), String::isNotBlank)
+    if (catalogIds.isEmpty()) return emptyList()
+    return addedModels.filter { it.modelId.isNotBlank() && it.modelId !in catalogIds }
+}
+
+@Composable
+private fun MissingProviderModelsWarning(
+    models: List<Model>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val warningColors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+    CardGroup {
+        item(
+            onClick = onToggle,
+            colors = warningColors,
+            leadingContent = { Icon(HugeIcons.Alert02, contentDescription = null) },
+            trailingContent = {
+                Icon(
+                    HugeIcons.ArrowDown01,
+                    contentDescription = stringResource(if (expanded) R.string.ex_card_collapse else R.string.ex_card_expand),
+                    modifier = Modifier.rotate(if (expanded) 180f else 0f),
+                )
+            },
+            headlineContent = {
+                Text(stringResource(R.string.setting_provider_page_missing_models, models.size))
+            },
+            supportingContent = {
+                AnimatedVisibility(expanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.setting_provider_page_missing_models_description))
+                        models.fastForEach { model ->
+                            Column {
+                                Text(model.displayName.ifBlank { model.modelId }, style = MaterialTheme.typography.bodyMedium)
+                                if (model.displayName.isNotBlank() && model.displayName != model.modelId) {
+                                    Text(model.modelId, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -1273,6 +1349,7 @@ private fun ModelContextLengthSelector(
 @Composable
 private fun ModelCard(
     model: Model,
+    missingFromCatalog: Boolean,
     modifier: Modifier = Modifier,
     onDelete: () -> Unit,
     onEdit: (Model) -> Unit,
@@ -1413,6 +1490,11 @@ private fun ModelCard(
                     ModelTypeTag(model = model)
                     ModelModalityTag(model = model)
                     ModelAbilityTag(model = model)
+                    if (missingFromCatalog) {
+                        Tag(type = TagType.WARNING) {
+                            Text(stringResource(R.string.setting_provider_page_model_unlisted))
+                        }
+                    }
                 }
             }
 

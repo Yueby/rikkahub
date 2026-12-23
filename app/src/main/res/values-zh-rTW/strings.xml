@@ -130,6 +130,8 @@
   <string name="assistant_page_stream_output_desc">是否啟用訊息的串流輸出</string>
   <string name="assistant_page_strict">嚴謹</string>
   <string name="assistant_page_system_prompt">系統提示詞</string>
+  <string name="assistant_page_compress_prompt">自訂壓縮指令</string>
+  <string name="assistant_page_compress_prompt_hint">在內建摘要結構上補充指令，例如保留劇情連貫性、角色狀態或關鍵決定。</string>
   <string name="assistant_page_tab_basic">基本設定</string>
   <string name="assistant_page_tab_extensions">擴充功能</string>
   <string name="assistant_page_tab_local_tools">本地工具</string>
@@ -709,6 +711,8 @@
   <string name="setting_mcp_page_delete_header">刪除請求頭</string>
   <string name="setting_mcp_page_enable">啟用</string>
   <string name="setting_mcp_page_enable_desc">是否啟用此MCP伺服器</string>
+  <string name="setting_mcp_page_forward_instructions">轉送伺服器指令</string>
+  <string name="setting_mcp_page_forward_instructions_desc">向模型提供此 MCP 伺服器的工具使用指南。僅為你信任的伺服器啟用。</string>
   <string name="setting_mcp_page_header_name">請求頭名稱</string>
   <string name="setting_mcp_page_header_name_placeholder">例如：Authorization</string>
   <string name="setting_mcp_page_header_value">請求頭值</string>
@@ -901,6 +905,9 @@
   <string name="setting_provider_page_model_name">模型名稱</string>
   <string name="setting_provider_page_model_type">模型類型</string>
   <string name="setting_provider_page_models">模型</string>
+  <string name="setting_provider_page_missing_models">已新增但未在目錄中找到的模型（%1$d 個）</string>
+  <string name="setting_provider_page_missing_models_description">這些模型可能已下架、改名，或目前的憑證無權存取。</string>
+  <string name="setting_provider_page_model_unlisted">未在目錄中找到</string>
   <string name="setting_provider_page_name">名稱</string>
   <string name="setting_provider_page_no_models">暫無模型</string>
   <string name="setting_provider_page_no_permission">沒有權限</string>
@@ -1965,7 +1972,11 @@
   <string name="profile_page_tools">工具</string>
   <string name="setting_page_im_mode">IM 模式</string>
   <string name="setting_page_im_mode_desc">在主畫面顯示所有對話，而不依助理分開顯示</string>
-  <string name="chat_page_select_messages_to_export">選擇要匯出的訊息</string>
+  <string name="chat_page_select_messages">選擇訊息</string>
+  <string name="chat_page_delete_selected_messages">刪除選取的 %1$d 則訊息？</string>
+  <string name="chat_page_delete_selected_branches_hint">預設僅刪除選取的分支，保留其他分支。</string>
+  <string name="chat_page_delete_selected_whole_turns">刪除整輪訊息及其所有分支</string>
+  <string name="chat_page_delete_messages_blocked_generating">請先停止生成，再刪除訊息。</string>
   <string name="chat_page_open_conversation_list">對話列表</string>
   <string name="chat_page_new_conversation">新對話</string>
   <string name="clear">清除</string>

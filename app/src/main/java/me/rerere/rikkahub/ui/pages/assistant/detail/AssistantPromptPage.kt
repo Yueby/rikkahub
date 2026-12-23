@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.key
@@ -152,6 +153,8 @@ private fun AssistantPromptContent(
 ) {
     val context = LocalContext.current
     val templateTransformer = koinInject<TemplateTransformer>()
+    val currentAssistant by rememberUpdatedState(assistant)
+    val updateAssistant by rememberUpdatedState(onUpdate)
 
     Column(
         modifier = Modifier
@@ -174,11 +177,10 @@ private fun AssistantPromptContent(
                 }
                 LaunchedEffect(Unit) {
                     snapshotFlow { systemPromptValue.text }.collect {
-                        onUpdate(
-                            assistant.copy(
-                                systemPrompt = it.toString()
-                            )
-                        )
+                        val prompt = it.toString()
+                        if (prompt != currentAssistant.systemPrompt) {
+                            updateAssistant(currentAssistant.copy(systemPrompt = prompt))
+                        }
                     }
                 }
 
@@ -230,6 +232,20 @@ private fun AssistantPromptContent(
                     Text(stringResource(R.string.assistant_page_allow_conversation_system_prompt))
                 },
             )
+        }
+
+        CardGroup {
+            formItem {
+                OutlinedTextField(
+                    value = assistant.compressPrompt,
+                    onValueChange = { onUpdate(assistant.copy(compressPrompt = it)) },
+                    label = { Text(stringResource(R.string.assistant_page_compress_prompt)) },
+                    placeholder = { Text(stringResource(R.string.assistant_page_compress_prompt_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4,
+                    maxLines = 10,
+                )
+            }
         }
 
         CardGroup {

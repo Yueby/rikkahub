@@ -97,6 +97,7 @@ fun ChatList(
     onEdit: (UIMessage) -> Unit = {},
     onForkMessage: (UIMessage) -> Unit = {},
     onDelete: (UIMessage) -> Unit = {},
+    onDeleteSelected: () -> Unit,
     onUpdateMessage: (MessageNode) -> Unit = {},
     onClickSuggestion: (String) -> Unit = {},
     onTranslate: ((UIMessage, java.util.Locale) -> Unit)? = null,
@@ -167,6 +168,7 @@ fun ChatList(
                     onEdit = onEdit,
                     onForkMessage = onForkMessage,
                     onDelete = onDelete,
+                    onDeleteSelected = onDeleteSelected,
                     onUpdateMessage = onUpdateMessage,
                     onClickSuggestion = onClickSuggestion,
                     onTranslate = onTranslate,
@@ -241,6 +243,7 @@ private fun ChatListNormal(
     onEdit: (UIMessage) -> Unit,
     onForkMessage: (UIMessage) -> Unit,
     onDelete: (UIMessage) -> Unit,
+    onDeleteSelected: () -> Unit,
     onUpdateMessage: (MessageNode) -> Unit,
     onClickSuggestion: (String) -> Unit,
     onTranslate: ((UIMessage, java.util.Locale) -> Unit)?,
@@ -482,6 +485,8 @@ private fun ChatListNormal(
             ChatSelectionToolbar(
                 state = selectionState,
                 allIds = conversation.messageNodes.map { it.id },
+                onDelete = onDeleteSelected,
+                canDelete = !loading,
                 onConfirm = {
                     selectionState.selecting = false
                     if (conversation.messageNodes.any { it.id in selectedItems }) {

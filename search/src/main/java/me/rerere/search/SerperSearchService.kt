@@ -16,7 +16,6 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.search.SearchResult.SearchResultItem
 import me.rerere.search.SearchService.Companion.httpClient
 import me.rerere.search.SearchService.Companion.json
-import me.rerere.search.SearchService.Companion.keyRoulette
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
@@ -55,14 +54,13 @@ object SerperSearchService : SearchService<SearchServiceOptions.SerperOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.SerperOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
 
             val body = buildJsonObject {
                 put("q", query)
                 put("num", commonOptions.resultSize)
             }
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
 
             val request = Request.Builder()
                 .url("https://google.serper.dev/search")
@@ -71,31 +69,25 @@ object SerperSearchService : SearchService<SearchServiceOptions.SerperOptions> {
                 .addHeader("Content-Type", "application/json")
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string()
-                val searchResponse = json.decodeFromString<SerperSearchResponse>(responseBody)
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string()
+            val searchResponse = json.decodeFromString<SerperSearchResponse>(responseBody)
 
-                val answer = searchResponse.answerBox?.let { it.answer ?: it.snippet }
-                    ?: searchResponse.knowledgeGraph?.description
+            val answer = searchResponse.answerBox?.let { it.answer ?: it.snippet }
+                ?: searchResponse.knowledgeGraph?.description
 
-                val items = searchResponse.organic.map { result ->
-                    SearchResultItem(
-                        title = result.title,
-                        url = result.link,
-                        text = result.snippet ?: ""
-                    )
-                }
-
-                return@withContext Result.success(
-                    SearchResult(
-                        answer = answer,
-                        items = items
-                    )
+            val items = searchResponse.organic.map { result ->
+                SearchResultItem(
+                    title = result.title,
+                    url = result.link,
+                    text = result.snippet ?: ""
                 )
-            } else {
-                error("Serper search failed with code ${response.code}: ${response.message}")
             }
+
+            SearchResult(
+                answer = answer,
+                items = items
+            )
         }
     }
 

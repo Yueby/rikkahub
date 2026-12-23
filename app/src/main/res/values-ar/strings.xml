@@ -144,6 +144,8 @@
   <string name="assistant_page_stream_output_desc">ما إذا كان سيتم تفعيل بث الإخراج للرسائل</string>
   <string name="assistant_page_strict">صارم</string>
   <string name="assistant_page_system_prompt">مطالبة النظام</string>
+  <string name="assistant_page_compress_prompt">تعليمات ضغط مخصصة</string>
+  <string name="assistant_page_compress_prompt_hint">أضف تعليمات إلى تنسيق الملخص المدمج، مثل الحفاظ على تسلسل الأحداث أو حالات الشخصيات أو القرارات الرئيسية.</string>
   <string name="assistant_page_tab_basic">الإعدادات الأساسية</string>
   <string name="assistant_page_tab_extensions">الإضافات</string>
   <string name="assistant_page_tab_local_tools">الأدوات المحلية</string>
@@ -861,6 +863,8 @@
   <string name="setting_mcp_page_delete_header">حذف الترويسة</string>
   <string name="setting_mcp_page_enable">تفعيل</string>
   <string name="setting_mcp_page_enable_desc">ما إذا كان سيتم تفعيل خادم MCP هذا</string>
+  <string name="setting_mcp_page_forward_instructions">إرسال إرشادات الخادم</string>
+  <string name="setting_mcp_page_forward_instructions_desc">شارك إرشادات استخدام الأدوات من خادم MCP هذا مع النموذج. فعّل هذا الخيار للخوادم التي تثق بها فقط.</string>
   <string name="setting_mcp_page_header_name">اسم الترويسة</string>
   <string name="setting_mcp_page_header_name_placeholder">مثال: Authorization</string>
   <string name="setting_mcp_page_header_value">قيمة الترويسة</string>
@@ -1074,6 +1078,9 @@
   <string name="setting_provider_page_model_name">اسم النموذج</string>
   <string name="setting_provider_page_model_type">نوع النموذج</string>
   <string name="setting_provider_page_models">النماذج</string>
+  <string name="setting_provider_page_missing_models">نماذج مضافة غير موجودة في القائمة (%1$d)</string>
+  <string name="setting_provider_page_missing_models_description">ربما أُوقفت هذه النماذج أو تغيّرت أسماؤها، أو لا تسمح بيانات الاعتماد الحالية بالوصول إليها.</string>
+  <string name="setting_provider_page_model_unlisted">غير موجود في القائمة</string>
   <string name="setting_provider_page_name">الاسم</string>
   <string name="setting_provider_page_no_models">لا توجد نماذج</string>
   <string name="setting_provider_page_no_permission">لا توجد صلاحية</string>
@@ -1965,7 +1972,11 @@
   <string name="profile_page_tools">أدوات</string>
   <string name="setting_page_im_mode">وضع المراسلة الفورية</string>
   <string name="setting_page_im_mode_desc">عرض جميع الدردشات على الشاشة الرئيسية بدلاً من فصلها حسب المساعد</string>
-  <string name="chat_page_select_messages_to_export">حدد الرسائل المراد تصديرها</string>
+  <string name="chat_page_select_messages">حدد الرسائل</string>
+  <string name="chat_page_delete_selected_messages">حذف الرسائل المحددة (%1$d)؟</string>
+  <string name="chat_page_delete_selected_branches_hint">افتراضيًا، تُحذف الفروع المحددة فقط وتبقى الفروع الأخرى.</string>
+  <string name="chat_page_delete_selected_whole_turns">حذف الأدوار كاملةً، بما فيها جميع الفروع</string>
+  <string name="chat_page_delete_messages_blocked_generating">أوقف التوليد قبل حذف الرسائل.</string>
   <string name="chat_page_open_conversation_list">قائمة المحادثات</string>
   <string name="chat_page_new_conversation">محادثة جديدة</string>
   <string name="clear">مسح</string>

@@ -18,7 +18,6 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.search.SearchResult.SearchResultItem
 import me.rerere.search.SearchService.Companion.httpClient
 import me.rerere.search.SearchService.Companion.json
-import me.rerere.search.SearchService.Companion.keyRoulette
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
@@ -66,7 +65,7 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.LinkUpOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
             val body = buildJsonObject {
                 put("q", JsonPrimitive(query))
@@ -74,7 +73,6 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
                 put("outputType", JsonPrimitive("sourcedAnswer"))
                 put("includeImages", JsonPrimitive("false"))
             }
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
 
             val request = Request.Builder()
                 .url("https://api.linkup.so/v1/search")
@@ -85,27 +83,21 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
 
             Log.i(TAG, "search: $query")
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string().let {
-                    json.decodeFromString<LinkUpSearchResponse>(it)
-                }
-
-                return@withContext Result.success(
-                    SearchResult(
-                        answer = responseBody.answer,
-                        items = responseBody.sources.take(commonOptions.resultSize).map {
-                            SearchResultItem(
-                                title = it.name,
-                                url = it.url,
-                                text = it.snippet
-                            )
-                        }
-                    )
-                )
-            } else {
-                error("response failed #${response.code}: ${response.body?.string()}")
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string().let {
+                json.decodeFromString<LinkUpSearchResponse>(it)
             }
+
+            SearchResult(
+                answer = responseBody.answer,
+                items = responseBody.sources.take(commonOptions.resultSize).map {
+                    SearchResultItem(
+                        title = it.name,
+                        url = it.url,
+                        text = it.snippet
+                    )
+                }
+            )
         }
     }
 
@@ -114,7 +106,7 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.LinkUpOptions
     ): Result<ScrapedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val url = params["url"]?.jsonPrimitive?.content ?: error("url is required")
             val body = buildJsonObject {
                 put("url", JsonPrimitive(url))
@@ -122,7 +114,6 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
                 put("renderJs", JsonPrimitive(false))
                 put("extractImages", JsonPrimitive(false))
             }
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
 
             val request = Request.Builder()
                 .url("https://api.linkup.so/v1/fetch")
@@ -131,25 +122,19 @@ object LinkUpService : SearchService<SearchServiceOptions.LinkUpOptions> {
                 .addHeader("Content-Type", "application/json")
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string().let {
-                    json.decodeFromString<LinkUpFetchResponse>(it)
-                }
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string().let {
+                json.decodeFromString<LinkUpFetchResponse>(it)
+            }
 
-                return@withContext Result.success(
-                    ScrapedResult(
-                        urls = listOf(
-                            ScrapedResultUrl(
-                                url = url,
-                                content = responseBody.markdown
-                            )
-                        )
+            ScrapedResult(
+                urls = listOf(
+                    ScrapedResultUrl(
+                        url = url,
+                        content = responseBody.markdown
                     )
                 )
-            } else {
-                error("response failed #${response.code}: ${response.body?.string()}")
-            }
+            )
         }
     }
 

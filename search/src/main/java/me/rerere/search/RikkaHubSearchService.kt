@@ -45,7 +45,7 @@ object RikkaHubSearchService : SearchService<SearchServiceOptions.RikkaHubOption
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.RikkaHubOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
             val body = buildJsonObject {
                 put("q", JsonPrimitive(query))
@@ -57,33 +57,27 @@ object RikkaHubSearchService : SearchService<SearchServiceOptions.RikkaHubOption
             val request = Request.Builder()
                 .url("https://api.rikka-ai.com/v1/search")
                 .post(body.toString().toRequestBody())
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .addHeader("Content-Type", "application/json")
                 .build()
 
             Log.i(TAG, "search: $query")
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string().let {
-                    json.decodeFromString<RikkaHubSearchResponse>(it)
-                }
-
-                return@withContext Result.success(
-                    SearchResult(
-                        answer = responseBody.answer,
-                        items = responseBody.sources.take(commonOptions.resultSize).map {
-                            SearchResultItem(
-                                title = it.name,
-                                url = it.url,
-                                text = it.snippet
-                            )
-                        }
-                    )
-                )
-            } else {
-                error("response failed #${response.code}: ${response.body?.string()}")
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string().let {
+                json.decodeFromString<RikkaHubSearchResponse>(it)
             }
+
+            SearchResult(
+                answer = responseBody.answer,
+                items = responseBody.sources.take(commonOptions.resultSize).map {
+                    SearchResultItem(
+                        title = it.name,
+                        url = it.url,
+                        text = it.snippet
+                    )
+                }
+            )
         }
     }
 

@@ -244,24 +244,25 @@ class SkillManager(
         }
         return null
     }
+}
 
-    /** 解析技能目录；无法识别时为 [InvalidSkillException]，读文件失败时为 IO 异常 */
-    private fun parseSkillDir(skillDir: File, builtin: Boolean): Result<SkillMetadata> = runCatching {
-        val skillFile = skillDir.resolve("SKILL.md")
-        if (!skillFile.isFile) throw InvalidSkillException(InvalidSkillReason.MissingSkillMd)
-        val frontmatter = SkillFrontmatterParser.parse(skillFile.readText())
-        val name = frontmatter["name"]?.takeIf { it.isNotBlank() }
-            ?: throw InvalidSkillException(InvalidSkillReason.MissingName)
-        val description = frontmatter["description"]?.takeIf { it.isNotBlank() }
-            ?: throw InvalidSkillException(InvalidSkillReason.MissingDescription)
-        SkillMetadata(
-            name = name,
-            description = description,
-            compatibility = frontmatter["compatibility"],
-            skillDir = skillDir,
-            builtin = builtin,
-        )
-    }
+/** 解析技能目录；无法识别时为 [InvalidSkillException]，读文件失败时为 IO 异常 */
+internal fun parseSkillDir(skillDir: File, builtin: Boolean): Result<SkillMetadata> = runCatching {
+    val skillFile = skillDir.resolve("SKILL.md")
+    if (!skillFile.isFile) throw InvalidSkillException(InvalidSkillReason.MissingSkillMd)
+    val frontmatter = SkillFrontmatterParser.parse(skillFile.readText())
+    val name = frontmatter["name"]?.takeIf { it.isNotBlank() }
+        ?: throw InvalidSkillException(InvalidSkillReason.MissingName)
+    val description = frontmatter["description"]?.takeIf { it.isNotBlank() }
+        ?: throw InvalidSkillException(InvalidSkillReason.MissingDescription)
+    SkillMetadata(
+        name = name,
+        description = description,
+        compatibility = frontmatter["compatibility"],
+        skillDir = skillDir,
+        builtin = builtin,
+        disableModelInvocation = frontmatter.isTrue("disable-model-invocation"),
+    )
 }
 
 /** 用户技能目录下无法识别为技能的目录 */
@@ -286,6 +287,7 @@ data class SkillMetadata(
     val skillDir: File,
     /** 内置技能，来自 assets 解压，只读 */
     val builtin: Boolean = false,
+    val disableModelInvocation: Boolean = false,
 ) {
     val skillFile: File get() = skillDir.resolve("SKILL.md")
 }

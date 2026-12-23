@@ -376,10 +376,16 @@ internal fun FilesPicker(
 
     // Compress Context Dialog
     if (showCompressDialog) {
-        CompressContextDialog(onDismiss = {
-            onShowCompressDialogChange(false)
-            onDismiss()
-        }, onConfirm = onCompressContext)
+        androidx.compose.runtime.key(assistant.id) {
+            CompressContextDialog(
+                initialPrompt = assistant.compressPrompt,
+                onDismiss = {
+                    onShowCompressDialogChange(false)
+                    onDismiss()
+                },
+                onConfirm = onCompressContext,
+            )
+        }
     }
 }
 

@@ -14,6 +14,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -373,6 +374,22 @@ class ChatVM(
     fun deleteMessage(message: UIMessage) {
         viewModelScope.launch {
             chatService.deleteMessage(_conversationId, message)
+        }
+    }
+
+    fun deleteMessages(messageIds: Set<Uuid>, deleteWholeNode: Boolean, onFinished: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val conversationId = _conversationId
+            try {
+                chatService.deleteMessages(conversationId, messageIds, deleteWholeNode)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                chatService.addError(e, conversationId, title = context.getString(R.string.error_title_operation))
+                onFinished(false)
+                return@launch
+            }
+            onFinished(true)
         }
     }
 

@@ -55,7 +55,7 @@ object BochaSearchService : SearchService<SearchServiceOptions.BochaOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.BochaOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
 
             val body = buildJsonObject {
@@ -67,40 +67,27 @@ object BochaSearchService : SearchService<SearchServiceOptions.BochaOptions> {
             val request = Request.Builder()
                 .url("https://api.bochaai.com/v1/web-search")
                 .post(json.encodeToString(body).toRequestBody("application/json".toMediaType()))
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .addHeader("Content-Type", "application/json")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (response.isSuccessful) {
-                val bodyRaw = response.body.string()
-                val bochaResponse = runCatching {
-                    json.decodeFromString<BochaResponse>(bodyRaw)
-                }.onFailure {
-                    it.printStackTrace()
-                    println(bodyRaw)
-                    error("Failed to decode response: $bodyRaw")
-                }.getOrThrow()
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val bodyRaw = response.body.string()
+            val bochaResponse = json.decodeFromString<BochaResponse>(bodyRaw)
 
-                if (bochaResponse.code != 200) {
-                    error("Bocha API error: ${bochaResponse.msg ?: "Unknown error"}")
-                }
-
-                return@withContext Result.success(
-                    SearchResult(
-                        items = bochaResponse.data?.webPages?.value?.map {
-                            SearchResultItem(
-                                title = it.name,
-                                url = it.url,
-                                text = it.summary ?: it.snippet,
-                            )
-                        } ?: emptyList()
-                    )
-                )
-            } else {
-                println(response.body.string())
-                error("response failed #${response.code}")
+            if (bochaResponse.code != 200) {
+                throw searchStatusFailure(bochaResponse.code, bochaResponse.msg ?: bochaResponse.message.orEmpty())
             }
+
+            SearchResult(
+                items = bochaResponse.data?.webPages?.value?.map {
+                    SearchResultItem(
+                        title = it.name,
+                        url = it.url,
+                        text = it.summary ?: it.snippet,
+                    )
+                } ?: emptyList()
+            )
         }
     }
 
@@ -121,7 +108,8 @@ object BochaSearchService : SearchService<SearchServiceOptions.BochaOptions> {
         @SerialName("msg")
         val msg: String? = null,
         @SerialName("data")
-        val data: BochaData? = null
+        val data: BochaData? = null,
+        val message: String? = null,
     )
 
     @Serializable

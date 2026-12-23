@@ -7,6 +7,7 @@ import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.uuid.Uuid
@@ -37,6 +38,69 @@ class ConversationMessagesTest {
     @Test
     fun `deleting a missing message returns null`() {
         assertNull(conversationOf(UIMessage.user("hi").toMessageNode()).deleteMessage(Uuid.random()))
+    }
+
+    @Test
+    fun `batch deleting branches keeps sibling attachments and only removes favorites of empty nodes`() {
+        val sharedFile = "file:///shared.png"
+        val selectedFile = "file:///selected.png"
+        val siblingFile = "file:///sibling.png"
+        val userNode = messageWithImages(sharedFile).toMessageNode()
+        val sibling = messageWithImages(siblingFile, sharedFile)
+        val selected = messageWithImages(selectedFile)
+        val replyNode = MessageNode(messages = listOf(sibling, selected), selectIndex = 1, isFavorite = true)
+        val conversation = conversationOf(userNode, replyNode)
+
+        val updated = conversation.withoutMessages(setOf(userNode.currentMessage.id, selected.id))
+
+        assertEquals(listOf(replyNode.copy(messages = listOf(sibling), selectIndex = 0)), updated.messageNodes)
+        assertEquals(listOf(userNode.id), updated.removedNodeIdsSince(conversation))
+        assertEquals(setOf(selectedFile), updated.unreferencedFileUrlsSince(conversation))
+    }
+
+    @Test
+    fun `batch deleting whole turns removes all branches and protects shared and queued attachments`() {
+        val selectedFile = "file:///selected.png"
+        val siblingFile = "file:///sibling.png"
+        val sharedFile = "file:///shared.png"
+        val queuedFile = "file:///queued.png"
+        val userNode = messageWithImages(queuedFile).toMessageNode()
+        val selected = messageWithImages(selectedFile)
+        val replyNode = MessageNode(messages = listOf(selected, messageWithImages(siblingFile, sharedFile)))
+        val retainedNode = messageWithImages(sharedFile).toMessageNode()
+        val conversation = conversationOf(userNode, replyNode, retainedNode)
+
+        val updated = conversation.withoutMessages(
+            setOf(userNode.currentMessage.id, selected.id),
+            deleteWholeNode = true,
+        )
+
+        assertEquals(listOf(retainedNode), updated.messageNodes)
+        assertEquals(listOf(userNode.id, replyNode.id), updated.removedNodeIdsSince(conversation))
+        assertEquals(
+            setOf(selectedFile, siblingFile),
+            updated.unreferencedFileUrlsSince(conversation, setOf(queuedFile))
+        )
+    }
+
+    @Test
+    fun `batch deleting an earlier branch preserves the active reply`() {
+        val first = UIMessage.assistant("first")
+        val active = UIMessage.assistant("active")
+        val last = UIMessage.assistant("last")
+        val node = MessageNode(messages = listOf(first, active, last), selectIndex = 1)
+
+        val updated = conversationOf(node).withoutMessages(setOf(first.id))
+
+        assertEquals(listOf(active), updated.currentMessages)
+    }
+
+    @Test
+    fun `batch deleting with no matching messages leaves the conversation untouched`() {
+        val conversation = conversationOf(UIMessage.user("hi").toMessageNode())
+
+        assertSame(conversation, conversation.withoutMessages(emptySet()))
+        assertSame(conversation, conversation.withoutMessages(setOf(Uuid.random()), deleteWholeNode = true))
     }
 
     @Test
@@ -126,7 +190,8 @@ class ConversationMessagesTest {
 
     @Test
     fun `nothing to cancel returns null`() {
-        val conversation = conversationOf(UIMessage.user("hi").toMessageNode(), UIMessage.assistant("done").toMessageNode())
+        val conversation =
+            conversationOf(UIMessage.user("hi").toMessageNode(), UIMessage.assistant("done").toMessageNode())
 
         assertNull(conversation.cancelInterruptedTools())
         assertNull(Conversation.ofId(Uuid.random()).cancelInterruptedTools())
@@ -134,6 +199,9 @@ class ConversationMessagesTest {
 
     private fun conversationOf(vararg nodes: MessageNode) =
         Conversation.ofId(Uuid.random()).copy(messageNodes = nodes.toList())
+
+    private fun messageWithImages(vararg urls: String) =
+        UIMessage(role = MessageRole.ASSISTANT, parts = urls.map { UIMessagePart.Image(it) })
 
     private fun toolReply(approvalState: ToolApprovalState) = UIMessage(
         role = MessageRole.ASSISTANT,

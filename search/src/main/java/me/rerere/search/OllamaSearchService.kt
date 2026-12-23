@@ -60,7 +60,7 @@ object OllamaSearchService : SearchService<SearchServiceOptions.OllamaOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.OllamaOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
 
             val body = buildJsonObject {
@@ -71,28 +71,22 @@ object OllamaSearchService : SearchService<SearchServiceOptions.OllamaOptions> {
             val request = Request.Builder()
                 .url("https://ollama.com/api/web_search")
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string()
-                val searchResponse = json.decodeFromString<OllamaSearchResponse>(responseBody)
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string()
+            val searchResponse = json.decodeFromString<OllamaSearchResponse>(responseBody)
 
-                return@withContext Result.success(
-                    SearchResult(
-                        items = searchResponse.results.map {
-                            SearchResultItem(
-                                title = it.title,
-                                url = it.url,
-                                text = it.content
-                            )
-                        }
+            SearchResult(
+                items = searchResponse.results.map {
+                    SearchResultItem(
+                        title = it.title,
+                        url = it.url,
+                        text = it.content
                     )
-                )
-            } else {
-                error("Ollama search failed with code ${response.code}: ${response.message}")
-            }
+                }
+            )
         }
     }
 
@@ -101,7 +95,7 @@ object OllamaSearchService : SearchService<SearchServiceOptions.OllamaOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.OllamaOptions
     ): Result<ScrapedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val url = params["url"]?.jsonPrimitive?.content ?: error("url is required")
 
             val body = buildJsonObject {
@@ -111,13 +105,10 @@ object OllamaSearchService : SearchService<SearchServiceOptions.OllamaOptions> {
             val request = Request.Builder()
                 .url("https://ollama.com/api/web_fetch")
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (!response.isSuccessful) {
-                error("response failed for url $url #${response.code}")
-            }
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
             val responseData = response.body.string().let {
                 json.decodeFromString<OllamaScrapeResponse>(it)
             }

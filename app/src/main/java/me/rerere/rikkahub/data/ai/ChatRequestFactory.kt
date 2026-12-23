@@ -28,8 +28,11 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
 import me.rerere.ai.util.HttpException
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.ai.mcp.formatMcpServerInstructions
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.withExplicitSkillInvocations
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
@@ -58,6 +61,7 @@ import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.enhancement.context.AnchorSlot
 import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
 import me.rerere.rikkahub.enhancement.context.MemoryPreRecall
@@ -92,6 +96,7 @@ class ChatTurnContext(
     val memories: List<MemoryFile>,
     val tools: List<Tool>,
     internal val eligibleHistoryMessageIds: AtomicReference<Set<Uuid>> = AtomicReference(emptySet()),
+    internal val mcpInstructionsPrompt: String = "",
 )
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
@@ -168,6 +173,9 @@ class ChatRequestFactory(
                 eligibleMessageIds = eligibleHistoryMessageIds::get,
             ),
             eligibleHistoryMessageIds = eligibleHistoryMessageIds,
+            mcpInstructionsPrompt = formatMcpServerInstructions(
+                get<McpManager>().getActiveServerInstructions(assistant, settings.mcpServers)
+            ),
         )
     }
 
@@ -376,6 +384,11 @@ class ChatRequestFactory(
                     append(effectiveSystemPrompt)
                 }
 
+                if (turn.mcpInstructionsPrompt.isNotEmpty()) {
+                    if (isNotEmpty()) appendLine()
+                    append(turn.mcpInstructionsPrompt)
+                }
+
                 // 记忆：前缀稳定开启且成功锚定到用户消息时移出 system prompt，避免后台整理记忆打断首条前缀缓存
                 if (assistant.enableMemory && !memoryAnchored && memoryPrompt.isNotEmpty()) {
                     if (isNotEmpty()) appendLine()
@@ -432,7 +445,9 @@ class ChatRequestFactory(
         val requestMessages = TransientContextPruner.pruneUpTo(
             messages = withAnchors,
             boundaryMessageId = pruningBoundaryId,
-        ).let { history ->
+        ).withExplicitSkillInvocations(contextMessages, assistant.enabledSkills) { name ->
+            get<SkillManager>().findSkill(name)
+        }.let { history ->
             fallbackNotices?.let { history + it } ?: history
         }.expandNotices()
         val params = TextGenerationParams(

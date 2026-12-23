@@ -130,6 +130,8 @@
   <string name="assistant_page_stream_output_desc">メッセージをストリーミング出力するかどうか</string>
   <string name="assistant_page_strict">厳密</string>
   <string name="assistant_page_system_prompt">システムプロンプト</string>
+  <string name="assistant_page_compress_prompt">カスタム圧縮指示</string>
+  <string name="assistant_page_compress_prompt_hint">組み込みの要約形式に指示を追加します。物語のつながり、登場人物の状態、重要な決定などを保持するよう指定できます。</string>
   <string name="assistant_page_tab_basic">基本設定</string>
   <string name="assistant_page_tab_extensions">拡張機能</string>
   <string name="assistant_page_tab_local_tools">ローカルツール</string>
@@ -709,6 +711,8 @@
   <string name="setting_mcp_page_delete_header">ヘッダーを削除</string>
   <string name="setting_mcp_page_enable">有効</string>
   <string name="setting_mcp_page_enable_desc">このMCPサーバーを有効にするかどうか</string>
+  <string name="setting_mcp_page_forward_instructions">サーバーの指示を転送</string>
+  <string name="setting_mcp_page_forward_instructions_desc">このMCPサーバーのツール使用ガイドをモデルに共有します。信頼できるサーバーでのみ有効にしてください。</string>
   <string name="setting_mcp_page_header_name">ヘッダー名</string>
   <string name="setting_mcp_page_header_name_placeholder">例：Authorization</string>
   <string name="setting_mcp_page_header_value">ヘッダー値</string>
@@ -903,6 +907,9 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="setting_provider_page_model_name">モデル名</string>
   <string name="setting_provider_page_model_type">モデルタイプ</string>
   <string name="setting_provider_page_models">モデル</string>
+  <string name="setting_provider_page_missing_models">カタログにない追加済みモデル（%1$d 件）</string>
+  <string name="setting_provider_page_missing_models_description">これらのモデルは廃止または改名されたか、現在の認証情報ではアクセスできない可能性があります。</string>
+  <string name="setting_provider_page_model_unlisted">カタログに未掲載</string>
   <string name="setting_provider_page_name">名前</string>
   <string name="setting_provider_page_no_models">モデルがありません</string>
   <string name="setting_provider_page_no_permission">権限がありません</string>
@@ -1967,7 +1974,11 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="profile_page_tools">ツール</string>
   <string name="setting_page_im_mode">IMモード</string>
   <string name="setting_page_im_mode_desc">アシスタントごとに分けず、すべてのチャットをホーム画面に表示します</string>
-  <string name="chat_page_select_messages_to_export">エクスポートするメッセージを選択</string>
+  <string name="chat_page_select_messages">メッセージを選択</string>
+  <string name="chat_page_delete_selected_messages">選択したメッセージ（%1$d 件）を削除しますか？</string>
+  <string name="chat_page_delete_selected_branches_hint">既定では選択した分岐だけが削除され、他の分岐は保持されます。</string>
+  <string name="chat_page_delete_selected_whole_turns">すべての分岐を含むターン全体を削除</string>
+  <string name="chat_page_delete_messages_blocked_generating">メッセージを削除する前に生成を停止してください。</string>
   <string name="chat_page_open_conversation_list">会話一覧</string>
   <string name="chat_page_new_conversation">新しい会話</string>
   <string name="clear">クリア</string>

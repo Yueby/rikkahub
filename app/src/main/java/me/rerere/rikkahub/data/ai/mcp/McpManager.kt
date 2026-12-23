@@ -103,6 +103,12 @@ class McpManager(
 
     fun getStatus(config: McpServerConfig): Flow<McpStatus> = sessionRegistry.getStatus(config.id)
 
+    internal fun getActiveServerInstructions(
+        assistant: Assistant,
+        servers: List<McpServerConfig> = settingsStore.settingsFlow.value.mcpServers,
+    ): List<Pair<String, String>> =
+        collectMcpServerInstructions(servers, assistant.mcpServers, sessionRegistry::getServerInstructions)
+
     fun getAllAvailableTools(assistant: Assistant): List<Triple<Uuid, String, McpTool>> {
         val settings = settingsStore.settingsFlow.value
         return settings.mcpServers

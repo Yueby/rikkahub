@@ -21,7 +21,6 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.search.SearchResult.SearchResultItem
 import me.rerere.search.SearchService.Companion.httpClient
 import me.rerere.search.SearchService.Companion.json
-import me.rerere.search.SearchService.Companion.keyRoulette
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
@@ -78,7 +77,7 @@ object TavilySearchService : SearchService<SearchServiceOptions.TavilyOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.TavilyOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
             val topic = params["topic"]?.jsonPrimitive?.contentOrNull ?: "general"
 
@@ -99,34 +98,27 @@ object TavilySearchService : SearchService<SearchServiceOptions.TavilyOptions> {
                 }
                 put("include_images", true)
             }
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
 
             val request = Request.Builder()
                 .url("https://api.tavily.com/search")
                 .post(body.toString().toRequestBody())
                 .addHeader("Authorization", "Bearer $apiKey")
                 .build()
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val response = response.body.string().let {
-                    json.decodeFromString<SearchResponse>(it)
-                }
-
-                return@withContext Result.success(
-                    SearchResult(
-                        answer = response.answer,
-                        items = response.results.map {
-                            SearchResultItem(
-                                title = it.title,
-                                url = it.url,
-                                text = it.content
-                            )
-                        },
-                        images = response.images,
-                    ))
-            } else {
-                error("response failed #${response.code}")
+            val response = httpClient.newCall(request).await().requireSearchSuccess(tavily = true).body.string().let {
+                json.decodeFromString<SearchResponse>(it)
             }
+
+            SearchResult(
+                answer = response.answer,
+                items = response.results.map {
+                    SearchResultItem(
+                        title = it.title,
+                        url = it.url,
+                        text = it.content
+                    )
+                },
+                images = response.images,
+            )
         }
     }
 
@@ -135,37 +127,29 @@ object TavilySearchService : SearchService<SearchServiceOptions.TavilyOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.TavilyOptions
     ): Result<ScrapedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val url = params["url"]?.jsonPrimitive?.content ?: error("url is required")
             val body = buildJsonObject {
                 put("urls", buildJsonArray {
                     add(url)
                 })
             }
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
             val request = Request.Builder()
                 .url("https://api.tavily.com/extract")
                 .post(body.toString().toRequestBody())
                 .addHeader("Authorization", "Bearer $apiKey")
                 .build()
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val response = response.body.string().let {
-                    json.decodeFromString<ScrapeResponse>(it)
-                }
-                return@withContext Result.success(
-                    ScrapedResult(
-                        urls = response.results.map {
-                            ScrapedResultUrl(
-                                url = it.url,
-                                content = it.rawContent,
-                            )
-                        }
-                    )
-                )
-            } else {
-                error("response failed #${response.code}")
+            val response = httpClient.newCall(request).await().requireSearchSuccess(tavily = true).body.string().let {
+                json.decodeFromString<ScrapeResponse>(it)
             }
+            ScrapedResult(
+                urls = response.results.map {
+                    ScrapedResultUrl(
+                        url = it.url,
+                        content = it.rawContent,
+                    )
+                }
+            )
         }
     }
 

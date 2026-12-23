@@ -53,6 +53,7 @@ import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.isFallbackEligible
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
+import me.rerere.rikkahub.data.ai.tools.withConfirmedExplicitSkillInvocation
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.ai.transformers.localizeBase64Images
@@ -78,11 +79,14 @@ import me.rerere.rikkahub.data.model.insertContextCheckpoint
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.localFileUrls
+import me.rerere.rikkahub.data.model.removedNodeIdsSince
 import me.rerere.rikkahub.data.model.replaceUserRegexes
 import me.rerere.rikkahub.data.model.selectBranch
 import me.rerere.rikkahub.data.model.toMessageNode
+import me.rerere.rikkahub.data.model.unreferencedFileUrlsSince
 import me.rerere.rikkahub.data.model.withAssistantUpdate
 import me.rerere.rikkahub.data.model.withNodeFavorite
+import me.rerere.rikkahub.data.model.withoutMessages
 import me.rerere.rikkahub.data.model.withToolApproval
 import me.rerere.rikkahub.data.model.withTranslation
 import me.rerere.rikkahub.data.model.withoutConversationFields
@@ -196,8 +200,7 @@ class ChatService(
             }
             if (previous != null && previous.messageNodes !== current.messageNodes) {
                 withContext(Dispatchers.IO) { deleteUnreferencedFiles(previous, current) }
-                val currentNodeIds = current.messageNodes.mapTo(HashSet()) { it.id }
-                val removedNodeIds = previous.messageNodes.map { it.id }.filterNot { it in currentNodeIds }
+                val removedNodeIds = current.removedNodeIdsSince(previous)
                 if (removedNodeIds.isNotEmpty()) conversationRepo.deleteNodeFavorites(current.id, removedNodeIds)
             }
         }
@@ -411,11 +414,10 @@ class ChatService(
     // 只删上次落库时引用、这次落库不再引用的文件；只在内存里出现过的文件宁可漏删也不误删
     private fun deleteUnreferencedFiles(previous: Conversation, current: Conversation) {
         val session = sessionManager.get(current.id)
-        val queuedFiles = (session?.inbox?.state?.value?.messages.orEmpty() +
+        val queuedFileUrls = (session?.inbox?.state?.value?.messages.orEmpty() +
             listOfNotNull(session?.submittingMessage))
-            .flatMap { it.parts }.localFileUrls().map { it.toUri() }
-        val retainedFiles = (current.files + queuedFiles).toSet()
-        val deletedFiles = previous.files.filter { it !in retainedFiles }
+            .flatMap { it.parts }.localFileUrls()
+        val deletedFiles = current.unreferencedFileUrlsSince(previous, queuedFileUrls).map { it.toUri() }
         if (deletedFiles.isNotEmpty()) {
             filesManager.deleteChatFiles(deletedFiles)
             Log.w(TAG, "deleteUnreferencedFiles: $deletedFiles")
@@ -548,7 +550,9 @@ class ChatService(
                 finishInterruptedPendingTools(session)
 
                 val assistant = settingsStore.awaitLoaded().getStoredAssistantOf(session.state.value)
-                val processedContent = queued.parts.replaceUserRegexes(assistant)
+                val processedContent = queued.parts
+                    .replaceUserRegexes(assistant)
+                    .withConfirmedExplicitSkillInvocation(assistant.enabledSkills)
 
                 val previousIds = session.state.value.currentMessages.mapTo(HashSet()) { it.id }
                 // 等待中的通知存成用户消息之前的节点：写进回复的话，重新生成时就丢了。
@@ -1142,7 +1146,7 @@ class ChatService(
             session.autoCompressedReplyId = reply.id
             return launchCompressionJob(
                 session = session,
-                additionalPrompt = "",
+                additionalPrompt = settings.getStoredAssistantOf(conversation).compressPrompt,
                 keepRecentMessages = 0,
                 // 建议是这一轮刚生成的，自动压缩不清掉
                 clearSuggestions = false,
@@ -1211,9 +1215,10 @@ class ChatService(
         session.setActivity(SessionActivity.Compressing)
         session.processingStatus.value = context.getString(R.string.chat_page_compressing)
         return try {
+            val assistant = settingsStore.awaitLoaded().getStoredAssistantOf(session.state.value)
             insertCompressionCheckpoint(
                 session = session,
-                additionalPrompt = "",
+                additionalPrompt = assistant.compressPrompt,
                 keepRecentMessages = 0,
                 clearSuggestions = false,
                 midTurn = true,
@@ -1595,7 +1600,15 @@ class ChatService(
         val settings = settingsStore.awaitLoaded()
 
         mutate(conversationId) { conversation ->
-            conversation.editMessage(messageId, parts.replaceUserRegexes(settings.getStoredAssistantOf(conversation)))
+            val assistant = settings.getStoredAssistantOf(conversation)
+            val isUserMessage = conversation.getMessageNodeByMessageId(messageId)
+                ?.messages
+                ?.firstOrNull { it.id == messageId }
+                ?.role == MessageRole.USER
+            val updatedParts = parts.replaceUserRegexes(assistant).let {
+                if (isUserMessage) it.withConfirmedExplicitSkillInvocation(assistant.enabledSkills) else it
+            }
+            conversation.editMessage(messageId, updatedParts)
         }
     }
 
@@ -1658,6 +1671,25 @@ class ChatService(
         message: UIMessage,
     ) {
         deleteMessage(conversationId, message.id, failIfMissing = false)
+    }
+
+    suspend fun deleteMessages(
+        conversationId: Uuid,
+        messageIds: Set<Uuid>,
+        deleteWholeNode: Boolean = false,
+    ) {
+        if (messageIds.isEmpty()) return
+        withLoadedSession(conversationId) { session ->
+            session.update { conversation ->
+                // A cancelled job can still be flushing while it holds the slot.
+                check(session.getJob() == null) {
+                    context.getString(R.string.chat_page_delete_messages_blocked_generating)
+                }
+                conversation.withoutMessages(messageIds, deleteWholeNode)
+            }
+            session.flush()
+            dispatchInbox(conversationId)
+        }
     }
 
     // 不清理会话缓存

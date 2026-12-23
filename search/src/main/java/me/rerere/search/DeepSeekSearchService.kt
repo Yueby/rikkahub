@@ -17,11 +17,9 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.search.SearchResult.SearchResultItem
 import me.rerere.search.SearchService.Companion.httpClient
 import me.rerere.search.SearchService.Companion.json
-import me.rerere.search.SearchService.Companion.keyRoulette
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 
 object DeepSeekSearchService : SearchService<SearchServiceOptions.DeepSeekOptions> {
     override val name: String = "DeepSeek"
@@ -72,9 +70,8 @@ object DeepSeekSearchService : SearchService<SearchServiceOptions.DeepSeekOption
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.DeepSeekOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
 
             val body = buildJsonObject {
                 put("query", query)
@@ -87,12 +84,8 @@ object DeepSeekSearchService : SearchService<SearchServiceOptions.DeepSeekOption
                 .addHeader("Authorization", "Bearer $apiKey")
                 .build()
 
-            val response = httpClient.newCall(request).await()
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
             val bodyRaw = response.body.string()
-            if (!response.isSuccessful) {
-                error("DeepSeek search failed: ${response.errorMessage(bodyRaw)}")
-            }
-
             val searchResponse = json.decodeFromString<DeepSeekSearchResponse>(bodyRaw)
             SearchResult(
                 items = searchResponse.results.map { result ->
@@ -112,9 +105,8 @@ object DeepSeekSearchService : SearchService<SearchServiceOptions.DeepSeekOption
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.DeepSeekOptions
     ): Result<ScrapedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val url = params["url"]?.jsonPrimitive?.content ?: error("url is required")
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
 
             val body = buildJsonObject {
                 put("url", url)
@@ -126,12 +118,8 @@ object DeepSeekSearchService : SearchService<SearchServiceOptions.DeepSeekOption
                 .addHeader("Authorization", "Bearer $apiKey")
                 .build()
 
-            val response = httpClient.newCall(request).await()
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
             val bodyRaw = response.body.string()
-            if (!response.isSuccessful) {
-                error("DeepSeek fetch failed: ${response.errorMessage(bodyRaw)}")
-            }
-
             val fetchResponse = json.decodeFromString<DeepSeekFetchResponse>(bodyRaw)
             ScrapedResult(
                 urls = listOf(
@@ -145,13 +133,6 @@ object DeepSeekSearchService : SearchService<SearchServiceOptions.DeepSeekOption
                 )
             )
         }
-    }
-
-    private fun Response.errorMessage(bodyRaw: String): String {
-        val message = runCatching {
-            json.decodeFromString<DeepSeekErrorResponse>(bodyRaw).error.message
-        }.getOrNull() ?: bodyRaw
-        return "#$code $message"
     }
 
     @Serializable
@@ -180,13 +161,4 @@ object DeepSeekSearchService : SearchService<SearchServiceOptions.DeepSeekOption
         val content: String = "",
     )
 
-    @Serializable
-    data class DeepSeekErrorResponse(
-        val error: DeepSeekError,
-    )
-
-    @Serializable
-    data class DeepSeekError(
-        val message: String,
-    )
 }

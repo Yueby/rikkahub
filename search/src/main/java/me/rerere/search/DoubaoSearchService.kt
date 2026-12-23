@@ -16,7 +16,6 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.search.SearchResult.SearchResultItem
 import me.rerere.search.SearchService.Companion.httpClient
 import me.rerere.search.SearchService.Companion.json
-import me.rerere.search.SearchService.Companion.keyRoulette
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -52,7 +51,7 @@ object DoubaoSearchService : SearchService<SearchServiceOptions.DoubaoOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.DoubaoOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
             val body = when (serviceOptions.mode) {
                 DoubaoSearchMode.GLOBAL -> buildJsonObject {
@@ -75,18 +74,14 @@ object DoubaoSearchService : SearchService<SearchServiceOptions.DoubaoOptions> {
                 DoubaoSearchMode.GLOBAL -> "global_search"
                 DoubaoSearchMode.CUSTOM -> "web_search"
             }
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
             val request = Request.Builder()
                 .url("https://open.feedcoopapi.com/search_api/$endpoint")
                 .post(json.encodeToString(body).toRequestBody(JSON_MEDIA_TYPE))
                 .addHeader("Authorization", "Bearer $apiKey")
                 .build()
 
-            httpClient.newCall(request).await().use { response ->
+            httpClient.newCall(request).await().requireSearchSuccess().use { response ->
                 val responseBody = response.body.string()
-                if (!response.isSuccessful) {
-                    error("Doubao search failed #${response.code}: $responseBody")
-                }
                 parseResponse(serviceOptions.mode, responseBody)
             }
         }
@@ -103,10 +98,10 @@ object DoubaoSearchService : SearchService<SearchServiceOptions.DoubaoOptions> {
         return when (mode) {
             DoubaoSearchMode.GLOBAL -> {
                 val response = json.decodeFromString<GlobalResponse>(responseBody)
-                response.metadata.error?.let { error(it.message ?: it.code ?: "Doubao API error") }
+                response.metadata.error?.let { throw doubaoApiFailure(it.code) }
                 val result = response.result ?: error("Doubao response does not contain Result")
                 if (result.errorCode != null && result.errorCode != 0) {
-                    error(result.errorMsg ?: "Doubao API error #${result.errorCode}")
+                    throw doubaoApiFailure(result.errorCode.toString())
                 }
                 SearchResult(
                     items = result.documents.map { document ->
@@ -124,7 +119,7 @@ object DoubaoSearchService : SearchService<SearchServiceOptions.DoubaoOptions> {
 
             DoubaoSearchMode.CUSTOM -> {
                 val response = json.decodeFromString<CustomResponse>(responseBody)
-                response.metadata.error?.let { error(it.message ?: it.code ?: "Doubao API error") }
+                response.metadata.error?.let { throw doubaoApiFailure(it.code) }
                 val result = response.result ?: error("Doubao response does not contain Result")
                 SearchResult(
                     items = result.webResults.map { item ->
@@ -137,6 +132,13 @@ object DoubaoSearchService : SearchService<SearchServiceOptions.DoubaoOptions> {
                 )
             }
         }
+    }
+
+    private fun doubaoApiFailure(code: String?): SearchRequestFailure = when (code) {
+        "700901", "invalid_api_key" -> searchStatusFailure(401)
+        "10412" -> searchStatusFailure(402)
+        "700429" -> searchStatusFailure(429, "rate limited")
+        else -> SearchRequestFailure(false, "Doubao API error")
     }
 
     @Serializable

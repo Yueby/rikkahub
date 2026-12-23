@@ -102,6 +102,18 @@ internal class McpSessionRegistry(
 
     fun getClient(configId: Uuid): Client? = sessions[configId]?.client
 
+    fun getServerInstructions(config: McpServerConfig): String? {
+        val session = sessions[config.id] ?: return null
+        val client = session.client ?: return null
+        if (statusStore.status.value[config.id] != McpStatus.Connected ||
+            !hasSameConnectionParameters(session.connectedConfig, config) ||
+            session.client !== client
+        ) {
+            return null
+        }
+        return client.serverInstructions?.trim()?.takeIf(String::isNotEmpty)
+    }
+
     fun getStatus(configId: Uuid): Flow<McpStatus> = statusStore.get(configId)
 
     fun reconcile(configs: List<McpServerConfig>) {

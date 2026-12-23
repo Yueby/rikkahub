@@ -12,6 +12,7 @@ data class McpCommonOptions(
     val headers: List<Pair<String, String>> = emptyList(),
     val tools: List<McpTool> = emptyList(),
     val oauth: McpOAuthState? = null,
+    val forwardInstructions: Boolean = false,
 )
 
 /**
@@ -46,7 +47,7 @@ data class McpOAuthState(
     private fun String?.masked(): String = when {
         this == null -> "null"
         isBlank() -> "***"
-        else -> "***(${length})"
+        else -> "***($length)"
     }
 }
 

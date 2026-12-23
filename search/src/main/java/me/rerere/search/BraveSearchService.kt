@@ -53,40 +53,34 @@ object BraveSearchService : SearchService<SearchServiceOptions.BraveOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.BraveOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
             val url = "https://api.search.brave.com/res/v1/web/search" +
-                    "?q=${java.net.URLEncoder.encode(query, "UTF-8")}" +
-                    "&count=${commonOptions.resultSize}"
+                "?q=${java.net.URLEncoder.encode(query, "UTF-8")}" +
+                "&count=${commonOptions.resultSize}"
 
             val request = Request.Builder()
                 .url(url)
                 .addHeader("Accept", "application/json")
-                .addHeader("X-Subscription-Token", serviceOptions.apiKey)
+                .addHeader("X-Subscription-Token", apiKey)
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string()
-                val searchResponse = json.decodeFromString<BraveSearchResponse>(responseBody)
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string()
+            val searchResponse = json.decodeFromString<BraveSearchResponse>(responseBody)
 
-                val items = searchResponse.web?.results?.map { result ->
-                    SearchResultItem(
-                        title = result.title,
-                        url = result.url,
-                        text = result.description ?: ""
-                    )
-                } ?: emptyList()
-
-                return@withContext Result.success(
-                    SearchResult(
-                        answer = null,
-                        items = items
-                    )
+            val items = searchResponse.web?.results?.map { result ->
+                SearchResultItem(
+                    title = result.title,
+                    url = result.url,
+                    text = result.description ?: ""
                 )
-            } else {
-                error("Brave search failed with code ${response.code}: ${response.message}")
-            }
+            } ?: emptyList()
+
+            SearchResult(
+                answer = null,
+                items = items
+            )
         }
     }
 
