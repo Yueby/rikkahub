@@ -170,63 +170,87 @@ class MemoryConsolidator(
         // 没有新的轮次时，只有手动清理且记忆库里有东西才值得调用模型
         if (batches.isEmpty() && (!fullReview || files.isEmpty())) return null
 
-        val (model, reasoningLevel) = settings.consolidationModel(
-            batches.firstOrNull()?.conversation,
-            assistants.first()
-        )
-            ?: error("No model available")
-        val providerSetting = model.findProvider(settings.providers) ?: error("Provider not found")
+        // 实时跟随聊天模型时，按实际解析出的 (model, reasoningLevel) 分组执行，
+        // 避免不同模型/提供商的会话被打包发给另一场对话的提供商
+        val assistantById = assistants.associateBy { it.id }
+        val groups: List<Pair<Pair<Model, ReasoningLevel>, List<Batch>>> = if (batches.isEmpty()) {
+            val target = settings.consolidationModel(null, assistants.first(), fullReview = fullReview)
+                ?: error("No model available")
+            listOf(target to emptyList())
+        } else if (!fullReview && settings.autoMemoryFollowChatModel) {
+            groupConsolidationBatchesByModel(batches, settings, assistantById, assistants.first())
+        } else {
+            val target = settings.consolidationModel(
+                conversation = batches.first().conversation,
+                assistant = assistantById[batches.first().conversation.assistantId] ?: assistants.first(),
+                fullReview = fullReview,
+            ) ?: error("No model available")
+            listOf(target to batches)
+        }
+
         // 自动整理只增改；删文件只在用户手动要求清理整个记忆库时才允许
         val tools = buildMemoryTools(memoryRepository, memoryId)
             .filter { fullReview || it.name != MemoryToolNames.DELETE } +
             createMemoryConversationTools(conversationRepo, assistantIds)
         val systemPrompt = buildMemoryConsolidationPrompt(fullReview)
-        // 整次整理的每一步用同一个会话 ID，服务端才能命中前面几步的缓存
-        val params = backgroundTextGenerationParams(model, Uuid.random(), reasoningLevel)
-        val hooks = object : AgentHooks {
-            override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
-                val system = (listOf(systemPrompt) + tools.map { it.systemPrompt(model, messages) })
-                    .filter { it.isNotBlank() }
-                    .joinToString("\n")
-                return StepRequest(messages = listOf(UIMessage.system(system)) + messages, params = params)
+        val allTouched = mutableListOf<String>()
+        val allAdvanced = mutableSetOf<Uuid>()
+
+        for ((target, groupBatches) in groups) {
+            val (model, reasoningLevel) = target
+            val providerSetting = model.findProvider(settings.providers) ?: error("Provider not found")
+            val currentFiles = if (allTouched.isEmpty()) files else memoryRepository.getFiles(memoryId)
+            // 整次整理的每一步用同一个会话 ID，服务端才能命中前面几步的缓存
+            val params = backgroundTextGenerationParams(model, Uuid.random(), reasoningLevel)
+            val hooks = object : AgentHooks {
+                override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
+                    val system = (listOf(systemPrompt) + tools.map { it.systemPrompt(model, messages) })
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n")
+                    return StepRequest(messages = listOf(UIMessage.system(system)) + messages, params = params)
+                }
             }
-        }
 
-        val finished = runAgent(
-            request = AgentRequest(
-                provider = usageRecorder.wrap(
-                    providerManager.getProviderByType(providerSetting),
-                    UsageTag(UsageSource.MEMORY),
-                ),
-                providerSetting = providerSetting,
-                messages = listOf(
-                    UIMessage.user(
-                        buildMemoryConsolidationInput(
-                            files = files,
-                            conversations = batches.map { it.input },
+            val finished = runAgent(
+                request = AgentRequest(
+                    provider = usageRecorder.wrap(
+                        providerManager.getProviderByType(providerSetting),
+                        UsageTag(UsageSource.MEMORY),
+                    ),
+                    providerSetting = providerSetting,
+                    messages = listOf(
+                        UIMessage.user(
+                            buildMemoryConsolidationInput(
+                                files = currentFiles,
+                                conversations = groupBatches.map { it.input },
+                            )
                         )
-                    )
+                    ),
+                    tools = tools,
+                    stream = false,
+                    maxSteps = MAX_STEPS,
+                    retry = settings.retryPolicy(),
                 ),
-                tools = tools,
-                stream = false,
-                maxSteps = MAX_STEPS,
-                retry = settings.retryPolicy(),
-            ),
-            hooks = hooks,
-        ).filterIsInstance<AgentEvent.Finished>().single()
-        if (finished.reason == AgentFinishReason.StepLimitReached) {
-            Logging.log(TAG, "consolidate $memoryId: stopped after $MAX_STEPS steps")
+                hooks = hooks,
+            ).filterIsInstance<AgentEvent.Finished>().single()
+            if (finished.reason == AgentFinishReason.StepLimitReached) {
+                Logging.log(TAG, "consolidate $memoryId: stopped after $MAX_STEPS steps")
+            }
+
+            // 生成中途失败会抛出，走不到这里：该组进度不推进，下次连同新的轮次一起重试
+            groupBatches.forEach { batch ->
+                if (batch.pending.consolidatedThrough?.let { advance(batch.conversation.id, it) } == true) {
+                    allAdvanced += batch.conversation.id
+                }
+            }
+
+            val steps = finished.message.getTools()
+            steps.mapNotNull { it.memoryWritePath() }
+                .map { MemoryFile.normalizePath(it) ?: it }
+                .forEach { allTouched += it }
         }
 
-        // 生成中途失败会抛出，走不到这里：进度不推进，下次连同新的轮次一起重试
-        val advanced = batches.filter { batch ->
-            batch.pending.consolidatedThrough?.let { advance(batch.conversation.id, it) } == true
-        }
-
-        val steps = finished.message.getTools()
-        val touched = steps.mapNotNull { it.memoryWritePath() }
-            .map { MemoryFile.normalizePath(it) ?: it }
-            .distinct()
+        val touched = allTouched.distinct()
         val remaining = memoryRepository.getFiles(memoryId).associateBy { it.path }
         return MemoryConsolidationRun(
             memoryId = memoryId,
@@ -235,7 +259,7 @@ class MemoryConsolidator(
             changedPaths = touched.filter { it in remaining },
             deletedPaths = touched.filterNot { it in remaining },
             titles = touched.mapNotNull { path -> remaining[path]?.let { path to it.title } }.toMap(),
-            advancedConversations = advanced.map { it.conversation.id }.toSet(),
+            advancedConversations = allAdvanced,
         )
     }
 
@@ -290,18 +314,62 @@ private fun List<Batch>.withinTranscriptBudget(): List<Batch> {
     }
 }
 
-// 依次用记忆整理模型、快速模型，推理强度跟着用上的那个；整理要调用工具，都不支持时退回对话模型
-private fun Settings.consolidationModel(
+// 实时整理可优先使用对话或专用模型，其余情况依次用记忆整理模型、快速模型、对话模型
+internal fun Settings.consolidationModel(
     conversation: Conversation?,
     assistant: Assistant,
+    fullReview: Boolean,
 ): Pair<Model, ReasoningLevel>? {
-    fun toolModel(id: Uuid?) = id?.let { findModelById(it) }?.takeIf { ModelAbility.TOOL in it.abilities }
-    val (model, reasoningLevel) = toolModel(memoryModelId)?.let { it to memoryModelReasoningLevel }
+    fun toolModel(id: Uuid?) = findModelById(id)?.takeIf { ModelAbility.TOOL in it.abilities }
+    fun chatModel() = conversation?.let { getChatModelOf(it) } ?: findModelById(assistant.chatModelId ?: chatModelId)
+
+    val autoModel = when {
+        fullReview -> null
+        autoMemoryFollowChatModel -> chatModel()?.takeIf { ModelAbility.TOOL in it.abilities }?.let { model ->
+            val reasoningLevel = conversation?.config?.reasoningLevel
+                ?: conversation?.let { getAssistantById(it.assistantId) }?.reasoningLevel
+                ?: assistant.reasoningLevel
+            model to reasoningLevel
+        }
+        else -> toolModel(autoMemoryModelId)?.let { it to autoMemoryModelReasoningLevel }
+    }
+    val (model, reasoningLevel) = autoModel
+        ?: toolModel(memoryModelId)?.let { it to memoryModelReasoningLevel }
         ?: toolModel(fastModelId)?.let { it to fastModelReasoningLevel }
-        ?: (conversation?.let { getChatModelOf(it) } ?: findModelById(assistant.chatModelId ?: chatModelId))
-            ?.let { it to fastModelReasoningLevel }
+        ?: chatModel()?.let { it to fastModelReasoningLevel }
         ?: return null
     return model.copy(tools = emptySet()) to reasoningLevel
+}
+
+private fun groupConsolidationBatchesByModel(
+    batches: List<Batch>,
+    settings: Settings,
+    assistantById: Map<Uuid, Assistant>,
+    fallbackAssistant: Assistant,
+): List<Pair<Pair<Model, ReasoningLevel>, List<Batch>>> = groupByConsolidationTarget(
+    items = batches,
+    conversationOf = { it.conversation },
+    settings = settings,
+    assistantById = assistantById,
+    fallbackAssistant = fallbackAssistant,
+)
+
+internal fun <T> groupByConsolidationTarget(
+    items: List<T>,
+    conversationOf: (T) -> Conversation,
+    settings: Settings,
+    assistantById: Map<Uuid, Assistant>,
+    fallbackAssistant: Assistant,
+): List<Pair<Pair<Model, ReasoningLevel>, List<T>>> {
+    val grouped = LinkedHashMap<Pair<Model, ReasoningLevel>, MutableList<T>>()
+    for (item in items) {
+        val conversation = conversationOf(item)
+        val assistant = assistantById[conversation.assistantId] ?: fallbackAssistant
+        val target = settings.consolidationModel(conversation, assistant, fullReview = false)
+            ?: error("No model available")
+        grouped.getOrPut(target) { mutableListOf() }.add(item)
+    }
+    return grouped.entries.map { (target, groupItems) -> target to groupItems }
 }
 
 /**

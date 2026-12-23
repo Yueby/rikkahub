@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import android.webkit.MimeTypeMap
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -13,6 +14,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.repository.isWorkspaceLinkPath
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.utils.generateUnifiedDiff
@@ -26,9 +28,11 @@ import kotlin.uuid.Uuid
 
 private const val SHELL_TIMEOUT_MAX_SECONDS = 600L
 private const val MAX_READ_FILE_BYTES = 8L * 1024 * 1024
+internal const val WORKSPACE_PRESENT_FILE_TOOL_NAME = "workspace_present_file"
 
 val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_read_file" to false,
+    WORKSPACE_PRESENT_FILE_TOOL_NAME to false,
     "workspace_write_file" to false,
     "workspace_edit_file" to false,
     "workspace_shell" to true,
@@ -61,6 +65,7 @@ suspend fun createWorkspaceTools(
 
     return buildList {
         add(createReadFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
+        add(createPresentFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         if (workspace.capabilities().fileWriteTools) {
             add(createWriteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
             add(createEditFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
@@ -71,6 +76,59 @@ suspend fun createWorkspaceTools(
             add(createShellKillTool(background))
         }
     }
+}
+
+private fun createPresentFileTool(
+    workspaceId: String,
+    layout: WorkspaceLayout,
+    needsApproval: (String) -> Boolean,
+    workspaceRepository: WorkspaceRepository,
+) = Tool(
+    name = WORKSPACE_PRESENT_FILE_TOOL_NAME,
+    description = "Attach an existing workspace file to the chat so the user can open, save, or share it.",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                putPathProperty(layout, required = true)
+                put("description", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Optional brief description of the file for the user")
+                })
+            },
+            required = listOf("path"),
+        )
+    },
+    needsApproval = { needsApproval(WORKSPACE_PRESENT_FILE_TOOL_NAME) },
+    execute = {
+        val arguments = it.jsonObject
+        val path = arguments.string("path") ?: error("path is required")
+        val relativePath = layout.presentedFileRelativePath(path)
+        val file = workspaceRepository.statWorkspaceFile(workspaceId, relativePath)
+        val sourceKey = workspaceRepository.sourceKey(workspaceId)
+        val extension = file.name.substringAfterLast('.', "").lowercase()
+        val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            ?: "application/octet-stream"
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("workspaceId", workspaceId)
+            sourceKey?.let { put("sourceKey", it) }
+            put("path", path)
+            put("relativePath", relativePath)
+            put("name", file.name)
+            put("size", file.sizeBytes)
+            put("mimeType", mimeType)
+            put("description", arguments.string("description")?.trim()?.take(1024))
+        }.toString()))
+    },
+)
+
+internal fun WorkspaceLayout.presentedFileRelativePath(path: String): String {
+    val prefix = workspaceDir.trimEnd('/') + "/"
+    require(path.startsWith(prefix)) { "path must be inside $workspaceDir" }
+    val relativePath = relativeToWorkspace(path)
+    require(path == prefix + relativePath && isWorkspaceLinkPath(relativePath)) {
+        "path must name a file inside $workspaceDir without traversal"
+    }
+    return relativePath
 }
 
 private val IMAGE_EXTENSIONS = setOf(

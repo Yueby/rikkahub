@@ -28,6 +28,7 @@ import me.rerere.rikkahub.utils.getActivity
 private val ExtendLightColors = lightExtendColors()
 private val ExtendDarkColors = darkExtendColors()
 val LocalExtendColors = compositionLocalOf { ExtendLightColors }
+val LocalChatBubbleColors = compositionLocalOf { ChatBubbleColors() }
 
 val LocalDarkMode = compositionLocalOf { false }
 
@@ -76,6 +77,13 @@ fun RikkahubTheme(
         }
     }
     val extendColors = if (darkTheme) ExtendDarkColors else ExtendLightColors
+    val bubbleColors = remember(settings.dynamicColor, settings.themeId, settings.customThemes) {
+        if (settings.dynamicColor || PresetThemes.any { it.id == settings.themeId }) {
+            ChatBubbleColors()
+        } else {
+            settings.customThemes.find { it.id == settings.themeId }?.chatBubbleColors() ?: ChatBubbleColors()
+        }
+    }
 
     // 更新状态栏图标颜色
     val view = LocalView.current
@@ -102,6 +110,7 @@ fun RikkahubTheme(
     CompositionLocalProvider(
         LocalDarkMode provides darkTheme,
         LocalExtendColors provides extendColors,
+        LocalChatBubbleColors provides bubbleColors,
         LocalOverscrollFactory provides null,
     ) {
         MaterialExpressiveTheme(

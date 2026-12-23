@@ -27,7 +27,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.transformers.quotedText
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
+import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.extractThinkingTitle
@@ -223,12 +225,13 @@ sealed interface MessagePartBlock {
 
     /** 成功执行的 chart_display 工具调用, 在正文中以图表卡片展示 */
     data class ChartBlock(val tool: UIMessagePart.Tool, val index: Int) : MessagePartBlock
+    data class WorkspaceFileBlock(val index: Int, val tool: UIMessagePart.Tool) : MessagePartBlock
 }
 
 /**
  * 将 parts 分组成 ThinkingBlock 和 ContentBlock
  * 连续的 Reasoning、客户端 Tool、ServerTool 和 Notice 会被分组到一个 ThinkingBlock 中
- * 成功执行的 chart_display 原地替换为 ChartBlock (会切断所在的 ThinkingBlock);
+ * 成功执行的 chart_display 和 workspace_present_file 拆成正文卡片 (会切断所在的 ThinkingBlock);
  * 生成中或失败的调用仍作为普通 ToolStep 展示
  */
 fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
@@ -249,11 +252,19 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
             }
 
             is UIMessagePart.Tool -> {
-                if (part.isSuccessfulChartDisplay()) {
-                    flushThinkingSteps()
-                    result.add(MessagePartBlock.ChartBlock(part, index))
-                } else {
-                    currentThinkingSteps.add(ThinkingStep.ToolStep(part))
+                when {
+                    part.isSuccessfulChartDisplay() -> {
+                        flushThinkingSteps()
+                        result.add(MessagePartBlock.ChartBlock(part, index))
+                    }
+
+                    part.toolName == WORKSPACE_PRESENT_FILE_TOOL_NAME && part.isExecuted &&
+                        WorkspacePresentedFile.fromToolOutput(part.output) != null -> {
+                        flushThinkingSteps()
+                        result.add(MessagePartBlock.WorkspaceFileBlock(index, part))
+                    }
+
+                    else -> currentThinkingSteps.add(ThinkingStep.ToolStep(part))
                 }
             }
 
@@ -265,8 +276,8 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
                 currentThinkingSteps.add(ThinkingStep.NoticeStep(part))
             }
 
-            // 只承载 thoughtSignature 等元数据的空文本不显示，也不打断思考块
-            is UIMessagePart.Text if part.text.isEmpty() -> Unit
+            // 只承载 thoughtSignature 等元数据的空文本不显示，也不打断思考块；但带引用元数据的纯附件回复需保留
+            is UIMessagePart.Text if part.text.isEmpty() && part.quotedText() == null -> Unit
 
             else -> {
                 flushThinkingSteps()

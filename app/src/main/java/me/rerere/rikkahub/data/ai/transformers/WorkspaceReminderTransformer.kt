@@ -212,6 +212,9 @@ private fun buildWorkspacePrompt(
     appendLine("- Available tools:")
     appendLine("  - `workspace_read_file`: read file contents.")
     appendLine(
+        "  - `workspace_present_file`: attach a file from the workspace files area to the chat so the user can open, save, or share it."
+    )
+    appendLine(
         "  - `workspace_write_file` / `workspace_edit_file`: create files, or make precise edits to existing files."
     )
     appendLine("  - `workspace_shell`: run shell commands (the files area is mounted at /workspace).")
@@ -283,6 +286,12 @@ private fun buildSshWorkspacePrompt(
     appendLine("- Available tools:")
     appendLine("  - `workspace_read_file`: read file contents.")
     appendLine("  - `workspace_shell`: run shell commands on the remote machine (defaults to the workspace directory).")
+    appendLine(
+        "  - `workspace_present_file`: attach a file from the remote workspace directory to the chat so the user can open, save, or share it."
+    )
+    appendLine(
+        "- Agent Skills are stored on the user's phone. The app does not mount /skills on the SSH host. When available, use `use_skill` for SKILL.md and linked files and `save_skill` to create or update a user skill on the phone."
+    )
     appendLine(
         "- There are no file write or edit tools in this workspace. Create and modify files with `workspace_shell`, for example a quoted heredoc (`cat > file <<'EOF'`) for new content, or `sed`, `patch` or a short script for targeted edits. Prefer targeted edits over rewriting whole files."
     )

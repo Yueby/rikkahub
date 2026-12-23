@@ -45,6 +45,9 @@ data class Settings(
     // 记忆整理用的模型，没设置时用快速模型
     val memoryModelId: Uuid? = null,
     val memoryModelReasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
+    val autoMemoryFollowChatModel: Boolean = false,
+    val autoMemoryModelId: Uuid? = null,
+    val autoMemoryModelReasoningLevel: ReasoningLevel = ReasoningLevel.LOW,
     val imageGenerationModelId: Uuid = Uuid.random(),
     val enableAutoTitle: Boolean = true,
     val titlePrompt: String = DEFAULT_TITLE_PROMPT,

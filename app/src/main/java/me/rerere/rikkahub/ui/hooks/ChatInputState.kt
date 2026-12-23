@@ -7,6 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.transformers.normalizedQuote
+import me.rerere.rikkahub.data.ai.transformers.quotedText
+import me.rerere.rikkahub.data.ai.transformers.withQuotedText
 import me.rerere.rikkahub.data.model.ChatDraft
 import kotlin.uuid.Uuid
 
@@ -14,6 +17,7 @@ class ChatInputState {
     val textContent = TextFieldState()
     var messageContent by mutableStateOf(listOf<UIMessagePart>())
     var editingMessage by mutableStateOf<Uuid?>(null)
+    var quotedText by mutableStateOf<String?>(null)
 
     /** 编辑中的消息允许改思考内容时不为 null，见 [setContents] */
     var editingReasoning by mutableStateOf<TextFieldState?>(null)
@@ -24,6 +28,7 @@ class ChatInputState {
     fun clearInput() {
         textContent.setTextAndPlaceCursorAtEnd("")
         messageContent = emptyList()
+        quotedText = null
         editingMessage = null
         editingReasoning = null
         editingParts = null
@@ -48,6 +53,7 @@ class ChatInputState {
         editingMessageId = editingMessage,
         editingParts = editingParts.takeIf { editingMessage != null },
         editingReasoning = editingReasoning?.text?.toString(),
+        quotedText = quotedText,
     )
 
     fun restoreDraft(draft: ChatDraft) {
@@ -57,6 +63,7 @@ class ChatInputState {
         editingParts = draft.editingParts
         editingAttachmentUrls = draft.editingParts.orEmpty().mapNotNull { it.attachmentUrlOrNull() }.toSet()
         editingReasoning = draft.editingReasoning?.let { TextFieldState(it) }
+        quotedText = draft.quotedText?.normalizedQuote()
     }
 
     fun setMessageText(text: String) {
@@ -75,6 +82,7 @@ class ChatInputState {
     }
 
     fun setContents(contents: List<UIMessagePart>) {
+        quotedText = contents.filterIsInstance<UIMessagePart.Text>().firstNotNullOfOrNull { it.quotedText() }
         val lastTextIndex = contents.indexOfLast { it is UIMessagePart.Text }
         val text = if (lastTextIndex >= 0) {
             (contents[lastTextIndex] as UIMessagePart.Text).text
@@ -103,7 +111,7 @@ class ChatInputState {
                     when {
                         index == editedTextIndex -> {
                             if (text.isNotBlank()) {
-                                merged.add(UIMessagePart.Text(text))
+                                merged.add((part as UIMessagePart.Text).copy(text = text))
                             }
                         }
 
@@ -133,11 +141,11 @@ class ChatInputState {
                 }
                 // Newly added attachments are appended in insertion order.
                 merged.addAll(remainingAttachments)
-                return merged
+                return merged.withQuotedText(quotedText)
             }
-            return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
         }
-        return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
+        val parts = if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
+        return parts.withQuotedText(quotedText)
     }
 
     fun isEmpty(): Boolean {

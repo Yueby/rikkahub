@@ -106,6 +106,7 @@ import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionContext
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionItem
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionList
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionProvider
+import me.rerere.rikkahub.ui.components.message.ChatQuotePreview
 import me.rerere.rikkahub.ui.components.ui.KeepScreenOn
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionRecordAudio
@@ -270,6 +271,16 @@ fun ChatInput(
                     }
                     if (state.messageContent.isNotEmpty()) {
                         MediaFileInputRow(state = state)
+                    }
+                    state.quotedText?.takeIf { it.isNotBlank() }?.let { quote ->
+                        ChatQuotePreview(
+                            text = quote,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth(),
+                            onDismiss = { state.quotedText = null },
+                        )
                     }
 
                     TextInputRow(

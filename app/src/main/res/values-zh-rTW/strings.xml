@@ -237,6 +237,8 @@
   <string name="chat_input_file_read_failed">檔案讀取失敗：%s</string>
   <string name="chat_message_add_favorite">加入最愛</string>
   <string name="chat_message_remove_favorite">移除最愛</string>
+  <string name="chat_message_quote">引用</string>
+  <string name="chat_message_remove_quote">移除引用</string>
   <string name="chat_message_tool_approve">核准</string>
   <string name="chat_message_tool_ask_questions">詢問 %d 個問題</string>
   <string name="chat_message_tool_call_generic">調用工具 %1$s</string>
@@ -833,6 +835,8 @@
   <string name="setting_theme_page_primary_color">主色</string>
   <string name="setting_theme_page_secondary_color">輔色</string>
   <string name="setting_theme_page_tertiary_color">第三色</string>
+  <string name="setting_theme_page_user_bubble_color">使用者氣泡顏色</string>
+  <string name="setting_theme_page_assistant_bubble_color">助理氣泡顏色</string>
   <string name="setting_theme_page_preview">預覽</string>
   <string name="setting_theme_page_save">儲存</string>
   <string name="setting_theme_page_dynamic_color_hint">動態顏色已開啟，請在偏好設定 &gt; 主題中關閉以使用自訂主題。</string>
@@ -1389,6 +1393,13 @@
   <string name="assistant_page_local_tools_chart_display_desc">讓 AI 顯示折線圖、長條圖和散佈圖</string>
   <string name="chat_message_tool_chart_display">顯示圖表</string>
   <string name="chat_message_tool_chart_display_with_title">顯示圖表：%1$s</string>
+  <string name="chat_message_tool_save_skill">儲存技能：%1$s</string>
+  <string name="chat_message_tool_present_file">附加工作區檔案</string>
+  <string name="chat_message_workspace_file_open">開啟</string>
+  <string name="chat_message_workspace_file_save">儲存到裝置</string>
+  <string name="chat_message_workspace_file_saved">檔案已儲存到裝置</string>
+  <string name="chat_message_workspace_file_unavailable">無法開啟或分享工作區檔案</string>
+  <string name="chat_message_workspace_file_save_failed">無法儲存工作區檔案</string>
   <string name="error_fast_model_not_found">找不到快速模型。請在設定中選擇一個。</string>
   <string name="error_fast_model_provider_not_found">找不到快速模型的供應商</string>
   <string name="assistant_page_clone_with_memories">同時複製記憶</string>
@@ -1799,6 +1810,10 @@
   <string name="setting_model_page_memory_model">記憶整理模型</string>
   <string name="setting_model_page_memory_model_desc">用於在背景將對話整理為長期記憶的模型；未設定時會使用快速模型</string>
   <string name="setting_model_page_memory_model_follow_fast">跟隨快速模型</string>
+  <string name="setting_model_page_memory_model_auto_follow_chat">即時整理跟隨聊天模型</string>
+  <string name="setting_model_page_memory_model_auto">即時整理模型</string>
+  <string name="setting_model_page_memory_model_auto_desc">在聊天後將對話整理為長期記憶。需要支援工具呼叫的模型。</string>
+  <string name="setting_model_page_memory_model_auto_follow_full">跟隨完整整理模型</string>
   <string name="background_tasks_running">背景任務：%1$d 個執行中</string>
   <string name="background_tasks_title">背景任務</string>
   <string name="background_tasks_empty">此對話中沒有背景任務</string>

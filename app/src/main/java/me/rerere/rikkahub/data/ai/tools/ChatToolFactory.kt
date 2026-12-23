@@ -44,6 +44,7 @@ private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = SettingsAgentToolNames.ALL + setOf
     "memory_delete",
     READ_HISTORY_MESSAGE_TOOL_NAME,
     CONVERSATION_READ_TOOL_NAME,
+    WORKSPACE_PRESENT_FILE_TOOL_NAME,
 )
 
 internal fun shouldUseExternalWebSearch(assistant: Assistant, model: Model): Boolean {
@@ -74,6 +75,8 @@ class ChatToolFactory(
     ): List<Tool> {
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
+        val hasLocalRootfs = workspaceTools.isNotEmpty() &&
+            assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
         val tools = buildList {
             if (assistant.enableMemory) {
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
@@ -91,8 +94,12 @@ class ChatToolFactory(
                     createSkillTools(
                         enabledSkills = assistant.enabledSkills,
                         allSkills = skillManager.listSkills(),
+                        hasLocalRootfs = hasLocalRootfs,
                     )
                 )
+                if (!hasLocalRootfs || "skill-creator" in assistant.enabledSkills) {
+                    add(createSaveSkillTool(skillManager))
+                }
             }
 
             val mcpTools = mcpManager.getAllAvailableTools(assistant)
@@ -118,10 +125,8 @@ class ChatToolFactory(
         }
         // 本地 shell 可以按需读取完整输出；其他情况可以在消息中截断过长输出。
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
-        val canReadToolOutputs = workspaceTools.isNotEmpty() &&
-            assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
         val boundedTools = when {
-            canReadToolOutputs -> tools.map(::withOutputTruncation)
+            hasLocalRootfs -> tools.map(::withOutputTruncation)
             settings.enhancementSetting.enableToolResultTruncation ->
                 tools.map { wrapToolWithInlineTruncation(it, TOOLS_WITHOUT_OUTPUT_TRUNCATION) }
             else -> tools

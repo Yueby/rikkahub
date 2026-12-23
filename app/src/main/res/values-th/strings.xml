@@ -199,6 +199,8 @@
   <string name="chat_input_file_read_failed">ไม่สามารถอ่านไฟล์ได้: %s</string>
   <string name="chat_message_add_favorite">เพิ่มในรายการโปรด</string>
   <string name="chat_message_remove_favorite">นำออกจากรายการโปรด</string>
+  <string name="chat_message_quote">อ้างอิง</string>
+  <string name="chat_message_remove_quote">นำข้อความอ้างอิงออก</string>
   <string name="chat_message_tool_approve">อนุมัติ</string>
   <string name="chat_message_tool_ask_questions">ถาม %d คำถาม</string>
   <string name="chat_message_tool_call_generic">เรียกใช้เครื่องมือ %1$s</string>
@@ -888,6 +890,8 @@
   <string name="setting_page_extensions">ส่วนขยาย</string>
   <string name="setting_theme_page_secondary_color">สีรอง</string>
   <string name="setting_theme_page_tertiary_color">สีตติยภูมิ</string>
+  <string name="setting_theme_page_user_bubble_color">สีฟองข้อความของผู้ใช้</string>
+  <string name="setting_theme_page_assistant_bubble_color">สีฟองข้อความของผู้ช่วย</string>
   <string name="setting_theme_page_preview">ตัวอย่าง</string>
   <string name="setting_theme_page_save">บันทึก</string>
   <string name="setting_theme_page_import_theme">นำเข้า</string>
@@ -1405,6 +1409,13 @@
   <string name="assistant_page_local_tools_chart_display_desc">ให้ AI แสดงแผนภูมิเส้น แผนภูมิแท่ง และแผนภูมิกระจาย</string>
   <string name="chat_message_tool_chart_display">แสดงแผนภูมิ</string>
   <string name="chat_message_tool_chart_display_with_title">แสดงแผนภูมิ: %1$s</string>
+  <string name="chat_message_tool_save_skill">บันทึกทักษะ: %1$s</string>
+  <string name="chat_message_tool_present_file">แนบไฟล์จากพื้นที่ทำงาน</string>
+  <string name="chat_message_workspace_file_open">เปิด</string>
+  <string name="chat_message_workspace_file_save">บันทึกลงอุปกรณ์</string>
+  <string name="chat_message_workspace_file_saved">บันทึกไฟล์ลงอุปกรณ์แล้ว</string>
+  <string name="chat_message_workspace_file_unavailable">ไม่สามารถเปิดหรือแชร์ไฟล์จากพื้นที่ทำงานได้</string>
+  <string name="chat_message_workspace_file_save_failed">ไม่สามารถบันทึกไฟล์จากพื้นที่ทำงานได้</string>
   <string name="error_fast_model_not_found">ไม่พบโมเดลแบบเร็ว โปรดเลือกโมเดลในการตั้งค่า</string>
   <string name="error_fast_model_provider_not_found">ไม่พบผู้ให้บริการของโมเดลแบบเร็ว</string>
   <string name="assistant_page_clone_with_memories">คัดลอกความจำด้วย</string>
@@ -1844,6 +1855,10 @@
   <string name="setting_model_page_memory_model">โมเดลการรวมความจำ</string>
   <string name="setting_model_page_memory_model_desc">โมเดลที่ใช้จัดระเบียบบทสนทนาให้เป็นความจำระยะยาวในเบื้องหลัง จะใช้โมเดลแบบเร็วเมื่อไม่ได้ตั้งค่า</string>
   <string name="setting_model_page_memory_model_follow_fast">เหมือนกับโมเดลแบบเร็ว</string>
+  <string name="setting_model_page_memory_model_auto_follow_chat">ใช้โมเดลแชทสำหรับการรวมความจำแบบเรียลไทม์</string>
+  <string name="setting_model_page_memory_model_auto">โมเดลการรวมความจำแบบเรียลไทม์</string>
+  <string name="setting_model_page_memory_model_auto_desc">จัดระเบียบบทสนทนาเป็นความจำระยะยาวหลังแชท ต้องใช้โมเดลที่รองรับการเรียกใช้เครื่องมือ</string>
+  <string name="setting_model_page_memory_model_auto_follow_full">ใช้โมเดลการรวมความจำแบบเต็ม</string>
   <string name="background_tasks_running">งานเบื้องหลัง: %1$d รายการกำลังทำงาน</string>
   <string name="background_tasks_title">งานเบื้องหลัง</string>
   <string name="background_tasks_empty">ไม่มีงานเบื้องหลังในบทสนทนานี้</string>

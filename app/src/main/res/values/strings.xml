@@ -239,6 +239,8 @@
   <string name="chat_input_file_read_failed">Failed to read file: %s</string>
   <string name="chat_message_add_favorite">Add Favorite</string>
   <string name="chat_message_remove_favorite">Remove Favorite</string>
+  <string name="chat_message_quote">Quote</string>
+  <string name="chat_message_remove_quote">Remove quote</string>
   <string name="chat_message_tool_approve">Approve</string>
   <string name="chat_message_tool_ask_questions">Ask %d questions</string>
   <string name="chat_message_tool_call_generic">Called tool %1$s</string>
@@ -908,6 +910,8 @@
   <string name="setting_theme_page_primary_color">Primary Color</string>
   <string name="setting_theme_page_secondary_color">Secondary Color</string>
   <string name="setting_theme_page_tertiary_color">Tertiary Color</string>
+  <string name="setting_theme_page_user_bubble_color">User bubble color</string>
+  <string name="setting_theme_page_assistant_bubble_color">Assistant bubble color</string>
   <string name="setting_theme_page_preview">Preview</string>
   <string name="setting_theme_page_save">Save</string>
   <string name="setting_theme_page_import_theme">Import</string>
@@ -1395,6 +1399,13 @@
   <string name="assistant_page_local_tools_chart_display_desc">Let the AI display line, bar, and scatter charts</string>
   <string name="chat_message_tool_chart_display">Display chart</string>
   <string name="chat_message_tool_chart_display_with_title">Display chart: %1$s</string>
+  <string name="chat_message_tool_save_skill">Save skill: %1$s</string>
+  <string name="chat_message_tool_present_file">Attach workspace file</string>
+  <string name="chat_message_workspace_file_open">Open</string>
+  <string name="chat_message_workspace_file_save">Save to device</string>
+  <string name="chat_message_workspace_file_saved">File saved to device</string>
+  <string name="chat_message_workspace_file_unavailable">Could not open or share the workspace file</string>
+  <string name="chat_message_workspace_file_save_failed">Could not save the workspace file</string>
   <string name="error_fast_model_not_found">Fast model not found. Please select one in settings.</string>
   <string name="error_fast_model_provider_not_found">Provider of the fast model not found</string>
   <string name="assistant_page_clone_with_memories">Also copy memories</string>
@@ -1814,6 +1825,10 @@
   <string name="setting_model_page_memory_model">Memory Consolidation Model</string>
   <string name="setting_model_page_memory_model_desc">Model used to organize conversations into long-term memory in the background; uses the fast model when not set</string>
   <string name="setting_model_page_memory_model_follow_fast">Same as fast model</string>
+  <string name="setting_model_page_memory_model_auto_follow_chat">Real-time consolidation follows chat model</string>
+  <string name="setting_model_page_memory_model_auto">Real-time consolidation model</string>
+  <string name="setting_model_page_memory_model_auto_desc">Organizes conversations into long-term memory after chatting. Requires a model that supports tools.</string>
+  <string name="setting_model_page_memory_model_auto_follow_full">Follow full consolidation model</string>
   <string name="background_tasks_running">Background tasks: %1$d running</string>
   <string name="background_tasks_title">Background tasks</string>
   <string name="background_tasks_empty">No background tasks in this conversation</string>

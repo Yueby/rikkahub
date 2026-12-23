@@ -119,10 +119,23 @@ class SshWorkspaceBackend(
     }
 
     /** Export a model-linked file after resolving remote symbolic links within the workspace. */
-    fun exportWorkspaceFile(path: String, outputStream: OutputStream) {
+    fun exportWorkspaceFile(path: String, outputStream: OutputStream) =
+        withConfinedWorkspaceFile(path, retry = false) { sftp, file -> sftp.export(file, path, outputStream) }
+
+    /** Reads metadata for a regular file through the same confinement checks as export. */
+    fun statWorkspaceFile(path: String): WorkspaceFileEntry =
+        withConfinedWorkspaceFile(path, retry = true) { sftp, file ->
+            sftp.requireFile(file, path).toEntry(path, path.fileName())
+        }
+
+    private fun <T> withConfinedWorkspaceFile(
+        path: String,
+        retry: Boolean,
+        block: (ChannelSftp, String) -> T,
+    ): T {
         val area = WorkspaceStorageArea.FILES
         val file = resolve(area, path)
-        withSftp(area, retry = false) { sftp ->
+        return withSftp(area, retry) { sftp ->
             val root = sftp.realpath(workspaceDir).trimEnd('/')
             val target = sftp.realpath(file)
             val rootPrefix = "$root/"
@@ -141,7 +154,7 @@ class SshWorkspaceBackend(
                     "Unresolved symbolic link in workspace path: $path"
                 }
             }
-            sftp.export(componentPath, path, outputStream)
+            block(sftp, componentPath)
         }
     }
 

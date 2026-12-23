@@ -2,7 +2,7 @@
 name: skill-creator
 description: >-
   Create new Agent Skills or update existing ones. Use when the user wants to make a skill,
-  turn a workflow, prompt, or set of instructions into a reusable skill, or improve a skill in /skills.
+  turn a workflow, prompt, or set of instructions into a reusable skill, or improve an existing skill.
 ---
 
 # Skill Creator
@@ -11,15 +11,16 @@ A skill is a directory with a `SKILL.md` file (YAML frontmatter + Markdown instr
 
 ## Where skills live
 
-- User skills: `/skills/<name>/` in the workspace. This directory is writable; create and edit files there directly with `workspace_write_file` / `workspace_edit_file`.
-- Built-in skills: `/builtin_skills/<name>/`, read-only. To customize one, copy it to `/skills/<same-name>/` and edit the copy; a user skill overrides a built-in skill with the same name.
+- Agent Skills are stored on the user's device. Without a local PRoot workspace (including on SSH), use `use_skill` to read enabled skills and linked files, and `save_skill` to create or update user skills. The tool requests the user's approval for each write. Send `name` and `content` for SKILL.md first, then use `path` for each supporting text file.
+- In a local PRoot workspace, user skills are mounted at `/skills/<name>/`. You can use `workspace_write_file` and `workspace_edit_file` there. Built-in skills are mounted read-only at `/builtin_skills/<name>/`.
+- To customize a built-in skill, create a user skill with the same name. It will override the built-in version.
 - A new skill shows up in the app's skill list automatically, but is disabled by default. Always tell the user to enable it for their assistant (Skills tab of the extensions panel in the chat input, or the assistant's extension settings).
 
 ## Workflow
 
 1. **Understand the use cases.** Figure out what the skill should do, when it should trigger, and what good output looks like. If the conversation already shows the workflow (e.g. "turn what we just did into a skill"), extract it instead of asking. Ask only about what you cannot infer, and keep questions few.
 2. **Plan the contents.** Decide what goes in `SKILL.md`, what belongs in reference files, and what repetitive or fragile work should be a script.
-3. **Check for conflicts.** Run `ls /skills`. If `/skills/<name>/` already exists, read it first and confirm with the user before overwriting.
+3. **Check for conflicts.** In local PRoot, list `/skills` and read an existing skill before overwriting it. Elsewhere, check the available skills and use `use_skill` to read an enabled skill of the same name. If the existing skill cannot be checked, confirm the name and intended changes with the user before submitting the write for approval.
 4. **Write the files.**
 5. **Validate** with the checklist below. Run every script at least once.
 6. **Report** the files created, remind the user to enable the skill, and suggest a prompt to try it.
@@ -61,7 +62,7 @@ Use this layout:
 
 - **References**: link each one from `SKILL.md` with a relative Markdown link, e.g. `[API reference](references/api.md)`. The `use_skill` tool only loads files whose paths appear in such links. Say when each file should be read. Keep references one level deep, and do not chain references to other references.
 - **Scripts**: use them for deterministic or repetitive work where writing code each time would be wasteful or error-prone.
-  - Scripts only run when the assistant has a workspace.
+  - Scripts at `/skills/<name>/scripts/` can run in a local PRoot workspace. On SSH, skills are on the phone. If the user needs to run a script remotely, read its linked text with `use_skill` and place a working copy in the remote workspace.
   - In `SKILL.md`, refer to scripts by absolute path (e.g. `/skills/my-skill/scripts/convert.py`) so they work from any working directory, and document their arguments and output.
   - Start each script with a shebang and run `chmod +x` on it.
   - The workspace rootfs is chosen by the user, so do not assume any interpreter or package is installed. Check with `command -v python3` (or similar), and declare requirements in `compatibility`.
@@ -77,9 +78,9 @@ Do not add README, CHANGELOG or other files that do not help the model do the ta
 - Give output templates when the result must follow a fixed structure.
 - For a multi-step process, use a numbered checklist the model can follow.
 
-## Without a workspace
+## If skill file tools are unavailable
 
-If workspace tools are unavailable, you cannot write files. Instead, output the complete `SKILL.md` in a single code block, and tell the user to add it manually from the Agent Skills page (tap **+**, choose **Add manually**, and paste the content). A skill with multiple files can be packed as a `.zip` and added with **Import from file**.
+If neither `save_skill` nor a writable local `/skills` mount is available, output the complete `SKILL.md` in one code block. Tell the user to add it from the Agent Skills page (tap **+**, choose **Add manually**, and paste the content). A skill with multiple files can be packed as a `.zip` and added with **Import from file**.
 
 ## Validation checklist
 
@@ -88,4 +89,4 @@ If workspace tools are unavailable, you cannot write files. Instead, output the 
 - [ ] `description` says what the skill does and when to use it, in at most 1024 characters.
 - [ ] Every file linked from `SKILL.md` exists at that relative path.
 - [ ] Every script is executable, has been run successfully, and its requirements are listed in `compatibility`.
-- [ ] Nothing in the skill conflicts with or duplicates an existing skill in `/skills` or `/builtin_skills`.
+- [ ] Check for a name conflict with an existing user or built-in skill.

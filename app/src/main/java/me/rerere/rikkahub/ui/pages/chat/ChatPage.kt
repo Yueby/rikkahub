@@ -120,6 +120,7 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.data.ai.transformers.normalizedQuote
 import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.home.isHomeTwoPane
@@ -534,6 +535,7 @@ private fun ChatPageContent(
                 fun submitInput(answer: Boolean) {
                     if (commandJob?.isActive == true) return
                     val parts = inputState.getContents()
+                    if (parts.isEmpty()) return
                     val editingMessage = inputState.editingMessage.takeIf { inputState.isEditing() }
                     fun clearSubmittedInput() {
                         if (inputState.editingMessage == editingMessage && inputState.getContents() == parts) {
@@ -642,6 +644,9 @@ private fun ChatPageContent(
                     onEdit = {
                         inputState.editingMessage = it.id
                         inputState.setContents(it.parts)
+                    },
+                    onQuoteText = if (inputState.isEditing()) null else { text ->
+                        inputState.quotedText = text.normalizedQuote()
                     },
                     onForkMessage = {
                         scope.launch {
