@@ -956,8 +956,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_model_name">模型名称</string>
   <string name="setting_provider_page_model_type">模型类型</string>
   <string name="setting_provider_page_models">模型</string>
-  <string name="setting_provider_page_missing_models">已添加但未在目录中找到的模型（%1$d 个）</string>
-  <string name="setting_provider_page_missing_models_description">这些模型可能已下线、改名，或当前凭据无权访问。</string>
   <string name="setting_provider_page_model_unlisted">未在目录中找到</string>
   <string name="setting_provider_page_name">名称</string>
   <string name="setting_provider_page_no_models">暂无模型</string>

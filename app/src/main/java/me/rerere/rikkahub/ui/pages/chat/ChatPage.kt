@@ -75,6 +75,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.hugeicons.stroke.CheckList
 import me.rerere.hugeicons.stroke.DashboardSpeed02
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.GitFork
@@ -503,6 +504,10 @@ private fun ChatPageContent(
                         selectionState.selecting = false
                         previewMode = true
                     },
+                    onSelectMessages = {
+                        previewMode = false
+                        selectionState.start(emptyList())
+                    },
                     onExport = {
                         // 跟消息上的分享一样进入多选，默认全选，用户可以再挑
                         previewMode = false
@@ -886,6 +891,7 @@ private fun TopBar(
     showCapsuleBackground: Boolean,
     onNewChat: () -> Unit,
     onShowOverview: () -> Unit,
+    onSelectMessages: () -> Unit,
     onExport: () -> Unit,
     onShowPromptDebug: (() -> Unit)? = null,
     onShowBranchTree: () -> Unit,
@@ -980,6 +986,7 @@ private fun TopBar(
                 ChatPageMenu(
                     enabled = conversation.messageNodes.isNotEmpty(),
                     onShowOverview = onShowOverview,
+                    onSelectMessages = onSelectMessages,
                     onExport = onExport,
                     onShowPromptDebug = onShowPromptDebug,
                     branchCount = conversation.messageNodes.count { it.messages.size > 1 },
@@ -1032,6 +1039,7 @@ private fun TopBar(
 private fun ChatPageMenu(
     enabled: Boolean,
     onShowOverview: () -> Unit,
+    onSelectMessages: () -> Unit,
     onExport: () -> Unit,
     onShowPromptDebug: (() -> Unit)? = null,
     branchCount: Int,
@@ -1076,7 +1084,7 @@ private fun ChatPageMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            val primaryCount = if (onShowPromptDebug != null) 4 else 3
+            val primaryCount = if (onShowPromptDebug != null) 5 else 4
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 2)) {
                 MenuItem(
                     text = stringResource(R.string.chat_page_conversation_map),
@@ -1086,9 +1094,16 @@ private fun ChatPageMenu(
                     onClick = onShowOverview,
                 )
                 MenuItem(
+                    text = stringResource(R.string.chat_page_select_messages),
+                    icon = HugeIcons.CheckList,
+                    index = 1,
+                    count = primaryCount,
+                    onClick = onSelectMessages,
+                )
+                MenuItem(
                     text = stringResource(R.string.export_title),
                     icon = HugeIcons.Share04,
-                    index = 1,
+                    index = 2,
                     count = primaryCount,
                     onClick = onExport,
                 )
@@ -1096,7 +1111,7 @@ private fun ChatPageMenu(
                     MenuItem(
                         text = stringResource(R.string.ex_core_cache_diagnostics),
                         icon = HugeIcons.DashboardSpeed02,
-                        index = 2,
+                        index = 3,
                         count = primaryCount,
                         itemEnabled = true,
                         onClick = onShowPromptDebug,

@@ -911,8 +911,6 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="setting_provider_page_model_name">モデル名</string>
   <string name="setting_provider_page_model_type">モデルタイプ</string>
   <string name="setting_provider_page_models">モデル</string>
-  <string name="setting_provider_page_missing_models">カタログにない追加済みモデル（%1$d 件）</string>
-  <string name="setting_provider_page_missing_models_description">これらのモデルは廃止または改名されたか、現在の認証情報ではアクセスできない可能性があります。</string>
   <string name="setting_provider_page_model_unlisted">カタログに未掲載</string>
   <string name="setting_provider_page_name">名前</string>
   <string name="setting_provider_page_no_models">モデルがありません</string>

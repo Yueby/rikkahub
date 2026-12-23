@@ -26,13 +26,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -240,50 +242,54 @@ private fun MemoryTransferActions(
             IconButton(enabled = !busy && target != null, onClick = { menuExpanded = true }) {
                 Icon(HugeIcons.MoreVertical, contentDescription = stringResource(R.string.assistant_page_memory_transfer))
             }
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                DropdownMenuItem(
-                    text = {
-                        val exportLabel = stringResource(R.string.assistant_page_memory_export)
-                        Text(
-                            if (target?.isGlobal == true) {
-                                "$exportLabel (${stringResource(R.string.assistant_page_global_memory)})"
-                            } else {
-                                exportLabel
+            DropdownMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 1)) {
+                    DropdownMenuItem(
+                        shape = MenuDefaults.itemShape(index = 0, count = 2).shape,
+                        text = {
+                            val exportLabel = stringResource(R.string.assistant_page_memory_export)
+                            Text(
+                                if (target?.isGlobal == true) {
+                                    "$exportLabel (${stringResource(R.string.assistant_page_global_memory)})"
+                                } else {
+                                    exportLabel
+                                }
+                            )
+                        },
+                        enabled = hasMemories && target != null,
+                        onClick = {
+                            if (target != null) {
+                                menuExpanded = false
+                                documentMemoryId = target.memoryId
+                                documentAssistantName = target.assistantName
+                                val fileName = if (target.isGlobal) {
+                                    "rikkahub-global-memories-${LocalDate.now()}.json"
+                                } else {
+                                    val name = target.assistantName
+                                        .replace(Regex("[^\\p{L}\\p{N}_-]+"), "-")
+                                        .take(40)
+                                        .trim('-')
+                                        .ifEmpty { "assistant" }
+                                    "rikkahub-memories-$name-${LocalDate.now()}.json"
+                                }
+                                exportLauncher.launch(fileName)
                             }
-                        )
-                    },
-                    enabled = hasMemories && target != null,
-                    onClick = {
-                        if (target != null) {
-                            menuExpanded = false
-                            documentMemoryId = target.memoryId
-                            documentAssistantName = target.assistantName
-                            val fileName = if (target.isGlobal) {
-                                "rikkahub-global-memories-${LocalDate.now()}.json"
-                            } else {
-                                val name = target.assistantName
-                                    .replace(Regex("[^\\p{L}\\p{N}_-]+"), "-")
-                                    .take(40)
-                                    .trim('-')
-                                    .ifEmpty { "assistant" }
-                                "rikkahub-memories-$name-${LocalDate.now()}.json"
+                        },
+                    )
+                    DropdownMenuItem(
+                        shape = MenuDefaults.itemShape(index = 1, count = 2).shape,
+                        text = { Text(stringResource(R.string.assistant_page_memory_import)) },
+                        enabled = target != null,
+                        onClick = {
+                            if (target != null) {
+                                menuExpanded = false
+                                documentMemoryId = target.memoryId
+                                documentAssistantName = target.assistantName
+                                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                             }
-                            exportLauncher.launch(fileName)
-                        }
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.assistant_page_memory_import)) },
-                    enabled = target != null,
-                    onClick = {
-                        if (target != null) {
-                            menuExpanded = false
-                            documentMemoryId = target.memoryId
-                            documentAssistantName = target.assistantName
-                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
     }

@@ -987,8 +987,6 @@
   <string name="setting_provider_page_model_name">Model Name</string>
   <string name="setting_provider_page_model_type">Model Type</string>
   <string name="setting_provider_page_models">Models</string>
-  <string name="setting_provider_page_missing_models">Added models missing from catalog (%1$d)</string>
-  <string name="setting_provider_page_missing_models_description">These models may have been retired or renamed, or your current credentials may lack access.</string>
   <string name="setting_provider_page_model_unlisted">Missing from catalog</string>
   <string name="setting_provider_page_name">Name</string>
   <string name="setting_provider_page_no_models">No models</string>

@@ -967,8 +967,6 @@
   <string name="setting_provider_page_model_name">ชื่อโมเดล</string>
   <string name="setting_provider_page_model_type">ประเภทโมเดล</string>
   <string name="setting_provider_page_models">โมเดล</string>
-  <string name="setting_provider_page_missing_models">โมเดลที่เพิ่มไว้แต่ไม่พบในแค็ตตาล็อก (%1$d)</string>
-  <string name="setting_provider_page_missing_models_description">โมเดลเหล่านี้อาจเลิกให้บริการ เปลี่ยนชื่อ หรือไม่สามารถเข้าถึงได้ด้วยข้อมูลรับรองปัจจุบัน</string>
   <string name="setting_provider_page_model_unlisted">ไม่พบในแค็ตตาล็อก</string>
   <string name="setting_provider_page_name">ชื่อ</string>
   <string name="setting_provider_page_no_models">ไม่มีโมเดล</string>

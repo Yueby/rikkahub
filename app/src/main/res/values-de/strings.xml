@@ -934,8 +934,6 @@
   <string name="setting_provider_page_model_name">Modellname</string>
   <string name="setting_provider_page_model_type">Modelltyp</string>
   <string name="setting_provider_page_models">Modelle</string>
-  <string name="setting_provider_page_missing_models">Hinzugefügte Modelle fehlen im Katalog (%1$d)</string>
-  <string name="setting_provider_page_missing_models_description">Diese Modelle wurden möglicherweise eingestellt oder umbenannt, oder Ihre aktuellen Zugangsdaten erlauben keinen Zugriff.</string>
   <string name="setting_provider_page_model_unlisted">Fehlt im Katalog</string>
   <string name="setting_provider_page_name">Name</string>
   <string name="setting_provider_page_no_models">Keine Modelle</string>

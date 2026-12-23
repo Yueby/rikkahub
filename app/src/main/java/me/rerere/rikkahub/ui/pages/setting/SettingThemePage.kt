@@ -616,13 +616,11 @@ private fun ColorPickerRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Canvas(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-            ) {
-                drawCircle(color = color)
-            }
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = color,
+            ) {}
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("H", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(16.dp))
@@ -789,13 +787,11 @@ private fun ColorSwatch(color: Color, label: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Canvas(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-        ) {
-            drawCircle(color = color)
-        }
+        Surface(
+            modifier = Modifier.size(32.dp),
+            shape = CircleShape,
+            color = color,
+        ) {}
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,

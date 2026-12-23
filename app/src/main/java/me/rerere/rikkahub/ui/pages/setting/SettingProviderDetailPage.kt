@@ -515,17 +515,8 @@ private fun ModelList(
         }
     }
     val missingModelIds = remember(missingModels) { missingModels.mapTo(mutableSetOf()) { it.id } }
-    var warningExpanded by rememberSaveable(providerSetting.id.toString()) { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
-    LaunchedEffect(missingModels.isNotEmpty()) {
-        if (missingModels.isNotEmpty() &&
-            lazyListState.firstVisibleItemIndex <= 1 &&
-            lazyListState.firstVisibleItemScrollOffset == 0
-        ) {
-            lazyListState.scrollToItem(0)
-        }
-    }
     val reorderableLazyListState = rememberReorderableLazyListState(lazyListState) { from, to ->
         val fromIndex = providerSetting.models.indexOfFirst { it.id == from.key }
         val toIndex = providerSetting.models.indexOfFirst { it.id == to.key }
@@ -555,15 +546,6 @@ private fun ModelList(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 state = lazyListState
             ) {
-                if (missingModels.isNotEmpty()) {
-                    item(key = "missing-provider-models") {
-                        MissingProviderModelsWarning(
-                            models = missingModels,
-                            expanded = warningExpanded,
-                            onToggle = { warningExpanded = !warningExpanded },
-                        )
-                    }
-                }
                 items(providerSetting.models, key = { it.id }) { item ->
                     ReorderableItem(
                         state = reorderableLazyListState,
@@ -614,47 +596,6 @@ internal fun findMissingProviderModels(addedModels: List<Model>, remoteModelIds:
     val catalogIds = remoteModelIds.filterTo(mutableSetOf(), String::isNotBlank)
     if (catalogIds.isEmpty()) return emptyList()
     return addedModels.filter { it.modelId.isNotBlank() && it.modelId !in catalogIds }
-}
-
-@Composable
-private fun MissingProviderModelsWarning(
-    models: List<Model>,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-) {
-    val warningColors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
-    CardGroup {
-        item(
-            onClick = onToggle,
-            colors = warningColors,
-            leadingContent = { Icon(HugeIcons.Alert02, contentDescription = null) },
-            trailingContent = {
-                Icon(
-                    HugeIcons.ArrowDown01,
-                    contentDescription = stringResource(if (expanded) R.string.ex_card_collapse else R.string.ex_card_expand),
-                    modifier = Modifier.rotate(if (expanded) 180f else 0f),
-                )
-            },
-            headlineContent = {
-                Text(stringResource(R.string.setting_provider_page_missing_models, models.size))
-            },
-            supportingContent = {
-                AnimatedVisibility(expanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.setting_provider_page_missing_models_description))
-                        models.fastForEach { model ->
-                            Column {
-                                Text(model.displayName.ifBlank { model.modelId }, style = MaterialTheme.typography.bodyMedium)
-                                if (model.displayName.isNotBlank() && model.displayName != model.modelId) {
-                                    Text(model.modelId, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-        )
-    }
 }
 
 @Composable
