@@ -259,6 +259,7 @@ internal class CardWebView(
         detached = true
         clickAuthorization.cancel()
         bridgeScope.coroutineContext.cancelChildren()
+        view.clearFocus()
         (view.parent as? ViewGroup)?.removeView(view)
         view.onPause()
     }
@@ -275,6 +276,8 @@ internal class CardWebView(
         if (destroyed) return
         destroyed = true
         bridgeScope.cancel()
+        view.clearFocus()
+        view.stopLoading()
         (view.parent as? ViewGroup)?.removeView(view)
         onResize = null
         onTouch = null
