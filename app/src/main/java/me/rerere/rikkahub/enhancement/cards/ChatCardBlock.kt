@@ -66,6 +66,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlin.math.abs
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert02
@@ -143,7 +145,6 @@ private data class ScrollStateSnapshot(
     val visibleKeys: Set<String>,
     val edge: ScrollEdge,
     val imeBottomPx: Int,
-    val detachedNodeSignature: List<Pair<String, String>>?,
 )
 
 private data class ScrollReconcileSnapshot(
@@ -154,7 +155,6 @@ private data class ScrollReconcileSnapshot(
     val viewport: VerticalBounds?,
     val edge: ScrollEdge,
     val imeBottomPx: Int,
-    val detachedNodeSignature: List<Pair<String, String>>?,
     val boundsVersion: Int,
     val reconcileVersion: Long,
 )
@@ -185,17 +185,22 @@ internal fun HtmlCardHost(
     val bottomInsetPx by rememberUpdatedState(with(density) { contentPadding.calculateBottomPadding().toPx() })
     val latestMessageNodes by rememberUpdatedState(messageNodes)
     if (listState != null) {
+        LaunchedEffect(runtime) {
+            runtime.pool.hasDetachedCardsFlow.collectLatest { hasDetached ->
+                if (!hasDetached) return@collectLatest
+                snapshotFlow {
+                    latestMessageNodes.map { it.id to it.currentMessage.id }
+                }.distinctUntilChanged().drop(1).collect {
+                    runtime.pool.scheduleReconcile()
+                }
+            }
+        }
         LaunchedEffect(runtime, listState, maxActiveCards) {
             val scrollFlow = snapshotFlow {
                 val edge = when {
                     !listState.canScrollForward -> ScrollEdge.BOTTOM
                     !listState.canScrollBackward -> ScrollEdge.TOP
                     else -> ScrollEdge.NONE
-                }
-                val detachedNodeSignature = if (runtime.pool.hasDetachedCards) {
-                    latestMessageNodes.map { it.id.toString() to it.currentMessage.id.toString() }
-                } else {
-                    null
                 }
                 ScrollStateSnapshot(
                     scrolling = listState.isScrollInProgress,
@@ -204,7 +209,6 @@ internal fun HtmlCardHost(
                     visibleKeys = listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet(),
                     edge = edge,
                     imeBottomPx = ime.getBottom(density),
-                    detachedNodeSignature = detachedNodeSignature,
                 )
             }
             combine(
@@ -221,7 +225,6 @@ internal fun HtmlCardHost(
                     viewport = viewport,
                     edge = scroll.edge,
                     imeBottomPx = scroll.imeBottomPx,
-                    detachedNodeSignature = scroll.detachedNodeSignature,
                     boundsVersion = boundsVersion,
                     reconcileVersion = reconcileVersion,
                 )
@@ -239,17 +242,13 @@ internal fun HtmlCardHost(
                         (viewport?.height ?: 0f) + state.imeBottomPx,
                     )
                     val keepAliveMarginPx = referenceHeight * DEFAULT_KEEP_ALIVE_VIEWPORT_MULTIPLIER
-                    val nodeSignature = if (runtime.pool.hasDetachedCards) {
-                        state.detachedNodeSignature ?: latestMessageNodes.map {
-                            it.id.toString() to it.currentMessage.id.toString()
-                        }
-                    } else {
-                        null
+                    val nodesSnapshot = if (runtime.pool.hasDetachedCards) latestMessageNodes else null
+                    val nodeIndexById = nodesSnapshot?.withIndex()?.associate { (index, node) ->
+                        node.id.toString() to index
                     }
-                    val nodeIndexById = nodeSignature?.withIndex()?.associate { (index, pair) ->
-                        pair.first to index
+                    val activeMessageIds = nodesSnapshot?.mapTo(HashSet(nodesSnapshot.size)) {
+                        it.currentMessage.id.toString()
                     }
-                    val activeMessageIds = nodeSignature?.mapTo(HashSet(nodeSignature.size)) { it.second }
                     runtime.settledVisibleNodes = state.visibleKeys
                     runtime.settledEdge = state.edge
                     runtime.pool.reconcileVisible(

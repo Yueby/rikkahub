@@ -76,6 +76,12 @@ internal class CardPoolManager {
     val boundsVersion: Int get() = _boundsVersion.value
     private val _reconcileVersion = MutableStateFlow(0L)
     val reconcileVersionFlow: StateFlow<Long> get() = _reconcileVersion
+    private val _hasDetachedCards = MutableStateFlow(false)
+    val hasDetachedCardsFlow: StateFlow<Boolean> get() = _hasDetachedCards
+
+    private fun syncHasDetached() {
+        _hasDetachedCards.value = detached.isNotEmpty()
+    }
 
     fun isActive(key: CardKey): Boolean = activationOf(key) != null
 
@@ -88,6 +94,7 @@ internal class CardPoolManager {
 
     fun registerCandidate(key: CardKey, depth: Int): Boolean {
         val reattached = detached.remove(key)
+        if (reattached) syncHasDetached()
         val depthChanged = candidates.put(key, depth) != depth
         return reattached || depthChanged
     }
@@ -98,12 +105,14 @@ internal class CardPoolManager {
         manualPins.remove(key)
         if (isActive(key)) {
             detached.add(key)
+            syncHasDetached()
         }
     }
 
     fun unregisterCandidate(key: CardKey) {
         candidates.remove(key)
         detached.remove(key)
+        syncHasDetached()
         clearBounds(key)
         manualPins.remove(key)
         release(key)
@@ -113,6 +122,7 @@ internal class CardPoolManager {
         val keys = (order.toList() + mounted.keys.toList()).distinct()
         candidates.clear()
         detached.clear()
+        syncHasDetached()
         bounds.clear()
         manualPins.clear()
         keys.forEach(::release)
@@ -321,6 +331,7 @@ internal class CardPoolManager {
     private fun release(key: CardKey) {
         order.remove(key)
         detached.remove(key)
+        syncHasDetached()
         active.remove(key)
         mounted.remove(key)?.invoke()
     }
