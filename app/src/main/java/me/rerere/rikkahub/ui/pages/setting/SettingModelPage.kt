@@ -140,6 +140,11 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         providers = settings.providers,
         type = ModelType.CHAT,
     )
+    val autoMemoryModel = rememberModelListState(
+        modelId = settings.autoMemoryModelId,
+        providers = settings.providers,
+        type = ModelType.CHAT,
+    )
     val translateModel = rememberModelListState(
         modelId = settings.translateModeId,
         providers = settings.providers,
@@ -240,6 +245,40 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                         },
                     )
                 }
+                switchItem(
+                    checked = settings.autoMemoryFollowChatModel,
+                    onCheckedChange = {
+                        vm.updateSettings { latest -> latest.copy(autoMemoryFollowChatModel = it) }
+                    },
+                    headlineContent = {
+                        Text(stringResource(R.string.setting_model_page_memory_model_auto_follow_chat))
+                    },
+                )
+                if (!settings.autoMemoryFollowChatModel) {
+                    modelItem(
+                        icon = HugeIcons.Brain02,
+                        title = R.string.setting_model_page_memory_model_auto,
+                        description = R.string.setting_model_page_memory_model_auto_desc,
+                        state = autoMemoryModel,
+                        iconContainerColor = containerColor,
+                        iconContentColor = contentColor,
+                        placeholder = R.string.setting_model_page_memory_model_auto_follow_full,
+                        onClear = { vm.updateSettings { latest -> latest.copy(autoMemoryModelId = null) } },
+                    )
+                    if (autoMemoryModel.currentModel != null) {
+                        item(
+                            headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
+                            trailingContent = {
+                                ReasoningButton(
+                                    reasoningLevel = settings.autoMemoryModelReasoningLevel,
+                                    onUpdateReasoningLevel = {
+                                        vm.updateSettings { latest -> latest.copy(autoMemoryModelReasoningLevel = it) }
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
             }
         }
         item {
@@ -274,6 +313,11 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
     }
     ModelListSheet(state = memoryModel) {
         vm.updateSettings { latest -> latest.copy(memoryModelId = it.id) }
+    }
+    if (!settings.autoMemoryFollowChatModel) {
+        ModelListSheet(state = autoMemoryModel) {
+            vm.updateSettings { latest -> latest.copy(autoMemoryModelId = it.id) }
+        }
     }
     ModelListSheet(state = translateModel) {
         vm.updateSettings { latest -> latest.copy(translateModeId = it.id) }

@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.datastore
 
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.reflect.KProperty1
@@ -104,6 +106,22 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         ),
         reasoningLevel(MEMORY_MODEL_REASONING_LEVEL, Settings::memoryModelReasoningLevel) {
             copy(memoryModelReasoningLevel = it)
+        },
+        plain(booleanPreferencesKey("auto_memory_follow_chat_model"), Settings::autoMemoryFollowChatModel) {
+            copy(autoMemoryFollowChatModel = it)
+        },
+        SettingsField(
+            stringPreferencesKey("auto_memory_model"),
+            Settings::autoMemoryModelId,
+            { copy(autoMemoryModelId = it) },
+            encode = { it?.toString() },
+            decode = { Uuid.parse(it) },
+        ),
+        reasoningLevel(
+            stringPreferencesKey("auto_memory_model_reasoning_level"),
+            Settings::autoMemoryModelReasoningLevel
+        ) {
+            copy(autoMemoryModelReasoningLevel = it)
         },
         uuid(TRANSLATE_MODEL, Settings::translateModeId) { copy(translateModeId = it) },
         plain(ENABLE_SUGGESTION, Settings::enableSuggestion) { copy(enableSuggestion = it) },

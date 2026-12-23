@@ -107,6 +107,7 @@ fun ChatList(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
+    onQuoteText: ((String) -> Unit)? = null,
 ) {
     val previewProgress = rememberPreviewSwipeProgress(previewMode)
     val scope = rememberCoroutineScope()
@@ -166,6 +167,7 @@ fun ChatList(
                     onClearAllErrors = onClearAllErrors,
                     onRegenerate = onRegenerate,
                     onEdit = onEdit,
+                    onQuoteText = onQuoteText,
                     onForkMessage = onForkMessage,
                     onDelete = onDelete,
                     onDeleteSelected = onDeleteSelected,
@@ -253,6 +255,7 @@ private fun ChatListNormal(
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     selectionState: ChatSelectionState,
+    onQuoteText: ((String) -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
@@ -402,6 +405,7 @@ private fun ChatListNormal(
                             onEdit = {
                                 onEdit(node.currentMessage)
                             },
+                            onQuoteText = onQuoteText.takeUnless { selectionState.selecting },
                             onFork = {
                                 onForkMessage(node.currentMessage)
                             },

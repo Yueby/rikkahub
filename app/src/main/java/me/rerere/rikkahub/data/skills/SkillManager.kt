@@ -7,6 +7,8 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FileFolders
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 class SkillManager(
     private val context: Context,
@@ -14,6 +16,8 @@ class SkillManager(
 ) {
     companion object {
         private const val TAG = "SkillManager"
+        private const val MAX_TOOL_SKILL_FILE_BYTES = 256 * 1024
+        private val TOOL_SKILL_NAME = Regex("[a-z0-9-]{1,64}")
     }
 
     private val builtinLock = Any()
@@ -153,6 +157,74 @@ class SkillManager(
             if (changed) settings.copy(assistants = newAssistants) else settings
         }
         skills
+    }
+
+    /** Writes a tool-provided file and reports whether it created the skill's entry point. */
+    internal fun writeSkillFile(skillName: String, relativePath: String, content: String): Boolean {
+        require(TOOL_SKILL_NAME.matches(skillName)) {
+            "Skill name must be 1–64 lowercase letters, digits, or hyphens"
+        }
+        val segments = relativePath.split('/')
+        require(
+            segments.none { it.isBlank() || it == "." || it == ".." } &&
+                relativePath.none { it == '\\' || it == ':' || it.isISOControl() }
+        ) {
+            "path must be a relative file path inside the skill directory"
+        }
+        require(segments.size == 1 || segments.first() != "SKILL.md") { "SKILL.md must be a file" }
+        require(content.isNotBlank()) { "Skill file content must not be blank" }
+        require(content.length <= MAX_TOOL_SKILL_FILE_BYTES) { "Skill file exceeds 256 KiB" }
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_TOOL_SKILL_FILE_BYTES) { "Skill file exceeds 256 KiB" }
+        if (relativePath == "SKILL.md") {
+            require(
+                content.lineSequence().first() == "---"
+            ) { "SKILL.md must start with a frontmatter delimiter (---)" }
+            val frontmatter = SkillFrontmatterParser.parse(content)
+            require(frontmatter["name"] == skillName && !frontmatter["description"].isNullOrBlank()) {
+                "SKILL.md must have valid frontmatter with name '$skillName' and a non-blank description"
+            }
+        }
+
+        val root = getSkillsDir()
+        require(!Files.isSymbolicLink(root.toPath())) { "Skills directory must not be a symbolic link" }
+        val skillDir = SkillPaths.resolveSkillDir(root, skillName)
+            ?: error("Skill directory must be inside the user skills directory")
+        require(skillDir == root.canonicalFile.resolve(skillName) && !Files.isSymbolicLink(skillDir.toPath())) {
+            "Skill directory must be inside the user skills directory"
+        }
+        if (relativePath != "SKILL.md") {
+            val entryFile = skillDir.resolve("SKILL.md")
+            require(
+                entryFile.isFile &&
+                    !Files.isSymbolicLink(entryFile.toPath()) &&
+                    SkillValidator.validate(entryFile.readText()).getOrNull() == skillName
+            ) {
+                "Create a valid SKILL.md for '$skillName' before adding supporting files"
+            }
+        }
+        val target = SkillPaths.resolveSkillFile(skillDir, relativePath)
+            ?: error("File must be inside the skill directory")
+        require(target == skillDir.resolve(relativePath)) { "File must be inside the skill directory" }
+        var component = skillDir
+        for (segment in segments) {
+            component = component.resolve(segment)
+            require(!Files.isSymbolicLink(component.toPath())) { "Skill file paths cannot use symbolic links" }
+        }
+        val targetPath = target.toPath()
+        val created = relativePath == "SKILL.md" && !Files.exists(targetPath)
+        val keepExecutable = (Files.exists(targetPath) && target.canExecute()) || content.startsWith("#!")
+        val parent = targetPath.parent
+        Files.createDirectories(parent)
+        val temp = Files.createTempFile(parent, ".skill-", ".tmp")
+        try {
+            Files.write(temp, bytes)
+            if (keepExecutable) temp.toFile().setExecutable(true, false)
+            Files.move(temp, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+        return created
     }
 
     fun saveSkillFile(skillName: String, relativePath: String, content: String): Boolean {

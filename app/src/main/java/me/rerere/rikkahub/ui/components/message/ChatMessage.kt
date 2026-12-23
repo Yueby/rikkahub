@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +44,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -56,7 +60,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.fastAll
@@ -74,12 +80,15 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyUIMessage
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.File02
+import me.rerere.hugeicons.stroke.MessageSquareQuote
 import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.transformers.quotedText
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
@@ -103,6 +112,8 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
+import me.rerere.rikkahub.ui.theme.LocalChatBubbleColors
+import me.rerere.rikkahub.ui.theme.readableBubbleContentColor
 import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.utils.JsonInstant
@@ -136,6 +147,7 @@ fun ChatMessage(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     conversationId: String = "",
     messageDepth: Int = 0,
+    onQuoteText: ((String) -> Unit)? = null,
 ) {
     val message = node.messages[node.selectIndex]
     if (message.isContextCheckpoint) {
@@ -211,6 +223,7 @@ fun ChatMessage(
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
                 onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                onQuoteText = onQuoteText.takeIf { message.role == MessageRole.ASSISTANT && !loading },
                 cardMessageKey = if (conversationId.isEmpty()) "" else "$conversationId:${node.id}:${message.id}",
                 messageDepth = messageDepth,
             )
@@ -269,8 +282,21 @@ fun ChatMessage(
 
     }
     if (showActionsSheet) {
+        val quote = if (message.role == MessageRole.ASSISTANT && !loading && onQuoteText != null) {
+            message.parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n\n") {
+                it.text.replaceRegexes(
+                    assistant = assistant,
+                    scope = AssistantAffectScope.ASSISTANT,
+                    visual = true,
+                    messageDepth = messageDepth,
+                )
+            }.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         ChatMessageActionsSheet(
             message = message,
+            onQuote = if (quote != null && onQuoteText != null) ({ onQuoteText(quote) }) else null,
             onEdit = onEdit,
             onDelete = onDelete,
             onShare = onShare,
@@ -327,6 +353,7 @@ private fun MessagePartsBlock(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onUserMessageClick: (() -> Unit)? = null,
+    onQuoteText: ((String) -> Unit)? = null,
     cardMessageKey: String,
     messageDepth: Int,
 ) {
@@ -334,6 +361,7 @@ private fun MessagePartsBlock(
     // 消息输出HapticFeedback
     val hapticFeedback = LocalHapticFeedback.current
     val settings = LocalSettings.current
+    val bubbleColors = LocalChatBubbleColors.current
     val cardConfig = settings.displaySetting.resolveHtmlCards(assistant?.htmlCardMode ?: AssistantHtmlCardMode.FOLLOW_GLOBAL)
         .takeIf { cardMessageKey.isNotEmpty() }
     val enableTextHighlight = settings.displaySetting.textHighlightConfig.isActiveInChat(
@@ -447,6 +475,10 @@ private fun MessagePartsBlock(
                 spec?.let { ChartCard(spec = it) }
             }
 
+            is MessagePartBlock.WorkspaceFileBlock -> key(block.index) {
+                WorkspaceFileCard(tool = block.tool)
+            }
+
             is MessagePartBlock.ContentBlock -> key(block.index) {
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
@@ -456,9 +488,22 @@ private fun MessagePartsBlock(
                         val renderConfig = cardConfig.takeUnless { loading }
                         val textContent = @Composable {
                             if (role == MessageRole.USER) {
+                                val customContainer = bubbleColors.userContainer
+                                val container = customContainer ?: MaterialTheme.colorScheme.primaryContainer
+                                val opacity = settings.displaySetting.bubbleOpacity
+                                val contentColor = if (customContainer != null) {
+                                    readableBubbleContentColor(
+                                        container = customContainer,
+                                        background = MaterialTheme.colorScheme.background,
+                                        opacity = opacity,
+                                    )
+                                } else {
+                                    contentColorFor(container)
+                                }
                                 ChatMessageBubble(
                                     role = role,
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.displaySetting.bubbleOpacity),
+                                    color = container.copy(alpha = opacity),
+                                    contentColor = contentColor,
                                     onClick = { onUserMessageClick?.invoke() },
                                     // 用户气泡不占满整行，和助手的回复错开；启用 HTML 卡片时避免 animateContentSize 与 AndroidView 布局冲突
                                     modifier = if (renderConfig?.enabled == true) {
@@ -469,19 +514,32 @@ private fun MessagePartsBlock(
                                             .animateContentSize()
                                     },
                                 ) {
-                                    MarkdownBlock(
-                                        content = part.text.replaceRegexes(
-                                            assistant = assistant,
-                                            scope = AssistantAffectScope.USER,
-                                            visual = true,
-                                            messageDepth = messageDepth,
-                                        ),
-                                        onClickCitation = handleClickCitation,
-                                        cardMessageKey = cardKey,
-                                        cardRenderConfig = renderConfig,
-                                        cardMessageDepth = messageDepth,
-                                        enableTextHighlight = enableTextHighlight,
-                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        part.quotedText()?.let { quote ->
+                                            val textColor = LocalContentColor.current
+                                            ChatQuotePreview(
+                                                text = quote,
+                                                containerColor = textColor.copy(alpha = 0.10f),
+                                                contentColor = textColor,
+                                                maxLines = 3,
+                                            )
+                                        }
+                                        if (part.text.isNotBlank()) {
+                                            MarkdownBlock(
+                                                content = part.text.replaceRegexes(
+                                                    assistant = assistant,
+                                                    scope = AssistantAffectScope.USER,
+                                                    visual = true,
+                                                    messageDepth = messageDepth,
+                                                ),
+                                                onClickCitation = handleClickCitation,
+                                                cardMessageKey = cardKey,
+                                                cardRenderConfig = renderConfig,
+                                                cardMessageDepth = messageDepth,
+                                                enableTextHighlight = enableTextHighlight,
+                                            )
+                                        }
+                                    }
                                 }
                             } else {
                                 val regexedText = part.text.replaceRegexes(
@@ -527,6 +585,19 @@ private fun MessagePartsBlock(
                                 }
                                 val hasHtmlCards = cardPieces?.any { it is MessagePiece.HtmlCard } == true
                                 if (settings.displaySetting.showAssistantBubble) {
+                                    val customContainer = bubbleColors.assistantContainer
+                                    val container = customContainer
+                                        ?: MaterialTheme.colorScheme.surfaceContainerHigh
+                                    val opacity = settings.displaySetting.bubbleOpacity
+                                    val assistantContentColor = if (customContainer != null) {
+                                        readableBubbleContentColor(
+                                            container = customContainer,
+                                            background = MaterialTheme.colorScheme.background,
+                                            opacity = opacity,
+                                        )
+                                    } else {
+                                        contentColorFor(container)
+                                    }
                                     val splitByParagraph = settings.displaySetting.splitAssistantBubbleByParagraph
                                     // 拆成多个气泡只影响显示，消息本身还是一条
                                     val paragraphs = remember(content, splitByParagraph, hasHtmlCards) {
@@ -541,23 +612,37 @@ private fun MessagePartsBlock(
                                             key(index) {
                                                 ChatMessageBubble(
                                                     role = role,
-                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
+                                                    color = container.copy(alpha = opacity),
+                                                    contentColor = assistantContentColor,
                                                     modifier = if (assistantRenderConfig?.enabled == true || hasHtmlCards) {
                                                         Modifier
                                                     } else {
                                                         Modifier.animateContentSize()
                                                     },
                                                 ) {
-                                                    MarkdownBlock(
-                                                        content = paragraph,
-                                                        streaming = streamingText && index == paragraphs.lastIndex,
-                                                        onClickCitation = handleClickCitation,
-                                                        cardMessageKey = cardKey,
-                                                        cardRenderConfig = assistantRenderConfig.takeIf { hasHtmlCards },
-                                                        cardPieces = cardPieces.takeIf { hasHtmlCards },
-                                                        cardMessageDepth = messageDepth,
-                                                        enableTextHighlight = enableTextHighlight,
-                                                    )
+                                                    val canQuote = onQuoteText != null && paragraphs.size > 1 && paragraph.isNotBlank()
+                                                    Row(verticalAlignment = Alignment.Top) {
+                                                        MarkdownBlock(
+                                                            content = paragraph,
+                                                            modifier = if (canQuote) Modifier.weight(1f, fill = false) else Modifier,
+                                                            streaming = streamingText && index == paragraphs.lastIndex,
+                                                            onClickCitation = handleClickCitation,
+                                                            cardMessageKey = cardKey,
+                                                            cardRenderConfig = assistantRenderConfig.takeIf { hasHtmlCards },
+                                                            cardPieces = cardPieces.takeIf { hasHtmlCards },
+                                                            cardMessageDepth = messageDepth,
+                                                            enableTextHighlight = enableTextHighlight,
+                                                        )
+                                                        if (canQuote) {
+                                                            IconButton(onClick = { onQuoteText(paragraph) }) {
+                                                                Icon(
+                                                                    imageVector = HugeIcons.MessageSquareQuote,
+                                                                    contentDescription = stringResource(R.string.chat_message_quote),
+                                                                    modifier = Modifier.size(18.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -683,6 +768,7 @@ private val BubblePressedCorner = 12.dp
 private fun ChatMessageBubble(
     role: MessageRole,
     color: Color,
+    contentColor: Color,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
@@ -695,7 +781,6 @@ private fun ChatMessageBubble(
     } else {
         RoundedCornerShape(topStart = BubbleTailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
     }
-    val contentColor = contentColorFor(color)
     Box(
         modifier = modifier
             .clipDrawing(shape)
@@ -711,6 +796,54 @@ private fun ChatMessageBubble(
             .padding(horizontal = 10.dp, vertical = 10.dp),
     ) {
         CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
+    }
+}
+
+@Composable
+internal fun ChatQuotePreview(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    maxLines: Int,
+    modifier: Modifier = Modifier,
+    onDismiss: (() -> Unit)? = null,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Row(
+            modifier = Modifier
+                .drawBehind {
+                    val width = 3.dp.toPx()
+                    val left = if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - width
+                    drawRect(contentColor, topLeft = Offset(left, 0f), size = Size(width, size.height))
+                }
+                .padding(start = 10.dp, end = if (onDismiss == null) 10.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f, fill = onDismiss != null).padding(vertical = 6.dp)) {
+                if (onDismiss != null) {
+                    Text(
+                        text = stringResource(R.string.chat_message_quote),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = maxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (onDismiss != null) {
+                IconButton(onClick = onDismiss) {
+                    Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.chat_message_remove_quote))
+                }
+            }
+        }
     }
 }
 

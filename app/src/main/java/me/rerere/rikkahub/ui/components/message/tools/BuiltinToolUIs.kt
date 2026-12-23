@@ -56,6 +56,7 @@ import me.rerere.hugeicons.stroke.ChartLineData01
 import me.rerere.hugeicons.stroke.ChartScatter
 import me.rerere.hugeicons.stroke.Clipboard
 import me.rerere.hugeicons.stroke.Eraser
+import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.GlobalSearch
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.Message02
@@ -70,6 +71,7 @@ import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -388,6 +390,26 @@ object UseSkillToolUI : ToolUIRenderer {
         val path = context.arguments.getStringContent("path")
         return if (path != null) "Skill: $skillName / $path" else "Skill: $skillName"
     }
+}
+
+object SaveSkillToolUI : ToolUIRenderer {
+    override val toolName: String = "save_skill"
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.MagicWand01
+
+    @Composable
+    override fun title(context: ToolUIContext): String =
+        stringResource(R.string.chat_message_tool_save_skill, context.arguments.getStringContent("name").orEmpty())
+}
+
+object PresentWorkspaceFileToolUI : ToolUIRenderer {
+    override val toolName: String = WORKSPACE_PRESENT_FILE_TOOL_NAME
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.File02
+
+    @Composable
+    override fun title(context: ToolUIContext): String =
+        stringResource(R.string.chat_message_tool_present_file)
 }
 
 /**

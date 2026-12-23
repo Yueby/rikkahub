@@ -1,12 +1,18 @@
 package me.rerere.rikkahub.data.repository
 
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -336,15 +342,80 @@ class WorkspaceRepository(
         writeWorkspaceCacheExport(cacheDir, fileName) { backend.exportFile(area, path, it) }
     }
 
-    internal suspend fun exportLinkedFileToCache(id: String, path: String, cacheDir: File): File {
-        require(isWorkspaceLinkPath(path))
+    private val fileSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    internal suspend fun sourceKey(id: String): String? = withContext(Dispatchers.IO) {
+        dao.getById(id)?.sourceKey()
+    }
+
+    internal suspend fun exportLinkedFileToCache(id: String, path: String, cacheDir: File): File =
+        exportFileToIsolatedCache(id, path, cacheDir)
+
+    internal suspend fun exportFileToIsolatedCache(
+        id: String,
+        relativePath: String,
+        cacheDir: File,
+        expectedSourceKey: String? = null,
+    ): File {
+        require(isWorkspaceLinkPath(relativePath)) { "Invalid workspace file path" }
+        val workspace = withContext(Dispatchers.IO) { dao.getById(id) }
+            ?: error("Workspace not found: $id")
+        if (expectedSourceKey != null && workspace.sourceKey() != expectedSourceKey) {
+            error("Workspace source changed since this file card was created")
+        }
         return readFromBackend(id) { backend ->
-            writeWorkspaceCacheExport(cacheDir, path.substringAfterLast('/')) { output ->
+            writeWorkspaceCacheExport(cacheDir, relativePath.substringAfterLast('/')) { output ->
                 if (backend is SshWorkspaceBackend) {
-                    backend.exportWorkspaceFile(path, output)
+                    backend.exportWorkspaceFile(relativePath, output)
                 } else {
-                    backend.exportFile(WorkspaceStorageArea.FILES, path, output)
+                    backend.exportFile(WorkspaceStorageArea.FILES, relativePath, output)
                 }
+            }
+        }
+    }
+
+    /**
+     * 在仓库级协程域中执行已确认的 SAF 保存，避免聊天列表滚动回收卡片时中断下载或留下空文档。
+     */
+    internal fun saveWorkspaceFileToUri(
+        appContext: Context,
+        id: String,
+        relativePath: String,
+        expectedSourceKey: String?,
+        destination: Uri,
+        onComplete: (Boolean) -> Unit,
+    ) {
+        fileSaveScope.launch {
+            val saved = runCatching {
+                val exported = exportFileToIsolatedCache(id, relativePath, appContext.cacheDir, expectedSourceKey)
+                val output = appContext.contentResolver.openOutputStream(destination)
+                    ?: error("Cannot open destination")
+                output.use { stream -> exported.inputStream().use { it.copyTo(stream) } }
+            }.isSuccess
+            if (!saved) {
+                runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, destination) }
+            }
+            withContext(Dispatchers.Main) {
+                onComplete(saved)
+            }
+        }
+    }
+
+    internal suspend fun statWorkspaceFile(id: String, relativePath: String): WorkspaceFileEntry {
+        require(isWorkspaceLinkPath(relativePath)) { "Invalid workspace file path" }
+        return readFromBackend(id) { backend ->
+            if (backend is SshWorkspaceBackend) {
+                backend.statWorkspaceFile(relativePath)
+            } else {
+                val file = backend.localFile(WorkspaceStorageArea.FILES, relativePath)
+                require(file?.isFile == true) { "Path is not a workspace file: $relativePath" }
+                WorkspaceFileEntry(
+                    path = relativePath,
+                    name = relativePath.substringAfterLast('/'),
+                    isDirectory = false,
+                    sizeBytes = file.length(),
+                    updatedAt = file.lastModified(),
+                )
             }
         }
     }
@@ -629,6 +700,13 @@ class WorkspaceRepository(
         private const val TAG = "WorkspaceRepository"
         private const val MAX_PREVIEW_BYTES = 512L * 1024
     }
+}
+
+/** 不含凭据的工作区来源标识，用于避免重配 SSH 主机或目录后旧文件卡片误导另一台服务器上的同名文件。 */
+internal fun WorkspaceEntity.sourceKey(): String = if (isSsh()) {
+    sshSettings()?.let { "ssh:${it.host}:${it.port}:${it.username}:${it.remoteDir}" } ?: "ssh:$id"
+} else {
+    "local:$id"
 }
 
 internal fun isWorkspaceLinkPath(path: String): Boolean =

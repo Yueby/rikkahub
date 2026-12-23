@@ -267,6 +267,8 @@
   <string name="chat_input_unsupported_file_type">تعذّر إرفاق %s. يجب أن تحتوي الملفات ذات النوع غير المعروف على نص قابل للقراءة وألا يتجاوز حجمها 5 ميبيبايت. ارفع الملفات الثنائية إلى مساحة عمل أو حوّلها إلى PDF أو DOCX.</string>
   <string name="chat_message_add_favorite">إضافة إلى المفضلة</string>
   <string name="chat_message_remove_favorite">إزالة من المفضلة</string>
+  <string name="chat_message_quote">اقتباس</string>
+  <string name="chat_message_remove_quote">إزالة الاقتباس</string>
   <string name="chat_message_tool_approve">موافقة</string>
   <string name="chat_message_tool_ask_questions">اطرح %d أسئلة</string>
   <string name="chat_message_tool_calendar_create">إنشاء حدث: %1$s</string>
@@ -1131,6 +1133,8 @@
   <string name="setting_theme_page_save">حفظ</string>
   <string name="setting_theme_page_secondary_color">اللون الثانوي</string>
   <string name="setting_theme_page_tertiary_color">اللون الثالثي</string>
+  <string name="setting_theme_page_user_bubble_color">لون فقاعة المستخدم</string>
+  <string name="setting_theme_page_assistant_bubble_color">لون فقاعة المساعد</string>
   <string name="setting_theme_page_theme_name">اسم السمة</string>
   <string name="setting_tts_page_add">إضافة</string>
   <string name="setting_tts_page_add_provider">إضافة مزوّد TTS</string>
@@ -1389,6 +1393,13 @@
   <string name="assistant_page_local_tools_chart_display_desc">السماح للذكاء الاصطناعي بعرض المخططات الخطية والشريطية والمبعثرة</string>
   <string name="chat_message_tool_chart_display">عرض المخطط</string>
   <string name="chat_message_tool_chart_display_with_title">عرض المخطط: %1$s</string>
+  <string name="chat_message_tool_save_skill">حفظ المهارة: %1$s</string>
+  <string name="chat_message_tool_present_file">إرفاق ملف من مساحة العمل</string>
+  <string name="chat_message_workspace_file_open">فتح</string>
+  <string name="chat_message_workspace_file_save">حفظ على الجهاز</string>
+  <string name="chat_message_workspace_file_saved">تم حفظ الملف على الجهاز</string>
+  <string name="chat_message_workspace_file_unavailable">تعذّر فتح ملف مساحة العمل أو مشاركته</string>
+  <string name="chat_message_workspace_file_save_failed">تعذّر حفظ ملف مساحة العمل</string>
   <string name="error_fast_model_not_found">لم يتم العثور على النموذج السريع. يرجى اختيار واحد في الإعدادات.</string>
   <string name="error_fast_model_provider_not_found">لم يتم العثور على مزوّد النموذج السريع</string>
   <string name="assistant_page_clone_with_memories">نسخ الذاكرة أيضًا</string>
@@ -1799,6 +1810,10 @@
   <string name="setting_model_page_memory_model">نموذج توطيد الذاكرة</string>
   <string name="setting_model_page_memory_model_desc">النموذج المستخدم لتنظيم المحادثات في الذاكرة طويلة المدى في الخلفية؛ يستخدم النموذج السريع عند عدم تعيينه</string>
   <string name="setting_model_page_memory_model_follow_fast">نفس النموذج السريع</string>
+  <string name="setting_model_page_memory_model_auto_follow_chat">استخدام نموذج المحادثة للتوطيد الفوري</string>
+  <string name="setting_model_page_memory_model_auto">نموذج التوطيد الفوري</string>
+  <string name="setting_model_page_memory_model_auto_desc">ينظّم المحادثات في الذاكرة طويلة المدى بعد انتهائها. يتطلب نموذجًا يدعم استدعاء الأدوات.</string>
+  <string name="setting_model_page_memory_model_auto_follow_full">استخدام نموذج التوطيد الكامل</string>
   <string name="background_tasks_running">المهام في الخلفية: %1$d قيد التشغيل</string>
   <string name="background_tasks_title">المهام في الخلفية</string>
   <string name="background_tasks_empty">لا توجد مهام خلفية في هذه المحادثة</string>

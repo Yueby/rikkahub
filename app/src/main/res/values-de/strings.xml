@@ -219,6 +219,8 @@
   <string name="chat_input_file_read_failed">Datei konnte nicht gelesen werden: %s</string>
   <string name="chat_message_add_favorite">Zu Favoriten hinzufügen</string>
   <string name="chat_message_remove_favorite">Aus Favoriten entfernen</string>
+  <string name="chat_message_quote">Zitieren</string>
+  <string name="chat_message_remove_quote">Zitat entfernen</string>
   <string name="chat_message_tool_approve">Genehmigen</string>
   <string name="chat_message_tool_ask_questions">%d Fragen stellen</string>
   <string name="chat_message_tool_call_generic">Tool %1$s aufgerufen</string>
@@ -970,6 +972,8 @@
   <string name="setting_provider_page_model_count">%d Modelle</string>
   <string name="setting_theme_page_secondary_color">Sekundärfarbe</string>
   <string name="setting_theme_page_tertiary_color">Tertiärfarbe</string>
+  <string name="setting_theme_page_user_bubble_color">Farbe der Benutzer-Sprechblase</string>
+  <string name="setting_theme_page_assistant_bubble_color">Farbe der Assistenten-Sprechblase</string>
   <string name="setting_theme_page_preview">Vorschau</string>
   <string name="setting_theme_page_save">Speichern</string>
   <string name="setting_theme_page_import_theme">Importieren</string>
@@ -1394,6 +1398,13 @@
   <string name="assistant_page_local_tools_chart_display_desc">Lass die KI Linien-, Balken- und Streudiagramme anzeigen</string>
   <string name="chat_message_tool_chart_display">Diagramm anzeigen</string>
   <string name="chat_message_tool_chart_display_with_title">Diagramm anzeigen: %1$s</string>
+  <string name="chat_message_tool_save_skill">Skill speichern: %1$s</string>
+  <string name="chat_message_tool_present_file">Arbeitsbereichsdatei anhängen</string>
+  <string name="chat_message_workspace_file_open">Öffnen</string>
+  <string name="chat_message_workspace_file_save">Auf Gerät speichern</string>
+  <string name="chat_message_workspace_file_saved">Datei auf dem Gerät gespeichert</string>
+  <string name="chat_message_workspace_file_unavailable">Arbeitsbereichsdatei konnte nicht geöffnet oder geteilt werden</string>
+  <string name="chat_message_workspace_file_save_failed">Arbeitsbereichsdatei konnte nicht gespeichert werden</string>
   <string name="error_fast_model_not_found">Schnelles Modell nicht gefunden. Bitte wähle eines in den Einstellungen aus.</string>
   <string name="error_fast_model_provider_not_found">Anbieter des schnellen Modells nicht gefunden</string>
   <string name="media_creation_page_params">Parameter</string>
@@ -1802,6 +1813,10 @@
   <string name="setting_model_page_memory_model">Erinnerungskonsolidierungsmodell</string>
   <string name="setting_model_page_memory_model_desc">Modell, das Konversationen im Hintergrund in langfristige Erinnerungen organisiert; verwendet das schnelle Modell, wenn nicht festgelegt</string>
   <string name="setting_model_page_memory_model_follow_fast">Wie das schnelle Modell</string>
+  <string name="setting_model_page_memory_model_auto_follow_chat">Chatmodell für die Echtzeitkonsolidierung verwenden</string>
+  <string name="setting_model_page_memory_model_auto">Modell für die Echtzeitkonsolidierung</string>
+  <string name="setting_model_page_memory_model_auto_desc">Überführt Unterhaltungen nach dem Chat in Langzeiterinnerungen. Erfordert ein Modell mit Unterstützung für Tool-Aufrufe.</string>
+  <string name="setting_model_page_memory_model_auto_follow_full">Modell für die vollständige Konsolidierung verwenden</string>
   <string name="background_tasks_running">Hintergrundaufgaben: %1$d laufen</string>
   <string name="background_tasks_title">Hintergrundaufgaben</string>
   <string name="background_tasks_empty">Keine Hintergrundaufgaben in dieser Unterhaltung</string>

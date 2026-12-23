@@ -237,6 +237,8 @@
   <string name="chat_input_file_read_failed">Не удалось прочитать файл: %s</string>
   <string name="chat_message_add_favorite">Добавить в избранное</string>
   <string name="chat_message_remove_favorite">Удалить из избранного</string>
+  <string name="chat_message_quote">Цитировать</string>
+  <string name="chat_message_remove_quote">Удалить цитату</string>
   <string name="chat_message_tool_approve">Одобрить</string>
   <string name="chat_message_tool_ask_questions">Задать %d вопросов</string>
   <string name="chat_message_tool_call_generic">Вызван инструмент %1$s</string>
@@ -833,6 +835,8 @@
   <string name="setting_theme_page_primary_color">Основной цвет</string>
   <string name="setting_theme_page_secondary_color">Вторичный цвет</string>
   <string name="setting_theme_page_tertiary_color">Третичный цвет</string>
+  <string name="setting_theme_page_user_bubble_color">Цвет сообщения пользователя</string>
+  <string name="setting_theme_page_assistant_bubble_color">Цвет сообщения ассистента</string>
   <string name="setting_theme_page_preview">Предпросмотр</string>
   <string name="setting_theme_page_save">Сохранить</string>
   <string name="setting_theme_page_dynamic_color_hint">Динамические цвета включены. Отключите их в разделе Настройки &gt; Тема, чтобы использовать пользовательские темы.</string>
@@ -1391,6 +1395,13 @@
   <string name="assistant_page_local_tools_chart_display_desc">Разрешить ИИ отображать линейные, столбчатые и точечные диаграммы</string>
   <string name="chat_message_tool_chart_display">Показать диаграмму</string>
   <string name="chat_message_tool_chart_display_with_title">Показать диаграмму: %1$s</string>
+  <string name="chat_message_tool_save_skill">Сохранить навык: %1$s</string>
+  <string name="chat_message_tool_present_file">Прикрепить файл рабочего пространства</string>
+  <string name="chat_message_workspace_file_open">Открыть</string>
+  <string name="chat_message_workspace_file_save">Сохранить на устройство</string>
+  <string name="chat_message_workspace_file_saved">Файл сохранён на устройстве</string>
+  <string name="chat_message_workspace_file_unavailable">Не удалось открыть файл рабочего пространства или поделиться им</string>
+  <string name="chat_message_workspace_file_save_failed">Не удалось сохранить файл рабочего пространства</string>
   <string name="error_fast_model_not_found">Быстрая модель не найдена. Пожалуйста, выберите её в настройках.</string>
   <string name="error_fast_model_provider_not_found">Провайдер быстрой модели не найден</string>
   <string name="assistant_page_clone_with_memories">Также копировать память</string>
@@ -1801,6 +1812,10 @@
   <string name="setting_model_page_memory_model">Модель консолидации памяти</string>
   <string name="setting_model_page_memory_model_desc">Модель, которая организует диалоги в долговременную память в фоновом режиме; если не задана, используется быстрая модель</string>
   <string name="setting_model_page_memory_model_follow_fast">Как у быстрой модели</string>
+  <string name="setting_model_page_memory_model_auto_follow_chat">Использовать модель чата для консолидации в реальном времени</string>
+  <string name="setting_model_page_memory_model_auto">Модель консолидации в реальном времени</string>
+  <string name="setting_model_page_memory_model_auto_desc">Переносит сведения из диалога в долговременную память после общения. Требуется модель с поддержкой вызова инструментов.</string>
+  <string name="setting_model_page_memory_model_auto_follow_full">Как у полной консолидации</string>
   <string name="background_tasks_running">Фоновые задачи: %1$d в работе</string>
   <string name="background_tasks_title">Фоновые задачи</string>
   <string name="background_tasks_empty">В этом диалоге нет фоновых задач</string>

@@ -36,6 +36,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.SheetValue
@@ -471,6 +472,21 @@ private fun CustomThemeEditSheet(
                     }
                 )
 
+                val darkMode = LocalDarkMode.current
+                val scheme = remember(currentTheme, darkMode) { currentTheme.generateColorScheme(darkMode) }
+                OptionalBubbleColorPicker(
+                    label = stringResource(R.string.setting_theme_page_user_bubble_color),
+                    argb = currentTheme.userBubbleColorArgb,
+                    defaultColor = scheme.primaryContainer,
+                    onColorChange = { currentTheme = currentTheme.copy(userBubbleColorArgb = it) },
+                )
+                OptionalBubbleColorPicker(
+                    label = stringResource(R.string.setting_theme_page_assistant_bubble_color),
+                    argb = currentTheme.assistantBubbleColorArgb,
+                    defaultColor = scheme.surfaceContainerHigh,
+                    onColorChange = { currentTheme = currentTheme.copy(assistantBubbleColorArgb = it) },
+                )
+
                 ThemePreview(currentTheme)
             }
 
@@ -545,6 +561,29 @@ private fun ImportThemeDialog(
             }
         }
     )
+}
+
+@Composable
+private fun OptionalBubbleColorPicker(
+    label: String,
+    argb: Long?,
+    defaultColor: Color,
+    onColorChange: (Long?) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            if (argb != null) {
+                TextButton(onClick = { onColorChange(null) }) {
+                    Text(stringResource(R.string.setting_model_page_reset_to_default))
+                }
+            }
+        }
+        ColorPickerRow(
+            color = argb?.let { Color(it.toInt()) } ?: defaultColor,
+            onColorChange = { onColorChange(it.toArgb().toLong() and 0xFFFFFFFFL) },
+        )
+    }
 }
 
 @Composable
@@ -683,7 +722,8 @@ private fun formatHslCode(hue: Float, saturation: Float, lightness: Float): Stri
 @Composable
 private fun ThemePreview(theme: CustomTheme) {
     val darkMode = LocalDarkMode.current
-    val scheme = theme.generateColorScheme(darkMode)
+    val scheme = remember(theme, darkMode) { theme.generateColorScheme(darkMode) }
+    val bubbleColors = remember(theme) { theme.chatBubbleColors() }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -706,6 +746,39 @@ private fun ThemePreview(theme: CustomTheme) {
             ColorSwatch(scheme.primaryContainer, "PC")
             ColorSwatch(scheme.secondaryContainer, "SC")
             ColorSwatch(scheme.surface, "Sf")
+        }
+        Surface(
+            color = scheme.surface,
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    color = bubbleColors.userContainer ?: scheme.primaryContainer,
+                    contentColor = bubbleColors.userContent ?: scheme.onPrimaryContainer,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(
+                        text = stringResource(R.string.setting_theme_page_user_bubble_color),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+                Surface(
+                    color = bubbleColors.assistantContainer ?: scheme.surfaceContainerHigh,
+                    contentColor = bubbleColors.assistantContent ?: scheme.onSurface,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.align(Alignment.Start),
+                ) {
+                    Text(
+                        text = stringResource(R.string.setting_theme_page_assistant_bubble_color),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
         }
     }
 }

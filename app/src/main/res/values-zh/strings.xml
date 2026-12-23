@@ -239,6 +239,8 @@
   <string name="chat_input_file_read_failed">文件读取失败：%s</string>
   <string name="chat_message_add_favorite">添加收藏</string>
   <string name="chat_message_remove_favorite">取消收藏</string>
+  <string name="chat_message_quote">引用</string>
+  <string name="chat_message_remove_quote">移除引用</string>
   <string name="chat_message_tool_approve">批准</string>
   <string name="chat_message_tool_ask_questions">询问 %d 个问题</string>
   <string name="chat_message_tool_call_generic">调用工具 %1$s</string>
@@ -878,6 +880,8 @@
   <string name="setting_theme_page_primary_color">主色</string>
   <string name="setting_theme_page_secondary_color">辅色</string>
   <string name="setting_theme_page_tertiary_color">第三色</string>
+  <string name="setting_theme_page_user_bubble_color">用户气泡颜色</string>
+  <string name="setting_theme_page_assistant_bubble_color">助手气泡颜色</string>
   <string name="setting_theme_page_preview">预览</string>
   <string name="setting_theme_page_save">保存</string>
   <string name="setting_theme_page_dynamic_color_hint">动态颜色已开启，请在偏好设置 &gt; 主题中关闭以使用自定义主题。</string>
@@ -1396,6 +1400,13 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="assistant_page_local_tools_chart_display_desc">让 AI 显示折线图、柱状图和散点图</string>
   <string name="chat_message_tool_chart_display">显示图表</string>
   <string name="chat_message_tool_chart_display_with_title">显示图表：%1$s</string>
+  <string name="chat_message_tool_save_skill">保存技能：%1$s</string>
+  <string name="chat_message_tool_present_file">附加工作区文件</string>
+  <string name="chat_message_workspace_file_open">打开</string>
+  <string name="chat_message_workspace_file_save">保存到设备</string>
+  <string name="chat_message_workspace_file_saved">文件已保存到设备</string>
+  <string name="chat_message_workspace_file_unavailable">无法打开或分享工作区文件</string>
+  <string name="chat_message_workspace_file_save_failed">无法保存工作区文件</string>
   <string name="error_fast_model_not_found">未找到快速模型。请在设置中选择一个。</string>
   <string name="error_fast_model_provider_not_found">未找到快速模型的提供商</string>
   <string name="assistant_page_clone_with_memories">同时复制记忆</string>
@@ -1813,6 +1824,10 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_model_page_memory_model">记忆整理模型</string>
   <string name="setting_model_page_memory_model_desc">用于在后台将对话整理为长期记忆的模型；未设置时使用快速模型</string>
   <string name="setting_model_page_memory_model_follow_fast">跟随快速模型</string>
+  <string name="setting_model_page_memory_model_auto_follow_chat">实时整理跟随聊天模型</string>
+  <string name="setting_model_page_memory_model_auto">实时整理模型</string>
+  <string name="setting_model_page_memory_model_auto_desc">在聊天后将对话整理为长期记忆。需要支持工具调用的模型。</string>
+  <string name="setting_model_page_memory_model_auto_follow_full">跟随完整整理模型</string>
   <string name="background_tasks_running">后台任务：%1$d 个运行中</string>
   <string name="background_tasks_title">后台任务</string>
   <string name="background_tasks_empty">此对话中没有后台任务</string>
