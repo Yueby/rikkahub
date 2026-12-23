@@ -201,11 +201,15 @@ internal fun CardFullscreenDialog(
                         }
                     }
                 }
-                Box(
+                val fullscreenSlotToken = remember(source) { Any() }
+                SafeCardSlotLayout(
+                    visible = true,
+                    slotToken = fullscreenSlotToken,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .navigationBarsPadding(),
+                    contentModifier = Modifier.fillMaxSize(),
                 ) {
                     if (source) {
                         Column(
