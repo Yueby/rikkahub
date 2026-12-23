@@ -151,6 +151,7 @@ fun ChatList(
                 maxActiveCards = settings.displaySetting.maxActiveHtmlCards,
                 listState = state,
                 contentPadding = innerPadding,
+                messageNodes = conversation.messageNodes,
             ) {
                 ChatListNormal(
                     innerPadding = innerPadding,

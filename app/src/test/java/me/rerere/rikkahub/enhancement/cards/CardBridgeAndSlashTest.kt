@@ -312,6 +312,29 @@ class CardBridgeAndSlashTest {
         assertFalse(fixture.dispatcher.tryAcquire())
     }
 
+    @Test
+    fun detachedDispatcherBlocksHostUiMutations() = runTest {
+        val fixture = Fixture().apply { attached = false }
+        val unavailable = CardBridgeResult.error("Card interaction is unavailable")
+        assertEquals(unavailable, fixture.rpc("compose", """{"text":"draft"}"""))
+        assertEquals(unavailable, fixture.rpc("requestSend", """{"text":"hello"}"""))
+        assertEquals(unavailable, fixture.rpc("toast", """{"message":"hi"}"""))
+        assertEquals(unavailable, fixture.rpc("expand", "{}"))
+        assertEquals(
+            unavailable,
+            fixture.rpc("triggerSlash", """{"command":"/setvar key=k 1 | /setinput should-not-apply"}"""),
+        )
+        assertTrue(fixture.composed.isEmpty())
+        assertTrue(fixture.sends.isEmpty())
+        assertTrue(fixture.toasts.isEmpty())
+        assertEquals(0, fixture.expansions)
+
+        fixture.attached = true
+        fixture.recentTouch = true
+        assertTrue(fixture.rpc("compose", """{"text":"after reattach"}""").ok)
+        assertEquals(listOf("after reattach" to false), fixture.composed)
+    }
+
     private inner class Fixture(
         compat: Boolean = true,
         allowExternalResources: Boolean = false,
@@ -320,6 +343,7 @@ class CardBridgeAndSlashTest {
         var title = "Test card"
         var now = 0L
         var recentTouch = true
+        var attached = true
         var generating = false
         var requestedLimit = 0
         var expansions = 0
@@ -347,6 +371,7 @@ class CardBridgeAndSlashTest {
             store, "card", { title }, compat, { host }, { expansions++ }, { now },
             allowExternalResources = allowExternalResources,
             consumeRecentUserInteraction = { recentTouch.also { recentTouch = false } },
+            isAttached = { attached },
         )
 
         suspend fun rpc(method: String, json: String): CardBridgeResult {

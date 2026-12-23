@@ -9,10 +9,17 @@ import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
 import kotlin.math.abs
 
+internal const val DEFAULT_KEEP_ALIVE_VIEWPORT_MULTIPLIER = 1.5f
+internal const val DEFAULT_KEEP_ALIVE_NODE_DISTANCE = 6
+
 internal data class CardKey(val messagePart: String, val pieceIndex: Int, val contentHash: String) {
     /** Message node id parsed from `$conversationId:$nodeId:$messageId:$partIndex` when present. */
     val nodeId: String?
         get() = messagePart.split(':').getOrNull(1)?.takeIf { it.isNotEmpty() }
+
+    /** Message id parsed from `$conversationId:$nodeId:$messageId:$partIndex` when present. */
+    val messageId: String?
+        get() = messagePart.split(':').getOrNull(2)?.takeIf { it.isNotEmpty() }
 
     companion object {
         fun of(messagePart: String, pieceIndex: Int, html: String): CardKey {
@@ -37,13 +44,28 @@ internal data class VerticalBounds(val top: Float, val bottom: Float) {
 
     fun overlapWith(other: VerticalBounds): Float =
         (minOf(bottom, other.bottom) - maxOf(top, other.top)).coerceAtLeast(0f)
+
+    fun gapTo(other: VerticalBounds): Float = when {
+        bottom < other.top -> other.top - bottom
+        top > other.bottom -> top - other.bottom
+        else -> 0f
+    }
 }
 
 internal enum class ScrollEdge { NONE, TOP, BOTTOM }
 
+private data class KeepAliveCandidate(
+    val key: CardKey,
+    val inComposition: Boolean,
+    val pixelGap: Float,
+    val nodeDistance: Int,
+    val recency: Int,
+)
+
 internal class CardPoolManager {
     private val order = LinkedHashSet<CardKey>()
     private val candidates = LinkedHashMap<CardKey, Int>()
+    private val detached = LinkedHashSet<CardKey>()
     private val bounds = mutableMapOf<CardKey, VerticalBounds>()
     private val manualPins = LinkedHashSet<CardKey>()
     private val active = mutableStateMapOf<CardKey, Any>()
@@ -54,18 +76,56 @@ internal class CardPoolManager {
     val boundsVersion: Int get() = _boundsVersion.value
     private val _reconcileVersion = MutableStateFlow(0L)
     val reconcileVersionFlow: StateFlow<Long> get() = _reconcileVersion
+    private val _hasDetachedCards = MutableStateFlow(false)
+    val hasDetachedCardsFlow: StateFlow<Boolean> get() = _hasDetachedCards
+
+    private fun syncHasDetached() {
+        _hasDetachedCards.value = detached.isNotEmpty()
+    }
 
     fun isActive(key: CardKey): Boolean = activationOf(key) != null
 
+    fun isDetached(key: CardKey): Boolean = key in detached
+
+    val hasDetachedCards: Boolean
+        get() = detached.isNotEmpty()
+
     fun activationOf(key: CardKey): Any? = active[key]
 
-    fun registerCandidate(key: CardKey, depth: Int): Boolean = candidates.put(key, depth) != depth
+    fun registerCandidate(key: CardKey, depth: Int): Boolean {
+        val reattached = detached.remove(key)
+        if (reattached) syncHasDetached()
+        val depthChanged = candidates.put(key, depth) != depth
+        return reattached || depthChanged
+    }
 
-    fun unregisterCandidate(key: CardKey) {
+    fun detachCandidate(key: CardKey) {
         candidates.remove(key)
         clearBounds(key)
         manualPins.remove(key)
+        if (isActive(key)) {
+            detached.add(key)
+            syncHasDetached()
+        }
+    }
+
+    fun unregisterCandidate(key: CardKey) {
+        candidates.remove(key)
+        detached.remove(key)
+        syncHasDetached()
+        clearBounds(key)
+        manualPins.remove(key)
         release(key)
+    }
+
+    fun disposeAll() {
+        val keys = (order.toList() + mounted.keys.toList()).distinct()
+        candidates.clear()
+        detached.clear()
+        syncHasDetached()
+        bounds.clear()
+        manualPins.clear()
+        keys.forEach(::release)
     }
 
     fun scheduleReconcile() {
@@ -88,12 +148,49 @@ internal class CardPoolManager {
         return card.overlapWith(viewport) >= minOf(card.height * 0.90f, viewport.height * 0.60f)
     }
 
+    private fun isKeyValidForConversation(
+        key: CardKey,
+        nodeIndexById: Map<String, Int>?,
+        activeMessageIds: Set<String>?,
+    ): Boolean {
+        if (nodeIndexById != null) {
+            val nodeId = key.nodeId
+            if (nodeId != null && nodeId !in nodeIndexById) return false
+        }
+        if (activeMessageIds != null) {
+            val messageId = key.messageId
+            if (messageId != null && messageId !in activeMessageIds) return false
+        }
+        return true
+    }
+
+    private fun nodeDistanceOf(
+        key: CardKey,
+        nodeIndexById: Map<String, Int>?,
+        minVisibleIndex: Int?,
+        maxVisibleIndex: Int?,
+    ): Int? {
+        if (nodeIndexById == null || minVisibleIndex == null || maxVisibleIndex == null) return null
+        val cardIndex = key.nodeId?.let(nodeIndexById::get) ?: return null
+        return when {
+            cardIndex < minVisibleIndex -> minVisibleIndex - cardIndex
+            cardIndex > maxVisibleIndex -> cardIndex - maxVisibleIndex
+            else -> 0
+        }
+    }
+
     fun reconcileVisible(
         visibleNodeIds: Set<String>,
         limit: Int,
         viewport: VerticalBounds? = null,
         edge: ScrollEdge = ScrollEdge.NONE,
+        keepAliveMarginPx: Float? = null,
+        nodeIndexById: Map<String, Int>? = null,
+        activeMessageIds: Set<String>? = null,
+        keepAliveNodeDistance: Int = DEFAULT_KEEP_ALIVE_NODE_DISTANCE,
+        preserveActiveDuringIme: Boolean = false,
     ) {
+        val cap = limit.coerceIn(1, 4)
         val ordered = candidates.entries.toList().asReversed()
         val visible = if (viewport == null || bounds.isEmpty()) {
             ordered.filter { (key, _) -> visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds }
@@ -124,8 +221,74 @@ internal class CardPoolManager {
             )
         }
         val desired = visible
-            .take(limit.coerceIn(1, 4))
+            .take(cap)
             .mapTo(LinkedHashSet()) { it.key }
+
+        val remainingSlots = cap - desired.size
+        if (remainingSlots > 0 && order.isNotEmpty()) {
+            val effectiveMargin = (
+                keepAliveMarginPx ?: ((viewport?.height ?: 0f) * DEFAULT_KEEP_ALIVE_VIEWPORT_MULTIPLIER)
+                ).coerceAtLeast(0f)
+            val keepAliveBounds = viewport?.let {
+                VerticalBounds(it.top - effectiveMargin, it.bottom + effectiveMargin)
+            }
+            val visibleIndices = if (nodeIndexById != null) {
+                visibleNodeIds.mapNotNull(nodeIndexById::get)
+            } else {
+                emptyList()
+            }
+            val minVisibleIndex = visibleIndices.minOrNull()
+            val maxVisibleIndex = visibleIndices.maxOrNull()
+            val recency = order.withIndex().associate { (idx, key) -> key to idx }
+
+            order
+                .asSequence()
+                .filter { key -> key !in desired }
+                .mapNotNull { key ->
+                    if (!isKeyValidForConversation(key, nodeIndexById, activeMessageIds)) return@mapNotNull null
+
+                    val inComposition = key in candidates
+                    val isDetachedCard = key in detached
+                    if (!inComposition && !isDetachedCard) return@mapNotNull null
+
+                    val cardBounds = bounds[key]
+                    val nodeDistance = nodeDistanceOf(key, nodeIndexById, minVisibleIndex, maxVisibleIndex)
+
+                    val eligible = when {
+                        preserveActiveDuringIme -> true
+                        inComposition && keepAliveBounds != null && cardBounds != null ->
+                            cardBounds.overlapWith(keepAliveBounds) > 0f
+                        nodeDistance != null -> nodeDistance <= keepAliveNodeDistance
+                        inComposition && visibleNodeIds.isEmpty() -> true
+                        isDetachedCard && nodeIndexById != null && visibleIndices.isEmpty() -> true
+                        isDetachedCard && visibleNodeIds.isNotEmpty() && key.nodeId in visibleNodeIds -> true
+                        else -> false
+                    }
+                    if (!eligible) return@mapNotNull null
+
+                    val pixelGap = if (inComposition && viewport != null && cardBounds != null) {
+                        cardBounds.gapTo(viewport)
+                    } else {
+                        Float.POSITIVE_INFINITY
+                    }
+                    KeepAliveCandidate(
+                        key = key,
+                        inComposition = inComposition,
+                        pixelGap = pixelGap,
+                        nodeDistance = nodeDistance ?: Int.MAX_VALUE,
+                        recency = recency[key] ?: -1,
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<KeepAliveCandidate> { it.inComposition }
+                        .thenBy { it.pixelGap }
+                        .thenBy { it.nodeDistance }
+                        .thenByDescending { it.recency },
+                )
+                .take(remainingSlots)
+                .forEach { desired.add(it.key) }
+        }
+
         order.filter { it !in desired }
             .sortedBy { it.nodeId in visibleNodeIds }
             .forEach(::release)
@@ -139,7 +302,10 @@ internal class CardPoolManager {
         manualPins.add(key)
         while (manualPins.size > cap) manualPins.remove(manualPins.first())
         if (isActive(key)) touch(key) else activate(key)
-        while (order.size > cap) release(order.first())
+        while (order.size > cap) {
+            val victim = order.firstOrNull { it != key && it in detached } ?: order.first()
+            release(victim)
+        }
     }
 
     private fun activate(key: CardKey) {
@@ -164,6 +330,8 @@ internal class CardPoolManager {
 
     private fun release(key: CardKey) {
         order.remove(key)
+        detached.remove(key)
+        syncHasDetached()
         active.remove(key)
         mounted.remove(key)?.invoke()
     }
@@ -208,3 +376,17 @@ internal class CardScrollZones(private val zones: List<CardScrollZone> = emptyLi
             (it.captureTouch || it.canScrollUp || it.canScrollDown || it.canScrollLeft || it.canScrollRight)
     }
 }
+
+internal fun isRetainedCardReusable(
+    storedWebKey: CardWebViewKey,
+    storedActivation: Any,
+    storedReloadEpoch: Int,
+    webKey: CardWebViewKey,
+    activation: Any?,
+    reloadEpoch: Int,
+    isDestroyed: Boolean,
+): Boolean = activation != null &&
+    !isDestroyed &&
+    storedWebKey == webKey &&
+    storedActivation === activation &&
+    storedReloadEpoch == reloadEpoch
