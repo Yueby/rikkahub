@@ -359,24 +359,29 @@ internal fun ChatCardBlock(
                     )
                 }
                 Spacer(Modifier.width(6.dp))
-                TooltipBox(
+                Box(
                     modifier = Modifier.weight(1f),
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-                    tooltip = {
-                        PlainTooltip {
-                            Text(cardTitle)
-                        }
-                    },
-                    state = titleTooltipState,
-                    enableUserInput = false,
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(
-                        text = cardTitle,
-                        style = MaterialTheme.typography.titleSmallEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                        tooltip = {
+                            PlainTooltip {
+                                Text(cardTitle)
+                            }
+                        },
+                        state = titleTooltipState,
+                        enableUserInput = false,
+                    ) {
+                        Text(
+                            text = cardTitle,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 IconButton(
                     onClick = {
@@ -435,8 +440,8 @@ internal fun ChatCardBlock(
                     )
                 }
             }
-            if (showBody) {
-                Box(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (showBody) {
                     if (source) {
                         key("source") {
                             CardSource(
@@ -450,7 +455,7 @@ internal fun ChatCardBlock(
                                 html = piece.html,
                                 cardKey = cardKey,
                                 config = config,
-                                title = piece.localizedTitle(),
+                                title = cardTitle,
                                 reloadEpoch = reloadEpoch,
                                 reloadRequested = reloadRequested,
                                 onReloadHandled = { reloadRequested = false },
