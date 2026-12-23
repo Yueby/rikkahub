@@ -1080,8 +1080,6 @@
   <string name="setting_provider_page_model_name">اسم النموذج</string>
   <string name="setting_provider_page_model_type">نوع النموذج</string>
   <string name="setting_provider_page_models">النماذج</string>
-  <string name="setting_provider_page_missing_models">نماذج مضافة غير موجودة في القائمة (%1$d)</string>
-  <string name="setting_provider_page_missing_models_description">ربما أُوقفت هذه النماذج أو تغيّرت أسماؤها، أو لا تسمح بيانات الاعتماد الحالية بالوصول إليها.</string>
   <string name="setting_provider_page_model_unlisted">غير موجود في القائمة</string>
   <string name="setting_provider_page_name">الاسم</string>
   <string name="setting_provider_page_no_models">لا توجد نماذج</string>

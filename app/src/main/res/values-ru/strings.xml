@@ -911,8 +911,6 @@
   <string name="setting_provider_page_model_name">Название модели</string>
   <string name="setting_provider_page_model_type">Тип модели</string>
   <string name="setting_provider_page_models">Модели</string>
-  <string name="setting_provider_page_missing_models">Добавленные модели вне каталога (%1$d)</string>
-  <string name="setting_provider_page_missing_models_description">Возможно, эти модели сняты с поддержки, переименованы или недоступны с текущими учётными данными.</string>
   <string name="setting_provider_page_model_unlisted">Отсутствует в каталоге</string>
   <string name="setting_provider_page_name">Имя</string>
   <string name="setting_provider_page_no_models">Нет моделей</string>

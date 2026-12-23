@@ -412,6 +412,9 @@ private fun ChatListNormal(
                             onDelete = {
                                 onDelete(node.currentMessage)
                             },
+                            onMultiSelect = {
+                                selectionState.start(listOf(node.id))
+                            },
                             onShare = {
                                 // 默认选中从第一条到这一条
                                 selectionState.start(

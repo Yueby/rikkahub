@@ -12,7 +12,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -44,10 +47,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -136,6 +136,7 @@ fun ChatMessage(
     onFork: () -> Unit,
     onRegenerate: () -> Unit,
     onEdit: () -> Unit,
+    onMultiSelect: (() -> Unit)? = null,
     onShare: () -> Unit,
     onDelete: () -> Unit,
     onUpdate: (MessageNode) -> Unit,
@@ -299,6 +300,7 @@ fun ChatMessage(
             onQuote = if (quote != null && onQuoteText != null) ({ onQuoteText(quote) }) else null,
             onEdit = onEdit,
             onDelete = onDelete,
+            onMultiSelect = onMultiSelect,
             onShare = onShare,
             onFork = onFork,
             model = model,
@@ -816,15 +818,20 @@ internal fun ChatQuotePreview(
     ) {
         Row(
             modifier = Modifier
-                .drawBehind {
-                    val width = 3.dp.toPx()
-                    val left = if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - width
-                    drawRect(contentColor, topLeft = Offset(left, 0f), size = Size(width, size.height))
-                }
-                .padding(start = 10.dp, end = if (onDismiss == null) 10.dp else 0.dp),
+                .height(IntrinsicSize.Min)
+                .padding(end = if (onDismiss == null) 10.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f, fill = onDismiss != null).padding(vertical = 6.dp)) {
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight(),
+                thickness = 3.dp,
+                color = contentColor.copy(alpha = 0.6f),
+            )
+            Column(
+                Modifier
+                    .weight(1f, fill = onDismiss != null)
+                    .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+            ) {
                 if (onDismiss != null) {
                     Text(
                         text = stringResource(R.string.chat_message_quote),

@@ -909,8 +909,6 @@
   <string name="setting_provider_page_model_name">模型名稱</string>
   <string name="setting_provider_page_model_type">模型類型</string>
   <string name="setting_provider_page_models">模型</string>
-  <string name="setting_provider_page_missing_models">已新增但未在目錄中找到的模型（%1$d 個）</string>
-  <string name="setting_provider_page_missing_models_description">這些模型可能已下架、改名，或目前的憑證無權存取。</string>
   <string name="setting_provider_page_model_unlisted">未在目錄中找到</string>
   <string name="setting_provider_page_name">名稱</string>
   <string name="setting_provider_page_no_models">暫無模型</string>
