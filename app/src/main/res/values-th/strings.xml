@@ -701,7 +701,6 @@
   <string name="setting_display_page_show_thinking_content_title">แสดงเนื้อหาการคิด</string>
   <string name="setting_display_page_show_token_usage_desc">แสดงการใช้ Token และจำนวนข้อความ</string>
   <string name="setting_display_page_show_token_usage_title">แสดงสถิติ Token &amp; บริบท</string>
-  <string name="setting_display_page_show_full_usage_stats">แสดงสถิติการใช้งานแบบเต็มใต้ข้อความ</string>
   <string name="setting_display_page_show_updates_desc">เลือกว่าจะแสดงการแจ้งเตือนอัปเดตแอปหรือไม่</string>
   <string name="setting_display_page_volume_key_scroll_desc">เลื่อนหน้าด้วยปุ่มปรับระดับเสียง เหมาะสำหรับหน้าจอ e-ink</string>
   <string name="setting_display_page_volume_key_scroll_ratio">ระยะการเลื่อน</string>

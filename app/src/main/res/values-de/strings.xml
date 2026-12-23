@@ -720,7 +720,6 @@
   <string name="setting_display_page_show_thinking_content_title">Denkinhalt anzeigen</string>
   <string name="setting_display_page_show_token_usage_desc">Token-Nutzung und Nachrichtenanzahl anzeigen</string>
   <string name="setting_display_page_show_token_usage_title">Token- &amp; Kontext-Statistiken anzeigen</string>
-  <string name="setting_display_page_show_full_usage_stats">Vollständige Nutzungsstatistik unter Nachrichten anzeigen</string>
   <string name="setting_display_page_show_updates_desc">Ob App-Update-Benachrichtigungen angezeigt werden</string>
   <string name="setting_display_page_enable_message_generation_haptic_effect_desc">Haptisches Feedback aktivieren, während Nachrichten generiert werden</string>
   <string name="setting_display_page_enable_message_generation_haptic_effect_title">Haptisches Feedback bei der Nachrichtengenerierung</string>
