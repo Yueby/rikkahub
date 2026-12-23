@@ -136,9 +136,10 @@ class MemoryConsolidator(
         memoryId: String,
         conversationIds: Set<Uuid>,
         fullReview: Boolean,
+        useRealtimeModel: Boolean,
     ): MemoryConsolidationRun? = withContext(Dispatchers.IO) {
         try {
-            consolidateStore(memoryId, conversationIds, fullReview)
+            consolidateStore(memoryId, conversationIds, fullReview, useRealtimeModel)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -151,6 +152,7 @@ class MemoryConsolidator(
         memoryId: String,
         conversationIds: Set<Uuid>,
         fullReview: Boolean,
+        useRealtimeModel: Boolean,
     ): MemoryConsolidationRun? {
         val settings = settingsStore.awaitLoaded()
         val assistants = settings.assistants.filter { it.enableMemory && it.memoryId == memoryId }
@@ -174,16 +176,16 @@ class MemoryConsolidator(
         // 避免不同模型/提供商的会话被打包发给另一场对话的提供商
         val assistantById = assistants.associateBy { it.id }
         val groups: List<Pair<Pair<Model, ReasoningLevel>, List<Batch>>> = if (batches.isEmpty()) {
-            val target = settings.consolidationModel(null, assistants.first(), fullReview = fullReview)
+            val target = settings.consolidationModel(null, assistants.first(), useRealtimeModel)
                 ?: error("No model available")
             listOf(target to emptyList())
-        } else if (!fullReview && settings.autoMemoryFollowChatModel) {
+        } else if (useRealtimeModel && settings.autoMemoryFollowChatModel) {
             groupConsolidationBatchesByModel(batches, settings, assistantById, assistants.first())
         } else {
             val target = settings.consolidationModel(
                 conversation = batches.first().conversation,
                 assistant = assistantById[batches.first().conversation.assistantId] ?: assistants.first(),
-                fullReview = fullReview,
+                useRealtimeModel = useRealtimeModel,
             ) ?: error("No model available")
             listOf(target to batches)
         }
@@ -196,7 +198,7 @@ class MemoryConsolidator(
         val allTouched = mutableListOf<String>()
         val allAdvanced = mutableSetOf<Uuid>()
 
-        for ((target, groupBatches) in groups) {
+        suspend fun consolidateGroup(target: Pair<Model, ReasoningLevel>, groupBatches: List<Batch>) {
             val (model, reasoningLevel) = target
             val providerSetting = model.findProvider(settings.providers) ?: error("Provider not found")
             val currentFiles = if (allTouched.isEmpty()) files else memoryRepository.getFiles(memoryId)
@@ -250,8 +252,27 @@ class MemoryConsolidator(
                 .forEach { allTouched += it }
         }
 
+        var failure: String? = null
+        for ((target, groupBatches) in groups) {
+            try {
+                consolidateGroup(target, groupBatches)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logging.log(TAG, "consolidate $memoryId: $e")
+                failure = e.message ?: e.toString()
+                break
+            }
+        }
+
         val touched = allTouched.distinct()
-        val remaining = memoryRepository.getFiles(memoryId).associateBy { it.path }
+        val remaining = if (touched.isEmpty()) {
+            emptyMap()
+        } else {
+            memoryRepository.getFiles(
+                memoryId
+            ).associateBy { it.path }
+        }
         return MemoryConsolidationRun(
             memoryId = memoryId,
             finishedAt = System.currentTimeMillis(),
@@ -260,6 +281,7 @@ class MemoryConsolidator(
             deletedPaths = touched.filterNot { it in remaining },
             titles = touched.mapNotNull { path -> remaining[path]?.let { path to it.title } }.toMap(),
             advancedConversations = allAdvanced,
+            error = failure,
         )
     }
 
@@ -318,13 +340,13 @@ private fun List<Batch>.withinTranscriptBudget(): List<Batch> {
 internal fun Settings.consolidationModel(
     conversation: Conversation?,
     assistant: Assistant,
-    fullReview: Boolean,
+    useRealtimeModel: Boolean,
 ): Pair<Model, ReasoningLevel>? {
     fun toolModel(id: Uuid?) = findModelById(id)?.takeIf { ModelAbility.TOOL in it.abilities }
     fun chatModel() = conversation?.let { getChatModelOf(it) } ?: findModelById(assistant.chatModelId ?: chatModelId)
 
     val autoModel = when {
-        fullReview -> null
+        !useRealtimeModel -> null
         autoMemoryFollowChatModel -> chatModel()?.takeIf { ModelAbility.TOOL in it.abilities }?.let { model ->
             val reasoningLevel = conversation?.config?.reasoningLevel
                 ?: conversation?.let { getAssistantById(it.assistantId) }?.reasoningLevel
@@ -365,7 +387,7 @@ internal fun <T> groupByConsolidationTarget(
     for (item in items) {
         val conversation = conversationOf(item)
         val assistant = assistantById[conversation.assistantId] ?: fallbackAssistant
-        val target = settings.consolidationModel(conversation, assistant, fullReview = false)
+        val target = settings.consolidationModel(conversation, assistant, useRealtimeModel = true)
             ?: error("No model available")
         grouped.getOrPut(target) { mutableListOf() }.add(item)
     }

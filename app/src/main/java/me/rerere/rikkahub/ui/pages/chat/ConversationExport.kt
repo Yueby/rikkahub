@@ -48,6 +48,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ProvideTextStyle
@@ -95,12 +96,14 @@ import me.rerere.ai.util.encodeBase64
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.ai.transformers.quotedText
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.message.MessagePartBlock
 import me.rerere.rikkahub.ui.components.message.ThinkingStep
 import me.rerere.rikkahub.ui.components.message.ChatMessageServerToolStep
+import me.rerere.rikkahub.ui.components.message.ChatQuotePreview
 import me.rerere.rikkahub.ui.components.message.WorkspacePresentedFile
 import me.rerere.rikkahub.ui.components.message.formatWorkspaceFileSize
 import me.rerere.rikkahub.ui.components.message.groupMessageParts
@@ -395,7 +398,7 @@ private suspend fun writeMarkdownExport(
     file
 }
 
-private fun buildMarkdownExport(
+internal fun buildMarkdownExport(
     conversation: Conversation,
     messages: List<UIMessage>,
     options: ExportOptions,
@@ -409,8 +412,14 @@ private fun buildMarkdownExport(
         message.parts.forEach { part ->
             when (part) {
                 is UIMessagePart.Text -> {
-                    append(part.text)
-                    appendLine()
+                    val quote = part.quotedText()
+                    if (quote != null) {
+                        quote.lineSequence().forEach { line ->
+                            appendLine(if (line.isBlank()) ">" else "> $line")
+                        }
+                        appendLine()
+                    }
+                    if (quote == null || part.text.isNotBlank()) appendLine(part.text)
                 }
 
                 is UIMessagePart.Image -> {
@@ -639,7 +648,7 @@ private fun ExportedChatMessage(
             it is UIMessagePart.Notice || (!options.includeReasoning && it is UIMessagePart.Reasoning)
         }
     }
-    if (parts.isEmptyUIMessage()) return
+    if (parts.isEmptyUIMessage() && parts.none { it is UIMessagePart.Text && it.quotedText() != null }) return
     val context = LocalContext.current
     val settings = LocalSettings.current
     val model = message.modelId?.let { settings.findModelById(it) } ?: message.snapshotModel()
@@ -724,35 +733,40 @@ private fun ExportedChatMessage(
                     is MessagePartBlock.ContentBlock -> {
                         when (val part = block.part) {
                             is UIMessagePart.Text -> {
-                                if (part.text.isNotBlank()) {
+                                val quote = part.quotedText()
+                                if (part.text.isNotBlank() || quote != null) {
                                     ProvideTextStyle(textStyle) {
-                                        if (message.role == MessageRole.USER) {
-                                            Card(
-                                                shape = MaterialTheme.shapes.medium,
-                                            ) {
-                                                MarkdownBlock(
-                                                    content = part.text,
-                                                    modifier = Modifier.padding(8.dp)
-                                                )
-                                            }
-                                        } else {
-                                            if (settings.displaySetting.showAssistantBubble) {
-                                                Card(
-                                                    shape = MaterialTheme.shapes.medium,
-                                                    colors = CardDefaults.cardColors(
-                                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                    )
-                                                ) {
-                                                    MarkdownBlock(
-                                                        content = part.text,
-                                                        modifier = Modifier.padding(8.dp)
+                                        val content: @Composable (Modifier) -> Unit = { modifier ->
+                                            Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                quote?.let {
+                                                    val textColor = LocalContentColor.current
+                                                    ChatQuotePreview(
+                                                        text = it,
+                                                        containerColor = textColor.copy(alpha = 0.10f),
+                                                        contentColor = textColor,
+                                                        maxLines = Int.MAX_VALUE,
                                                     )
                                                 }
-                                            } else {
-                                                MarkdownBlock(
-                                                    content = part.text,
-                                                )
+                                                if (part.text.isNotBlank()) {
+                                                    MarkdownBlock(content = part.text)
+                                                }
                                             }
+                                        }
+                                        if (message.role == MessageRole.USER) {
+                                            Card(shape = MaterialTheme.shapes.medium) {
+                                                content(Modifier.padding(8.dp))
+                                            }
+                                        } else if (settings.displaySetting.showAssistantBubble) {
+                                            Card(
+                                                shape = MaterialTheme.shapes.medium,
+                                                colors = CardDefaults.cardColors(
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                )
+                                            ) {
+                                                content(Modifier.padding(8.dp))
+                                            }
+                                        } else {
+                                            content(Modifier)
                                         }
                                     }
                                 }

@@ -88,6 +88,7 @@ import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.transformers.quotedText
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
@@ -113,6 +114,7 @@ import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
 import me.rerere.rikkahub.ui.theme.LocalChatBubbleColors
+import me.rerere.rikkahub.ui.theme.effectiveBubbleContainerColor
 import me.rerere.rikkahub.ui.theme.readableBubbleContentColor
 import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
@@ -151,6 +153,14 @@ fun ChatMessage(
     onQuoteText: ((String) -> Unit)? = null,
 ) {
     val message = node.messages[node.selectIndex]
+    // 文件选择器属于消息节点，切换回复分支时仍需接收原来的保存结果。
+    val saveWorkspaceFile = if (node.messages.any { branch ->
+        branch.parts.any { it is UIMessagePart.Tool && it.toolName == WORKSPACE_PRESENT_FILE_TOOL_NAME }
+    }) {
+        rememberWorkspaceFileSaver()
+    } else {
+        null
+    }
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
@@ -227,6 +237,8 @@ fun ChatMessage(
                 onQuoteText = onQuoteText.takeIf { message.role == MessageRole.ASSISTANT && !loading },
                 cardMessageKey = if (conversationId.isEmpty()) "" else "$conversationId:${node.id}:${message.id}",
                 messageDepth = messageDepth,
+                workspaceFileMessageKey = message.id.toString(),
+                onSaveWorkspaceFile = saveWorkspaceFile,
             )
 
             message.translation?.let { translation ->
@@ -358,6 +370,8 @@ private fun MessagePartsBlock(
     onQuoteText: ((String) -> Unit)? = null,
     cardMessageKey: String,
     messageDepth: Int,
+    workspaceFileMessageKey: String,
+    onSaveWorkspaceFile: ((WorkspacePresentedFile, () -> Unit) -> Unit)?,
 ) {
     val context = LocalContext.current
     // 消息输出HapticFeedback
@@ -477,8 +491,8 @@ private fun MessagePartsBlock(
                 spec?.let { ChartCard(spec = it) }
             }
 
-            is MessagePartBlock.WorkspaceFileBlock -> key(block.index) {
-                WorkspaceFileCard(tool = block.tool)
+            is MessagePartBlock.WorkspaceFileBlock -> key(workspaceFileMessageKey, block.index) {
+                WorkspaceFileCard(tool = block.tool, onSave = checkNotNull(onSaveWorkspaceFile))
             }
 
             is MessagePartBlock.ContentBlock -> key(block.index) {
@@ -504,7 +518,7 @@ private fun MessagePartsBlock(
                                 }
                                 ChatMessageBubble(
                                     role = role,
-                                    color = container.copy(alpha = opacity),
+                                    color = effectiveBubbleContainerColor(container, opacity),
                                     contentColor = contentColor,
                                     onClick = { onUserMessageClick?.invoke() },
                                     // 用户气泡不占满整行，和助手的回复错开；启用 HTML 卡片时避免 animateContentSize 与 AndroidView 布局冲突
@@ -614,7 +628,7 @@ private fun MessagePartsBlock(
                                             key(index) {
                                                 ChatMessageBubble(
                                                     role = role,
-                                                    color = container.copy(alpha = opacity),
+                                                    color = effectiveBubbleContainerColor(container, opacity),
                                                     contentColor = assistantContentColor,
                                                     modifier = if (assistantRenderConfig?.enabled == true || hasHtmlCards) {
                                                         Modifier

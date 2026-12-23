@@ -14,7 +14,6 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
-import me.rerere.rikkahub.data.repository.isWorkspaceLinkPath
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.utils.generateUnifiedDiff
@@ -102,17 +101,15 @@ private fun createPresentFileTool(
     execute = {
         val arguments = it.jsonObject
         val path = arguments.string("path") ?: error("path is required")
-        val relativePath = layout.presentedFileRelativePath(path)
-        val file = workspaceRepository.statWorkspaceFile(workspaceId, relativePath)
-        val sourceKey = workspaceRepository.sourceKey(workspaceId)
+        val (file, sourceKey) = workspaceRepository.statWorkspaceFileWithSource(workspaceId, path)
         val extension = file.name.substringAfterLast('.', "").lowercase()
         val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
             ?: "application/octet-stream"
         listOf(UIMessagePart.Text(buildJsonObject {
             put("workspaceId", workspaceId)
-            sourceKey?.let { put("sourceKey", it) }
+            put("sourceKey", sourceKey)
             put("path", path)
-            put("relativePath", relativePath)
+            put("relativePath", file.path)
             put("name", file.name)
             put("size", file.sizeBytes)
             put("mimeType", mimeType)
@@ -120,16 +117,6 @@ private fun createPresentFileTool(
         }.toString()))
     },
 )
-
-internal fun WorkspaceLayout.presentedFileRelativePath(path: String): String {
-    val prefix = workspaceDir.trimEnd('/') + "/"
-    require(path.startsWith(prefix)) { "path must be inside $workspaceDir" }
-    val relativePath = relativeToWorkspace(path)
-    require(path == prefix + relativePath && isWorkspaceLinkPath(relativePath)) {
-        "path must name a file inside $workspaceDir without traversal"
-    }
-    return relativePath
-}
 
 private val IMAGE_EXTENSIONS = setOf(
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic", "heif", "avif", "ico",

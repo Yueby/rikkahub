@@ -251,7 +251,19 @@ class AssistantDetailVM(
         }
 
     internal suspend fun applyMemoryImport(pending: PendingMemoryImport) = withContext(Dispatchers.IO) {
-        importMemories(memoryRepository, pending.target.memoryId, pending.preview.plan)
+        if (!pending.target.isGlobal) {
+            settingsStore.awaitLoaded()
+        }
+        importMemories(
+            memoryRepository = memoryRepository,
+            targetMemoryId = pending.target.memoryId,
+            plan = pending.preview.plan,
+            shouldCommit = {
+                pending.target.isGlobal || settingsStore.settingsFlow.value.assistants.any {
+                    it.id.toString() == pending.target.memoryId
+                }
+            },
+        )
     }
 
     /** 整理所有待整理的对话，并把整个记忆库清理一遍 */

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
@@ -96,8 +97,75 @@ internal fun formatWorkspaceFileSize(bytes: Long, locale: Locale = Locale.getDef
     else -> String.format(locale, "%.1f MB", bytes / (1024.0 * 1024))
 }
 
+internal data class WorkspaceFileSaveRequest(
+    val file: WorkspacePresentedFile,
+    val onFinished: () -> Unit,
+)
+
+internal class WorkspaceFileSaveState {
+    private var pendingSaveFile: WorkspaceFileSaveRequest? = null
+
+    fun start(request: WorkspaceFileSaveRequest): Boolean {
+        if (pendingSaveFile != null) return false
+        pendingSaveFile = request
+        return true
+    }
+
+    fun consume(): WorkspaceFileSaveRequest? = pendingSaveFile.also { pendingSaveFile = null }
+}
+
 @Composable
-internal fun WorkspaceFileCard(tool: UIMessagePart.Tool) {
+internal fun rememberWorkspaceFileSaver(): (WorkspacePresentedFile, () -> Unit) -> Unit {
+    val context = LocalContext.current
+    val repository: WorkspaceRepository = koinInject()
+    val state = remember { WorkspaceFileSaveState() }
+    val contract = remember { ActivityResultContracts.StartActivityForResult() }
+    val saveLauncher = rememberLauncherForActivityResult(contract) { result ->
+        val request = state.consume()
+        if (request != null) {
+            val destination = result.data?.data?.takeIf { result.resultCode == Activity.RESULT_OK }
+            if (destination == null) {
+                request.onFinished()
+            } else {
+                val appContext = context.applicationContext
+                repository.saveWorkspaceFileToUri(
+                    appContext = appContext,
+                    id = request.file.workspaceId,
+                    relativePath = request.file.relativePath,
+                    expectedSourceKey = request.file.sourceKey,
+                    destination = destination,
+                ) { saved ->
+                    request.onFinished()
+                    Toast.makeText(
+                        appContext,
+                        if (saved) R.string.chat_message_workspace_file_saved else R.string.chat_message_workspace_file_save_failed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
+    return { file, onFinished ->
+        if (state.start(WorkspaceFileSaveRequest(file, onFinished))) {
+            try {
+                val intent = ActivityResultContracts.CreateDocument(file.mimeType).createIntent(context, file.name)
+                saveLauncher.launch(intent)
+            } catch (_: ActivityNotFoundException) {
+                state.consume()
+                onFinished()
+                Toast.makeText(context, R.string.chat_message_workspace_file_save_failed, Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            onFinished()
+        }
+    }
+}
+
+@Composable
+internal fun WorkspaceFileCard(
+    tool: UIMessagePart.Tool,
+    onSave: (WorkspacePresentedFile, () -> Unit) -> Unit,
+) {
     val file = remember(tool.output) { WorkspacePresentedFile.fromToolOutput(tool.output) } ?: return
     val context = LocalContext.current
     val repository: WorkspaceRepository = koinInject()
@@ -128,27 +196,6 @@ internal fun WorkspaceFileCard(tool: UIMessagePart.Tool) {
         }
     }
 
-    val createDocument = remember(file.mimeType) { ActivityResultContracts.CreateDocument(file.mimeType) }
-    val saveLauncher = rememberLauncherForActivityResult(createDocument) { destination ->
-        if (destination != null && !busy) {
-            busy = true
-            val appContext = context.applicationContext
-            repository.saveWorkspaceFileToUri(
-                appContext = appContext,
-                id = file.workspaceId,
-                relativePath = file.relativePath,
-                expectedSourceKey = file.sourceKey,
-                destination = destination,
-            ) { saved ->
-                busy = false
-                Toast.makeText(
-                    appContext,
-                    if (saved) R.string.chat_message_workspace_file_saved else R.string.chat_message_workspace_file_save_failed,
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
     val open = {
         export(R.string.chat_message_workspace_file_unavailable) { exported ->
             context.openWorkspaceExport(exported, file.mimeType, share = false)
@@ -223,11 +270,8 @@ internal fun WorkspaceFileCard(tool: UIMessagePart.Tool) {
                 }
                 TextButton(
                     onClick = {
-                        try {
-                            saveLauncher.launch(file.name)
-                        } catch (_: ActivityNotFoundException) {
-                            Toast.makeText(context, R.string.chat_message_workspace_file_save_failed, Toast.LENGTH_SHORT).show()
-                        }
+                        busy = true
+                        onSave(file) { busy = false }
                     },
                     enabled = !busy,
                 ) {

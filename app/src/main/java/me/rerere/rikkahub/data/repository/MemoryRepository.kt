@@ -108,16 +108,16 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
         MemoryWriteResult.Success(null)
     }
 
-    suspend fun deleteFilesOfAssistant(assistantId: String) {
+    suspend fun deleteFilesOfAssistant(assistantId: String): Unit = writeLock.withLock {
         memoryDAO.deleteFilesOfAssistant(assistantId)
         withContext(Dispatchers.IO + NonCancellable) {
             ConversationContextAnchors.invalidateMemoryLibrary(assistantId)
         }
     }
 
-    suspend fun copyFiles(fromAssistantId: String, toAssistantId: String) {
+    suspend fun copyFiles(fromAssistantId: String, toAssistantId: String): Unit = writeLock.withLock {
         val files = memoryDAO.getFilesOfAssistant(fromAssistantId)
-        if (files.isEmpty()) return
+        if (files.isEmpty()) return@withLock
         memoryDAO.upsertFiles(files.map { it.copy(assistantId = toAssistantId) })
     }
 
@@ -128,6 +128,7 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
     internal suspend fun batchWriteFiles(
         assistantId: String,
         writes: List<MemoryBatchWrite>,
+        shouldCommit: () -> Boolean = { true },
     ): Set<String> = writeLock.withLock {
         if (writes.isEmpty()) return@withLock emptySet()
         currentCoroutineContext().ensureActive()
@@ -156,7 +157,7 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
                 updatedAt = now,
             )
         }
-        if (entities.isEmpty()) return@withLock emptySet()
+        if (entities.isEmpty() || !shouldCommit()) return@withLock emptySet()
         currentCoroutineContext().ensureActive()
         memoryDAO.upsertFiles(entities)
         val writtenPaths = entities.mapTo(linkedSetOf()) { it.path }

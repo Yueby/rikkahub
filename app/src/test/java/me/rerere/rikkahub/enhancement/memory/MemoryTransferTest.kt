@@ -1,10 +1,16 @@
 package me.rerere.rikkahub.enhancement.memory
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import me.rerere.rikkahub.data.db.dao.MemoryDAO
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.repository.FakeMemoryDAO
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -127,6 +133,39 @@ class MemoryTransferTest {
         assertEquals("background-created", repository.getFile(target, "/created-later.md")?.content)
         assertEquals("v2-concurrent", repository.getFile(target, "/existing.md")?.content)
         assertEquals("clean-add", repository.getFile(target, "/clean.md")?.content)
+    }
+
+    @Test
+    fun `import waits for whole library deletion and rechecks the target before writing`() = runTest {
+        val target = "assistant-deleted"
+        val deleting = CompletableDeferred<Unit>()
+        val finishDelete = CompletableDeferred<Unit>()
+        val dao = FakeMemoryDAO()
+        val repository = MemoryRepository(object : MemoryDAO by dao {
+            override suspend fun deleteFilesOfAssistant(assistantId: String) {
+                deleting.complete(Unit)
+                finishDelete.await()
+                dao.deleteFilesOfAssistant(assistantId)
+            }
+        })
+        repository.writeFile(target, "/old.md", "old")
+        val importPlan = previewImport(
+            repository.getFiles(target),
+            bundle(ExportedMemoryEntry("/new.md", "new")),
+        ).plan
+        var targetExists = true
+
+        val deletion = async { repository.deleteFilesOfAssistant(target) }
+        deleting.await()
+        val imported = async { importMemories(repository, target, importPlan) { targetExists } }
+        runCurrent()
+        assertFalse(imported.isCompleted)
+
+        targetExists = false
+        finishDelete.complete(Unit)
+        deletion.await()
+        assertEquals(MemoryImportResult(added = 0, updated = 0, unchanged = 0, skipped = 1), imported.await())
+        assertTrue(repository.getFiles(target).isEmpty())
     }
 
     @Test

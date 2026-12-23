@@ -115,13 +115,16 @@ data class ChatBubbleColors(
     val assistantContent: Color? = null,
 )
 
+internal fun effectiveBubbleContainerColor(container: Color, opacity: Float): Color =
+    container.copy(alpha = (container.alpha * opacity).coerceIn(0f, 1f))
+
 internal fun readableBubbleContentColor(
     container: Color,
     background: Color? = null,
     opacity: Float = 1f,
 ): Color {
     val effective = if (background != null) {
-        container.copy(alpha = (container.alpha * opacity).coerceIn(0f, 1f)).compositeOver(background)
+        effectiveBubbleContainerColor(container, opacity).compositeOver(background)
     } else {
         container
     }

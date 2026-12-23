@@ -21,7 +21,7 @@ class MemoryConsolidationSchedulerTest {
     private val chat = Conversation(assistantId = Uuid.random(), messageNodes = emptyList())
     private val otherChat = Conversation(assistantId = Uuid.random(), messageNodes = emptyList())
 
-    private class Call(val conversationIds: Set<Uuid>, val fullReview: Boolean)
+    private class Call(val conversationIds: Set<Uuid>, val fullReview: Boolean, val useRealtimeModel: Boolean)
 
     /** 扮演数据库和模型：[pending] 是还没整理的轮数，整理成功后清掉 */
     private inner class FakeWorker : MemoryConsolidationWorker {
@@ -34,6 +34,7 @@ class MemoryConsolidationSchedulerTest {
         val manual = mutableSetOf<Uuid>()
         val calls = mutableListOf<Call>()
         var failure: Exception? = null
+        var errorAfterBatch: String? = null
         var gate: CompletableDeferred<Unit>? = null
 
         // 查完数据库、结果还没返回时停在这里
@@ -71,8 +72,9 @@ class MemoryConsolidationSchedulerTest {
             memoryId: String,
             conversationIds: Set<Uuid>,
             fullReview: Boolean,
+            useRealtimeModel: Boolean,
         ): MemoryConsolidationRun? {
-            calls += Call(conversationIds, fullReview)
+            calls += Call(conversationIds, fullReview, useRealtimeModel)
             gate?.await()
             failure?.let { throw it }
             val batch = conversationIds.take(perRun)
@@ -89,6 +91,7 @@ class MemoryConsolidationSchedulerTest {
                 fullReview = fullReview,
                 changedPaths = listOf("/profile.md"),
                 advancedConversations = if (stuck) emptySet() else batch.toSet(),
+                error = errorAfterBatch,
             )
         }
     }
@@ -131,6 +134,7 @@ class MemoryConsolidationSchedulerTest {
 
         assertEquals(listOf(setOf(chat.id)), worker.calls.map { it.conversationIds })
         assertFalse(worker.calls.single().fullReview)
+        assertTrue(worker.calls.single().useRealtimeModel)
         assertEquals(0, scheduler.statusOf(memoryId).first().pendingTurns)
     }
 
@@ -442,7 +446,7 @@ class MemoryConsolidationSchedulerTest {
     }
 
     @Test
-    fun `organizing keeps going until every pending conversation is consolidated`() = runTest {
+    fun `organizing uses the manual model for every batch and cleans up only on the first`() = runTest {
         val scheduler = scheduler()
         val third = Conversation(assistantId = Uuid.random(), messageNodes = emptyList())
         listOf(chat, otherChat, third).forEach {
@@ -457,12 +461,34 @@ class MemoryConsolidationSchedulerTest {
         assertEquals(3, worker.calls.size)
         // 只有第一批顺带清理整个记忆库
         assertEquals(listOf(true, false, false), worker.calls.map { it.fullReview })
+        assertEquals(listOf(false, false, false), worker.calls.map { it.useRealtimeModel })
         val status = scheduler.statusOf(memoryId).first()
         assertEquals(0, status.pendingTurns)
         assertFalse(status.running)
         // 之后也不会再自动整理
         advanceTimeBy(10.minutes)
         assertEquals(3, worker.calls.size)
+    }
+
+    @Test
+    fun `a later model failure preserves completed changes and refreshes the pending count`() = runTest {
+        val scheduler = scheduler()
+        worker.perRun = 1
+        worker.turnsPerRun = 1
+        worker.errorAfterBatch = "second model unavailable"
+
+        scheduler.finishTurn(chat, pendingTurns = 2)
+        scheduler.finishTurn(otherChat, pendingTurns = 2)
+        advanceTimeBy(10.minutes)
+
+        assertEquals(1, worker.calls.size)
+        assertEquals(setOf(chat.id, otherChat.id), worker.calls.single().conversationIds)
+        val status = scheduler.statusOf(memoryId).first()
+        assertEquals("second model unavailable", status.lastRun?.error)
+        assertEquals(listOf("/profile.md"), status.lastRun?.changedPaths)
+        assertEquals(setOf(chat.id), status.lastRun?.advancedConversations)
+        assertEquals(3, status.pendingTurns)
+        assertFalse(status.running)
     }
 
     @Test
