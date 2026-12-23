@@ -106,3 +106,8 @@ App 有一个 `distribution` 维度的 product flavor：`github`（默认）和 
 - If the user does not explicitly request localization, prioritize implementing functionality without considering
   localization. (e.g `Text("Hello world")`)
 - Add, translate or clean up strings with the `tools/i18n` CLI (Bun); see the `i18n-localization` skill.
+
+## Commit, PR, and Release Language
+
+- Git commit 信息、PR 标题与描述、Release 发布说明默认使用中文。
+- Commit 保留 Conventional Commits 英文类型前缀配中文描述（例如 `feat(cards): ...`、`fix(cards): ...`、`chore(release): 升级版本号至 ...`），以便 `.github/workflows/ex-release.yml` 自动分类生成中文发布说明。

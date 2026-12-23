@@ -167,17 +167,17 @@ jobs:
           revision = f"{base}..HEAD" if base else "HEAD"
 
           groups = {
-              "✨ Features": [],
-              "🐛 Bug Fixes": [],
-              "⚡ Improvements & Refactoring": [],
-              "📦 Other Changes": [],
+              "✨ 新增功能": [],
+              "🐛 问题修复": [],
+              "⚡ 优化与重构": [],
+              "📦 其他变更": [],
           }
           categories = {
-              "feat": "✨ Features",
-              "fix": "🐛 Bug Fixes",
-              "perf": "⚡ Improvements & Refactoring",
-              "refactor": "⚡ Improvements & Refactoring",
-              "style": "⚡ Improvements & Refactoring",
+              "feat": "✨ 新增功能",
+              "fix": "🐛 问题修复",
+              "perf": "⚡ 优化与重构",
+              "refactor": "⚡ 优化与重构",
+              "style": "⚡ 优化与重构",
           }
           prefix = re.compile(r"^([a-z]+)(?:\(([^)]+)\))?!?:\s+(.+)$", re.IGNORECASE)
           bump_only = re.compile(r"^(?:bump\s+version|升级版本号|版本升级)", re.IGNORECASE)
@@ -191,24 +191,24 @@ jobs:
                   continue
               if not text:
                   text = subject.strip()
-              group = categories.get(kind, "📦 Other Changes")
+              group = categories.get(kind, "📦 其他变更")
               groups[group].append(f"- {text} (`{commit}`)")
 
           lines = []
           if notes := os.environ.get("RELEASE_NOTES", "").strip():
               lines.extend([notes, ""])
-          lines.extend(["## What's Changed", ""])
+          lines.extend(["## 更新内容", ""])
           for heading, entries in groups.items():
               if entries:
                   lines.extend([f"### {heading}", "", *entries, ""])
           if not any(groups.values()):
-              lines.extend(["No new commits in this release.", ""])
+              lines.extend(["本次发布无新增代码提交。", ""])
           lines.extend([
-              "## Assets",
+              "## 安装包说明",
               "",
-              f"- `RikkaHub-Ex-{version}-arm64-v8a.apk`: Recommended for most Android devices.",
-              f"- `RikkaHub-Ex-{version}-universal.apk`: Universal APK for all ABIs.",
-              f"- `mapping-{version}.zip`: R8/ProGuard mapping file for deobfuscating crash stack traces.",
+              f"- `RikkaHub-Ex-{version}-arm64-v8a.apk`：推荐绝大多数 Android 设备安装。",
+              f"- `RikkaHub-Ex-{version}-universal.apk`：通用安装包，兼容全部架构。",
+              f"- `mapping-{version}.zip`：R8/ProGuard 混淆映射文件，用于还原崩溃堆栈。",
           ])
           Path("dist/RELEASE_NOTES.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
