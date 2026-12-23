@@ -100,6 +100,8 @@
   <string name="assistant_page_stream_output_desc">เปิดใช้การสตรีมเอาต์พุตสำหรับข้อความหรือไม่</string>
   <string name="assistant_page_strict">เข้มงวด</string>
   <string name="assistant_page_system_prompt">พรอมต์ระบบ</string>
+  <string name="assistant_page_compress_prompt">คำแนะนำการบีบอัดแบบกำหนดเอง</string>
+  <string name="assistant_page_compress_prompt_hint">เพิ่มคำแนะนำให้กับรูปแบบสรุปในตัว เช่น ให้รักษาความต่อเนื่องของเรื่องราว สถานะตัวละคร หรือการตัดสินใจสำคัญ</string>
   <string name="assistant_page_tab_basic">การตั้งค่าพื้นฐาน</string>
   <string name="assistant_page_available_variables">"ตัวแปรที่ใช้ได้: "</string>
   <string name="assistant_page_background_opacity">ความทึบของพื้นหลัง</string>
@@ -761,6 +763,8 @@
   <string name="setting_mcp_page_delete_header">ลบส่วนหัว</string>
   <string name="setting_mcp_page_enable">เปิดใช้งาน</string>
   <string name="setting_mcp_page_enable_desc">จะเปิดใช้งานเซิร์ฟเวอร์ MCP นี้หรือไม่</string>
+  <string name="setting_mcp_page_forward_instructions">ส่งต่อคำแนะนำจากเซิร์ฟเวอร์</string>
+  <string name="setting_mcp_page_forward_instructions_desc">ส่งคำแนะนำการใช้เครื่องมือจากเซิร์ฟเวอร์ MCP นี้ให้โมเดล เปิดใช้เฉพาะกับเซิร์ฟเวอร์ที่คุณไว้วางใจ</string>
   <string name="setting_mcp_page_header_name">ชื่อส่วนหัว</string>
   <string name="setting_mcp_page_name_placeholder">เช่น: เซิร์ฟเวอร์ MCP ของฉัน</string>
   <string name="setting_mcp_page_needs_approval">ต้องได้รับการอนุมัติ</string>
@@ -959,6 +963,9 @@
   <string name="setting_provider_page_model_name">ชื่อโมเดล</string>
   <string name="setting_provider_page_model_type">ประเภทโมเดล</string>
   <string name="setting_provider_page_models">โมเดล</string>
+  <string name="setting_provider_page_missing_models">โมเดลที่เพิ่มไว้แต่ไม่พบในแค็ตตาล็อก (%1$d)</string>
+  <string name="setting_provider_page_missing_models_description">โมเดลเหล่านี้อาจเลิกให้บริการ เปลี่ยนชื่อ หรือไม่สามารถเข้าถึงได้ด้วยข้อมูลรับรองปัจจุบัน</string>
+  <string name="setting_provider_page_model_unlisted">ไม่พบในแค็ตตาล็อก</string>
   <string name="setting_provider_page_name">ชื่อ</string>
   <string name="setting_provider_page_no_models">ไม่มีโมเดล</string>
   <string name="setting_provider_page_no_permission">ไม่มีสิทธิ์</string>
@@ -1967,7 +1974,11 @@
   <string name="profile_page_tools">เครื่องมือ</string>
   <string name="setting_page_im_mode">โหมด IM</string>
   <string name="setting_page_im_mode_desc">แสดงแชททั้งหมดบนหน้าจอหลักแทนการแยกตามผู้ช่วย</string>
-  <string name="chat_page_select_messages_to_export">เลือกข้อความที่จะส่งออก</string>
+  <string name="chat_page_select_messages">เลือกข้อความ</string>
+  <string name="chat_page_delete_selected_messages">ลบข้อความที่เลือก %1$d ข้อความหรือไม่</string>
+  <string name="chat_page_delete_selected_branches_hint">โดยค่าเริ่มต้น ระบบจะลบเฉพาะสาขาที่เลือกและเก็บสาขาอื่นไว้</string>
+  <string name="chat_page_delete_selected_whole_turns">ลบเทิร์นทั้งหมด รวมถึงทุกสาขา</string>
+  <string name="chat_page_delete_messages_blocked_generating">หยุดการสร้างคำตอบก่อนลบข้อความ</string>
   <string name="chat_page_open_conversation_list">รายการบทสนทนา</string>
   <string name="chat_page_new_conversation">บทสนทนาใหม่</string>
   <string name="clear">ล้าง</string>

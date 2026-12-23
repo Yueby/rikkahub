@@ -24,6 +24,35 @@ internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
     return copy(messageNodes = updatedNodes)
 }
 
+/** Removes selected branches and drops any node left without a message. */
+internal fun Conversation.withoutMessages(messageIds: Set<Uuid>, deleteWholeNode: Boolean = false): Conversation {
+    if (messageIds.isEmpty()) return this
+
+    val updatedNodes = messageNodes.mapNotNull { node ->
+        val removedIndices = node.messages.indices.filter { node.messages[it].id in messageIds }
+        if (removedIndices.isEmpty()) return@mapNotNull node
+        if (deleteWholeNode || removedIndices.size == node.messages.size) return@mapNotNull null
+
+        val remaining = node.messages.filterNot { it.id in messageIds }
+        val selectIndex = node.selectIndex - removedIndices.count { it < node.selectIndex }
+        node.copy(messages = remaining, selectIndex = selectIndex.coerceAtMost(remaining.lastIndex))
+    }
+    return if (updatedNodes == messageNodes) this else copy(messageNodes = updatedNodes)
+}
+
+internal fun Conversation.removedNodeIdsSince(previous: Conversation): List<Uuid> {
+    val retainedNodeIds = messageNodes.mapTo(HashSet()) { it.id }
+    return previous.messageNodes.map { it.id }.filterNot { it in retainedNodeIds }
+}
+
+internal fun Conversation.unreferencedFileUrlsSince(
+    previous: Conversation,
+    queuedFileUrls: Set<String> = emptySet(),
+): Set<String> = previous.messageFileUrls() - (messageFileUrls() + queuedFileUrls)
+
+private fun Conversation.messageFileUrls(): Set<String> =
+    messageNodes.flatMap { node -> node.messages.flatMap { it.parts } }.localFileUrls()
+
 /**
  * 用 [parts] 替换消息的内容，作为原节点的新分支；压缩检查点原地改写。消息不存在时原样返回。
  */

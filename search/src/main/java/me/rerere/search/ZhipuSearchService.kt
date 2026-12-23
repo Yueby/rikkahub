@@ -55,7 +55,7 @@ object ZhipuSearchService : SearchService<SearchServiceOptions.ZhipuOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.ZhipuOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
 
             val body = buildJsonObject {
@@ -67,34 +67,22 @@ object ZhipuSearchService : SearchService<SearchServiceOptions.ZhipuOptions> {
             val request = Request.Builder()
                 .url("https://open.bigmodel.cn/api/paas/v4/web_search")
                 .post(json.encodeToString(body).toRequestBody("application/json".toMediaType()))
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (response.isSuccessful) {
-                val bodyRaw = response.body?.string() ?: error("Failed to get response body")
-                val response = runCatching {
-                    json.decodeFromString<ZhipuDto>(bodyRaw)
-                }.onFailure {
-                    it.printStackTrace()
-                    println(bodyRaw)
-                    error("Failed to decode response: $bodyRaw")
-                }.getOrThrow()
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val bodyRaw = response.body.string()
+            val data = json.decodeFromString<ZhipuDto>(bodyRaw)
 
-                return@withContext Result.success(
-                    SearchResult(
-                        items = response.searchResult.map {
-                            SearchResultItem(
-                                title = it.title,
-                                url = it.link,
-                                text = it.content,
-                            )
-                        }
-                    ))
-            } else {
-                println(response.body?.string())
-                error("response failed #${response.code}")
-            }
+            SearchResult(
+                items = data.searchResult.map {
+                    SearchResultItem(
+                        title = it.title,
+                        url = it.link,
+                        text = it.content,
+                    )
+                }
+            )
         }
     }
 

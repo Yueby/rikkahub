@@ -58,11 +58,8 @@ object PerplexitySearchService : SearchService<SearchServiceOptions.PerplexityOp
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.PerplexityOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (serviceOptions.apiKey.isBlank()) {
-                error("Perplexity API key is required")
-            }
-
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
+            require(apiKey.isNotBlank()) { "Perplexity API key is required" }
             val query = params["query"]?.jsonPrimitive?.content
                 ?: error("query is required")
 
@@ -86,36 +83,30 @@ object PerplexitySearchService : SearchService<SearchServiceOptions.PerplexityOp
             val request = Request.Builder()
                 .url(PERPLEXITY_ENDPOINT)
                 .post(body.toString().toRequestBody())
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .addHeader("Content-Type", "application/json")
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string().let {
-                    json.decodeFromString<PerplexityResponse>(it)
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string().let {
+                json.decodeFromString<PerplexityResponse>(it)
+            }
+
+            val items = responseBody.results
+                .filter { !it.title.isNullOrBlank() && !it.url.isNullOrBlank() }
+                .take(commonOptions.resultSize)
+                .map {
+                    SearchResultItem(
+                        title = it.title!!,
+                        url = it.url!!,
+                        text = it.snippet ?: it.text ?: ""
+                    )
                 }
 
-                val items = responseBody.results
-                    .filter { !it.title.isNullOrBlank() && !it.url.isNullOrBlank() }
-                    .take(commonOptions.resultSize)
-                    .map {
-                        SearchResultItem(
-                            title = it.title!!,
-                            url = it.url!!,
-                            text = it.snippet ?: it.text ?: ""
-                        )
-                    }
-
-                return@withContext Result.success(
-                    SearchResult(
-                        answer = responseBody.answer,
-                        items = items
-                    )
-                )
-            } else {
-                error("response failed #${response.code}: ${response.body?.string()}")
-            }
+            SearchResult(
+                answer = responseBody.answer,
+                items = items
+            )
         }
     }
 

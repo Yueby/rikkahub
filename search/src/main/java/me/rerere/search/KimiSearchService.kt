@@ -22,11 +22,9 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.search.SearchResult.SearchResultItem
 import me.rerere.search.SearchService.Companion.httpClient
 import me.rerere.search.SearchService.Companion.json
-import me.rerere.search.SearchService.Companion.keyRoulette
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 
 object KimiSearchService : SearchService<SearchServiceOptions.KimiOptions> {
     override val name: String = "Kimi"
@@ -96,9 +94,8 @@ object KimiSearchService : SearchService<SearchServiceOptions.KimiOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.KimiOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val body = buildSearchRequestBody(params, commonOptions.resultSize)
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
 
             val request = Request.Builder()
                 .url(endpoint(serviceOptions, "tools/search_pro"))
@@ -106,12 +103,8 @@ object KimiSearchService : SearchService<SearchServiceOptions.KimiOptions> {
                 .addHeader("Authorization", "Bearer $apiKey")
                 .build()
 
-            val response = httpClient.newCall(request).await()
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
             val bodyRaw = response.body.string()
-            if (!response.isSuccessful) {
-                error("Kimi search failed: ${response.errorMessage(bodyRaw)}")
-            }
-
             mapSearchResult(json.decodeFromString<KimiSearchResponse>(bodyRaw))
         }
     }
@@ -121,9 +114,8 @@ object KimiSearchService : SearchService<SearchServiceOptions.KimiOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.KimiOptions
     ): Result<ScrapedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val url = params["url"]?.jsonPrimitive?.content ?: error("url is required")
-            val apiKey = keyRoulette.next(serviceOptions.apiKey, serviceOptions.id.toString())
 
             val body = buildJsonObject {
                 put("url", url)
@@ -135,12 +127,8 @@ object KimiSearchService : SearchService<SearchServiceOptions.KimiOptions> {
                 .addHeader("Authorization", "Bearer $apiKey")
                 .build()
 
-            val response = httpClient.newCall(request).await()
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
             val bodyRaw = response.body.string()
-            if (!response.isSuccessful) {
-                error("Kimi fetch failed: ${response.errorMessage(bodyRaw)}")
-            }
-
             val fetchResponse = json.decodeFromString<KimiFetchResponse>(bodyRaw)
             ScrapedResult(
                 urls = listOf(
@@ -204,13 +192,6 @@ object KimiSearchService : SearchService<SearchServiceOptions.KimiOptions> {
     private fun JsonObject.optionalString(name: String): String? =
         (this[name] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
 
-    private fun Response.errorMessage(bodyRaw: String): String {
-        val message = runCatching {
-            json.decodeFromString<KimiErrorResponse>(bodyRaw).error.message
-        }.getOrNull() ?: bodyRaw
-        return "#$code $message"
-    }
-
     @Serializable
     data class KimiSearchResponse(
         @SerialName("search_results")
@@ -239,15 +220,5 @@ object KimiSearchService : SearchService<SearchServiceOptions.KimiOptions> {
         val url: String = "",
         val markdown: String = "",
         val title: String = "",
-    )
-
-    @Serializable
-    data class KimiErrorResponse(
-        val error: KimiError,
-    )
-
-    @Serializable
-    data class KimiError(
-        val message: String,
     )
 }

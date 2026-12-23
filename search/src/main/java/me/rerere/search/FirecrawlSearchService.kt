@@ -90,7 +90,7 @@ object FirecrawlSearchService : SearchService<SearchServiceOptions.FirecrawlOpti
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.FirecrawlOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
 
             val sources = params["sources"].asStringList()
@@ -116,17 +116,13 @@ object FirecrawlSearchService : SearchService<SearchServiceOptions.FirecrawlOpti
                 .post(body.toString().toRequestBody())
                 .addHeader("Content-Type", "application/json")
                 .apply {
-                    if (serviceOptions.apiKey.isNotBlank()) {
-                        addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                    if (apiKey.isNotBlank()) {
+                        addHeader("Authorization", "Bearer $apiKey")
                     }
                 }
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (!response.isSuccessful) {
-                error("response failed #${response.code}")
-            }
-
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
             val bodyString = response.body.string()
             val payload = json.parseToJsonElement(bodyString).jsonObject
             val data = payload["data"]?.jsonObject ?: error("empty response data")
@@ -160,7 +156,7 @@ object FirecrawlSearchService : SearchService<SearchServiceOptions.FirecrawlOpti
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.FirecrawlOptions
     ): Result<ScrapedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val url = params["url"]?.jsonPrimitive?.content ?: error("url is required")
             val onlyMainContent = params["onlyMainContent"]?.jsonPrimitive?.contentOrNull?.toBoolean() ?: true
 
@@ -179,17 +175,13 @@ object FirecrawlSearchService : SearchService<SearchServiceOptions.FirecrawlOpti
                 .post(body.toString().toRequestBody())
                 .addHeader("Content-Type", "application/json")
                 .apply {
-                    if (serviceOptions.apiKey.isNotBlank()) {
-                        addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                    if (apiKey.isNotBlank()) {
+                        addHeader("Authorization", "Bearer $apiKey")
                     }
                 }
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (!response.isSuccessful) {
-                error("response failed #${response.code}")
-            }
-
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
             val bodyString = response.body.string()
             val payload = json.parseToJsonElement(bodyString).jsonObject
 
@@ -246,6 +238,3 @@ data class FirecrawlSearchResultData(
     val web: List<FirecrawlSearchResultWebItem>? = emptyList(),
     val news: List<FirecrawlSearchResultNewsItem>? = emptyList(),
 )
-
-
-

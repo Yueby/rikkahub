@@ -3,6 +3,13 @@ package me.rerere.rikkahub.ui.pages.chat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -16,19 +23,23 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
 import me.rerere.ui.components.Tooltip
 import kotlin.uuid.Uuid
 
 /**
- * 消息多选（用于导出）的状态。放在外面是为了让顶栏菜单也能直接进入多选。
+ * 消息多选的状态。放在外面是为了让顶栏菜单也能直接进入多选。
  */
 @Stable
 class ChatSelectionState {
@@ -63,13 +74,15 @@ class ChatSelectionState {
 fun rememberChatSelectionState(): ChatSelectionState = remember { ChatSelectionState() }
 
 /**
- * 多选时浮在底部的工具栏：取消、全选/取消全选、确认。
+ * 多选时浮在底部的工具栏。
  */
 @Composable
 internal fun ChatSelectionToolbar(
     state: ChatSelectionState,
     allIds: List<Uuid>,
     onConfirm: () -> Unit,
+    onDelete: () -> Unit,
+    canDelete: Boolean,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
@@ -83,7 +96,7 @@ internal fun ChatSelectionToolbar(
         ),
     ) {
         // 进入多选只是底部多出一条工具栏，读屏用户察觉不到；标成窗格让 TalkBack 出现时播报
-        val paneName = stringResource(R.string.chat_page_select_messages_to_export)
+        val paneName = stringResource(R.string.chat_page_select_messages)
         HorizontalFloatingToolbar(
             expanded = true,
             modifier = Modifier.semantics { paneTitle = paneName },
@@ -106,6 +119,14 @@ internal fun ChatSelectionToolbar(
                     )
                 )
             }
+            Tooltip(tooltip = { Text(stringResource(R.string.delete)) }) {
+                IconButton(
+                    onClick = onDelete,
+                    enabled = canDelete && allIds.any { it in state.selectedItems },
+                ) {
+                    Icon(HugeIcons.Delete01, stringResource(R.string.delete))
+                }
+            }
             Tooltip(
                 tooltip = {
                     Text(stringResource(R.string.confirm))
@@ -117,4 +138,52 @@ internal fun ChatSelectionToolbar(
             }
         }
     }
+}
+
+@Composable
+internal fun DeleteSelectedMessagesDialog(
+    count: Int,
+    hasBranches: Boolean,
+    loading: Boolean,
+    deleting: Boolean,
+    onConfirm: (deleteWholeNode: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var deleteWholeNode by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { if (!deleting) onDismiss() },
+        title = { Text(stringResource(R.string.chat_page_delete_selected_messages, count)) },
+        text = if (hasBranches) {
+            {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.chat_page_delete_selected_branches_hint))
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = deleteWholeNode,
+                                enabled = !deleting,
+                                role = Role.Checkbox,
+                                onValueChange = { deleteWholeNode = it },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(checked = deleteWholeNode, onCheckedChange = null, enabled = !deleting)
+                        Text(stringResource(R.string.chat_page_delete_selected_whole_turns))
+                    }
+                }
+            }
+        } else null,
+        confirmButton = {
+            TextButton(onClick = { onConfirm(deleteWholeNode) }, enabled = !loading && !deleting) {
+                Text(stringResource(R.string.delete))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !deleting) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }

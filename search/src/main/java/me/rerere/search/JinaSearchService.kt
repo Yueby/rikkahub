@@ -64,7 +64,7 @@ object JinaSearchService : SearchService<SearchServiceOptions.JinaOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.JinaOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
 
             val body = buildJsonObject {
@@ -76,31 +76,25 @@ object JinaSearchService : SearchService<SearchServiceOptions.JinaOptions> {
             val request = Request.Builder()
                 .url(searchUrl)
                 .post(body.toString().toRequestBody())
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .addHeader("Accept", "application/json")
                 .addHeader("Content-Type", "application/json")
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseData = response.body.string().let {
-                    json.decodeFromString<JinaSearchResponse>(it)
-                }
-
-                return@withContext Result.success(
-                    SearchResult(
-                        items = responseData.data.take(commonOptions.resultSize).map {
-                            SearchResultItem(
-                                title = it.title,
-                                url = it.url,
-                                text = it.description
-                            )
-                        }
-                    )
-                )
-            } else {
-                error("response failed #${response.code}")
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseData = response.body.string().let {
+                json.decodeFromString<JinaSearchResponse>(it)
             }
+
+            SearchResult(
+                items = responseData.data.take(commonOptions.resultSize).map {
+                    SearchResultItem(
+                        title = it.title,
+                        url = it.url,
+                        text = it.description
+                    )
+                }
+            )
         }
     }
 
@@ -109,7 +103,7 @@ object JinaSearchService : SearchService<SearchServiceOptions.JinaOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.JinaOptions
     ): Result<ScrapedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val url = params["url"]?.jsonPrimitive?.content ?: error("urls is required")
 
             val body = buildJsonObject {
@@ -121,16 +115,13 @@ object JinaSearchService : SearchService<SearchServiceOptions.JinaOptions> {
             val request = Request.Builder()
                 .url(scrapeUrl)
                 .post(body.toString().toRequestBody())
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .addHeader("Accept", "application/json")
                 .addHeader("Content-Type", "application/json")
                 .addHeader("X-Return-Format", "markdown")
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (!response.isSuccessful) {
-                error("response failed for url $url #${response.code}")
-            }
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
             val responseData = response.body.string().let {
                 json.decodeFromString<JinaScrapeResponse>(it)
             }

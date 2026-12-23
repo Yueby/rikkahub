@@ -91,6 +91,7 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.enhancement.cards.CardHostActions
 import me.rerere.rikkahub.enhancement.cards.CardSendConfirmDialog
@@ -334,6 +335,8 @@ private fun ChatPageContent(
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val selectionState = rememberChatSelectionState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingMessageDeletion by remember(conversation.id) { mutableStateOf(emptyList<MessageNode>()) }
+    var deletingSelectedMessages by remember(conversation.id) { mutableStateOf(false) }
     var showPromptDebugSheet by remember { mutableStateOf(false) }
     var showBranchTree by remember(conversation.id) { mutableStateOf(false) }
     val hazeState = rememberHazeState()
@@ -653,6 +656,9 @@ private fun ChatPageContent(
                             vm.deleteMessage(it)
                         }
                     },
+                    onDeleteSelected = {
+                        pendingMessageDeletion = conversation.messageNodes.filter { it.id in selectionState.selectedItems }
+                    },
                     onUpdateMessage = { newNode ->
                         vm.selectMessageNode(newNode.id, newNode.selectIndex)
                     },
@@ -727,6 +733,36 @@ private fun ChatPageContent(
             onDismiss = { showDeleteConfirm = false },
             text = { Text(stringResource(R.string.chat_page_delete_conversation_confirm)) },
         )
+
+        if (pendingMessageDeletion.isNotEmpty()) {
+            DeleteSelectedMessagesDialog(
+                count = pendingMessageDeletion.size,
+                hasBranches = pendingMessageDeletion.any { it.messages.size > 1 },
+                loading = loadingJob != null,
+                deleting = deletingSelectedMessages,
+                onConfirm = { deleteWholeNode ->
+                    deletingSelectedMessages = true
+                    val editingId = inputState.editingMessage
+                    val deletesEditingMessage = editingId != null && pendingMessageDeletion.any { node ->
+                        if (deleteWholeNode) {
+                            node.messages.any { it.id == editingId }
+                        } else {
+                            node.currentMessage.id == editingId
+                        }
+                    }
+                    val messageIds = pendingMessageDeletion.mapTo(HashSet()) { it.currentMessage.id }
+                    vm.deleteMessages(messageIds, deleteWholeNode) { deleted ->
+                        deletingSelectedMessages = false
+                        pendingMessageDeletion = emptyList()
+                        if (deleted) {
+                            if (deletesEditingMessage) inputState.exitEditing()
+                            selectionState.cancel()
+                        }
+                    }
+                },
+                onDismiss = { pendingMessageDeletion = emptyList() },
+            )
+        }
 
         if (showFilesSheet) {
             ChatFilesPickerSheet(

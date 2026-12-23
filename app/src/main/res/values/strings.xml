@@ -130,6 +130,8 @@
   <string name="assistant_page_stream_output_desc">Whether to enable streaming output for messages</string>
   <string name="assistant_page_strict">Strict</string>
   <string name="assistant_page_system_prompt">System Prompt</string>
+  <string name="assistant_page_compress_prompt">Custom Compression Instructions</string>
+  <string name="assistant_page_compress_prompt_hint">Add instructions to the built-in summary format, such as preserving plot continuity, character states, or key decisions.</string>
   <string name="assistant_page_tab_basic">Basic Settings</string>
   <string name="assistant_page_tab_extensions">Extensions</string>
   <string name="assistant_page_tab_local_tools">Local Tools</string>
@@ -761,6 +763,8 @@
   <string name="setting_mcp_page_delete_header">Delete Header</string>
   <string name="setting_mcp_page_enable">Enable</string>
   <string name="setting_mcp_page_enable_desc">Whether to enable this MCP server</string>
+  <string name="setting_mcp_page_forward_instructions">Forward server instructions</string>
+  <string name="setting_mcp_page_forward_instructions_desc">Share tool-usage guidance from this MCP server with the model. Enable only for servers you trust.</string>
   <string name="setting_mcp_page_header_name">Header Name</string>
   <string name="setting_mcp_page_header_name_placeholder">e.g.: Authorization</string>
   <string name="setting_mcp_page_header_value">Header Value</string>
@@ -979,6 +983,9 @@
   <string name="setting_provider_page_model_name">Model Name</string>
   <string name="setting_provider_page_model_type">Model Type</string>
   <string name="setting_provider_page_models">Models</string>
+  <string name="setting_provider_page_missing_models">Added models missing from catalog (%1$d)</string>
+  <string name="setting_provider_page_missing_models_description">These models may have been retired or renamed, or your current credentials may lack access.</string>
+  <string name="setting_provider_page_model_unlisted">Missing from catalog</string>
   <string name="setting_provider_page_name">Name</string>
   <string name="setting_provider_page_no_models">No models</string>
   <string name="setting_provider_page_no_permission">No permission</string>
@@ -1967,7 +1974,11 @@
   <string name="profile_page_tools">Tools</string>
   <string name="setting_page_im_mode">IM mode</string>
   <string name="setting_page_im_mode_desc">Show all chats on the home screen instead of separating them by assistant</string>
-  <string name="chat_page_select_messages_to_export">Select messages to export</string>
+  <string name="chat_page_select_messages">Select messages</string>
+  <string name="chat_page_delete_selected_messages">Delete selected messages (%1$d)?</string>
+  <string name="chat_page_delete_selected_branches_hint">By default, only the selected branches are deleted. Other branches are kept.</string>
+  <string name="chat_page_delete_selected_whole_turns">Delete entire turns, including all branches</string>
+  <string name="chat_page_delete_messages_blocked_generating">Stop generation before deleting messages.</string>
   <string name="chat_page_open_conversation_list">Conversation list</string>
   <string name="chat_page_new_conversation">New conversation</string>
   <string name="clear">Clear</string>

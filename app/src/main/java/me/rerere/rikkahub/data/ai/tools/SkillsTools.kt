@@ -1,15 +1,21 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.skills.SkillPaths
+import java.io.IOException
 
 // 与 Agent Skills 规范的 description 上限一致
 private const val MAX_SKILL_DESCRIPTION_LENGTH = 1024
@@ -18,7 +24,7 @@ fun createSkillTools(
     enabledSkills: Set<String>,
     allSkills: List<SkillMetadata>,
 ): List<Tool> {
-    val available = allSkills.filter { it.name in enabledSkills }
+    val available = allSkills.filter { it.name in enabledSkills && !it.disableModelInvocation }
     if (available.isEmpty()) return emptyList()
 
     return listOf(
@@ -31,13 +37,19 @@ fun createSkillTools(
             systemPrompt = { _, _ ->
                 buildString {
                     appendLine("**Skills**")
-                    appendLine("You have access to the following skills. Use the `use_skill` tool to load a skill's instructions when the user's request matches.")
+                    appendLine(
+                        "You have access to the following skills. Use the `use_skill` tool to load a skill's instructions when the user's request matches."
+                    )
                     appendLine("<available_skills>")
                     available.forEach { skill ->
                         appendLine("  <skill>")
                         // 技能可能来自第三方导入，转义并限长，防止 name/description 闭合标签注入任意系统提示
                         appendLine("    <name>${skill.name.escapeXml()}</name>")
-                        appendLine("    <description>${skill.description.take(MAX_SKILL_DESCRIPTION_LENGTH).escapeXml()}</description>")
+                        appendLine(
+                            "    <description>${skill.description.take(
+                                MAX_SKILL_DESCRIPTION_LENGTH
+                            ).escapeXml()}</description>"
+                        )
                         appendLine("  </skill>")
                     }
                     append("</available_skills>")
@@ -71,7 +83,7 @@ fun createSkillTools(
                 val path = it.jsonObject["path"]?.jsonPrimitive?.content
                 val content = if (path.isNullOrBlank()) {
                     require(skill.skillFile.exists()) { "Skill '$name' not found" }
-                    SkillFrontmatterParser.extractBody(skill.skillFile.readText())
+                    skill.readInstructions()
                 } else {
                     val target = SkillPaths.resolveSkillFile(skill.skillDir, path)
                         ?: error("Path '$path' is outside the skill directory")
@@ -83,6 +95,70 @@ fun createSkillTools(
         )
     )
 }
+
+internal const val EXPLICIT_SKILL_INVOCATION_METADATA_KEY = "explicit_skill_invocation"
+
+internal fun List<UIMessagePart>.withConfirmedExplicitSkillInvocation(
+    enabledSkills: Set<String>,
+): List<UIMessagePart> {
+    val first = firstOrNull() as? UIMessagePart.Text ?: return this
+    val cleanedMetadata = first.metadata
+        ?.filterKeys { it != EXPLICIT_SKILL_INVOCATION_METADATA_KEY }
+        ?.takeIf { it.isNotEmpty() }
+        ?.let(::JsonObject)
+    val matched = if (enabledSkills.isNotEmpty() && first.text.startsWith('/')) {
+        enabledSkills.filter { skill ->
+            first.text.startsWith("/$skill") &&
+                (first.text.length == skill.length + 1 || first.text[skill.length + 1].isWhitespace())
+        }.maxByOrNull(String::length)
+    } else {
+        null
+    }
+    val updatedMetadata = if (matched != null) {
+        JsonObject(cleanedMetadata.orEmpty() + (EXPLICIT_SKILL_INVOCATION_METADATA_KEY to JsonPrimitive(matched)))
+    } else {
+        cleanedMetadata
+    }
+    if (updatedMetadata == first.metadata) return this
+    return listOf(first.copy(metadata = updatedMetadata)) + drop(1)
+}
+
+internal fun List<UIMessage>.withExplicitSkillInvocations(
+    rawMessages: List<UIMessage>,
+    enabledSkills: Set<String>,
+    findSkill: (String) -> SkillMetadata?,
+): List<UIMessage> {
+    if (enabledSkills.isEmpty()) return this
+    val commands = rawMessages.mapNotNull { message ->
+        if (message.role != MessageRole.USER || message.isSynthetic || message.isContextCheckpoint) {
+            return@mapNotNull null
+        }
+        val first = message.parts.firstOrNull() as? UIMessagePart.Text ?: return@mapNotNull null
+        val name = (first.metadata?.get(EXPLICIT_SKILL_INVOCATION_METADATA_KEY) as? JsonPrimitive)
+            ?.contentOrNull
+            ?.takeIf { it in enabledSkills }
+            ?: return@mapNotNull null
+        message.id to name
+    }.toMap()
+    if (commands.isEmpty()) return this
+
+    val instructions = commands.values.distinct().associateWith { name ->
+        try {
+            findSkill(name)?.readInstructions()?.takeIf(String::isNotBlank)
+        } catch (_: IOException) {
+            null
+        }
+    }
+    return map { message ->
+        val name = commands[message.id] ?: return@map message
+        val body = instructions[name] ?: return@map message
+        message.copy(
+            parts = message.parts + UIMessagePart.Text("Skill explicitly requested by the user: $name\n\n$body")
+        )
+    }
+}
+
+private fun SkillMetadata.readInstructions(): String = SkillFrontmatterParser.extractBody(skillFile.readText())
 
 private fun String.escapeXml(): String = buildString(length) {
     for (c in this@escapeXml) {

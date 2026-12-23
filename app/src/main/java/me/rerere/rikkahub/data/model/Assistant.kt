@@ -56,6 +56,7 @@ data class Assistant(
     val htmlCardMode: AssistantHtmlCardMode = AssistantHtmlCardMode.FOLLOW_GLOBAL,
     val enabledExtensionIds: Set<String> = emptySet(),
     val alternateGreetings: List<String> = emptyList(),
+    val compressPrompt: String = "",
 )
 
 @Serializable

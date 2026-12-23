@@ -59,11 +59,8 @@ object GrokSearchService : SearchService<SearchServiceOptions.GrokOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.GrokOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (serviceOptions.apiKey.isBlank()) {
-                error("Grok API key is required")
-            }
-
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
+            require(apiKey.isNotBlank()) { "Grok API key is required" }
             val query = params["query"]?.jsonPrimitive?.content
                 ?: error("query is required")
 
@@ -95,46 +92,40 @@ object GrokSearchService : SearchService<SearchServiceOptions.GrokOptions> {
             val request = Request.Builder()
                 .url(serviceOptions.customUrl)
                 .post(body.toString().toRequestBody())
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .addHeader("Content-Type", "application/json")
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string().let {
-                    json.decodeFromString<GrokResponse>(it)
-                }
-
-                val messageOutput = responseBody.output.firstOrNull {
-                    it.type == "message" && it.role == "assistant"
-                }
-                val textContent = messageOutput?.content?.firstOrNull {
-                    it.type == "output_text"
-                }
-
-                val answer = textContent?.text
-
-                val items = textContent?.annotations
-                    ?.filter { it.type == "url_citation" && !it.url.isNullOrBlank() }
-                    ?.distinctBy { it.url }
-                    ?.take(commonOptions.resultSize)
-                    ?.map { annotation ->
-                        SearchResultItem(
-                            title = annotation.url!!,
-                            url = annotation.url,
-                            text = ""
-                        )
-                    } ?: emptyList()
-
-                return@withContext Result.success(
-                    SearchResult(
-                        answer = answer,
-                        items = items
-                    )
-                )
-            } else {
-                error("response failed #${response.code}: ${response.body?.string()}")
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string().let {
+                json.decodeFromString<GrokResponse>(it)
             }
+
+            val messageOutput = responseBody.output.firstOrNull {
+                it.type == "message" && it.role == "assistant"
+            }
+            val textContent = messageOutput?.content?.firstOrNull {
+                it.type == "output_text"
+            }
+
+            val answer = textContent?.text
+
+            val items = textContent?.annotations
+                ?.filter { it.type == "url_citation" && !it.url.isNullOrBlank() }
+                ?.distinctBy { it.url }
+                ?.take(commonOptions.resultSize)
+                ?.map { annotation ->
+                    SearchResultItem(
+                        title = annotation.url!!,
+                        url = annotation.url,
+                        text = ""
+                    )
+                } ?: emptyList()
+
+            SearchResult(
+                answer = answer,
+                items = items
+            )
         }
     }
 

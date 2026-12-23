@@ -130,6 +130,8 @@
   <string name="assistant_page_stream_output_desc">是否启用消息的流式输出</string>
   <string name="assistant_page_strict">严谨</string>
   <string name="assistant_page_system_prompt">系统提示词</string>
+  <string name="assistant_page_compress_prompt">自定义压缩指令</string>
+  <string name="assistant_page_compress_prompt_hint">在内置摘要结构上补充指令，例如保留剧情连贯性、角色状态或关键决定。</string>
   <string name="assistant_page_tab_basic">基础设定</string>
   <string name="assistant_page_tab_extensions">扩展管理</string>
   <string name="assistant_page_tab_local_tools">本地工具</string>
@@ -754,6 +756,8 @@
   <string name="setting_mcp_page_delete_header">删除请求头</string>
   <string name="setting_mcp_page_enable">启用</string>
   <string name="setting_mcp_page_enable_desc">是否启用此MCP服务器</string>
+  <string name="setting_mcp_page_forward_instructions">转发服务器指令</string>
+  <string name="setting_mcp_page_forward_instructions_desc">向模型提供此 MCP 服务器的工具使用指南。仅为你信任的服务器启用。</string>
   <string name="setting_mcp_page_header_name">请求头名称</string>
   <string name="setting_mcp_page_header_name_placeholder">例如：Authorization</string>
   <string name="setting_mcp_page_header_value">请求头值</string>
@@ -948,6 +952,9 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_model_name">模型名称</string>
   <string name="setting_provider_page_model_type">模型类型</string>
   <string name="setting_provider_page_models">模型</string>
+  <string name="setting_provider_page_missing_models">已添加但未在目录中找到的模型（%1$d 个）</string>
+  <string name="setting_provider_page_missing_models_description">这些模型可能已下线、改名，或当前凭据无权访问。</string>
+  <string name="setting_provider_page_model_unlisted">未在目录中找到</string>
   <string name="setting_provider_page_name">名称</string>
   <string name="setting_provider_page_no_models">暂无模型</string>
   <string name="setting_provider_page_no_permission">没有权限</string>
@@ -1969,7 +1976,11 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="profile_page_tools">工具</string>
   <string name="setting_page_im_mode">IM 模式</string>
   <string name="setting_page_im_mode_desc">首页显示会话列表，不再按助手区分会话</string>
-  <string name="chat_page_select_messages_to_export">选择要导出的消息</string>
+  <string name="chat_page_select_messages">选择消息</string>
+  <string name="chat_page_delete_selected_messages">删除选中的 %1$d 条消息？</string>
+  <string name="chat_page_delete_selected_branches_hint">默认仅删除选中的分支，保留其他分支。</string>
+  <string name="chat_page_delete_selected_whole_turns">删除整轮消息及其所有分支</string>
+  <string name="chat_page_delete_messages_blocked_generating">请先停止生成，再删除消息。</string>
   <string name="chat_page_open_conversation_list">对话列表</string>
   <string name="chat_page_new_conversation">新建对话</string>
   <string name="clear">清除</string>

@@ -100,6 +100,8 @@
   <string name="assistant_page_stream_output_desc">Ob die Streaming-Ausgabe für Nachrichten aktiviert werden soll</string>
   <string name="assistant_page_strict">Streng</string>
   <string name="assistant_page_system_prompt">Systemprompt</string>
+  <string name="assistant_page_compress_prompt">Eigene Komprimierungsanweisungen</string>
+  <string name="assistant_page_compress_prompt_hint">Ergänze das vorgegebene Zusammenfassungsformat, etwa um den Handlungsverlauf, den Zustand von Figuren oder wichtige Entscheidungen festzuhalten.</string>
   <string name="assistant_page_tab_basic">Grundeinstellungen</string>
   <string name="assistant_detail_basic_desc">Name, Avatar, Modell und Parameter konfigurieren</string>
   <string name="assistant_detail_extensions_desc">Schnellnachrichten, Prompt-Injektionen, Lorebooks und Skills verwalten</string>
@@ -770,6 +772,8 @@
   <string name="setting_mcp_page_delete_header">Header löschen</string>
   <string name="setting_mcp_page_enable">Aktivieren</string>
   <string name="setting_mcp_page_enable_desc">Ob dieser MCP-Server aktiviert werden soll</string>
+  <string name="setting_mcp_page_forward_instructions">Serveranweisungen weiterleiten</string>
+  <string name="setting_mcp_page_forward_instructions_desc">Leite die Hinweise dieses MCP-Servers zur Werkzeugnutzung an das Modell weiter. Aktiviere dies nur für vertrauenswürdige Server.</string>
   <string name="setting_mcp_page_header_name">Header-Name</string>
   <string name="setting_display_page_volume_key_scroll_desc">Seiten mit den Lautstärketasten scrollen, ideal für E-Ink-Bildschirme</string>
   <string name="setting_display_page_volume_key_scroll_ratio">Scrollmenge</string>
@@ -928,6 +932,9 @@
   <string name="setting_provider_page_model_name">Modellname</string>
   <string name="setting_provider_page_model_type">Modelltyp</string>
   <string name="setting_provider_page_models">Modelle</string>
+  <string name="setting_provider_page_missing_models">Hinzugefügte Modelle fehlen im Katalog (%1$d)</string>
+  <string name="setting_provider_page_missing_models_description">Diese Modelle wurden möglicherweise eingestellt oder umbenannt, oder Ihre aktuellen Zugangsdaten erlauben keinen Zugriff.</string>
+  <string name="setting_provider_page_model_unlisted">Fehlt im Katalog</string>
   <string name="setting_provider_page_name">Name</string>
   <string name="setting_provider_page_no_models">Keine Modelle</string>
   <string name="setting_provider_page_no_permission">Keine Berechtigung</string>
@@ -1965,7 +1972,11 @@
   <string name="profile_page_tools">Tools</string>
   <string name="setting_page_im_mode">IM-Modus</string>
   <string name="setting_page_im_mode_desc">Alle Chats auf dem Startbildschirm anzeigen, statt sie nach Assistent zu trennen</string>
-  <string name="chat_page_select_messages_to_export">Nachrichten zum Exportieren auswählen</string>
+  <string name="chat_page_select_messages">Nachrichten auswählen</string>
+  <string name="chat_page_delete_selected_messages">Ausgewählte Nachrichten löschen (%1$d)?</string>
+  <string name="chat_page_delete_selected_branches_hint">Standardmäßig werden nur die ausgewählten Zweige gelöscht. Andere Zweige bleiben erhalten.</string>
+  <string name="chat_page_delete_selected_whole_turns">Ganze Gesprächsschritte samt allen Zweigen löschen</string>
+  <string name="chat_page_delete_messages_blocked_generating">Beende die Generierung, bevor du Nachrichten löschst.</string>
   <string name="chat_page_open_conversation_list">Unterhaltungsliste</string>
   <string name="chat_page_new_conversation">Neue Unterhaltung</string>
   <string name="clear">Leeren</string>

@@ -71,7 +71,7 @@ object TinyfishSearchService : SearchService<SearchServiceOptions.TinyfishOption
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.TinyfishOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
             val purpose = params["purpose"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             val url = buildString {
@@ -84,31 +84,25 @@ object TinyfishSearchService : SearchService<SearchServiceOptions.TinyfishOption
 
             val request = Request.Builder()
                 .url(url)
-                .addHeader("X-API-Key", serviceOptions.apiKey)
+                .addHeader("X-API-Key", apiKey)
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string()
-                val searchResponse = json.decodeFromString<TinyfishSearchResponse>(responseBody)
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string()
+            val searchResponse = json.decodeFromString<TinyfishSearchResponse>(responseBody)
 
-                val items = searchResponse.results.map { result ->
-                    SearchResultItem(
-                        title = result.title,
-                        url = result.url,
-                        text = result.snippet
-                    )
-                }
-
-                return@withContext Result.success(
-                    SearchResult(
-                        answer = null,
-                        items = items
-                    )
+            val items = searchResponse.results.map { result ->
+                SearchResultItem(
+                    title = result.title,
+                    url = result.url,
+                    text = result.snippet
                 )
-            } else {
-                error("Tinyfish search failed with code ${response.code}: ${response.message}")
             }
+
+            SearchResult(
+                answer = null,
+                items = items
+            )
         }
     }
 
@@ -117,7 +111,7 @@ object TinyfishSearchService : SearchService<SearchServiceOptions.TinyfishOption
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.TinyfishOptions
     ): Result<ScrapedResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val url = params["url"]?.jsonPrimitive?.content ?: error("url is required")
             val body = buildJsonObject {
                 put("urls", kotlinx.serialization.json.buildJsonArray {
@@ -129,32 +123,26 @@ object TinyfishSearchService : SearchService<SearchServiceOptions.TinyfishOption
             val request = Request.Builder()
                 .url("https://api.fetch.tinyfish.ai")
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .addHeader("X-API-Key", serviceOptions.apiKey)
+                .addHeader("X-API-Key", apiKey)
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val responseBody = response.body.string()
-                val fetchResponse = json.decodeFromString<TinyfishFetchResponse>(responseBody)
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val responseBody = response.body.string()
+            val fetchResponse = json.decodeFromString<TinyfishFetchResponse>(responseBody)
 
-                return@withContext Result.success(
-                    ScrapedResult(
-                        urls = fetchResponse.results.map {
-                            ScrapedResultUrl(
-                                url = it.url,
-                                content = it.text ?: "",
-                                metadata = ScrapedResultMetadata(
-                                    title = it.title,
-                                    description = it.description,
-                                    language = it.language,
-                                )
-                            )
-                        }
+            ScrapedResult(
+                urls = fetchResponse.results.map {
+                    ScrapedResultUrl(
+                        url = it.url,
+                        content = it.text ?: "",
+                        metadata = ScrapedResultMetadata(
+                            title = it.title,
+                            description = it.description,
+                            language = it.language,
+                        )
                     )
-                )
-            } else {
-                error("Tinyfish fetch failed with code ${response.code}: ${response.message}")
-            }
+                }
+            )
         }
     }
 

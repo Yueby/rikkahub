@@ -130,6 +130,8 @@
   <string name="assistant_page_stream_output_desc">Включить потоковый вывод сообщений</string>
   <string name="assistant_page_strict">Строгий</string>
   <string name="assistant_page_system_prompt">Системный промпт</string>
+  <string name="assistant_page_compress_prompt">Свои инструкции по сжатию</string>
+  <string name="assistant_page_compress_prompt_hint">Дополните встроенный формат сводки указаниями, например сохранить связность сюжета, состояние персонажей или ключевые решения.</string>
   <string name="assistant_page_tab_basic">Основные настройки</string>
   <string name="assistant_page_tab_extensions">Расширения</string>
   <string name="assistant_page_tab_local_tools">Локальные инструменты</string>
@@ -709,6 +711,8 @@
   <string name="setting_mcp_page_delete_header">Удалить заголовок</string>
   <string name="setting_mcp_page_enable">Включить</string>
   <string name="setting_mcp_page_enable_desc">Включить ли этот MCP-сервер</string>
+  <string name="setting_mcp_page_forward_instructions">Передавать инструкции сервера</string>
+  <string name="setting_mcp_page_forward_instructions_desc">Передавать модели рекомендации этого сервера MCP по использованию инструментов. Включайте только для доверенных серверов.</string>
   <string name="setting_mcp_page_header_name">Имя заголовка</string>
   <string name="setting_mcp_page_header_name_placeholder">например: Авторизация</string>
   <string name="setting_mcp_page_header_value">Значение заголовка</string>
@@ -903,6 +907,9 @@
   <string name="setting_provider_page_model_name">Название модели</string>
   <string name="setting_provider_page_model_type">Тип модели</string>
   <string name="setting_provider_page_models">Модели</string>
+  <string name="setting_provider_page_missing_models">Добавленные модели вне каталога (%1$d)</string>
+  <string name="setting_provider_page_missing_models_description">Возможно, эти модели сняты с поддержки, переименованы или недоступны с текущими учётными данными.</string>
+  <string name="setting_provider_page_model_unlisted">Отсутствует в каталоге</string>
   <string name="setting_provider_page_name">Имя</string>
   <string name="setting_provider_page_no_models">Нет моделей</string>
   <string name="setting_provider_page_no_permission">Нет разрешения</string>
@@ -1967,7 +1974,11 @@
   <string name="profile_page_tools">Инструменты</string>
   <string name="setting_page_im_mode">Режим IM</string>
   <string name="setting_page_im_mode_desc">Показывать все чаты на главном экране, не разделяя их по ассистентам</string>
-  <string name="chat_page_select_messages_to_export">Выберите сообщения для экспорта</string>
+  <string name="chat_page_select_messages">Выберите сообщения</string>
+  <string name="chat_page_delete_selected_messages">Удалить выбранные сообщения (%1$d)?</string>
+  <string name="chat_page_delete_selected_branches_hint">По умолчанию удаляются только выбранные ветки. Остальные ветки сохраняются.</string>
+  <string name="chat_page_delete_selected_whole_turns">Удалить ходы целиком, включая все ветки</string>
+  <string name="chat_page_delete_messages_blocked_generating">Остановите генерацию перед удалением сообщений.</string>
   <string name="chat_page_open_conversation_list">Список чатов</string>
   <string name="chat_page_new_conversation">Новый диалог</string>
   <string name="clear">Очистить</string>

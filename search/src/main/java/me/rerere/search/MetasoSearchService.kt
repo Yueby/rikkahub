@@ -53,7 +53,7 @@ object MetasoSearchService : SearchService<SearchServiceOptions.MetasoOptions> {
         commonOptions: SearchCommonOptions,
         serviceOptions: SearchServiceOptions.MetasoOptions
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        executeWithApiKeyFailover(serviceOptions.apiKey, serviceOptions.id.toString()) { apiKey ->
             val query = params["query"]?.jsonPrimitive?.content ?: error("query is required")
 
             val requestBody = buildJsonObject {
@@ -66,38 +66,24 @@ object MetasoSearchService : SearchService<SearchServiceOptions.MetasoOptions> {
             val request = Request.Builder()
                 .url("https://metaso.cn/api/v1/search")
                 .post(requestBody.toString().toRequestBody("application/json".toMediaType()))
-                .addHeader("Authorization", "Bearer ${serviceOptions.apiKey}")
+                .addHeader("Authorization", "Bearer $apiKey")
                 .addHeader("Accept", "application/json")
                 .addHeader("Content-Type", "application/json")
                 .build()
 
-            val response = httpClient.newCall(request).await()
-            if (response.isSuccessful) {
-                val bodyRaw = response.body?.string() ?: error("Failed to get response body")
-                val searchResponse = runCatching {
-                    json.decodeFromString<MetasoSearchResponse>(bodyRaw)
-                }.onFailure {
-                    it.printStackTrace()
-                    println("Failed to decode Metaso response: $bodyRaw")
-                    error("Failed to decode response: $bodyRaw")
-                }.getOrThrow()
+            val response = httpClient.newCall(request).await().requireSearchSuccess()
+            val bodyRaw = response.body.string()
+            val searchResponse = json.decodeFromString<MetasoSearchResponse>(bodyRaw)
 
-                return@withContext Result.success(
-                    SearchResult(
-                        items = searchResponse.webpages.map { webpage ->
-                            SearchResultItem(
-                                title = webpage.title,
-                                url = webpage.link,
-                                text = webpage.snippet ?: ""
-                            )
-                        }
+            SearchResult(
+                items = searchResponse.webpages.map { webpage ->
+                    SearchResultItem(
+                        title = webpage.title,
+                        url = webpage.link,
+                        text = webpage.snippet ?: ""
                     )
-                )
-            } else {
-                val errorBody = response.body?.string()
-                println("Metaso search failed with code ${response.code}: $errorBody")
-                error("Search request failed with code ${response.code}: $errorBody")
-            }
+                }
+            )
         }
     }
 

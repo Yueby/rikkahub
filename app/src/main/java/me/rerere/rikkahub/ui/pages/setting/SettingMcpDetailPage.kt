@@ -129,6 +129,7 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                                 enable = draft.commonOptions.enable,
                                 name = draft.commonOptions.name,
                                 headers = draft.commonOptions.headers,
+                                forwardInstructions = draft.commonOptions.forwardInstructions,
                             )
                         )
                     } else {
@@ -363,6 +364,27 @@ private fun McpCommonOptionsConfigure(
                             }
                         )
                     }
+                )
+            }
+        }
+
+        HorizontalDivider()
+
+        FormItem(
+            label = { Text(stringResource(R.string.setting_mcp_page_forward_instructions)) },
+            description = { Text(stringResource(R.string.setting_mcp_page_forward_instructions_desc)) },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.setting_mcp_page_forward_instructions))
+                Spacer(Modifier.weight(1f))
+                Switch(
+                    checked = config.commonOptions.forwardInstructions,
+                    onCheckedChange = { forward ->
+                        update(config.clone(commonOptions = config.commonOptions.copy(forwardInstructions = forward)))
+                    },
                 )
             }
         }
