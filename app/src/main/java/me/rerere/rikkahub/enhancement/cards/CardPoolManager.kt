@@ -81,6 +81,9 @@ internal class CardPoolManager {
 
     fun isDetached(key: CardKey): Boolean = key in detached
 
+    val hasDetachedCards: Boolean
+        get() = detached.isNotEmpty()
+
     fun activationOf(key: CardKey): Any? = active[key]
 
     fun registerCandidate(key: CardKey, depth: Int): Boolean {
@@ -362,3 +365,17 @@ internal class CardScrollZones(private val zones: List<CardScrollZone> = emptyLi
             (it.captureTouch || it.canScrollUp || it.canScrollDown || it.canScrollLeft || it.canScrollRight)
     }
 }
+
+internal fun isRetainedCardReusable(
+    storedWebKey: CardWebViewKey,
+    storedActivation: Any,
+    storedReloadEpoch: Int,
+    webKey: CardWebViewKey,
+    activation: Any?,
+    reloadEpoch: Int,
+    isDestroyed: Boolean,
+): Boolean = activation != null &&
+    !isDestroyed &&
+    storedWebKey == webKey &&
+    storedActivation === activation &&
+    storedReloadEpoch == reloadEpoch

@@ -621,6 +621,84 @@ class CardPoolAndScrollZonesTest {
         pool.disposeAll()
         assertFalse(pool.isActive(onscreenCard))
         assertFalse(pool.isActive(manualCard))
+        assertFalse(pool.hasDetachedCards)
         assertEquals(setOf(detachedCard, onscreenCard, manualCard), disposed.toSet())
+    }
+
+    @Test
+    fun retainedCardReuseSurvivesManualWakeReentryAndRejectsReloadOrDestroyedCards() {
+        val pool = CardPoolManager()
+        val card = CardKey.of("conv:n1:m1:0", 0, "<div>Card</div>").copy(contentHash = "")
+        val webKey = CardWebViewKey(
+            card = card,
+            allowExternalResources = false,
+            interaction = true,
+            communityCompat = false,
+            conversationId = "conv",
+        )
+        val nodeIndex = mapOf("n1" to 0, "n2" to 1)
+        val activeMessages = setOf("m1", "m2")
+
+        // Manually wake card, detach off-screen, and re-enter composition.
+        pool.activateManual(card, limit = 2, depth = 1)
+        val activation = checkNotNull(pool.activationOf(card))
+        pool.detachCandidate(card)
+        assertTrue(pool.hasDetachedCards)
+        pool.reconcileVisible(
+            visibleNodeIds = setOf("n2"),
+            limit = 2,
+            viewport = VerticalBounds(0f, 1000f),
+            nodeIndexById = nodeIndex,
+            activeMessageIds = activeMessages,
+        )
+        pool.registerCandidate(card, depth = 1)
+        assertFalse(pool.hasDetachedCards)
+
+        // Same activation + webKey + reloadEpoch stays reusable even when local Compose attempt resets.
+        assertTrue(
+            isRetainedCardReusable(
+                storedWebKey = webKey,
+                storedActivation = activation,
+                storedReloadEpoch = 0,
+                webKey = webKey,
+                activation = pool.activationOf(card),
+                reloadEpoch = 0,
+                isDestroyed = false,
+            ),
+        )
+        // Explicit reload epoch bump, destroyed card, or new activation rejects reuse.
+        assertFalse(
+            isRetainedCardReusable(
+                storedWebKey = webKey,
+                storedActivation = activation,
+                storedReloadEpoch = 0,
+                webKey = webKey,
+                activation = pool.activationOf(card),
+                reloadEpoch = 1,
+                isDestroyed = false,
+            ),
+        )
+        assertFalse(
+            isRetainedCardReusable(
+                storedWebKey = webKey,
+                storedActivation = activation,
+                storedReloadEpoch = 0,
+                webKey = webKey,
+                activation = pool.activationOf(card),
+                reloadEpoch = 0,
+                isDestroyed = true,
+            ),
+        )
+        assertFalse(
+            isRetainedCardReusable(
+                storedWebKey = webKey,
+                storedActivation = activation,
+                storedReloadEpoch = 0,
+                webKey = webKey,
+                activation = Any(),
+                reloadEpoch = 0,
+                isDestroyed = false,
+            ),
+        )
     }
 }

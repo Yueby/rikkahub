@@ -145,22 +145,13 @@ fun ChatList(
                     alpha = if (showNormal) 1f - p * 0.4f else 0f
                 },
         ) {
-            val nodeIndexById = remember(conversation.messageNodes) {
-                conversation.messageNodes.withIndex().associate { (index, node) -> node.id.toString() to index }
-            }
-            val activeMessageIds = remember(conversation.messageNodes) {
-                conversation.messageNodes.mapTo(HashSet(conversation.messageNodes.size)) {
-                    it.currentMessage.id.toString()
-                }
-            }
             HtmlCardHost(
                 conversationId = conversation.id.toString(),
                 allowExternalResources = settings.displaySetting.allowHtmlCardExternalResources,
                 maxActiveCards = settings.displaySetting.maxActiveHtmlCards,
                 listState = state,
                 contentPadding = innerPadding,
-                nodeIndexById = nodeIndexById,
-                activeMessageIds = activeMessageIds,
+                messageNodes = conversation.messageNodes,
             ) {
                 ChatListNormal(
                     innerPadding = innerPadding,

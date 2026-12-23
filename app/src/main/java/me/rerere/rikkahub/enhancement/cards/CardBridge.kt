@@ -151,6 +151,7 @@ internal class CardBridgeDispatcher(
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
     private val allowExternalResources: Boolean = false,
     private val consumeRecentUserInteraction: () -> Boolean,
+    private val isAttached: () -> Boolean = { true },
 ) : CardBridgeHandler {
     private val cardStateId = if (allowExternalResources) "ext:$cardStateId" else cardStateId
     private val calls = ArrayDeque<Long>()
@@ -187,6 +188,7 @@ internal class CardBridgeDispatcher(
     }
 
     private suspend fun dispatch(method: String, payload: JsonObject, host: CardHostActions): JsonElement {
+        requireAttached()
         val id = host.conversationId
         return when (method) {
             "getState" -> store.getCardState(id, cardStateId)
@@ -202,26 +204,32 @@ internal class CardBridgeDispatcher(
             "compose" -> {
                 val text = payload.text("text", MAX_TEXT_LENGTH)
                 val replace = payload.replace()
+                requireAttached()
                 requireUiAction()
                 host.onCompose(text, replace)
                 JsonNull
             }
             "requestSend" -> {
                 val text = payload.text("text", MAX_TEXT_LENGTH)
+                requireAttached()
                 requireUiAction()
                 requestSend(host, text)
                 JsonNull
             }
             "toast" -> {
-                host.onToast(payload.text("message", MAX_TOAST_LENGTH))
+                val message = payload.text("message", MAX_TOAST_LENGTH)
+                requireAttached()
+                host.onToast(message)
                 JsonNull
             }
             "expand" -> {
+                requireAttached()
                 requireUiAction()
                 onExpand()
                 JsonNull
             }
             "callExtension" -> {
+                requireAttached()
                 requireUiAction()
                 val extensionId = payload.text("extensionId", 64)
                 val action = payload.text("action", 64)
@@ -266,11 +274,16 @@ internal class CardBridgeDispatcher(
         }
     }
 
+    private fun requireAttached() {
+        require(isAttached()) { "Card interaction is unavailable" }
+    }
+
     private fun requireSharedVars() {
         require(!allowExternalResources) { "开启外部资源时已禁止访问共享会话变量以保护隐私" }
     }
 
     private suspend fun runSlash(action: SlashAction, host: CardHostActions): JsonElement {
+        requireAttached()
         val id = host.conversationId
         return when (action) {
             is SlashAction.Send -> {
@@ -278,11 +291,13 @@ internal class CardBridgeDispatcher(
                 JsonNull
             }
             is SlashAction.SetInput -> {
+                requireAttached()
                 host.onCompose(action.text, true)
                 JsonNull
             }
             is SlashAction.Echo -> {
                 require(action.text.length <= MAX_TOAST_LENGTH) { "message is too long" }
+                requireAttached()
                 host.onToast(action.text)
                 JsonPrimitive(action.text)
             }

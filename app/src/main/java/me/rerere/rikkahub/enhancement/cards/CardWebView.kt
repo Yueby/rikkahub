@@ -64,6 +64,9 @@ internal class CardWebView(
     @Volatile
     private var destroyed = false
 
+    @Volatile
+    private var detached = false
+
     val isDestroyed: Boolean
         get() = destroyed
 
@@ -230,7 +233,7 @@ internal class CardWebView(
     private fun invokeBridge(requestId: String, method: String, payloadJson: String): String? {
         val generation = documentGeneration
         val handler = bridge ?: return "Card interaction is unavailable"
-        if (destroyed) return "Card interaction is unavailable"
+        if (destroyed || detached) return "Card interaction is unavailable"
         if (!handler.tryAcquire()) return "Too many card requests"
         if (requestId.length !in 1..20 || requestId.any { it !in '0'..'9' } || method.length > 32) {
             return "Invalid card request"
@@ -238,9 +241,9 @@ internal class CardWebView(
         if (payloadJson.length > MAX_RPC_PAYLOAD) return "Payload is too large"
         if (!bridgeSlots.tryAcquire()) return "Too many pending card requests"
         bridgeScope.launch {
-            if (destroyed || documentGeneration != generation) return@launch
+            if (destroyed || detached || documentGeneration != generation) return@launch
             val result = handler.handle(method, payloadJson)
-            if (destroyed || documentGeneration != generation) return@launch
+            if (destroyed || detached || documentGeneration != generation) return@launch
             val id = Json.encodeToString(requestId)
             val ok = Json.encodeToString(result.ok)
             val payload = Json.encodeToString(Json.encodeToString(result.payload))
@@ -253,12 +256,16 @@ internal class CardWebView(
 
     fun pauseForDetach() {
         if (destroyed) return
+        detached = true
+        clickAuthorization.cancel()
+        bridgeScope.coroutineContext.cancelChildren()
         (view.parent as? ViewGroup)?.removeView(view)
         view.onPause()
     }
 
     fun resumeForAttach() {
         if (destroyed) return
+        detached = false
         view.onResume()
         view.requestLayout()
         view.invalidate()

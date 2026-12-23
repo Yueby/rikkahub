@@ -78,6 +78,7 @@ import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.WebDesign01
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
@@ -98,18 +99,19 @@ private class CardRuntime(val hasListHost: Boolean) {
         webKey: CardWebViewKey,
         activation: Any?,
         reloadEpoch: Int,
-        attempt: Int,
         context: Context,
     ): RetainedCard? {
-        if (activation == null) return null
         val retained = retainedCards[slotKey] ?: return null
         return retained.takeIf {
-            it.webKey == webKey &&
-                it.activation === activation &&
-                it.reloadEpoch == reloadEpoch &&
-                it.attempt == attempt &&
-                !it.card.isDestroyed &&
-                it.card.view.context === context
+            isRetainedCardReusable(
+                storedWebKey = it.webKey,
+                storedActivation = it.activation,
+                storedReloadEpoch = it.reloadEpoch,
+                webKey = webKey,
+                activation = activation,
+                reloadEpoch = reloadEpoch,
+                isDestroyed = it.card.isDestroyed,
+            ) && it.card.view.context === context
         }
     }
 
@@ -141,8 +143,7 @@ private data class ScrollStateSnapshot(
     val visibleKeys: Set<String>,
     val edge: ScrollEdge,
     val imeBottomPx: Int,
-    val nodeIndexById: Map<String, Int>?,
-    val activeMessageIds: Set<String>?,
+    val detachedNodeSignature: List<Pair<String, String>>?,
 )
 
 private data class ScrollReconcileSnapshot(
@@ -153,8 +154,7 @@ private data class ScrollReconcileSnapshot(
     val viewport: VerticalBounds?,
     val edge: ScrollEdge,
     val imeBottomPx: Int,
-    val nodeIndexById: Map<String, Int>?,
-    val activeMessageIds: Set<String>?,
+    val detachedNodeSignature: List<Pair<String, String>>?,
     val boundsVersion: Int,
     val reconcileVersion: Long,
 )
@@ -168,8 +168,7 @@ internal fun HtmlCardHost(
     maxActiveCards: Int,
     listState: LazyListState? = null,
     contentPadding: PaddingValues = PaddingValues(),
-    nodeIndexById: Map<String, Int>? = null,
-    activeMessageIds: Set<String>? = null,
+    messageNodes: List<MessageNode> = emptyList(),
     content: @Composable () -> Unit,
 ) {
     val runtime = remember(conversationId, allowExternalResources, listState != null) {
@@ -184,8 +183,7 @@ internal fun HtmlCardHost(
     val ime = WindowInsets.ime
     val topInsetPx by rememberUpdatedState(with(density) { contentPadding.calculateTopPadding().toPx() })
     val bottomInsetPx by rememberUpdatedState(with(density) { contentPadding.calculateBottomPadding().toPx() })
-    val latestNodeIndexById by rememberUpdatedState(nodeIndexById)
-    val latestActiveMessageIds by rememberUpdatedState(activeMessageIds)
+    val latestMessageNodes by rememberUpdatedState(messageNodes)
     if (listState != null) {
         LaunchedEffect(runtime, listState, maxActiveCards) {
             val scrollFlow = snapshotFlow {
@@ -194,6 +192,11 @@ internal fun HtmlCardHost(
                     !listState.canScrollBackward -> ScrollEdge.TOP
                     else -> ScrollEdge.NONE
                 }
+                val detachedNodeSignature = if (runtime.pool.hasDetachedCards) {
+                    latestMessageNodes.map { it.id.toString() to it.currentMessage.id.toString() }
+                } else {
+                    null
+                }
                 ScrollStateSnapshot(
                     scrolling = listState.isScrollInProgress,
                     firstItemIndex = listState.firstVisibleItemIndex,
@@ -201,8 +204,7 @@ internal fun HtmlCardHost(
                     visibleKeys = listState.layoutInfo.visibleItemsInfo.map { it.key.toString() }.toSet(),
                     edge = edge,
                     imeBottomPx = ime.getBottom(density),
-                    nodeIndexById = latestNodeIndexById,
-                    activeMessageIds = latestActiveMessageIds,
+                    detachedNodeSignature = detachedNodeSignature,
                 )
             }
             combine(
@@ -219,8 +221,7 @@ internal fun HtmlCardHost(
                     viewport = viewport,
                     edge = scroll.edge,
                     imeBottomPx = scroll.imeBottomPx,
-                    nodeIndexById = scroll.nodeIndexById,
-                    activeMessageIds = scroll.activeMessageIds,
+                    detachedNodeSignature = scroll.detachedNodeSignature,
                     boundsVersion = boundsVersion,
                     reconcileVersion = reconcileVersion,
                 )
@@ -238,6 +239,17 @@ internal fun HtmlCardHost(
                         (viewport?.height ?: 0f) + state.imeBottomPx,
                     )
                     val keepAliveMarginPx = referenceHeight * DEFAULT_KEEP_ALIVE_VIEWPORT_MULTIPLIER
+                    val nodeSignature = if (runtime.pool.hasDetachedCards) {
+                        state.detachedNodeSignature ?: latestMessageNodes.map {
+                            it.id.toString() to it.currentMessage.id.toString()
+                        }
+                    } else {
+                        null
+                    }
+                    val nodeIndexById = nodeSignature?.withIndex()?.associate { (index, pair) ->
+                        pair.first to index
+                    }
+                    val activeMessageIds = nodeSignature?.mapTo(HashSet(nodeSignature.size)) { it.second }
                     runtime.settledVisibleNodes = state.visibleKeys
                     runtime.settledEdge = state.edge
                     runtime.pool.reconcileVisible(
@@ -246,8 +258,8 @@ internal fun HtmlCardHost(
                         viewport = viewport,
                         edge = state.edge,
                         keepAliveMarginPx = keepAliveMarginPx,
-                        nodeIndexById = state.nodeIndexById,
-                        activeMessageIds = state.activeMessageIds,
+                        nodeIndexById = nodeIndexById,
+                        activeMessageIds = activeMessageIds,
                         preserveActiveDuringIme = imeVisible,
                     )
                 }
@@ -297,8 +309,8 @@ internal fun ChatCardBlock(
     var reloadEpoch by rememberSaveable(slotKey.messagePart, slotKey.pieceIndex) { mutableIntStateOf(0) }
     var reloadRequested by remember(slotKey) { mutableStateOf(false) }
 
-    LaunchedEffect(runtime, slotKey, expanded) {
-        if (!expanded) {
+    LaunchedEffect(runtime, slotKey, expanded, fullscreen) {
+        if (!expanded || fullscreen) {
             runtime?.pool?.unregisterCandidate(slotKey)
         }
     }
@@ -659,8 +671,8 @@ internal fun CardPreview(
     }
 
     val context = LocalContext.current
-    val reusable = remember(runtime, slotKey, activation, webKey, reloadEpoch, attempt, context) {
-        runtime.peekRetained(slotKey, webKey, activation, reloadEpoch, attempt, context)
+    val reusable = remember(runtime, slotKey, activation, webKey, reloadEpoch, context) {
+        runtime.peekRetained(slotKey, webKey, activation, reloadEpoch, context)
     }
     var permitted by remember(activation, webKey, reloadEpoch, attempt) { mutableStateOf(reusable != null) }
     var contentReady by remember(activation, webKey, reloadEpoch, attempt) {
@@ -703,7 +715,6 @@ internal fun CardPreview(
                                 webKey,
                                 activation,
                                 reloadEpoch,
-                                attempt,
                                 viewContext,
                             )
                             val entry = if (retained != null) {
@@ -748,6 +759,7 @@ internal fun CardPreview(
                                         consumeRecentUserInteraction = {
                                             createdCard?.consumeRecentUserInteraction() == true
                                         },
+                                        isAttached = { callbacks.attached },
                                     )
                                 } else {
                                     null
@@ -765,7 +777,6 @@ internal fun CardPreview(
                                     webKey = webKey,
                                     activation = activation,
                                     reloadEpoch = reloadEpoch,
-                                    attempt = attempt,
                                     card = card,
                                     callbacks = callbacks,
                                     onDispose = { runtime.removeRetained(slotKey, it) },
@@ -882,6 +893,9 @@ private class CardBridgeCallbackRef(
     @Volatile var actions: () -> CardHostActions?,
     @Volatile var onExpand: () -> Unit,
 ) {
+    @Volatile
+    var attached: Boolean = true
+
     fun rebind(
         title: () -> String,
         actions: () -> CardHostActions?,
@@ -890,9 +904,11 @@ private class CardBridgeCallbackRef(
         this.title = title
         this.actions = actions
         this.onExpand = onExpand
+        this.attached = true
     }
 
     fun clearForDetach() {
+        attached = false
         actions = { null }
         onExpand = {}
     }
@@ -902,7 +918,6 @@ private class RetainedCard(
     val webKey: CardWebViewKey,
     val activation: Any,
     val reloadEpoch: Int,
-    val attempt: Int,
     val card: CardWebView,
     val callbacks: CardBridgeCallbackRef?,
     private val onDispose: (RetainedCard) -> Unit,
