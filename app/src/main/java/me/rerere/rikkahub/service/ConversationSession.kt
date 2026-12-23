@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.finishReasoning
+import me.rerere.rikkahub.data.ai.transformers.localizeBase64Images
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import java.time.Instant
@@ -30,6 +31,8 @@ interface ConversationStore {
      * 返回的变换在最新状态上原子执行，不能挂起。
      */
     suspend fun prepareWrite(): (Conversation) -> Conversation
+
+    suspend fun saveGeneratedImage(bytes: ByteArray): String?
 
     /** [previous] 是上次落库或加载时的状态，从未落库的新会话为 null */
     suspend fun write(previous: Conversation?, current: Conversation)
@@ -121,7 +124,16 @@ class ConversationSession(
             if (!existsInDatabase && latest.title.isBlank() && latest.messageNodes.isEmpty()) {
                 return@withLock latest
             }
-            val current = update(store.prepareWrite())
+            val prepare = store.prepareWrite()
+            val snapshot = synchronized(this) {
+                update(prepare)
+                state.value
+            }
+            val current = snapshot.localizeBase64Images(store::saveGeneratedImage)
+            if (current !== snapshot) {
+                // Image I/O can suspend while newer stream updates arrive.
+                tryUpdate { if (it === snapshot) current else null }
+            }
             store.write(previous = lastWritten.takeIf { existsInDatabase }, current = current)
             lastWritten = current
             existsInDatabase = true

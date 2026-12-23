@@ -118,6 +118,33 @@ class SshWorkspaceBackend(
         withSftp(area, retry = false) { sftp -> sftp.export(file, path, outputStream) }
     }
 
+    /** Export a model-linked file after resolving remote symbolic links within the workspace. */
+    fun exportWorkspaceFile(path: String, outputStream: OutputStream) {
+        val area = WorkspaceStorageArea.FILES
+        val file = resolve(area, path)
+        withSftp(area, retry = false) { sftp ->
+            val root = sftp.realpath(workspaceDir).trimEnd('/')
+            val target = sftp.realpath(file)
+            val rootPrefix = "$root/"
+            require(target.startsWith(rootPrefix) && target != rootPrefix) {
+                "Path escapes workspace root: $path"
+            }
+            // Some SFTP servers normalize REALPATH without resolving symbolic links.
+            var componentPath = root
+            val components = target.removePrefix(rootPrefix).split('/')
+            for (component in components) {
+                require(component.isNotEmpty() && component != "." && component != "..") {
+                    "Invalid canonical path: $path"
+                }
+                componentPath += "/$component"
+                require(!sftp.lstat(componentPath.sftpQuote()).isLink) {
+                    "Unresolved symbolic link in workspace path: $path"
+                }
+            }
+            sftp.export(componentPath, path, outputStream)
+        }
+    }
+
     override fun deleteFile(area: WorkspaceStorageArea, path: String, recursive: Boolean): Boolean {
         require(path.isNotBlank() && path != ".") { "Refusing to delete workspace root" }
         val target = resolve(area, path)

@@ -92,6 +92,21 @@ class AttachmentCleaner internal constructor(
             },
         )
 
+    suspend fun settingsProtectedFileNames(folder: String): Set<String> = withContext(Dispatchers.IO) {
+        val directory = checkedFolder(folder) ?: return@withContext emptySet()
+        val settingsText = settingsReferencedText()
+        val entries = directory.listFiles()
+        if (entries == null) {
+            if (!directory.exists()) return@withContext emptySet()
+            throw IOException("Cannot list attachment folder: $folder")
+        }
+        entries.filter { file ->
+            isDirectFile(file, directory) && referenceTokens(file, "$folder/${file.name}").any { token ->
+                JsonInstant.encodeToString(token) in settingsText
+            }
+        }.mapTo(mutableSetOf()) { it.name }
+    }
+
     suspend fun scanOrphans(
         folder: String = FileFolders.UPLOAD,
         minAgeMillis: Long = DEFAULT_GRACE_MILLIS,

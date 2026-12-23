@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
@@ -175,37 +174,15 @@ class FilesManager(
         return newUris
     }
 
-    @OptIn(ExperimentalEncodingApi::class)
-    suspend fun convertBase64ImagePartToLocalFile(message: UIMessage): UIMessage =
-        withContext(Dispatchers.IO) {
-            message.copy(
-                parts = message.parts.map { part ->
-                    when (part) {
-                        is UIMessagePart.Image -> {
-                            if (part.url.startsWith("data:image")) {
-                                val sourceByteArray = Base64.decode(part.url.substringAfter("base64,").toByteArray())
-                                val bitmap = BitmapFactory.decodeByteArray(sourceByteArray, 0, sourceByteArray.size)
-                                val byteArray = FileUtils.compressBitmapToPng(bitmap)
-                                val urls = createChatFilesByByteArrays(listOf(byteArray))
-                                Log.i(
-                                    TAG,
-                                    "convertBase64ImagePartToLocalFile: convert base64 img to ${urls.joinToString(
-                                        ", "
-                                    )}"
-                                )
-                                part.copy(
-                                    url = urls.first().toString(),
-                                )
-                            } else {
-                                part
-                            }
-                        }
-
-                        else -> part
-                    }
-                }
-            )
+    internal suspend fun saveGeneratedImage(bytes: ByteArray): String? = withContext(Dispatchers.IO) {
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+        val png = try {
+            FileUtils.compressBitmapToPng(bitmap)
+        } finally {
+            bitmap.recycle()
         }
+        createChatFilesByByteArrays(listOf(png)).single().toString()
+    }
 
     fun deleteChatFiles(uris: List<Uri>) {
         val relativePaths = mutableSetOf<String>()
@@ -383,55 +360,25 @@ class FilesManager(
         repository.deleteById(id) > 0
     }
 
-    suspend fun deleteAll(folder: String = FileFolders.UPLOAD): Boolean = withContext(Dispatchers.IO) {
-        val dir = File(context.filesDir, folder)
-        val entries = dir.listFiles()
-        if (dir.exists() && entries == null) {
-            return@withContext false
-        }
-
-        var allDeletedFromDisk = true
-        entries.orEmpty().forEach { entry ->
-            if (!runCatching { entry.deleteRecursively() }.getOrDefault(false)) {
-                allDeletedFromDisk = false
-            }
-        }
-
-        if (allDeletedFromDisk) {
-            repository.deleteByFolder(folder)
-            return@withContext true
-        }
-
-        repository.listByFolder(folder).first().forEach { entity ->
-            if (!getFile(entity).exists()) {
-                repository.deleteById(entity.id)
-            }
-        }
-        false
-    }
+    suspend fun deleteAll(folder: String, protectedFileNames: Set<String>): Boolean =
+        deleteFolderFiles(folder, protectedFileNames, cutoffMillis = null)
 
     suspend fun deleteOlderThan(
-        folder: String = FileFolders.UPLOAD,
+        folder: String,
         cutoffMillis: Long,
-    ): Boolean = withContext(Dispatchers.IO) {
-        var allDeleted = true
-        repository.listByFolder(folder).first()
-            .filter { it.createdAt < cutoffMillis }
-            .forEach { entity ->
-                val file = getFile(entity)
-                val deletedFromDisk = !file.exists() || runCatching {
-                    file.deleteRecursively()
-                }.getOrDefault(false)
+        protectedFileNames: Set<String>,
+    ): Boolean = deleteFolderFiles(folder, protectedFileNames, cutoffMillis)
 
-                if (deletedFromDisk) {
-                    if (repository.deleteById(entity.id) == 0) {
-                        allDeleted = false
-                    }
-                } else {
-                    allDeleted = false
-                }
-            }
-        allDeleted
+    private suspend fun deleteFolderFiles(
+        folder: String,
+        protectedFileNames: Set<String>,
+        cutoffMillis: Long?,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val directory = context.filesDir.resolve(folder)
+        val managedFiles = list(folder).associateBy { getFile(it) }
+        deleteAttachmentFiles(directory, managedFiles, protectedFileNames, cutoffMillis) {
+            repository.deleteById(it)
+        }
     }
 
     private fun createTargetFile(folder: String, displayName: String, mimeType: String?): File {
@@ -527,6 +474,29 @@ object FileFolders {
     const val EXTENSIONS_KV = "extensions_kv"
     const val CARD_STATES = "card_states"
     const val CHAT_DRAFTS = "chat_drafts"
+}
+
+internal suspend fun deleteAttachmentFiles(
+    directory: File,
+    managedFiles: Map<File, ManagedFileEntity>,
+    protectedFileNames: Set<String>,
+    cutoffMillis: Long?,
+    removeRecord: suspend (Long) -> Unit,
+): Boolean {
+    val files = directory.listFiles()?.filter(File::isFile)
+        ?: if (directory.exists()) return false else emptyList()
+    var allDeleted = true
+    for (file in files.toSet() + managedFiles.keys) {
+        if (file.name in protectedFileNames) continue
+        val managedFile = managedFiles[file]
+        if (cutoffMillis != null && (managedFile?.createdAt ?: file.lastModified()) >= cutoffMillis) continue
+        if (!file.exists() || (file.isFile && runCatching { file.delete() }.getOrDefault(false))) {
+            if (managedFile != null) removeRecord(managedFile.id)
+        } else {
+            allDeleted = false
+        }
+    }
+    return allDeleted
 }
 
 suspend fun FilesManager.saveUploadFromUri(

@@ -21,6 +21,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNoException
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +29,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -243,6 +245,33 @@ class SshWorkspaceBackendTest {
         assertTrue(backend.deleteFile(WorkspaceStorageArea.FILES, "notes", recursive = true))
         assertFalse(File(remoteDir, "notes").exists())
         assertFalse(backend.deleteFile(WorkspaceStorageArea.FILES, "notes", recursive = true))
+    }
+
+    @Test
+    fun linkedExportsRejectSymlinksOutsideTheWorkspace() {
+        File(remoteDir, "report.txt").writeText("inside")
+        val outside = tempFolder.newFolder("remote-other")
+        val outsideReport = File(outside, "report.txt").apply { writeText("outside") }
+        try {
+            Files.createSymbolicLink(File(remoteDir, "outside.txt").toPath(), outsideReport.toPath())
+            Files.createSymbolicLink(File(remoteDir, "outside").toPath(), outside.toPath())
+        } catch (error: IOException) {
+            assumeNoException(error)
+        } catch (error: UnsupportedOperationException) {
+            assumeNoException(error)
+        }
+
+        val backend = backend()
+        val body = ByteArrayOutputStream()
+        backend.exportWorkspaceFile("report.txt", body)
+        assertEquals("inside", body.toString(Charsets.UTF_8.name()))
+        val rejected = ByteArrayOutputStream()
+        listOf("outside.txt", "outside/report.txt").forEach { path ->
+            assertThrows(IllegalArgumentException::class.java) {
+                backend.exportWorkspaceFile(path, rejected)
+            }
+        }
+        assertEquals(0, rejected.size())
     }
 
     @Test

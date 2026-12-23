@@ -15,6 +15,8 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.providers.claude.ClaudeStreamDecoder
+import me.rerere.ai.provider.providers.google.GOOGLE_PART_INDEX
+import me.rerere.ai.provider.providers.google.GOOGLE_RESPONSE_ID
 import me.rerere.ai.provider.providers.google.GoogleStreamDecoder
 import me.rerere.ai.provider.providers.openai.ChatCompletionsStreamDecoder
 import me.rerere.ai.provider.providers.openai.ResponseApiStreamDecoder
@@ -484,7 +486,13 @@ class StreamTraceReplayTest {
                         else -> error("Unsupported trace part: ${part::class.simpleName}")
                     }
                     if (part !is UIMessagePart.ServerTool) {
-                        part.metadata?.let { put("metadata", it) }
+                        val metadata = part.metadata?.minus(GOOGLE_RESPONSE_ID)?.minus(GOOGLE_PART_INDEX)
+                        // Unsigned Gemini function calls are represented by empty metadata in the snapshots.
+                        val googleCall = part is UIMessagePart.Tool &&
+                            part.metadata?.containsKey(GOOGLE_RESPONSE_ID) == true
+                        if (!metadata.isNullOrEmpty() || part.metadata?.isEmpty() == true || googleCall) {
+                            put("metadata", JsonObject(metadata.orEmpty()))
+                        }
                     }
                 })
             }

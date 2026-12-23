@@ -5,7 +5,9 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.files.deleteAttachmentFiles
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.ChatDraft
@@ -161,6 +163,64 @@ class AttachmentCleanerTest {
         assertTrue(cleaner.scanOrphans().orphans.isEmpty())
         assertEquals(OrphanCleanResult(0, 0, 6), cleaner.cleanOrphans(initial.orphans))
         assertTrue(initial.orphans.all { it.file.exists() })
+    }
+
+    @Test
+    fun bulkCleanupProtectsCurrentSettingsAssets() = runBlocking {
+        val assistantAvatar = attachment("assistant portrait.png")
+        val background = attachment("chat-background.png")
+        val userAvatar = attachment("user-avatar.png")
+        val replacedAvatar = attachment("portrait.png")
+        val oldAttachment = attachment("old-attachment.png")
+        val recent = attachment("recent.png", now)
+        var settings = Settings(
+            assistants = listOf(Assistant(
+                avatar = Avatar.Image(replacedAvatar.toURI().toASCIIString()),
+                background = background.absolutePath,
+            )),
+            displaySetting = DisplaySetting(userAvatar = Avatar.Image("upload/${userAvatar.name}")),
+        )
+        val cleaner = AttachmentCleaner(
+            temporary.root,
+            { false },
+            settingsReferencedText = { JsonInstant.encodeToString(settings) },
+        )
+        assertTrue(replacedAvatar.name in cleaner.settingsProtectedFileNames(FileFolders.UPLOAD))
+        settings = settings.copy(
+            assistants = settings.assistants.map {
+                it.copy(
+                    avatar = Avatar.Image(assistantAvatar.toURI().toASCIIString())
+                )
+            },
+        )
+
+        val directory = assistantAvatar.parentFile!!
+        val managed = listOf(assistantAvatar, background, userAvatar, replacedAvatar, recent)
+            .mapIndexed { index, file ->
+                file to ManagedFileEntity(
+                    id = index.toLong() + 1,
+                    folder = FileFolders.UPLOAD,
+                    relativePath = "upload/${file.name}",
+                    displayName = file.name,
+                    mimeType = "image/png",
+                    sizeBytes = file.length(),
+                    createdAt = file.lastModified(),
+                    updatedAt = file.lastModified(),
+                )
+            }.toMap().toMutableMap()
+        val removeRecord: suspend (Long) -> Unit = { id -> managed.values.removeAll { it.id == id } }
+        val protected = cleaner.settingsProtectedFileNames(FileFolders.UPLOAD)
+        val active = setOf(assistantAvatar, background, userAvatar)
+        assertEquals(active.map { it.name }.toSet(), protected)
+
+        assertTrue(deleteAttachmentFiles(directory, managed, protected, now, removeRecord))
+        assertEquals(active + recent, directory.listFiles()!!.toSet())
+        assertEquals(active + recent, managed.keys)
+        assertFalse(oldAttachment.exists())
+
+        assertTrue(deleteAttachmentFiles(directory, managed, protected, null, removeRecord))
+        assertEquals(active, directory.listFiles()!!.toSet())
+        assertEquals(active, managed.keys)
     }
 
     @Test

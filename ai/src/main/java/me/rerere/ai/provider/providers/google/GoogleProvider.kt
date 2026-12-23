@@ -66,7 +66,6 @@ import me.rerere.ai.util.logRequestBody
 import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
-import me.rerere.ai.util.removeElements
 import me.rerere.ai.util.sseFailure
 import me.rerere.ai.util.toHttpException
 import me.rerere.common.http.await
@@ -463,17 +462,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                                     put(
                                         key = "parameters",
                                         element = json.encodeToJsonElement(tool.parameters())
-                                            .removeElements(
-                                                listOf(
-                                                    "const",
-                                                    "exclusiveMaximum",
-                                                    "exclusiveMinimum",
-                                                    "format",
-                                                    "additionalProperties",
-                                                    "propertyNames",
-                                                    "enum",
-                                                )
-                                            )
+                                            .toGoogleFunctionSchema()
                                     )
                                 })
                             }
@@ -583,17 +572,18 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
     }
 
     private fun parseMessageParts(parts: JsonArray?): List<UIMessagePart> = buildList {
+        val responseId = Uuid.random().toString()
         parts.orEmpty().forEachIndexed { index, element ->
-            val part = parseMessagePart(element.jsonObject, index) ?: return@forEachIndexed
-            if (part is UIMessagePart.Text && part.text.isEmpty() && part.metadata != null) {
+            val part = parseMessagePart(element.jsonObject, responseId, index) ?: return@forEachIndexed
+            if (part is UIMessagePart.Text && part.text.isEmpty() && part.metadata.hasGoogleThoughtSignature) {
                 // 不带文本的签名 part：挂到前一个还没有签名的文本/思考 part 上，否则单独保留
                 val previous = lastOrNull()
                 when {
-                    previous is UIMessagePart.Text && previous.metadata == null ->
-                        set(lastIndex, previous.copy(metadata = part.metadata))
+                    previous is UIMessagePart.Text && !previous.metadata.hasGoogleThoughtSignature ->
+                        set(lastIndex, previous.copy(metadata = mergeGoogleMetadata(part.metadata, previous.metadata)))
 
-                    previous is UIMessagePart.Reasoning && previous.metadata == null ->
-                        set(lastIndex, previous.copy(metadata = part.metadata))
+                    previous is UIMessagePart.Reasoning && !previous.metadata.hasGoogleThoughtSignature ->
+                        set(lastIndex, previous.copy(metadata = mergeGoogleMetadata(part.metadata, previous.metadata)))
 
                     else -> add(part)
                 }
@@ -624,7 +614,8 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         }
     }
 
-    private fun parseMessagePart(jsonObject: JsonObject, index: Int): UIMessagePart? {
+    private fun parseMessagePart(jsonObject: JsonObject, responseId: String, index: Int): UIMessagePart? {
+        val thoughtMetadata = jsonObject.toGoogleThoughtMetadata().withGooglePartPosition(responseId, index)
         return when {
             jsonObject.containsKey("text") -> {
                 val thought = jsonObject["thought"]?.jsonPrimitive?.booleanOrNull ?: false
@@ -633,10 +624,10 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                     reasoning = text,
                     createdAt = Clock.System.now(),
                     finishedAt = null,
-                    metadata = jsonObject.toGoogleThoughtMetadata(),
+                    metadata = thoughtMetadata,
                 ) else UIMessagePart.Text(
                     text = text,
-                    metadata = jsonObject.toGoogleThoughtMetadata(),
+                    metadata = thoughtMetadata,
                 )
             }
 
@@ -649,9 +640,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                     toolName = functionCall["name"]!!.jsonPrimitive.content,
                     input = json.encodeToString(functionCall["args"]),
                     output = emptyList(),
-                    metadata = GoogleThoughtMetadata(
-                        thoughtSignature = jsonObject["thoughtSignature"]?.jsonPrimitive?.contentOrNull,
-                    ).toMetadata()
+                    metadata = thoughtMetadata,
                 )
             }
 
@@ -667,7 +656,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                         protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT,
                         call = jsonObject,
                         callIndex = index,
-                    ).toMetadata(),
+                    ).toMetadata().withGooglePartPosition(responseId, index),
                 )
             }
 
@@ -683,7 +672,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                         protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT,
                         result = jsonObject,
                         resultIndex = index,
-                    ).toMetadata(),
+                    ).toMetadata().withGooglePartPosition(responseId, index),
                 )
             }
 
@@ -692,7 +681,6 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 val mime = inlineData["mimeType"]?.jsonPrimitive?.content ?: "image/png"
                 val data = inlineData["data"]?.jsonPrimitive?.content ?: ""
                 val thought = jsonObject["thought"]?.jsonPrimitive?.booleanOrNull ?: false
-                val thoughtSignature = jsonObject["thoughtSignature"]?.jsonPrimitive?.contentOrNull
                 require(mime.startsWith("image/")) {
                     "Only image mime type is supported"
                 }
@@ -701,21 +689,20 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                     return UIMessagePart.Reasoning(
                         reasoning = "[Draft Image]\n",
                         createdAt = Clock.System.now(),
-                        finishedAt = null
+                        finishedAt = null,
+                        metadata = thoughtMetadata,
                     )
                 }
                 UIMessagePart.Image(
                     url = "data:$mime;base64,$data",
-                    metadata = GoogleThoughtMetadata(thoughtSignature = thoughtSignature)
-                        .takeIf { thoughtSignature != null }
-                        ?.toMetadata()
+                    metadata = thoughtMetadata,
                 )
             }
 
             // Gemini 可能单独下发只含 thoughtSignature 的 part
             jsonObject.containsKey("thoughtSignature") -> UIMessagePart.Text(
                 text = "",
-                metadata = jsonObject.toGoogleThoughtMetadata(),
+                metadata = thoughtMetadata,
             )
 
             // 未知 part 直接跳过，避免整次请求失败
@@ -738,7 +725,50 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
     }
 
     private fun JsonArrayBuilder.addModelMessage(message: UIMessage) {
-        val groups = groupPartsByToolBoundary(message.parts)
+        // The agent loop appends each response to the same assistant message.
+        val parts = message.parts
+        var start = 0
+        while (start < parts.size) {
+            val responseId = parts[start].googleResponseId
+            var end = start + 1
+            while (end < parts.size && parts[end].googleResponseId == responseId) end++
+
+            val turn = parts.subList(start, end)
+            if (responseId == null) addLegacyModelParts(turn) else addModelTurn(turn)
+            start = end
+        }
+    }
+
+    private fun JsonArrayBuilder.addModelTurn(parts: List<UIMessagePart>) {
+        val tools = parts.filterIsInstance<UIMessagePart.Tool>()
+            .filter { it.isExecuted }
+            .sortedBy { it.googlePartIndex ?: Int.MAX_VALUE }
+        val orderedParts = parts.flatMap { part ->
+            when (part) {
+                is UIMessagePart.ServerTool -> {
+                    val metadata = part.metadataAs<ServerToolMetadata>()
+                    listOfNotNull(
+                        metadata?.call?.let { (metadata.callIndex ?: Int.MAX_VALUE) to it },
+                        metadata?.result?.let { (metadata.resultIndex ?: Int.MAX_VALUE) to it },
+                    )
+                }
+
+                is UIMessagePart.Tool -> if (part.isExecuted) {
+                    listOf((part.googlePartIndex ?: Int.MAX_VALUE) to part.toFunctionCallPart())
+                } else {
+                    emptyList()
+                }
+
+                else -> part.toGoogleParts().map { (part.googlePartIndex ?: Int.MAX_VALUE) to it }
+            }
+        }.sortedBy { it.first }.map { it.second }
+
+        if (orderedParts.isNotEmpty()) addContent("model", orderedParts)
+        if (tools.isNotEmpty()) addContent("user", tools.map { it.toFunctionResponsePart() })
+    }
+
+    private fun JsonArrayBuilder.addLegacyModelParts(parts: List<UIMessagePart>) {
+        val groups = groupPartsByToolBoundary(parts)
         val partsBuffer = mutableListOf<JsonObject>()
 
         for (group in groups) {
@@ -751,31 +781,25 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                     // 添加 functionCall 到 parts 缓冲
                     group.tools.forEach { partsBuffer.add(it.toFunctionCallPart()) }
 
-                    // 输出 model 消息
-                    add(buildJsonObject {
-                        put("role", "model")
-                        putJsonArray("parts") { partsBuffer.forEach { add(it) } }
-                    })
+                    addContent("model", partsBuffer)
                     partsBuffer.clear()
 
-                    // 紧跟 functionResponse
-                    add(buildJsonObject {
-                        put("role", "user")
-                        putJsonArray("parts") {
-                            group.tools.forEach { add(it.toFunctionResponsePart()) }
-                        }
-                    })
+                    addContent("user", group.tools.map { it.toFunctionResponsePart() })
                 }
             }
         }
 
         // 输出剩余内容
         if (partsBuffer.isNotEmpty()) {
-            add(buildJsonObject {
-                put("role", "model")
-                putJsonArray("parts") { partsBuffer.forEach { add(it) } }
-            })
+            addContent("model", partsBuffer)
         }
+    }
+
+    private fun JsonArrayBuilder.addContent(role: String, parts: List<JsonObject>) {
+        add(buildJsonObject {
+            put("role", role)
+            putJsonArray("parts") { parts.forEach { add(it) } }
+        })
     }
 
     private fun JsonArrayBuilder.addUserMessage(message: UIMessage) {

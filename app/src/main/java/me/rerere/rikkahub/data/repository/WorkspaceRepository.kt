@@ -43,6 +43,12 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
 
 class WorkspaceRepository(
@@ -319,6 +325,29 @@ class WorkspaceRepository(
         path: String,
         outputStream: OutputStream,
     ) = readFromBackend(id) { it.exportFile(area, path, outputStream) }
+
+    suspend fun exportFileToCache(
+        id: String,
+        area: WorkspaceStorageArea,
+        path: String,
+        fileName: String,
+        cacheDir: File,
+    ): File = readFromBackend(id) { backend ->
+        writeWorkspaceCacheExport(cacheDir, fileName) { backend.exportFile(area, path, it) }
+    }
+
+    internal suspend fun exportLinkedFileToCache(id: String, path: String, cacheDir: File): File {
+        require(isWorkspaceLinkPath(path))
+        return readFromBackend(id) { backend ->
+            writeWorkspaceCacheExport(cacheDir, path.substringAfterLast('/')) { output ->
+                if (backend is SshWorkspaceBackend) {
+                    backend.exportWorkspaceFile(path, output)
+                } else {
+                    backend.exportFile(WorkspaceStorageArea.FILES, path, output)
+                }
+            }
+        }
+    }
 
     /** 按环境内绝对路径读取文件大小, 本地工作区支持 /workspace、bind mount 与 Rootfs 内部路径 */
     suspend fun absoluteFileSize(
@@ -599,5 +628,73 @@ class WorkspaceRepository(
     companion object {
         private const val TAG = "WorkspaceRepository"
         private const val MAX_PREVIEW_BYTES = 512L * 1024
+    }
+}
+
+internal fun isWorkspaceLinkPath(path: String): Boolean =
+    path.isNotBlank() &&
+        path == path.trim() &&
+        path.none { it == '\\' || it.isISOControl() } &&
+        path.split('/').none { it.isEmpty() || it == "." || it == ".." }
+
+internal fun writeWorkspaceCacheExport(
+    cacheDir: File,
+    fileName: String,
+    write: (OutputStream) -> Unit,
+): File {
+    val root = File(cacheDir, "workspace_share").toPath()
+    Files.createDirectories(root)
+    require(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS))
+    val cutoff = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(24)
+    try {
+        Files.newDirectoryStream(root).use { entries ->
+            entries.forEach { entry ->
+                try {
+                    if (entry !in activeWorkspaceExports &&
+                        Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).toMillis() < cutoff
+                    ) {
+                        deleteWorkspaceExport(entry)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+    } catch (_: Exception) {
+    }
+
+    val dir = Files.createTempDirectory(root, "export-")
+    activeWorkspaceExports.add(dir)
+    val safeName = sanitizeExportFileName(fileName)
+    val file = dir.resolve(safeName).toFile()
+    try {
+        file.outputStream().use(write)
+        try {
+            Files.setLastModifiedTime(dir, FileTime.fromMillis(System.currentTimeMillis()))
+        } catch (_: Exception) {
+        }
+        return file
+    } catch (error: Exception) {
+        try {
+            deleteWorkspaceExport(dir)
+        } catch (_: Exception) {
+        }
+        throw error
+    } finally {
+        activeWorkspaceExports.remove(dir)
+    }
+}
+
+private fun sanitizeExportFileName(fileName: String): String {
+    val leaf = fileName.replace('\\', '/').substringAfterLast('/')
+    if (leaf.isBlank() || leaf == "." || leaf == ".." || leaf.any(Char::isISOControl)) return "file"
+    val sanitized = leaf.replace(':', '_')
+    return sanitized.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "file"
+}
+
+private val activeWorkspaceExports = ConcurrentHashMap.newKeySet<Path>()
+
+private fun deleteWorkspaceExport(path: Path) {
+    Files.walk(path).use { entries ->
+        entries.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
     }
 }
