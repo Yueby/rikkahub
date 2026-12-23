@@ -66,7 +66,8 @@ private val rateLimitFailure = Regex(
 )
 private val sharedRateLimit = Regex(
     """\b(?:global|server wide|service wide|network wide|network rate limit|""" +
-        """per ip|this ip|client ip|ip based|ip address)\b""",
+        """per ip|this ip|client ip|ip based|ip address|""" +
+        """ip (?:rate |usage |request )?limit|ip quota|(?:for|from|on) your ip)\b""",
     RegexOption.IGNORE_CASE,
 )
 

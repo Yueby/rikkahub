@@ -57,6 +57,7 @@ import me.rerere.rikkahub.data.ai.tools.withConfirmedExplicitSkillInvocation
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.ai.transformers.localizeBase64Images
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -109,6 +110,14 @@ private const val TAG = "ChatService"
 
 // 一轮回复里连续调用工具可以跑很久，每隔这么久把已经执行完的步骤落一次库
 private val TurnCheckpointInterval = 30.seconds
+
+internal fun Settings.prepareUserMessageParts(
+    conversation: Conversation,
+    parts: List<UIMessagePart>,
+): List<UIMessagePart> {
+    val assistant = getAssistantOf(conversation)
+    return parts.withConfirmedExplicitSkillInvocation(assistant.enabledSkills).replaceUserRegexes(assistant)
+}
 
 private fun UIMessage.hasFallbackBlockingContent(): Boolean = parts.any { part ->
     when (part) {
@@ -549,10 +558,7 @@ class ChatService(
                 ensureInitialized(session)
                 finishInterruptedPendingTools(session)
 
-                val assistant = settingsStore.awaitLoaded().getStoredAssistantOf(session.state.value)
-                val processedContent = queued.parts
-                    .replaceUserRegexes(assistant)
-                    .withConfirmedExplicitSkillInvocation(assistant.enabledSkills)
+                val settings = settingsStore.awaitLoaded()
 
                 val previousIds = session.state.value.currentMessages.mapTo(HashSet()) { it.id }
                 // 等待中的通知存成用户消息之前的节点：写进回复的话，重新生成时就丢了。
@@ -564,7 +570,7 @@ class ChatService(
                             listOfNotNull(notices.takeIf { n -> n.isNotEmpty() }?.toNoticeNode()) +
                             UIMessage(
                                 role = MessageRole.USER,
-                                parts = processedContent,
+                                parts = settings.prepareUserMessageParts(it, queued.parts),
                             ).toMessageNode(),
                     )
                 }
@@ -1600,13 +1606,14 @@ class ChatService(
         val settings = settingsStore.awaitLoaded()
 
         mutate(conversationId) { conversation ->
-            val assistant = settings.getStoredAssistantOf(conversation)
             val isUserMessage = conversation.getMessageNodeByMessageId(messageId)
                 ?.messages
                 ?.firstOrNull { it.id == messageId }
                 ?.role == MessageRole.USER
-            val updatedParts = parts.replaceUserRegexes(assistant).let {
-                if (isUserMessage) it.withConfirmedExplicitSkillInvocation(assistant.enabledSkills) else it
+            val updatedParts = if (isUserMessage) {
+                settings.prepareUserMessageParts(conversation, parts)
+            } else {
+                parts.replaceUserRegexes(settings.getAssistantOf(conversation))
             }
             conversation.editMessage(messageId, updatedParts)
         }

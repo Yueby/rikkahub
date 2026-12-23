@@ -90,12 +90,13 @@ interface MemoryConsolidationWorker {
 
     /**
      * 整理 [conversationIds] 里新增的轮次，[fullReview] 时再把整个记忆库清理一遍。
-     * 没有可做的事时返回 null，失败时抛出。
+     * 没有可做的事时返回 null。部分完成后失败时，结果同时包含已完成的改动和错误。
      */
     suspend fun consolidate(
         memoryId: String,
         conversationIds: Set<Uuid>,
         fullReview: Boolean,
+        useRealtimeModel: Boolean = !fullReview,
     ): MemoryConsolidationRun?
 }
 
@@ -233,9 +234,14 @@ class MemoryConsolidationScheduler(
         try {
             var fullReview = manual
             while (true) {
-                val pass = runOnce(memoryId, pendingOf(memoryId, manual).keys, fullReview)
+                val pass = runOnce(memoryId, pendingOf(memoryId, manual).keys, fullReview, useRealtimeModel = !manual)
                 if (pass != null) run = run?.let { it + pass } ?: pass
-                if (pass?.error != null) break
+                if (pass?.error != null) {
+                    if (pass.advancedConversations.isNotEmpty()) {
+                        mergePending(memoryId, worker.findPending(memoryId))
+                    }
+                    break
+                }
                 // 有对话可能因为超出长度预算被留到下一次，从数据库里再找一遍
                 val automaticLeft = mergePending(memoryId, worker.findPending(memoryId))
                 // 一批没推进任何对话（进度写不进数据库）就停下，否则同一批会一直被交给模型
@@ -258,10 +264,11 @@ class MemoryConsolidationScheduler(
         memoryId: String,
         ids: Set<Uuid>,
         fullReview: Boolean,
+        useRealtimeModel: Boolean,
     ): MemoryConsolidationRun? {
         val started = TimeSource.Monotonic.markNow()
         val result = try {
-            worker.consolidate(memoryId, ids, fullReview)
+            worker.consolidate(memoryId, ids, fullReview, useRealtimeModel)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -275,6 +282,7 @@ class MemoryConsolidationScheduler(
         synchronized(lock) {
             if (result?.error != null) {
                 failed += memoryId
+                pending[memoryId] = pending[memoryId].orEmpty() - result.advancedConversations
             } else {
                 failed -= memoryId
                 pending[memoryId] = pending[memoryId].orEmpty() - ids

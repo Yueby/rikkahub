@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -50,5 +51,17 @@ class CustomThemeTest {
                 opacity = 0.10f,
             ),
         )
+    }
+
+    @Test
+    fun `imported translucent bubble combines its alpha with the display opacity`() {
+        val theme = Json.decodeFromString<CustomTheme>("""{"userBubbleColorArgb":2164260863}""")
+        val container = checkNotNull(theme.chatBubbleColors().userContainer)
+        val drawn = effectiveBubbleContainerColor(container, 0.2f)
+
+        assertEquals(Color(0x1AFFFFFF), drawn)
+        val textColor = readableBubbleContentColor(container, Color.Black, 0.2f)
+        assertEquals(Color.White, textColor)
+        assertEquals(readableBubbleContentColor(drawn.compositeOver(Color.Black)), textColor)
     }
 }

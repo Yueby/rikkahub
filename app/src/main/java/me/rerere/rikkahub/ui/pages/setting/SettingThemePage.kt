@@ -76,11 +76,14 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.setting.components.PresetThemeButtonGroup
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.ui.theme.effectiveBubbleContainerColor
+import me.rerere.rikkahub.ui.theme.readableBubbleContentColor
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -720,6 +723,7 @@ private fun formatHslCode(hue: Float, saturation: Float, lightness: Float): Stri
 @Composable
 private fun ThemePreview(theme: CustomTheme) {
     val darkMode = LocalDarkMode.current
+    val opacity = LocalSettings.current.displaySetting.bubbleOpacity
     val scheme = remember(theme, darkMode) { theme.generateColorScheme(darkMode) }
     val bubbleColors = remember(theme) { theme.chatBubbleColors() }
 
@@ -755,8 +759,9 @@ private fun ThemePreview(theme: CustomTheme) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Surface(
-                    color = bubbleColors.userContainer ?: scheme.primaryContainer,
-                    contentColor = bubbleColors.userContent ?: scheme.onPrimaryContainer,
+                    color = effectiveBubbleContainerColor(bubbleColors.userContainer ?: scheme.primaryContainer, opacity),
+                    contentColor = bubbleColors.userContainer?.let { readableBubbleContentColor(it, scheme.surface, opacity) }
+                        ?: scheme.onPrimaryContainer,
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.align(Alignment.End),
                 ) {
@@ -766,8 +771,9 @@ private fun ThemePreview(theme: CustomTheme) {
                     )
                 }
                 Surface(
-                    color = bubbleColors.assistantContainer ?: scheme.surfaceContainerHigh,
-                    contentColor = bubbleColors.assistantContent ?: scheme.onSurface,
+                    color = effectiveBubbleContainerColor(bubbleColors.assistantContainer ?: scheme.surfaceContainerHigh, opacity),
+                    contentColor = bubbleColors.assistantContainer?.let { readableBubbleContentColor(it, scheme.surface, opacity) }
+                        ?: scheme.onSurface,
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.align(Alignment.Start),
                 ) {

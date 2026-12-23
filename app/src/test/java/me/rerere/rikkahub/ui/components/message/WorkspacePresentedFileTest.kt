@@ -5,6 +5,7 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,6 +56,23 @@ class WorkspacePresentedFileTest {
         assertEquals("1023 B", formatWorkspaceFileSize(1023L, Locale.US))
         assertEquals("1.5 KB", formatWorkspaceFileSize(1536L, Locale.US))
         assertEquals("1,5 MB", formatWorkspaceFileSize(1536L * 1024L, Locale.GERMANY))
+    }
+
+    @Test
+    fun `pending save retains the original branch file until the result is consumed`() {
+        val original = checkNotNull(WorkspacePresentedFile.fromToolOutput(output(sourceKey = "local:workspace-id")))
+        val other = checkNotNull(WorkspacePresentedFile.fromToolOutput(output(
+            relativePath = "other/report.csv",
+            sourceKey = "ssh:example.com:22:alice:/srv/app",
+        )))
+        val state = WorkspaceFileSaveState()
+
+        assertTrue(state.start(WorkspaceFileSaveRequest(original) {}))
+        assertFalse(state.start(WorkspaceFileSaveRequest(other) {}))
+        assertEquals(original, state.consume()?.file)
+        assertNull(state.consume())
+        assertTrue(state.start(WorkspaceFileSaveRequest(other) {}))
+        assertEquals(other, state.consume()?.file)
     }
 
     private fun output(

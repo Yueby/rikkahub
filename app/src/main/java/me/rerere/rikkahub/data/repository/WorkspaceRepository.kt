@@ -249,14 +249,15 @@ class WorkspaceRepository(
     }
 
     /** 工作区在执行环境内的目录约定, 工作区不存在时返回 null */
-    suspend fun layout(id: String): WorkspaceLayout? = dao.getById(id)?.let { workspace ->
+    suspend fun layout(id: String): WorkspaceLayout? = dao.getById(id)?.let(::layoutOf)
+
+    private fun layoutOf(workspace: WorkspaceEntity): WorkspaceLayout? =
         // 只需要目录约定, 不解密凭据也不建立连接
         if (workspace.isSsh()) {
             workspace.sshSettings()?.let { SshWorkspaceBackend.layoutOf(it.remoteDir) }
         } else {
             manager.layout(workspace.extraBindMounts())
         }
-    }
 
     suspend fun listFiles(
         id: String,
@@ -344,10 +345,6 @@ class WorkspaceRepository(
 
     private val fileSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    internal suspend fun sourceKey(id: String): String? = withContext(Dispatchers.IO) {
-        dao.getById(id)?.sourceKey()
-    }
-
     internal suspend fun exportLinkedFileToCache(id: String, path: String, cacheDir: File): File =
         exportFileToIsolatedCache(id, path, cacheDir)
 
@@ -358,12 +355,11 @@ class WorkspaceRepository(
         expectedSourceKey: String? = null,
     ): File {
         require(isWorkspaceLinkPath(relativePath)) { "Invalid workspace file path" }
-        val workspace = withContext(Dispatchers.IO) { dao.getById(id) }
-            ?: error("Workspace not found: $id")
+        val workspace = requireWorkspace(id)
         if (expectedSourceKey != null && workspace.sourceKey() != expectedSourceKey) {
             error("Workspace source changed since this file card was created")
         }
-        return readFromBackend(id) { backend ->
+        return readFromBackend(workspace) { backend ->
             writeWorkspaceCacheExport(cacheDir, relativePath.substringAfterLast('/')) { output ->
                 if (backend is SshWorkspaceBackend) {
                     backend.exportWorkspaceFile(relativePath, output)
@@ -401,10 +397,12 @@ class WorkspaceRepository(
         }
     }
 
-    internal suspend fun statWorkspaceFile(id: String, relativePath: String): WorkspaceFileEntry {
-        require(isWorkspaceLinkPath(relativePath)) { "Invalid workspace file path" }
-        return readFromBackend(id) { backend ->
-            if (backend is SshWorkspaceBackend) {
+    internal suspend fun statWorkspaceFileWithSource(id: String, path: String): Pair<WorkspaceFileEntry, String> {
+        val workspace = requireWorkspace(id)
+        val layout = layoutOf(workspace) ?: error("SSH workspace config is missing: $id")
+        val relativePath = layout.presentedFileRelativePath(path)
+        return readFromBackend(workspace) { backend ->
+            val fileEntry = if (backend is SshWorkspaceBackend) {
                 backend.statWorkspaceFile(relativePath)
             } else {
                 val file = backend.localFile(WorkspaceStorageArea.FILES, relativePath)
@@ -417,6 +415,7 @@ class WorkspaceRepository(
                     updatedAt = file.lastModified(),
                 )
             }
+            fileEntry to workspace.sourceKey()
         }
     }
 
@@ -655,12 +654,17 @@ class WorkspaceRepository(
         )
     }
 
+    private suspend fun requireWorkspace(id: String): WorkspaceEntity =
+        dao.getById(id) ?: error("Workspace not found: $id")
+
+    private suspend fun <T> readFromBackend(id: String, block: (WorkspaceBackend) -> T): T =
+        readFromBackend(requireWorkspace(id), block)
+
     /**
      * 读操作: 取消时中断线程, 远程读取卡在网络上时也能及时返回。
      * 中途放弃没有副作用; 写操作被打断会留下写了一半的文件, 走 [withBackend] 照常执行完。
      */
-    private suspend fun <T> readFromBackend(id: String, block: (WorkspaceBackend) -> T): T {
-        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+    private suspend fun <T> readFromBackend(workspace: WorkspaceEntity, block: (WorkspaceBackend) -> T): T {
         return try {
             runInterruptible(Dispatchers.IO) { block(backendOf(workspace)) }
         } catch (e: Exception) {
@@ -714,6 +718,16 @@ internal fun isWorkspaceLinkPath(path: String): Boolean =
         path == path.trim() &&
         path.none { it == '\\' || it.isISOControl() } &&
         path.split('/').none { it.isEmpty() || it == "." || it == ".." }
+
+internal fun WorkspaceLayout.presentedFileRelativePath(path: String): String {
+    val prefix = workspaceDir.trimEnd('/') + "/"
+    require(path.startsWith(prefix)) { "path must be inside $workspaceDir" }
+    val relativePath = relativeToWorkspace(path)
+    require(path == prefix + relativePath && isWorkspaceLinkPath(relativePath)) {
+        "path must name a file inside $workspaceDir without traversal"
+    }
+    return relativePath
+}
 
 internal fun writeWorkspaceCacheExport(
     cacheDir: File,

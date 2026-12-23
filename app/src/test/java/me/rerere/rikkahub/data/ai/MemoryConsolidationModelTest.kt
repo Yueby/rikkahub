@@ -49,11 +49,11 @@ class MemoryConsolidationModelTest {
 
         assertEquals(
             chat.copy(tools = emptySet()) to ReasoningLevel.MEDIUM,
-            followChat.consolidationModel(conversation, assistant, fullReview = false),
+            followChat.consolidationModel(conversation, assistant, useRealtimeModel = true),
         )
         assertEquals(
             assistantChat to ReasoningLevel.HIGH,
-            followChat.consolidationModel(conversation.copy(config = null), assistant, fullReview = false),
+            followChat.consolidationModel(conversation.copy(config = null), assistant, useRealtimeModel = true),
         )
     }
 
@@ -61,18 +61,18 @@ class MemoryConsolidationModelTest {
     fun `dedicated real time model uses its own reasoning`() {
         assertEquals(
             auto to ReasoningLevel.LOW,
-            settings.consolidationModel(conversation, assistant, fullReview = false)
+            settings.consolidationModel(conversation, assistant, useRealtimeModel = true)
         )
     }
 
     @Test
-    fun `full reviews ignore both real time options`() {
+    fun `the manual model ignores both real time options`() {
         for (followChat in listOf(false, true)) {
             val configured = settings.copy(autoMemoryFollowChatModel = followChat)
 
             assertEquals(
                 full to ReasoningLevel.OFF,
-                configured.consolidationModel(conversation, assistant, fullReview = true),
+                configured.consolidationModel(conversation, assistant, useRealtimeModel = false),
             )
         }
     }
@@ -84,7 +84,7 @@ class MemoryConsolidationModelTest {
 
             assertEquals(
                 full to ReasoningLevel.OFF,
-                configured.consolidationModel(conversation, assistant, fullReview = false),
+                configured.consolidationModel(conversation, assistant, useRealtimeModel = true),
             )
         }
         val followUnsupportedChat = settings.copy(autoMemoryFollowChatModel = true)
@@ -92,7 +92,7 @@ class MemoryConsolidationModelTest {
 
         assertEquals(
             full to ReasoningLevel.OFF,
-            followUnsupportedChat.consolidationModel(unsupportedChat, assistant, fullReview = false),
+            followUnsupportedChat.consolidationModel(unsupportedChat, assistant, useRealtimeModel = true),
         )
     }
 
@@ -101,11 +101,14 @@ class MemoryConsolidationModelTest {
         val useFast = settings.copy(autoMemoryModelId = null, memoryModelId = noTools.id)
         val useChat = useFast.copy(fastModelId = noTools.id)
 
-        for (fullReview in listOf(false, true)) {
-            assertEquals(fast to ReasoningLevel.AUTO, useFast.consolidationModel(conversation, assistant, fullReview))
+        for (useRealtimeModel in listOf(false, true)) {
+            assertEquals(
+                fast to ReasoningLevel.AUTO,
+                useFast.consolidationModel(conversation, assistant, useRealtimeModel)
+            )
             assertEquals(
                 chat.copy(tools = emptySet()) to ReasoningLevel.AUTO,
-                useChat.consolidationModel(conversation, assistant, fullReview),
+                useChat.consolidationModel(conversation, assistant, useRealtimeModel),
             )
         }
     }

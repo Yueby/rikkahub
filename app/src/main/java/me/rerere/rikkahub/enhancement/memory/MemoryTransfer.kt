@@ -131,9 +131,11 @@ internal suspend fun importMemories(
     memoryRepository: MemoryRepository,
     targetMemoryId: String,
     plan: MemoryImportPlan,
+    shouldCommit: () -> Boolean = { true },
 ): MemoryImportResult {
     val writtenPaths = memoryRepository.batchWriteFiles(
         assistantId = targetMemoryId,
+        shouldCommit = shouldCommit,
         writes = plan.writes.map {
             MemoryBatchWrite(
                 path = it.path,

@@ -27,6 +27,7 @@ class ApiKeyFailoverTest {
             403 to """{"message":"You have exceeded your current quota"}""",
             429 to """{"code":"RATE_LIMIT_EXCEEDED"}""",
             429 to "Your request has been blocked due to excessive requests.",
+            429 to "Rate limit exceeded for your API key.",
             432 to "",
             433 to "",
         )
@@ -65,6 +66,10 @@ class ApiKeyFailoverTest {
             403 to "Forbidden",
             429 to "Too Many Requests",
             429 to "Rate limit exceeded for this IP",
+            429 to "IP rate limit exceeded",
+            429 to "Rate limit exceeded for your IP",
+            403 to "IP quota exceeded",
+            429 to """{"code":"IP_RATE_LIMIT_EXCEEDED"}""",
             429 to """{"tag":"RATE_LIMIT_EXCEEDED","error":"Network rate limit exceeded"}""",
             432 to "",
             500 to "Server error",
