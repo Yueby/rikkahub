@@ -27,14 +27,27 @@ import kotlin.uuid.Uuid
 fun createConversationTools(
     conversationRepo: ConversationRepository,
     assistantId: Uuid,
+): List<Tool> = createConversationTools(
+    assistantId = assistantId,
+    loadRecent = { limit -> conversationRepo.getRecentConversations(assistantId, limit) },
+    // 和 recent_chats 一样只查当前助手的对话，否则会搜到其他助手的私人聊天 (#2372)
+    search = { query -> conversationRepo.searchMessages(query, MessageSearchSort.RELEVANCE, assistantId) },
+    loadConversation = conversationRepo::getConversationById,
+)
+
+internal fun createConversationTools(
+    assistantId: Uuid,
+    loadRecent: suspend (limit: Int) -> List<Conversation>,
+    search: suspend (query: String) -> List<MessageSearchResult>,
+    loadConversation: suspend (Uuid) -> Conversation?,
 ): List<Tool> = listOf(
     Tool(
         name = "recent_chats",
         description = """
             List the user's recent conversations with you to understand their preferences and ongoing topics.
-            Returns conversation titles and the date of last activity, ordered by pinned first then most recently updated.
+            Returns each conversation's id, title, and last activity date, with pinned conversations first.
             Use this when you need quick context about what the user has been discussing lately.
-            Only titles and dates are returned; use `conversation_search` to look up the actual content.
+            Pass a returned id as conversation_id to conversation_read to read the messages in pages.
         """.trimIndent(),
         parameters = {
             InputSchema.Obj(
@@ -51,10 +64,7 @@ fun createConversationTools(
         },
         execute = {
             val limit = (it.jsonObject["limit"]?.jsonPrimitive?.intOrNull ?: 10).coerceIn(1, 30)
-            val recent = conversationRepo.getRecentConversations(
-                assistantId = assistantId,
-                limit = limit,
-            )
+            val recent = loadRecent(limit)
             val payload = buildJsonArray {
                 recent.forEach { conversation ->
                     add(buildJsonObject {
@@ -67,10 +77,8 @@ fun createConversationTools(
             listOf(UIMessagePart.Text(JsonInstantPretty.encodeToString(payload)))
         }
     ),
-    // 和 recent_chats 一样只查当前助手的对话，否则会搜到其他助手的私人聊天 (#2372)
-    conversationSearchTool { query ->
-        conversationRepo.searchMessages(query, MessageSearchSort.RELEVANCE, assistantId)
-    },
+    conversationSearchTool(search),
+    createConversationReadTool(setOf(assistantId), loadConversation),
 )
 
 private fun conversationSearchTool(search: suspend (query: String) -> List<MessageSearchResult>) = Tool(
@@ -79,6 +87,7 @@ private fun conversationSearchTool(search: suspend (query: String) -> List<Messa
         Full-text search across the user's past conversations to recall specific information they mentioned before.
         Use focused keywords. Run multiple searches with different keywords if needed.
         Each result includes the conversation title, a snippet with matched keywords wrapped in [brackets], and the date.
+        Pass a result's conversation_id to conversation_read to read the messages in pages.
     """.trimIndent(),
     parameters = {
         InputSchema.Obj(
@@ -120,6 +129,7 @@ private fun conversationSearchTool(search: suspend (query: String) -> List<Messa
 private const val READ_DEFAULT_LIMIT = 20
 private const val READ_MAX_LIMIT = 40
 private const val READ_MESSAGE_LENGTH = 12_000
+internal const val CONVERSATION_READ_TOOL_NAME = "conversation_read"
 
 /**
  * 给后台记忆整理用的对话查询工具，只能看到 [assistantIds] 这些助手的对话：
@@ -130,23 +140,33 @@ fun createMemoryConversationTools(
     assistantIds: Set<Uuid>,
 ): List<Tool> = listOf(
     conversationSearchTool { query -> conversationRepo.searchMessagesOfAssistants(query, assistantIds) },
+    createConversationReadTool(assistantIds, conversationRepo::getConversationById),
+)
+
+private fun createConversationReadTool(
+    allowedAssistantIds: Set<Uuid>,
+    loadConversation: suspend (Uuid) -> Conversation?,
+): Tool =
     Tool(
-        name = "conversation_read",
+        name = CONVERSATION_READ_TOOL_NAME,
         description = """
-            Read the messages of one conversation in full, by position.
+            Read a page of user and assistant messages from the selected branch of one conversation.
             Use it when a message you were given was cut off, or a search snippet needs its surrounding context.
-            Positions are the #numbers shown next to each message.
+            Pass the id from recent_chats or the conversation_id from conversation_search as conversation_id.
+            Offset is a zero-based message position (the #number shown next to a message), and limit is the page size.
+            If the last position is below total - 1, use that position plus one as the next offset.
+            Each message's text is capped at $READ_MESSAGE_LENGTH characters.
         """.trimIndent(),
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
                     put("conversation_id", buildJsonObject {
                         put("type", "string")
-                        put("description", "Id of the conversation")
+                        put("description", "Conversation ID from recent_chats or conversation_search")
                     })
                     put("offset", buildJsonObject {
                         put("type", "integer")
-                        put("description", "Position of the first message to return (default: 0)")
+                        put("description", "Zero-based position of the first message to return (default: 0)")
                     })
                     put("limit", buildJsonObject {
                         put("type", "integer")
@@ -163,8 +183,8 @@ fun createMemoryConversationTools(
             val args = it.jsonObject
             val conversation = args["conversation_id"]?.jsonPrimitive?.contentOrNull
                 ?.let { id -> runCatching { Uuid.parse(id) }.getOrNull() }
-                ?.let { id -> conversationRepo.getConversationById(id) }
-                ?.takeIf { conversation -> conversation.assistantId in assistantIds }
+                ?.let { id -> loadConversation(id) }
+                ?.takeIf { conversation -> conversation.assistantId in allowedAssistantIds }
                 ?: error("conversation not found")
             val offset = (args["offset"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0)
             val limit = (args["limit"]?.jsonPrimitive?.intOrNull ?: READ_DEFAULT_LIMIT).coerceIn(1, READ_MAX_LIMIT)
@@ -185,8 +205,7 @@ fun createMemoryConversationTools(
             }
             listOf(UIMessagePart.Text(payload.toString()))
         }
-    ),
-)
+    )
 
 /** 当前分支上用户和助手的消息，位置编号以这个列表为准 */
 internal fun Conversation.dialogueMessages(): List<UIMessage> =

@@ -89,6 +89,17 @@
   <string name="assistant_page_max_tokens_no_limit">制限なし</string>
   <string name="assistant_page_max_tokens_no_token_limit">トークン制限なし</string>
   <string name="assistant_page_memory">記憶</string>
+  <string name="assistant_page_memory_transfer">記憶の移行</string>
+  <string name="assistant_page_memory_export">記憶をエクスポート</string>
+  <string name="assistant_page_memory_import">記憶をインポート</string>
+  <string name="assistant_page_memory_export_success">記憶をエクスポートしました</string>
+  <string name="assistant_page_memory_export_failed">記憶をエクスポートできませんでした</string>
+  <string name="assistant_page_memory_import_read_failed">記憶ファイルを読み込めませんでした</string>
+  <string name="assistant_page_memory_import_failed">記憶のインポートを完了できませんでした</string>
+  <string name="assistant_page_memory_import_target_global">インポート先：グローバル記憶（グローバル記憶を有効にしたアシスタント間で共有）</string>
+  <string name="assistant_page_memory_import_target_private">インポート先：%1$s 専用の記憶</string>
+  <string name="assistant_page_memory_import_target_private_unnamed">インポート先：このアシスタント専用の記憶</string>
+  <string name="assistant_page_memory_import_counts">追加 %1$d 件・更新 %2$d 件\n変更なし %3$d 件・スキップ %4$d 件</string>
   <string name="assistant_page_memory_count">記憶: %d</string>
   <string name="assistant_page_memory_desc">記憶が有効な場合、アシスタントはあなたが伝えた内容を記憶し、以降の会話で利用します。チャットが一時停止すると、記憶はバックグラウンドで整理されます。この機能を正しく動作させるには、モデルがツール呼び出しをサポートしている必要があります</string>
   <string name="assistant_page_message_template">チャットコンテンツテンプレート</string>
@@ -220,7 +231,7 @@
   <string name="chain_of_thought_collapse">折りたたむ</string>
   <string name="chain_of_thought_show_more_steps">あと %d ステップを表示</string>
   <string name="chat_input_placeholder">AIとチャットするメッセージを入力</string>
-  <string name="chat_input_unsupported_file_type">サポートされていないファイルタイプ: %s</string>
+  <string name="chat_input_unsupported_file_type">%s を添付できません。不明な形式のファイルは、読み取り可能なテキストで 5 MiB 以下である必要があります。バイナリファイルはワークスペースにアップロードするか、PDF または DOCX に変換してください。</string>
   <string name="chat_input_file_read_failed">ファイルの読み取りに失敗しました: %s</string>
   <string name="chat_message_add_favorite">お気に入りに追加</string>
   <string name="chat_message_remove_favorite">お気に入りから削除</string>
@@ -663,6 +674,7 @@
   <string name="setting_display_page_show_thinking_content_title">思考内容を表示</string>
   <string name="setting_display_page_show_token_usage_desc">トークン使用量とメッセージ数を表示</string>
   <string name="setting_display_page_show_token_usage_title">トークンとコンテキスト統計を表示</string>
+  <string name="setting_display_page_show_full_usage_stats">メッセージの下に使用統計の詳細を表示</string>
   <string name="setting_display_page_show_updates_desc">アプリのアップデート通知を表示するかどうか</string>
   <string name="setting_display_page_show_updates_title">アップデートを表示</string>
   <string name="setting_display_page_show_user_avatar_desc">チャットメッセージにユーザーアバターを表示するかどうか</string>
@@ -1832,6 +1844,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="workspace_ssh_editor_jump_host_key_confirm">ジャンプホストのホスト鍵を確認</string>
   <string name="workspace_ssh_editor_jump_host_key_changed">ジャンプホストのホスト鍵が変更されました</string>
   <string name="setting_display_page_auto_compress_title">コンテキストの自動圧縮</string>
+  <string name="setting_display_page_fork_from_last_compression">分岐時に直近の圧縮要約とそれ以降のメッセージのみ保持</string>
   <string name="setting_display_page_auto_compress_desc">返信後、コンテキスト使用率が設定した割合を超えた場合、履歴を自動的に要約に圧縮します</string>
   <string name="setting_display_page_auto_compress_threshold_title">発動比率</string>
   <string name="setting_display_page_auto_compress_threshold_desc">チャットモデルのコンテキストウィンドウを基準とした相対値</string>

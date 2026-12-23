@@ -69,6 +69,17 @@
   <string name="assistant_page_max_tokens_no_limit">ไม่จำกัด</string>
   <string name="assistant_page_max_tokens_no_token_limit">ไม่จำกัด Token</string>
   <string name="assistant_page_memory">ความจำ</string>
+  <string name="assistant_page_memory_transfer">ถ่ายโอนความจำ</string>
+  <string name="assistant_page_memory_export">ส่งออกความจำ</string>
+  <string name="assistant_page_memory_import">นำเข้าความจำ</string>
+  <string name="assistant_page_memory_export_success">ส่งออกความจำแล้ว</string>
+  <string name="assistant_page_memory_export_failed">ส่งออกความจำไม่ได้</string>
+  <string name="assistant_page_memory_import_read_failed">อ่านไฟล์ความจำไม่ได้</string>
+  <string name="assistant_page_memory_import_failed">นำเข้าความจำไม่สำเร็จ</string>
+  <string name="assistant_page_memory_import_target_global">ปลายทาง: ความจำส่วนกลางที่ใช้ร่วมกันระหว่างผู้ช่วยที่เปิดใช้ความจำส่วนกลาง</string>
+  <string name="assistant_page_memory_import_target_private">ปลายทาง: ความจำส่วนตัวของ %1$s</string>
+  <string name="assistant_page_memory_import_target_private_unnamed">ปลายทาง: ความจำส่วนตัวของผู้ช่วยนี้</string>
+  <string name="assistant_page_memory_import_counts">เพิ่ม %1$d · อัปเดต %2$d\nไม่เปลี่ยนแปลง %3$d · ข้าม %4$d</string>
   <string name="assistant_page_memory_count">ความจำ: %d</string>
   <string name="assistant_page_recent_chats">อ้างอิงแชทล่าสุด</string>
   <string name="assistant_page_recent_chats_desc">เมื่อเปิดใช้งาน จะอนุญาตให้ผู้ช่วยค้นหาบทสนทนาที่ผ่านมาเพื่อหาข้อมูลที่เกี่ยวข้อง</string>
@@ -182,7 +193,7 @@
   <string name="backup_page_s3_backup">การสำรองข้อมูล S3</string>
   <string name="chain_of_thought_show_more_steps">แสดงอีก %d ขั้นตอน</string>
   <string name="chat_input_placeholder">แชทกับ AI</string>
-  <string name="chat_input_unsupported_file_type">ไม่รองรับประเภทไฟล์: %s</string>
+  <string name="chat_input_unsupported_file_type">แนบ %s ไม่ได้ ไฟล์ประเภทที่ไม่รู้จักต้องมีข้อความที่อ่านได้และมีขนาดไม่เกิน 5 MiB สำหรับไฟล์ไบนารี ให้อัปโหลดไปยังพื้นที่ทำงานหรือแปลงเป็น PDF หรือ DOCX</string>
   <string name="chat_input_file_read_failed">ไม่สามารถอ่านไฟล์ได้: %s</string>
   <string name="chat_message_add_favorite">เพิ่มในรายการโปรด</string>
   <string name="chat_message_remove_favorite">นำออกจากรายการโปรด</string>
@@ -690,6 +701,7 @@
   <string name="setting_display_page_show_thinking_content_title">แสดงเนื้อหาการคิด</string>
   <string name="setting_display_page_show_token_usage_desc">แสดงการใช้ Token และจำนวนข้อความ</string>
   <string name="setting_display_page_show_token_usage_title">แสดงสถิติ Token &amp; บริบท</string>
+  <string name="setting_display_page_show_full_usage_stats">แสดงสถิติการใช้งานแบบเต็มใต้ข้อความ</string>
   <string name="setting_display_page_show_updates_desc">เลือกว่าจะแสดงการแจ้งเตือนอัปเดตแอปหรือไม่</string>
   <string name="setting_display_page_volume_key_scroll_desc">เลื่อนหน้าด้วยปุ่มปรับระดับเสียง เหมาะสำหรับหน้าจอ e-ink</string>
   <string name="setting_display_page_volume_key_scroll_ratio">ระยะการเลื่อน</string>
@@ -1845,6 +1857,7 @@
   <string name="assistant_page_local_tools_phone_use_floating_window_required">เปิดหน้าต่างลอยเบื้องหลังก่อน</string>
   <string name="phone_use_accessibility_description">อนุญาตให้ผู้ช่วย AI อ่านหน้าจอและแตะ ปัด และป้อนข้อความแทนคุณเมื่อคุณเปิดใช้เครื่องมือ Phone Use โดยระบบจะไม่ดำเนินการใดๆ เว้นแต่ผู้ช่วยกำลังทำงานที่คุณขอ</string>
   <string name="setting_display_page_auto_compress_title">บีบอัดบริบทอัตโนมัติ</string>
+  <string name="setting_display_page_fork_from_last_compression">เก็บเฉพาะสรุปจากการบีบอัดล่าสุดและข้อความหลังจากนั้นเมื่อแยกแชท</string>
   <string name="setting_display_page_auto_compress_desc">หลังจากการตอบกลับ ระบบจะบีบอัดประวัติเป็นบทสรุปโดยอัตโนมัติเมื่อการใช้บริบทเกินสัดส่วนที่กำหนด</string>
   <string name="setting_display_page_auto_compress_threshold_title">สัดส่วนที่เริ่มบีบอัด</string>
   <string name="setting_display_page_auto_compress_threshold_desc">เทียบกับหน้าต่างบริบทของโมเดลแชท</string>

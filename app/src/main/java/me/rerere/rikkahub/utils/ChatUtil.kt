@@ -5,7 +5,12 @@ import android.net.Uri
 import android.util.Log
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.enhancement.context.MAX_DOCUMENT_BYTES
 import me.rerere.rikkahub.ui.context.Navigator
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
 import kotlin.uuid.Uuid
 
 private const val TAG = "ChatUtil"
@@ -63,3 +68,44 @@ fun isAllowedFileType(fileName: String, mime: String): Boolean {
     val extension = fileName.substringAfterLast('.', "").lowercase()
     return extension in ALLOWED_FILE_EXTENSIONS
 }
+
+private const val TEXT_SNIFF_BYTES = 8 * 1024
+
+/** Validates a prefix, then reads at most the document limit plus one byte from the same stream. */
+internal fun readUnknownTextAttachment(input: InputStream): ByteArray? {
+    val buffer = ByteArray(TEXT_SNIFF_BYTES + 1)
+    var prefixLength = 0
+    while (prefixLength < buffer.size) {
+        val count = input.read(buffer, prefixLength, buffer.size - prefixLength)
+        if (count == -1) break
+        prefixLength += count
+    }
+
+    val hasMore = prefixLength > TEXT_SNIFF_BYTES
+    val sampleLength = minOf(prefixLength, TEXT_SNIFF_BYTES)
+    val charset = if (sampleLength >= 2 && hasUtf16Bom(buffer[0].toInt() and 0xff, buffer[1].toInt() and 0xff)) {
+        Charsets.UTF_16
+    } else {
+        Charsets.UTF_8
+    }
+    val text = CharBuffer.allocate(sampleLength)
+    // A character may straddle the sample boundary. Reject malformed sequences within the sample.
+    val decoded = charset.newDecoder().decode(ByteBuffer.wrap(buffer, 0, sampleLength), text, !hasMore)
+    if (decoded.isError) return null
+    text.flip()
+    if (text.any { it.isISOControl() && it !in "\t\n\r\u000C" }) return null
+
+    if (!hasMore) return buffer.copyOf(prefixLength)
+
+    val output = ByteArrayOutputStream().apply { write(buffer, 0, prefixLength) }
+    val maxBytes = MAX_DOCUMENT_BYTES.toInt()
+    while (true) {
+        val count = input.read(buffer, 0, minOf(buffer.size, maxBytes - output.size() + 1))
+        if (count == -1) return output.toByteArray()
+        if (output.size() + count > maxBytes) return null
+        output.write(buffer, 0, count)
+    }
+}
+
+internal fun hasUtf16Bom(first: Int, second: Int): Boolean =
+    (first == 0xfe && second == 0xff) || (first == 0xff && second == 0xfe)

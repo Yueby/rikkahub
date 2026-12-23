@@ -1601,11 +1601,13 @@ class ChatService(
 
     suspend fun forkConversationAtMessage(
         conversationId: Uuid,
-        messageId: Uuid
+        messageId: Uuid,
+        fromLastCompression: Boolean? = null,
     ): Conversation {
+        val compactFork = fromLastCompression ?: settingsStore.awaitLoaded().displaySetting.forkFromLastCompression
         val source = withLoadedSession(conversationId) { it.state.value }
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
-        val fork = source.fork(messageId, existingTitles, copyFile = ::copyChatFile)
+        val fork = source.fork(messageId, existingTitles, fromLastCompression = compactFork, copyFile = ::copyChatFile)
             ?: throw NotFoundException("Message not found")
         // 新会话直接落库，打开时再从数据库加载
         val forkConversation = conversationStore.prepareWrite()(fork)

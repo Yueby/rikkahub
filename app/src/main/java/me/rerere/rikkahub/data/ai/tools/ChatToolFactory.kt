@@ -43,6 +43,7 @@ private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = SettingsAgentToolNames.ALL + setOf
     "memory_edit",
     "memory_delete",
     READ_HISTORY_MESSAGE_TOOL_NAME,
+    CONVERSATION_READ_TOOL_NAME,
 )
 
 internal fun shouldUseExternalWebSearch(assistant: Assistant, model: Model): Boolean {

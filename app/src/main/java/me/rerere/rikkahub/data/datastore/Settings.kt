@@ -213,6 +213,8 @@ data class DisplaySetting(
     val maxActiveHtmlCards: Int = 2,
     val enableHtmlCardInteraction: Boolean = true,
     val enableHtmlCardCommunityCompat: Boolean = true,
+    val forkFromLastCompression: Boolean = false,
+    val showFullUsageStats: Boolean = false,
 )
 
 @Serializable

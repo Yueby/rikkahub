@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -119,6 +121,51 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
         memoryDAO.upsertFiles(files.map { it.copy(assistantId = toAssistantId) })
     }
 
+    /**
+     * 原子批量写入记忆文件：按预期版本号逐条校验，无冲突条目在单次 Room `@Upsert` 事务中提交；
+     * 提交前若协程被取消则不落盘任何条目，提交后统一批量失效相关会话上下文锚点。
+     */
+    internal suspend fun batchWriteFiles(
+        assistantId: String,
+        writes: List<MemoryBatchWrite>,
+    ): Set<String> = writeLock.withLock {
+        if (writes.isEmpty()) return@withLock emptySet()
+        currentCoroutineContext().ensureActive()
+        val existingByPath = memoryDAO.getFilesOfAssistant(assistantId)
+            .associate { it.path to it.toMemoryFile() }
+        val now = System.currentTimeMillis()
+        val entities = mutableListOf<MemoryFileEntity>()
+        val seenPaths = mutableSetOf<String>()
+        for (write in writes) {
+            currentCoroutineContext().ensureActive()
+            val normalized = MemoryFile.normalizePath(write.path) ?: continue
+            if (!seenPaths.add(normalized)) continue
+            val current = existingByPath[normalized]
+            val versionMatches = when (write.ifVersion) {
+                null -> true
+                NEW_FILE_VERSION -> current == null
+                else -> current?.version == write.ifVersion
+            }
+            if (!versionMatches) continue
+            val size = write.content.toByteArray().size
+            if (size > MemoryFile.MAX_BYTES && size > (current?.content?.toByteArray()?.size ?: 0)) continue
+            entities += MemoryFileEntity(
+                assistantId = assistantId,
+                path = normalized,
+                content = write.content,
+                updatedAt = now,
+            )
+        }
+        if (entities.isEmpty()) return@withLock emptySet()
+        currentCoroutineContext().ensureActive()
+        memoryDAO.upsertFiles(entities)
+        val writtenPaths = entities.mapTo(linkedSetOf()) { it.path }
+        withContext(Dispatchers.IO + NonCancellable) {
+            ConversationContextAnchors.invalidateMemoryPaths(assistantId, writtenPaths)
+        }
+        writtenPaths
+    }
+
     private sealed interface Edit {
         data class Content(val content: String) : Edit
         data class Reject(val reason: String) : Edit
@@ -166,6 +213,12 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
         "Invalid path \"$path\". Use an absolute path ending in .md, e.g. /topics/food.md."
     )
 }
+
+internal data class MemoryBatchWrite(
+    val path: String,
+    val content: String,
+    val ifVersion: String?,
+)
 
 /** 助手读写的记忆库：开启全局记忆后所有助手共用一份 */
 val Assistant.memoryId: String

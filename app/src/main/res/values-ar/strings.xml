@@ -103,6 +103,17 @@
   <string name="assistant_page_max_tokens_no_limit">بلا حد</string>
   <string name="assistant_page_max_tokens_no_token_limit">لا يوجد حد لعدد Tokens</string>
   <string name="assistant_page_memory">الذاكرة</string>
+  <string name="assistant_page_memory_transfer">نقل الذكريات</string>
+  <string name="assistant_page_memory_export">تصدير الذكريات</string>
+  <string name="assistant_page_memory_import">استيراد الذكريات</string>
+  <string name="assistant_page_memory_export_success">تم تصدير الذكريات</string>
+  <string name="assistant_page_memory_export_failed">تعذّر تصدير الذكريات</string>
+  <string name="assistant_page_memory_import_read_failed">تعذّرت قراءة ملف الذكريات</string>
+  <string name="assistant_page_memory_import_failed">تعذّر إكمال استيراد الذكريات</string>
+  <string name="assistant_page_memory_import_target_global">الوجهة: الذاكرة العامة المشتركة بين المساعدين الذين فعّلوا الذاكرة العامة</string>
+  <string name="assistant_page_memory_import_target_private">الوجهة: الذاكرة الخاصة بالمساعد %1$s</string>
+  <string name="assistant_page_memory_import_target_private_unnamed">الوجهة: الذاكرة الخاصة بهذا المساعد</string>
+  <string name="assistant_page_memory_import_counts">أُضيف %1$d · حُدّث %2$d\nبلا تغيير %3$d · تم تخطّي %4$d</string>
   <string name="assistant_page_memory_count">الذاكرة: %d</string>
   <string name="assistant_page_memory_desc">عند تفعيل الذاكرة، يتذكر المساعد ما تخبره به ويستخدمه في المحادثات اللاحقة. يتم تنظيم الذكريات في الخلفية بمجرد توقف الدردشة. تتطلب هذه الميزة أن يدعم النموذج استدعاءات الأدوات لكي تعمل بشكل صحيح</string>
   <string name="assistant_page_message_template">قالب محتوى الرسالة</string>
@@ -251,7 +262,7 @@
   <string name="chat_generation_network_unreachable">تعذر الاتصال بالخادم</string>
   <string name="chat_input_file_read_failed">فشل قراءة الملف: %s</string>
   <string name="chat_input_placeholder">الدردشة مع الذكاء الاصطناعي</string>
-  <string name="chat_input_unsupported_file_type">نوع الملف غير مدعوم: %s</string>
+  <string name="chat_input_unsupported_file_type">تعذّر إرفاق %s. يجب أن تحتوي الملفات ذات النوع غير المعروف على نص قابل للقراءة وألا يتجاوز حجمها 5 ميبيبايت. ارفع الملفات الثنائية إلى مساحة عمل أو حوّلها إلى PDF أو DOCX.</string>
   <string name="chat_message_add_favorite">إضافة إلى المفضلة</string>
   <string name="chat_message_remove_favorite">إزالة من المفضلة</string>
   <string name="chat_message_tool_approve">موافقة</string>
@@ -810,6 +821,7 @@
   <string name="setting_display_page_show_thinking_content_title">إظهار محتوى التفكير</string>
   <string name="setting_display_page_show_token_usage_desc">عرض استخدام Token وعدد الرسائل</string>
   <string name="setting_display_page_show_token_usage_title">إظهار إحصاءات Token والسياق</string>
+  <string name="setting_display_page_show_full_usage_stats">عرض إحصاءات الاستخدام الكاملة أسفل الرسائل</string>
   <string name="setting_display_page_show_updates_desc">ما إذا كان سيتم عرض إشعارات تحديث التطبيق</string>
   <string name="setting_display_page_show_updates_title">إظهار التحديثات</string>
   <string name="setting_display_page_show_user_avatar_desc">تحديد ما إذا كان سيتم عرض صورة المستخدم الرمزية في رسائل الدردشة</string>
@@ -1830,6 +1842,7 @@
   <string name="workspace_ssh_editor_jump_host_key_confirm">تأكيد مفتاح مضيف العبور</string>
   <string name="workspace_ssh_editor_jump_host_key_changed">تغيّر مفتاح مضيف العبور</string>
   <string name="setting_display_page_auto_compress_title">ضغط السياق تلقائيًا</string>
+  <string name="setting_display_page_fork_from_last_compression">الاحتفاظ بملخص آخر ضغط والرسائل التي تليه فقط عند إنشاء فرع</string>
   <string name="setting_display_page_auto_compress_desc">بعد الرد، يتم ضغط السجل تلقائيًا إلى ملخص عندما يتجاوز استخدام السياق النسبة المحددة</string>
   <string name="setting_display_page_auto_compress_threshold_title">نسبة التفعيل</string>
   <string name="setting_display_page_auto_compress_threshold_desc">بالنسبة إلى نافذة سياق نموذج الدردشة</string>

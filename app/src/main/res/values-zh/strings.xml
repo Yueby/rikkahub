@@ -89,6 +89,17 @@
   <string name="assistant_page_max_tokens_no_limit">无限制</string>
   <string name="assistant_page_max_tokens_no_token_limit">无Token限制</string>
   <string name="assistant_page_memory">记忆</string>
+  <string name="assistant_page_memory_transfer">记忆迁移</string>
+  <string name="assistant_page_memory_export">导出记忆</string>
+  <string name="assistant_page_memory_import">导入记忆</string>
+  <string name="assistant_page_memory_export_success">记忆已导出</string>
+  <string name="assistant_page_memory_export_failed">无法导出记忆</string>
+  <string name="assistant_page_memory_import_read_failed">无法读取记忆文件</string>
+  <string name="assistant_page_memory_import_failed">未能完成记忆导入</string>
+  <string name="assistant_page_memory_import_target_global">导入到全局记忆（所有开启全局记忆的助手共享）</string>
+  <string name="assistant_page_memory_import_target_private">导入到 %1$s 的私有记忆</string>
+  <string name="assistant_page_memory_import_target_private_unnamed">导入到此助手的私有记忆</string>
+  <string name="assistant_page_memory_import_counts">新增 %1$d · 更新 %2$d\n未变更 %3$d · 跳过 %4$d</string>
   <string name="assistant_page_memory_count">记忆: %d</string>
   <string name="assistant_page_memory_desc">启用记忆后，助手会记住你告诉它的内容，并在之后的对话中使用。对话停下来后，记忆会在后台自动整理。此功能需要模型支持工具调用才能正常工作</string>
   <string name="assistant_page_message_template">聊天内容模板</string>
@@ -222,7 +233,7 @@
   <string name="chain_of_thought_collapse">收起</string>
   <string name="chain_of_thought_show_more_steps">再显示 %d 步</string>
   <string name="chat_input_placeholder">输入消息与AI聊天</string>
-  <string name="chat_input_unsupported_file_type">不支持的文件类型：%s</string>
+  <string name="chat_input_unsupported_file_type">无法添加 %s。未知类型的文件必须是可读文本，且大小不能超过 5 MiB。二进制文件请上传到工作区，或转换为 PDF 或 DOCX。</string>
   <string name="chat_input_file_read_failed">文件读取失败：%s</string>
   <string name="chat_message_add_favorite">添加收藏</string>
   <string name="chat_message_remove_favorite">取消收藏</string>
@@ -703,6 +714,7 @@
   <string name="setting_display_page_show_thinking_content_title">显示思考内容</string>
   <string name="setting_display_page_show_token_usage_desc">显示token用量和消息数量</string>
   <string name="setting_display_page_show_token_usage_title">显示Token和上下文统计</string>
+  <string name="setting_display_page_show_full_usage_stats">在消息下显示完整用量统计</string>
   <string name="setting_display_page_show_updates_desc">是否显示应用更新通知</string>
   <string name="setting_display_page_show_updates_title">显示更新</string>
   <string name="setting_display_page_show_user_avatar_desc">是否在聊天消息中显示用户头像</string>
@@ -1834,6 +1846,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="assistant_page_local_tools_phone_use_floating_window_required">请先开启后台悬浮窗</string>
   <string name="phone_use_accessibility_description">启用 Phone Use 工具后，允许 AI 助手读取屏幕并为您执行点按、滑动和文本输入。除非助手正在运行您请求的任务，否则不会执行任何操作。</string>
   <string name="setting_display_page_auto_compress_title">自动压缩上下文</string>
+  <string name="setting_display_page_fork_from_last_compression">分叉时仅保留最近一次压缩摘要及之后的消息</string>
   <string name="setting_display_page_auto_compress_desc">回复后，当上下文使用率超过设定比例时，自动将历史记录压缩为摘要</string>
   <string name="setting_display_page_auto_compress_threshold_title">触发比例</string>
   <string name="setting_display_page_auto_compress_threshold_desc">相对于聊天模型的上下文窗口</string>
