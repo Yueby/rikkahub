@@ -46,7 +46,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -322,6 +321,12 @@ internal fun ChatCardBlock(
     }
 
     val showBody = expanded && !fullscreen
+    val bodyMode = when {
+        !showBody -> CardBodyMode.HIDDEN
+        source -> CardBodyMode.SOURCE
+        else -> CardBodyMode.PREVIEW
+    }
+    val bodyInstance = remember(bodyMode) { Any() }
     val cardTitle = piece.localizedTitle()
     val titleTooltipState = rememberTooltipState()
     val scope = rememberCoroutineScope()
@@ -440,30 +445,28 @@ internal fun ChatCardBlock(
                     )
                 }
             }
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (showBody) {
-                    if (source) {
-                        key("source") {
-                            CardSource(
-                                html = piece.html,
-                                modifier = Modifier.padding(8.dp),
-                            )
-                        }
-                    } else {
-                        key("preview") {
-                            CardPreview(
-                                html = piece.html,
-                                cardKey = cardKey,
-                                config = config,
-                                title = cardTitle,
-                                reloadEpoch = reloadEpoch,
-                                reloadRequested = reloadRequested,
-                                onReloadHandled = { reloadRequested = false },
-                                messageDepth = messageDepth,
-                                onRequestExpand = { fullscreen = true },
-                            )
-                        }
-                    }
+            SafeCardSlotLayout(
+                visible = bodyMode != CardBodyMode.HIDDEN,
+                slotToken = bodyInstance,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                when (bodyMode) {
+                    CardBodyMode.HIDDEN -> Unit
+                    CardBodyMode.SOURCE -> CardSource(
+                        html = piece.html,
+                        modifier = Modifier.padding(8.dp),
+                    )
+                    CardBodyMode.PREVIEW -> CardPreview(
+                        html = piece.html,
+                        cardKey = cardKey,
+                        config = config,
+                        title = cardTitle,
+                        reloadEpoch = reloadEpoch,
+                        reloadRequested = reloadRequested,
+                        onReloadHandled = { reloadRequested = false },
+                        messageDepth = messageDepth,
+                        onRequestExpand = { fullscreen = true },
+                    )
                 }
             }
         }
@@ -569,347 +572,367 @@ internal fun CardPreview(
         }
     }
 
-    if (crashed) {
-        key("crashed") {
-            Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Alert02,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.ex_card_renderer_exited),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilledTonalButton(
-                        onClick = {
-                            crashed = false
-                            attempt++
-                            pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = HugeIcons.Refresh03,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.ex_core_retry), style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-            CardSource(html)
-        }
-        }
-        return
+    val previewSlotToken = remember(crashed, activation) { Any() }
+    val previewHostModifier = if (fullscreen && modifier != Modifier) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier.fillMaxWidth()
     }
 
-    if (activation == null) {
-        key("sleeping") {
-            Surface(
-            onClick = {
-                attempt++
-                pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
-            },
-            modifier = modifier
-                .then(reportBounds)
-                .fillMaxWidth()
-                .padding(10.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                CardGroupIcon(
-                    icon = HugeIcons.Moon02,
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
+    SafeCardSlotLayout(
+        visible = true,
+        slotToken = previewSlotToken,
+        modifier = previewHostModifier,
+        contentModifier = previewHostModifier,
+    ) {
+        when {
+            crashed -> {
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.ex_card_sleeping),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(R.string.ex_card_wake_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     ) {
-                        Icon(
-                            imageVector = HugeIcons.Play,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.ex_card_wake),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                }
-            }
-        }
-        }
-        return
-    }
-
-    val context = LocalContext.current
-    val reusable = remember(runtime, slotKey, activation, webKey, reloadEpoch, context) {
-        runtime.peekRetained(slotKey, webKey, activation, reloadEpoch, context)
-    }
-    var permitted by remember(activation, webKey, reloadEpoch, attempt) { mutableStateOf(reusable != null) }
-    var contentReady by remember(activation, webKey, reloadEpoch, attempt) {
-        mutableStateOf(reusable?.card?.isReady == true)
-    }
-    LaunchedEffect(activation, webKey, reloadEpoch, attempt) {
-        if (!permitted) {
-            runtime.scheduler.awaitMount()
-            permitted = true
-        }
-    }
-    LaunchedEffect(permitted, activation, webKey, reloadEpoch, attempt) {
-        if (permitted && !contentReady) {
-            delay(1500)
-            contentReady = true
-        }
-    }
-
-    val cap = (LocalConfiguration.current.screenHeightDp * if (fullscreen) 0.86f else 0.65f)
-        .toInt().coerceIn(48, 800)
-    val previewModifier = when {
-        fullscreen && modifier != Modifier -> modifier.fillMaxWidth()
-        fullscreen -> Modifier.fillMaxWidth().height(cap.dp)
-        else -> modifier.fillMaxWidth().height(height.coerceIn(48, cap).dp)
-    }
-
-    val theme = currentCardTheme()
-
-    key("active") {
-        Box(modifier = previewModifier.then(reportBounds)) {
-        if (permitted) {
-            key(activation, webKey, reloadEpoch, attempt) {
-                val slot = remember { MountedCard() }
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { viewContext ->
-                        FrameLayout(viewContext).apply {
-                            val retained = runtime.peekRetained(
-                                slotKey,
-                                webKey,
-                                activation,
-                                reloadEpoch,
-                                viewContext,
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.Alert02,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
                             )
-                            val entry = if (retained != null) {
-                                retained.callbacks?.rebind(
-                                    title = { latestTitle },
-                                    actions = {
-                                        latestHostActions?.takeIf { it.conversationId == webKey.conversationId }
-                                    },
-                                    onExpand = { latestExpand() },
-                                )
-                                retained.card.resumeForAttach()
-                                retained
-                            } else {
-                                var createdCard: CardWebView? = null
-                                val callbacks = if (webKey.interaction) {
-                                    CardBridgeCallbackRef(
-                                        title = { latestTitle },
-                                        actions = {
-                                            latestHostActions?.takeIf { it.conversationId == webKey.conversationId }
-                                        },
-                                        onExpand = { latestExpand() },
-                                    )
-                                } else {
-                                    null
-                                }
-                                val bridge = if (callbacks != null) {
-                                    val messagePart = if (fullscreen) {
-                                        cardKey.messagePart.removeSuffix(":fullscreen")
-                                    } else {
-                                        cardKey.messagePart
-                                    }
-                                    CardBridgeDispatcher(
-                                        store = CardStateStore.forContext(viewContext),
-                                        cardStateId = "$messagePart:${slotKey.pieceIndex}",
-                                        cardTitle = { callbacks.title() },
-                                        enableCommunityCompat = webKey.communityCompat,
-                                        actions = {
-                                            requireNotNull(callbacks.actions()) { "Card interaction is unavailable" }
-                                        },
-                                        onExpand = { callbacks.onExpand() },
-                                        allowExternalResources = config.allowExternalResources,
-                                        consumeRecentUserInteraction = {
-                                            createdCard?.consumeRecentUserInteraction() == true
-                                        },
-                                        isAttached = { callbacks.attached },
-                                    )
-                                } else {
-                                    null
-                                }
-                                val card = CardWebView(
-                                    viewContext,
-                                    html,
-                                    theme,
-                                    config.allowExternalResources,
-                                    bridge,
-                                    webKey.communityCompat,
-                                )
-                                createdCard = card
-                                val created = RetainedCard(
-                                    webKey = webKey,
-                                    activation = activation,
-                                    reloadEpoch = reloadEpoch,
-                                    card = card,
-                                    callbacks = callbacks,
-                                    onDispose = { runtime.removeRetained(slotKey, it) },
-                                )
-                                if (!pool.mount(slotKey, activation, created.dispose)) {
-                                    created.dispose()
-                                    return@apply
-                                }
-                                runtime.putRetained(slotKey, created)
-                                created
-                            }
-                            slot.retained = entry
-                            val card = entry.card
-                            (card.view.parent as? ViewGroup)?.removeView(card.view)
-                            addView(card.view, FrameLayout.LayoutParams(-1, -1))
-                            onWebViewChanged?.invoke(card.view)
-                            if (card.height > 0 && card.height != height) {
-                                height = card.height
-                                pool.saveHeight(slotKey, card.height)
-                            }
-                            if (card.isReady) {
-                                contentReady = true
-                            }
-                            card.onResize = {
-                                if (!lifecycle.disposed) {
-                                    height = it
-                                    pool.saveHeight(slotKey, it)
-                                    contentReady = true
-                                }
-                            }
-                            card.onTouch = {
-                                if (!lifecycle.disposed) pool.touch(slotKey)
-                            }
-                            card.onCrash = {
-                                if (!lifecycle.disposed) {
-                                    crashed = true
-                                }
-                                pool.unregisterCandidate(slotKey)
-                            }
-                        }
-                    },
-                    update = {
-                        slot.retained?.card?.let { card ->
-                            card.heightCapped = fullscreen || height >= cap
-                            card.applyTheme(theme)
-                            card.updateHtml(html)
-                        }
-                    },
-                    onRelease = {
-                        onWebViewChanged?.invoke(null)
-                        val entry = slot.retained
-                        slot.retained = null
-                        if (entry != null) {
-                            if (!fullscreen &&
-                                runtime.hasListHost &&
-                                pool.isActive(slotKey) &&
-                                runtime.isCurrentRetained(slotKey, entry)
+                            Text(
+                                text = stringResource(R.string.ex_card_renderer_exited),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    crashed = false
+                                    attempt++
+                                    pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
+                                },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             ) {
-                                entry.detachFromHost(onDetachedCrash = { pool.unregisterCandidate(slotKey) })
-                            } else {
-                                pool.unmount(slotKey, entry.dispose)
+                                Icon(
+                                    imageVector = HugeIcons.Refresh03,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.ex_core_retry), style = MaterialTheme.typography.labelLarge)
                             }
                         }
-                    },
-                )
+                    }
+                    CardSource(html)
+                }
             }
-        }
 
-        AnimatedVisibility(
-            visible = !permitted || !contentReady,
-            modifier = Modifier.matchParentSize(),
-            enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-            exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
-                contentAlignment = Alignment.Center,
-            ) {
+            activation == null -> {
                 Surface(
-                    shape = CircleShape,
+                    onClick = {
+                        attempt++
+                        pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
+                    },
+                    modifier = modifier
+                        .then(reportBounds)
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(15.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
+                        CardGroupIcon(
+                            icon = HugeIcons.Moon02,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                        Text(
-                            text = stringResource(R.string.ex_card_rendering),
-                            style = MaterialTheme.typography.bodySmall,
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ex_card_sleeping),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.ex_card_wake_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HugeIcons.Play,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.ex_card_wake),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                val context = LocalContext.current
+                val reusable = remember(runtime, slotKey, activation, webKey, reloadEpoch, context) {
+                    runtime.peekRetained(slotKey, webKey, activation, reloadEpoch, context)
+                }
+                var permitted by remember(activation, webKey, reloadEpoch, attempt) { mutableStateOf(reusable != null) }
+                var contentReady by remember(activation, webKey, reloadEpoch, attempt) {
+                    mutableStateOf(reusable?.card?.isReady == true)
+                }
+                LaunchedEffect(activation, webKey, reloadEpoch, attempt) {
+                    if (!permitted) {
+                        runtime.scheduler.awaitMount()
+                        permitted = true
+                    }
+                }
+                LaunchedEffect(permitted, activation, webKey, reloadEpoch, attempt) {
+                    if (permitted && !contentReady) {
+                        delay(1500)
+                        contentReady = true
+                    }
+                }
+
+                val cap = (LocalConfiguration.current.screenHeightDp * if (fullscreen) 0.86f else 0.65f)
+                    .toInt().coerceIn(48, 800)
+                val previewModifier = when {
+                    fullscreen && modifier != Modifier -> modifier.fillMaxWidth()
+                    fullscreen -> Modifier.fillMaxWidth().height(cap.dp)
+                    else -> modifier.fillMaxWidth().height(height.coerceIn(48, cap).dp)
+                }
+
+                val theme = currentCardTheme()
+                val webSlotToken = remember(permitted, activation, webKey, reloadEpoch, attempt) { Any() }
+
+                Box(modifier = previewModifier.then(reportBounds)) {
+                    SafeCardSlotLayout(
+                        visible = permitted,
+                        slotToken = webSlotToken,
+                        modifier = Modifier.fillMaxSize(),
+                        contentModifier = Modifier.fillMaxSize(),
+                    ) {
+                        val slot = remember { MountedCard() }
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { viewContext ->
+                                FrameLayout(viewContext).apply {
+                                    val retained = runtime.peekRetained(
+                                        slotKey,
+                                        webKey,
+                                        activation,
+                                        reloadEpoch,
+                                        viewContext,
+                                    )
+                                    val entry = if (retained != null) {
+                                        retained.callbacks?.rebind(
+                                            title = { latestTitle },
+                                            actions = {
+                                                latestHostActions?.takeIf { it.conversationId == webKey.conversationId }
+                                            },
+                                            onExpand = { latestExpand() },
+                                        )
+                                        retained.card.resumeForAttach()
+                                        retained
+                                    } else {
+                                        var createdCard: CardWebView? = null
+                                        val callbacks = if (webKey.interaction) {
+                                            CardBridgeCallbackRef(
+                                                title = { latestTitle },
+                                                actions = {
+                                                    latestHostActions?.takeIf { it.conversationId == webKey.conversationId }
+                                                },
+                                                onExpand = { latestExpand() },
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                        val bridge = if (callbacks != null) {
+                                            val messagePart = if (fullscreen) {
+                                                cardKey.messagePart.removeSuffix(":fullscreen")
+                                            } else {
+                                                cardKey.messagePart
+                                            }
+                                            CardBridgeDispatcher(
+                                                store = CardStateStore.forContext(viewContext),
+                                                cardStateId = "$messagePart:${slotKey.pieceIndex}",
+                                                cardTitle = { callbacks.title() },
+                                                enableCommunityCompat = webKey.communityCompat,
+                                                actions = {
+                                                    requireNotNull(callbacks.actions()) { "Card interaction is unavailable" }
+                                                },
+                                                onExpand = { callbacks.onExpand() },
+                                                allowExternalResources = config.allowExternalResources,
+                                                consumeRecentUserInteraction = {
+                                                    createdCard?.consumeRecentUserInteraction() == true
+                                                },
+                                                isAttached = { callbacks.attached },
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                        val card = CardWebView(
+                                            viewContext,
+                                            html,
+                                            theme,
+                                            config.allowExternalResources,
+                                            bridge,
+                                            webKey.communityCompat,
+                                        )
+                                        createdCard = card
+                                        val created = RetainedCard(
+                                            webKey = webKey,
+                                            activation = activation,
+                                            reloadEpoch = reloadEpoch,
+                                            card = card,
+                                            callbacks = callbacks,
+                                            onDispose = { runtime.removeRetained(slotKey, it) },
+                                        )
+                                        if (!pool.mount(slotKey, activation, created.dispose)) {
+                                            created.dispose()
+                                            return@apply
+                                        }
+                                        runtime.putRetained(slotKey, created)
+                                        created
+                                    }
+                                    slot.retained = entry
+                                    val card = entry.card
+                                    (card.view.parent as? ViewGroup)?.removeView(card.view)
+                                    addView(card.view, FrameLayout.LayoutParams(-1, -1))
+                                    onWebViewChanged?.invoke(card.view)
+                                    if (card.height > 0 && card.height != height) {
+                                        height = card.height
+                                        pool.saveHeight(slotKey, card.height)
+                                    }
+                                    if (card.isReady) {
+                                        contentReady = true
+                                    }
+                                    card.onResize = {
+                                        if (!lifecycle.disposed) {
+                                            height = it
+                                            pool.saveHeight(slotKey, it)
+                                            contentReady = true
+                                        }
+                                    }
+                                    card.onTouch = {
+                                        if (!lifecycle.disposed) pool.touch(slotKey)
+                                    }
+                                    card.onCrash = {
+                                        if (!lifecycle.disposed) {
+                                            crashed = true
+                                        }
+                                        pool.unregisterCandidate(slotKey)
+                                    }
+                                }
+                            },
+                            update = {
+                                slot.retained?.card?.let { card ->
+                                    card.heightCapped = fullscreen || height >= cap
+                                    card.applyTheme(theme)
+                                    card.updateHtml(html)
+                                }
+                            },
+                            onRelease = {
+                                onWebViewChanged?.invoke(null)
+                                val entry = slot.retained
+                                slot.retained = null
+                                if (entry != null) {
+                                    if (!fullscreen &&
+                                        runtime.hasListHost &&
+                                        pool.isActive(slotKey) &&
+                                        runtime.isCurrentRetained(slotKey, entry)
+                                    ) {
+                                        entry.detachFromHost(onDetachedCrash = { pool.unregisterCandidate(slotKey) })
+                                    } else {
+                                        pool.unmount(slotKey, entry.dispose)
+                                    }
+                                }
+                            },
                         )
+                    }
+
+                    AnimatedVisibility(
+                        visible = !permitted || !contentReady,
+                        modifier = Modifier.matchParentSize(),
+                        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ex_card_rendering),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
-    }
+}
+
+private enum class CardBodyMode {
+    HIDDEN,
+    PREVIEW,
+    SOURCE,
 }
 
 private class CardPreviewLifecycle {

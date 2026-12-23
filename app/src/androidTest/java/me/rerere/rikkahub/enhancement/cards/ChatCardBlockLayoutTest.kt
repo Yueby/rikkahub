@@ -1,0 +1,233 @@
+package me.rerere.rikkahub.enhancement.cards
+
+import androidx.activity.ComponentActivity
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.context.Navigator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ChatCardBlockLayoutTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun safeCardSlotLayout_collapsesToZeroAndSwapsCleanlyInsideSharedTransitionLayout() {
+        var visible by mutableStateOf(true)
+        var slotVersion by mutableIntStateOf(0)
+        var measuredHeightPx = -1
+
+        composeRule.setContent {
+            MaterialExpressiveTheme {
+                SharedTransitionLayout {
+                    val slotToken = remember(visible, slotVersion) { Any() }
+                    SafeCardSlotLayout(
+                        visible = visible,
+                        slotToken = slotToken,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { measuredHeightPx = it.height },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (slotVersion % 2 == 0) 180.dp else 96.dp)
+                                .testTag("slot_child_$slotVersion"),
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertTrue("Expected non-zero expanded height, got $measuredHeightPx", measuredHeightPx > 0)
+        composeRule.onNodeWithTag("slot_child_0").assertIsDisplayed()
+
+        composeRule.runOnIdle { slotVersion = 1 }
+        composeRule.waitForIdle()
+        assertTrue("Expected non-zero swapped height, got $measuredHeightPx", measuredHeightPx > 0)
+        composeRule.onNodeWithTag("slot_child_1").assertIsDisplayed()
+
+        composeRule.mainClock.autoAdvance = false
+        repeat(6) { iteration ->
+            composeRule.runOnUiThread {
+                visible = !visible
+                if (visible) slotVersion = iteration + 2
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.mainClock.advanceTimeBy(16)
+        }
+        composeRule.mainClock.autoAdvance = true
+
+        composeRule.runOnIdle { visible = false }
+        composeRule.waitForIdle()
+        assertEquals("Collapsed slot must have zero height", 0, measuredHeightPx)
+
+        composeRule.runOnIdle {
+            visible = true
+            slotVersion = 10
+        }
+        composeRule.waitForIdle()
+        assertTrue("Re-expanded slot must restore height", measuredHeightPx > 0)
+        composeRule.onNodeWithTag("slot_child_10").assertIsDisplayed()
+    }
+
+    @Test
+    fun chatCardBlock_rapidCollapseExpandSourceReloadInSharedTransitionLayout_neverCrashes() {
+        val cardTitle = "2026-05-10 Kitchen Status Interactive Card"
+        val html = """
+            <!doctype html>
+            <html>
+            <body style="margin:0;padding:12px;font-family:sans-serif;">
+              <div id="content" style="height:260px;">
+                <button id="grow" onclick="document.getElementById('content').style.height='420px'">Grow</button>
+                <p>Interactive card test content</p>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+        val piece = MessagePiece.HtmlCard(
+            html = html,
+            title = cardTitle,
+            collapsedByDefault = false,
+        )
+        val cardKey = CardKey.of("conv-test:node-1:msg-1:0", 0, html)
+        val config = CardRenderConfig(
+            enabled = true,
+            autoRenderFencedHtml = true,
+            maxActiveCards = 2,
+            allowExternalResources = false,
+            enableInteraction = false,
+            enableCommunityCompat = false,
+        )
+        var cardHeightPx = 0
+
+        composeRule.setContent {
+            MaterialExpressiveTheme {
+                CompositionLocalProvider(
+                    LocalNavController provides Navigator(mutableListOf()),
+                    LocalSettings provides Settings(),
+                ) {
+                    SharedTransitionLayout {
+                        val listState = rememberLazyListState()
+                        HtmlCardHost(
+                            conversationId = "conv-test",
+                            allowExternalResources = false,
+                            maxActiveCards = config.maxActiveCards,
+                            listState = listState,
+                        ) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                item(key = "node-0") {
+                                    Text(
+                                        text = "Preceding markdown paragraph ".repeat(12),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                item(key = "node-1") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onSizeChanged { cardHeightPx = it.height },
+                                    ) {
+                                        ChatCardBlock(
+                                            piece = piece,
+                                            cardKey = cardKey,
+                                            config = config,
+                                            messageDepth = 0,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val expandedHeight = cardHeightPx
+        assertTrue("Expected expanded card height > 0, got $expandedHeight", expandedHeight > 0)
+
+        val titleNode = composeRule.onNodeWithText(cardTitle)
+        titleNode.performClick()
+        composeRule.waitForIdle()
+        val collapsedHeight = cardHeightPx
+        assertTrue(
+            "Collapsed height ($collapsedHeight) should be smaller than expanded height ($expandedHeight)",
+            collapsedHeight in 1 until expandedHeight,
+        )
+
+        val sourceDesc = composeRule.activity.getString(R.string.ex_card_view_source)
+        val previewDesc = composeRule.activity.getString(R.string.ex_card_return_to_preview)
+        val reloadDesc = composeRule.activity.getString(R.string.ex_card_reload)
+        val fullscreenDesc = composeRule.activity.getString(R.string.ex_card_fullscreen)
+        val closeFullscreenDesc = composeRule.activity.getString(R.string.ex_card_close_fullscreen)
+
+        composeRule.mainClock.autoAdvance = false
+        repeat(6) {
+            titleNode.performClick()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.mainClock.advanceTimeBy(32)
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        if (cardHeightPx <= collapsedHeight) {
+            titleNode.performClick()
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithContentDescription(sourceDesc).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(previewDesc).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(fullscreenDesc).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(closeFullscreenDesc).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(reloadDesc).performClick()
+        composeRule.waitForIdle()
+        titleNode.performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            "Card should return to exact collapsed header height",
+            collapsedHeight,
+            cardHeightPx,
+        )
+    }
+}
