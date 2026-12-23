@@ -55,6 +55,7 @@ import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
+import me.rerere.rikkahub.data.ai.transformers.localizeBase64Images
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -184,6 +185,8 @@ class ChatService(
             val settings = settingsStore.awaitLoaded()
             return { it.bindConfig(settings).fillModelSnapshots(settings) }
         }
+
+        override suspend fun saveGeneratedImage(bytes: ByteArray): String? = filesManager.saveGeneratedImage(bytes)
 
         override suspend fun write(previous: Conversation?, current: Conversation) {
             if (previous == null && !conversationRepo.existsConversationById(current.id)) {
@@ -1606,6 +1609,7 @@ class ChatService(
             ?: throw NotFoundException("Message not found")
         // 新会话直接落库，打开时再从数据库加载
         val forkConversation = conversationStore.prepareWrite()(fork)
+            .localizeBase64Images(filesManager::saveGeneratedImage)
         conversationRepo.insertConversation(forkConversation)
         memoryConsolidationScheduler.onConversationForked(forkConversation)
         return forkConversation

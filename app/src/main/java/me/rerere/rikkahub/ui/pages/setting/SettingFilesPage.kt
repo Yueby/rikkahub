@@ -98,6 +98,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.fileSizeToString
 import org.koin.compose.koinInject
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -193,11 +194,18 @@ fun SettingFilesPage(
                                 }
                             )
                         } else {
+                            val protectedFileNames = try {
+                                cleaner.settingsProtectedFileNames(selectedFolder)
+                            } catch (_: IOException) {
+                                toaster.show(cleanFailedToast)
+                                return@launch
+                            }
                             val ok = when (range) {
-                                CleanRange.ALL -> filesManager.deleteAll(selectedFolder)
+                                CleanRange.ALL -> filesManager.deleteAll(selectedFolder, protectedFileNames)
                                 else -> filesManager.deleteOlderThan(
                                     folder = selectedFolder,
                                     cutoffMillis = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(range.days!!.toLong()),
+                                    protectedFileNames = protectedFileNames,
                                 )
                             }
                             toaster.show(if (ok) cleanedToast else cleanFailedToast)

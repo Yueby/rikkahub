@@ -6,8 +6,11 @@ import me.rerere.rikkahub.data.model.Conversation
 class FakeConversationStore(var persisted: Conversation? = null) : ConversationStore {
     val writes = mutableListOf<Pair<Conversation?, Conversation>>()
     var beforeWrite: suspend () -> Unit = {}
+    var saveImage: suspend (ByteArray) -> String? = { error("Unexpected inline image") }
 
     override suspend fun prepareWrite(): (Conversation) -> Conversation = { it }
+
+    override suspend fun saveGeneratedImage(bytes: ByteArray): String? = saveImage(bytes)
 
     override suspend fun write(previous: Conversation?, current: Conversation) {
         beforeWrite()

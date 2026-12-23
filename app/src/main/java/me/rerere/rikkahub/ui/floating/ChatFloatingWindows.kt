@@ -5,11 +5,13 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -36,15 +38,18 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.conversationIntent
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.data.model.generationPhase
+import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.InboxState
+import me.rerere.rikkahub.ui.components.richtext.rememberWorkspaceUriHandler
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.ui.overlay.OverlayAnimation
 import me.rerere.ui.overlay.OverlayDock
@@ -53,6 +58,10 @@ import me.rerere.ui.overlay.OverlayPlacement
 import me.rerere.ui.overlay.OverlayWindow
 import me.rerere.ui.overlay.canDrawOverlays
 import me.rerere.ui.overlay.overlaySafeArea
+import me.rerere.ui.toast.ToastType
+import me.rerere.ui.toast.Toaster
+import me.rerere.ui.toast.rememberToasterState
+import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 private const val TAG = "ChatFloatingWindows"
@@ -182,19 +191,33 @@ class ChatFloatingWindows(
     ) {
         WindowContent { state ->
             val conversationId = state.conversationId
-            ChatFloatingPanel(
-                state = state,
-                maxHeight = rememberPanelMaxHeight(),
-                onCollapse = tracker::collapse,
-                onDismiss = tracker::dismiss,
-                onOpenConversation = { openConversation(conversationId) },
-                onToolApproval = { toolCallId, approved ->
-                    chatService.handleToolApproval(conversationId, toolCallId, approved)
-                },
-                onStop = { appScope.launch { chatService.stopGeneration(conversationId) } },
-                onSend = { text -> chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text))) },
-                onResumeQueue = { chatService.resumeInbox(conversationId) },
-            )
+            val settingsStore = koinInject<SettingsStore>()
+            val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
+            val conversationFlow = remember(conversationId) { chatService.getConversationFlow(conversationId) }
+            val conversation by conversationFlow.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
+            val workspaceId = settings.getAssistantOf(conversation).workspaceId?.toString()
+            val toaster = rememberToasterState()
+            val workspaceUriHandler = rememberWorkspaceUriHandler(workspaceId) { message ->
+                toaster.show(message, type = ToastType.Error)
+            }
+            CompositionLocalProvider(LocalUriHandler provides workspaceUriHandler) {
+                Box {
+                    ChatFloatingPanel(
+                        state = state,
+                        maxHeight = rememberPanelMaxHeight(),
+                        onCollapse = tracker::collapse,
+                        onDismiss = tracker::dismiss,
+                        onOpenConversation = { openConversation(conversationId) },
+                        onToolApproval = { toolCallId, approved ->
+                            chatService.handleToolApproval(conversationId, toolCallId, approved)
+                        },
+                        onStop = { appScope.launch { chatService.stopGeneration(conversationId) } },
+                        onSend = { text -> chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text))) },
+                        onResumeQueue = { chatService.resumeInbox(conversationId) },
+                    )
+                    Toaster(state = toaster, modifier = Modifier.matchParentSize())
+                }
+            }
         }
     }
 

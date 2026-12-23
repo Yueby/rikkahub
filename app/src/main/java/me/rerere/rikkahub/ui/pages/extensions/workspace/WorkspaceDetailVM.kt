@@ -328,22 +328,17 @@ class WorkspaceDetailVM(
      * 供分享 / 图片预览 / 交给系统应用打开等复用 (它们都需要一个 FileProvider 可访问的真实 File).
      */
     fun exportToCacheFile(entry: WorkspaceFileEntry, cacheDir: File, onReady: (File) -> Unit) {
+        val area = state.value.area
         viewModelScope.launch {
-            runCatching {
-                val dir = File(cacheDir, "workspace_share").apply { mkdirs() }
-                val file = File(dir, entry.name)
-                file.outputStream().use { output ->
-                    repository.exportFile(
-                        id = id,
-                        area = state.value.area,
-                        path = entry.path,
-                        outputStream = output,
-                    )
-                }
-                file
-            }.onSuccess(onReady).onFailure { error ->
+            val file = try {
+                repository.exportFileToCache(id, area, entry.path, entry.name, cacheDir)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
                 _state.update { it.copy(error = error.toWorkspaceError(R.string.workspace_detail_export_failed)) }
+                return@launch
             }
+            onReady(file)
         }
     }
 

@@ -269,13 +269,24 @@ object TransientContextPruner : InputMessageTransformer {
         val suffix = suffix(message)
         val parts = message.parts.map { part ->
             when (part) {
-                is UIMessagePart.Document -> UIMessagePart.Text("[已折叠历史上传文档: ${part.fileName}$suffix")
-                is UIMessagePart.Image -> UIMessagePart.Text("[已折叠历史媒体附件$suffix")
+                is UIMessagePart.Document -> UIMessagePart.Text(
+                    "[已折叠历史上传文档: ${part.fileName}$suffix",
+                    metadata = preserveTurnPositionMetadata(part.metadata),
+                )
+                is UIMessagePart.Image -> UIMessagePart.Text(
+                    "[已折叠历史媒体附件$suffix",
+                    metadata = preserveTurnPositionMetadata(part.metadata),
+                )
                 else -> part
             }
         }
         return if (parts == message.parts) message else message.copy(parts = parts)
     }
+
+    private fun preserveTurnPositionMetadata(metadata: kotlinx.serialization.json.JsonObject?) =
+        metadata?.filterKeys { it == "google_response_id" || it == "google_part_index" }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { kotlinx.serialization.json.JsonObject(it) }
 
     private fun suffix(message: UIMessage): String =
         " | messageId=${message.id} | 如需原文请调用 $READ_HISTORY_MESSAGE_TOOL_NAME；图片可用 mediaOffset 分页]"

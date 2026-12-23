@@ -33,6 +33,7 @@ internal class GoogleStreamDecoder(
     private var finishReason: String? = null
     private var finished = false
     private var toolSequence = 0
+    private var partSequence = 0
 
     override fun accept(event: SseEvent): DecodeResult {
         if (finished) return DecodeResult(completed = true)
@@ -64,86 +65,89 @@ internal class GoogleStreamDecoder(
 
     private fun parseMessage(content: JsonObject, groundingMetadata: JsonObject?): UIMessage = UIMessage(
         role = MessageRole.ASSISTANT,
-        parts = content["parts"]?.jsonArray?.mapIndexedNotNull { index, part ->
-            parsePart(part.jsonObject, index)
+        parts = content["parts"]?.jsonArray?.mapNotNull { part ->
+            parsePart(part.jsonObject, partSequence++)
         }.orEmpty(),
         annotations = parseAnnotations(groundingMetadata),
     )
 
-    private fun parsePart(part: JsonObject, index: Int): UIMessagePart? = when {
-        part.containsKey("text") -> {
-            val text = part["text"]?.jsonPrimitive?.contentOrNull ?: ""
-            val metadata = part.toGoogleThoughtMetadata()
-            if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
-                UIMessagePart.Reasoning(text, Clock.System.now(), null, metadata)
-            } else {
-                UIMessagePart.Text(text, metadata)
+    private fun parsePart(part: JsonObject, index: Int): UIMessagePart? {
+        val thoughtMetadata = part.toGoogleThoughtMetadata().withGooglePartPosition(responseId, index)
+        return when {
+            part.containsKey("text") -> {
+                val text = part["text"]?.jsonPrimitive?.contentOrNull ?: ""
+                if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
+                    UIMessagePart.Reasoning(text, Clock.System.now(), null, thoughtMetadata)
+                } else {
+                    UIMessagePart.Text(text, thoughtMetadata)
+                }
             }
-        }
-        part.containsKey("functionCall") -> {
-            val functionCall = part["functionCall"]!!.jsonObject
-            val toolCallId = functionCall["id"]?.jsonPrimitive?.contentOrNull
-                ?: "$responseId:tool-${++toolSequence}"
-            UIMessagePart.Tool(
-                toolCallId = toolCallId,
-                toolName = functionCall["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                input = functionCall["args"]?.let(json::encodeToString) ?: "",
-                output = emptyList(),
-                metadata = GoogleThoughtMetadata(
-                    thoughtSignature = part["thoughtSignature"]?.jsonPrimitive?.contentOrNull,
-                ).toMetadata(),
-            )
-        }
 
-        part.containsKey("toolCall") -> {
-            val toolCall = part["toolCall"]!!.jsonObject
-            UIMessagePart.ServerTool(
-                toolCallId = toolCall["id"]?.jsonPrimitive?.contentOrNull
-                    ?: "$responseId:server-tool-${++toolSequence}",
-                toolName = toolCall["toolType"]?.jsonPrimitive?.contentOrNull ?: "",
-                input = toolCall["args"],
-                status = ServerToolStatus.IN_PROGRESS,
-                metadata = ServerToolMetadata(
-                    protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT,
-                    call = part,
-                    callIndex = index,
-                ).toMetadata(),
-            )
-        }
-
-        part.containsKey("toolResponse") -> {
-            val toolResponse = part["toolResponse"]!!.jsonObject
-            UIMessagePart.ServerTool(
-                toolCallId = toolResponse["id"]?.jsonPrimitive?.contentOrNull
-                    ?: "$responseId:server-tool-${++toolSequence}",
-                toolName = toolResponse["toolType"]?.jsonPrimitive?.contentOrNull ?: "",
-                output = toolResponse["response"],
-                status = ServerToolStatus.COMPLETED,
-                metadata = ServerToolMetadata(
-                    protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT,
-                    result = part,
-                    resultIndex = index,
-                ).toMetadata(),
-            )
-        }
-        part.containsKey("inlineData") -> {
-            val inlineData = part["inlineData"]!!.jsonObject
-            val mimeType = inlineData["mimeType"]?.jsonPrimitive?.contentOrNull ?: "image/png"
-            require(mimeType.startsWith("image/")) { "Only image mime type is supported" }
-            if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
-                UIMessagePart.Reasoning("[Draft Image]\n", Clock.System.now(), null)
-            } else {
-                UIMessagePart.Image(
-                    url = "data:$mimeType;base64,${inlineData["data"]?.jsonPrimitive?.contentOrNull ?: ""}",
-                    metadata = part.toGoogleThoughtMetadata(),
+            part.containsKey("functionCall") -> {
+                val functionCall = part["functionCall"]!!.jsonObject
+                val toolCallId = functionCall["id"]?.jsonPrimitive?.contentOrNull
+                    ?: "$responseId:tool-${++toolSequence}"
+                UIMessagePart.Tool(
+                    toolCallId = toolCallId,
+                    toolName = functionCall["name"]?.jsonPrimitive?.contentOrNull ?: "",
+                    input = functionCall["args"]?.let(json::encodeToString) ?: "",
+                    output = emptyList(),
+                    metadata = thoughtMetadata,
                 )
             }
-        }
-        // Gemini 可能单独下发只含 thoughtSignature 的 part，按空文本处理，由 GoogleStreamState 挂到相邻 part 上
-        part.containsKey("thoughtSignature") -> UIMessagePart.Text("", part.toGoogleThoughtMetadata())
 
-        // 未知 part 不中断整个流，直接跳过
-        else -> null
+            part.containsKey("toolCall") -> {
+                val toolCall = part["toolCall"]!!.jsonObject
+                UIMessagePart.ServerTool(
+                    toolCallId = toolCall["id"]?.jsonPrimitive?.contentOrNull
+                        ?: "$responseId:server-tool-${++toolSequence}",
+                    toolName = toolCall["toolType"]?.jsonPrimitive?.contentOrNull ?: "",
+                    input = toolCall["args"],
+                    status = ServerToolStatus.IN_PROGRESS,
+                    metadata = ServerToolMetadata(
+                        protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT,
+                        call = part,
+                        callIndex = index,
+                    ).toMetadata().withGooglePartPosition(responseId, index),
+                )
+            }
+
+            part.containsKey("toolResponse") -> {
+                val toolResponse = part["toolResponse"]!!.jsonObject
+                UIMessagePart.ServerTool(
+                    toolCallId = toolResponse["id"]?.jsonPrimitive?.contentOrNull
+                        ?: "$responseId:server-tool-${++toolSequence}",
+                    toolName = toolResponse["toolType"]?.jsonPrimitive?.contentOrNull ?: "",
+                    output = toolResponse["response"],
+                    status = ServerToolStatus.COMPLETED,
+                    metadata = ServerToolMetadata(
+                        protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT,
+                        result = part,
+                        resultIndex = index,
+                    ).toMetadata().withGooglePartPosition(responseId, index),
+                )
+            }
+
+            part.containsKey("inlineData") -> {
+                val inlineData = part["inlineData"]!!.jsonObject
+                val mimeType = inlineData["mimeType"]?.jsonPrimitive?.contentOrNull ?: "image/png"
+                require(mimeType.startsWith("image/")) { "Only image mime type is supported" }
+                if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
+                    UIMessagePart.Reasoning("[Draft Image]\n", Clock.System.now(), null, thoughtMetadata)
+                } else {
+                    UIMessagePart.Image(
+                        url = "data:$mimeType;base64,${inlineData["data"]?.jsonPrimitive?.contentOrNull ?: ""}",
+                        metadata = thoughtMetadata,
+                    )
+                }
+            }
+
+            // Gemini 可能单独下发只含 thoughtSignature 的 part，按空文本处理，由 GoogleStreamState 挂到相邻 part 上
+            part.containsKey("thoughtSignature") -> UIMessagePart.Text("", thoughtMetadata)
+
+            // 未知 part 不中断整个流，直接跳过
+            else -> null
+        }
     }
 
     private fun parseAnnotations(metadata: JsonObject?): List<UIMessageAnnotation> =
@@ -172,11 +176,12 @@ internal class GoogleStreamDecoder(
     private class GoogleStreamState {
         private var sequence = 0
         private var textId: String? = null
-        private var textHasMetadata = false
+        private var textMetadata: JsonObject? = null
         private var reasoningId: String? = null
-        private var reasoningHasMetadata = false
+        private var reasoningMetadata: JsonObject? = null
         private var imageId: String? = null
-        private val openToolIds = linkedSetOf<String>()
+        private var imageMetadata: JsonObject? = null
+        private val openToolMetadata = linkedMapOf<String, JsonObject?>()
 
         fun append(message: UIMessage, responseId: String): List<StreamChunk> = buildList {
             val imageCount = message.parts.count { it is UIMessagePart.Image }
@@ -188,35 +193,62 @@ internal class GoogleStreamDecoder(
                             addAll(closeReasoning())
                             addAll(closeImage())
                             addAll(closeTools())
+                            if (part.metadata.hasGoogleThoughtSignature || textMetadata.hasGoogleThoughtSignature) {
+                                addAll(closeText())
+                            }
                             val id = textId ?: nextId(responseId, "text").also {
                                 textId = it
+                                textMetadata = part.metadata
                                 add(StreamChunk.TextStart(it, part.metadata))
                             }
-                            if (part.metadata != null) textHasMetadata = true
-                            add(StreamChunk.TextDelta(id, part.text, part.metadata))
+                            add(StreamChunk.TextDelta(id, part.text))
                         }
 
-                        else -> part.metadata?.let { addAll(appendStandaloneMetadata(it, responseId)) }
+                        part.metadata.hasGoogleThoughtSignature ->
+                            addAll(appendStandaloneMetadata(checkNotNull(part.metadata), responseId))
+
+                        else -> Unit
                     }
-                    is UIMessagePart.Reasoning -> if (part.reasoning.isNotEmpty() || part.metadata != null) {
+                    is UIMessagePart.Reasoning -> if (part.reasoning.isNotEmpty() ||
+                        part.metadata.hasGoogleThoughtSignature) {
                         addAll(closeText())
                         addAll(closeImage())
                         addAll(closeTools())
+                        if (part.metadata.hasGoogleThoughtSignature || reasoningMetadata.hasGoogleThoughtSignature) {
+                            addAll(closeReasoning())
+                        }
                         val id = reasoningId ?: nextId(responseId, "reasoning").also {
                             reasoningId = it
+                            reasoningMetadata = part.metadata
                             add(StreamChunk.ReasoningStart(it, part.metadata))
                         }
-                        if (part.metadata != null) reasoningHasMetadata = true
-                        add(StreamChunk.ReasoningDelta(id, part.reasoning, part.metadata))
+                        add(StreamChunk.ReasoningDelta(id, part.reasoning))
                     }
                     is UIMessagePart.Tool -> {
                         addAll(closeText())
                         addAll(closeReasoning())
                         addAll(closeImage())
                         val id = part.toolCallId.ifBlank { nextId(responseId, "tool") }
-                        if (openToolIds.add(id)) add(StreamChunk.ToolCallStart(id, part.toolName, part.metadata))
-                        if (part.input.isNotEmpty()) {
-                            add(StreamChunk.ToolCallDelta(id, inputDelta = part.input, metadata = part.metadata))
+                        if (id !in openToolMetadata) {
+                            openToolMetadata[id] = part.metadata
+                            add(StreamChunk.ToolCallStart(id, part.toolName, part.metadata))
+                            if (part.input.isNotEmpty()) {
+                                add(StreamChunk.ToolCallDelta(id, inputDelta = part.input))
+                            }
+                        } else {
+                            val previous = openToolMetadata[id]
+                            val incoming = part.metadata?.filterKeys {
+                                it != GOOGLE_RESPONSE_ID && it != GOOGLE_PART_INDEX
+                            }
+                            val merged = if (!incoming.isNullOrEmpty()) {
+                                val updated = JsonObject(previous.orEmpty() + incoming)
+                                updated.takeIf { it != previous }?.also { openToolMetadata[id] = it }
+                            } else {
+                                null
+                            }
+                            if (part.input.isNotEmpty() || merged != null) {
+                                add(StreamChunk.ToolCallDelta(id, inputDelta = part.input, metadata = merged))
+                            }
                         }
                     }
                     is UIMessagePart.ServerTool -> {
@@ -254,13 +286,17 @@ internal class GoogleStreamDecoder(
                         if (imageCount > 1 && emittedImages > 0) addAll(closeImage())
                         val id = imageId ?: nextId(responseId, "image").also {
                             imageId = it
+                            imageMetadata = part.metadata
                             add(StreamChunk.ImageStart(
                                 id = it,
                                 mimeType = part.url.substringAfter("data:").substringBefore(";base64,"),
                                 metadata = part.metadata,
                             ))
                         }
-                        add(StreamChunk.ImageDelta(id, part.url.substringAfter(";base64,", part.url), part.metadata))
+                        val signedMetadata = part.metadata?.get("thoughtSignature")?.let { signature ->
+                            JsonObject(imageMetadata.orEmpty() + ("thoughtSignature" to signature))
+                        }
+                        add(StreamChunk.ImageDelta(id, part.url.substringAfter(";base64,", part.url), signedMetadata))
                         emittedImages++
                     }
                     else -> Unit
@@ -285,14 +321,14 @@ internal class GoogleStreamDecoder(
             val currentText = textId
             val currentReasoning = reasoningId
             when {
-                currentText != null && !textHasMetadata -> {
-                    textHasMetadata = true
-                    add(StreamChunk.TextDelta(currentText, "", metadata))
+                currentText != null && !textMetadata.hasGoogleThoughtSignature -> {
+                    textMetadata = JsonObject(metadata + textMetadata.orEmpty())
+                    add(StreamChunk.TextDelta(currentText, "", textMetadata))
                 }
 
-                currentReasoning != null && !reasoningHasMetadata -> {
-                    reasoningHasMetadata = true
-                    add(StreamChunk.ReasoningDelta(currentReasoning, "", metadata))
+                currentReasoning != null && !reasoningMetadata.hasGoogleThoughtSignature -> {
+                    reasoningMetadata = JsonObject(metadata + reasoningMetadata.orEmpty())
+                    add(StreamChunk.ReasoningDelta(currentReasoning, "", reasoningMetadata))
                 }
 
                 else -> {
@@ -302,7 +338,7 @@ internal class GoogleStreamDecoder(
                     addAll(closeTools())
                     val id = nextId(responseId, "text")
                     textId = id
-                    textHasMetadata = true
+                    textMetadata = metadata
                     add(StreamChunk.TextStart(id, metadata))
                 }
             }
@@ -310,20 +346,21 @@ internal class GoogleStreamDecoder(
 
         private fun closeText() = textId?.let {
             textId = null
-            textHasMetadata = false
+            textMetadata = null
             listOf(StreamChunk.TextEnd(it))
         }.orEmpty()
         private fun closeReasoning() = reasoningId?.let {
             reasoningId = null
-            reasoningHasMetadata = false
+            reasoningMetadata = null
             listOf(StreamChunk.ReasoningEnd(it))
         }.orEmpty()
         private fun closeImage() = imageId?.let {
             imageId = null
+            imageMetadata = null
             listOf(StreamChunk.ImageEnd(it))
         }.orEmpty()
-        private fun closeTools() = openToolIds.toList().map { StreamChunk.ToolCallEnd(it) }.also {
-            openToolIds.clear()
+        private fun closeTools() = openToolMetadata.keys.toList().map { StreamChunk.ToolCallEnd(it) }.also {
+            openToolMetadata.clear()
         }
         private fun nextId(responseId: String, kind: String): String =
             "$responseId:$kind-${++sequence}"

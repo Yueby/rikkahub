@@ -452,7 +452,8 @@ class ConversationSessionTest {
         val failure = IllegalStateException("connection lost")
         val result = runCatching {
             flow {
-                emit(partialReply())
+                val reply = partialReply()
+                emit(reply.copy(parts = reply.parts + UIMessagePart.Image("data:image/png;base64,invalid!")))
                 throw failure
             }.onCompletion {
                 session.finishGeneration()
@@ -463,7 +464,9 @@ class ConversationSessionTest {
         assertSame(failure, result.exceptionOrNull())
         val reopened = ConversationSession(id, Conversation.ofId(id), this, FakeConversationStore(), {})
         reopened.initialize(load = { store.persisted })
+        assertFalse(reopened.state.value.currentMessages.single().hasBase64Part())
         val parts = reopened.state.value.currentMessages.single().parts
+        assertEquals(3, parts.size)
         assertEquals("thinking so far", (parts[0] as UIMessagePart.Reasoning).reasoning)
         assertNotNull((parts[0] as UIMessagePart.Reasoning).finishedAt)
         assertEquals(UIMessagePart.Text("partial reply"), parts[1])
@@ -480,13 +483,16 @@ class ConversationSessionTest {
         session.initialize(load = { store.persisted })
         val saving = CompletableDeferred<Unit>()
         val allowSave = CompletableDeferred<Unit>()
+        val savedImage = UIMessagePart.Image("file:///upload/preview.png")
+        store.saveImage = { savedImage.url }
         store.beforeWrite = {
             saving.complete(Unit)
             allowSave.await()
         }
         val generation = launch(start = CoroutineStart.UNDISPATCHED) {
             flow {
-                emit(partialReply())
+                val reply = partialReply()
+                emit(reply.copy(parts = reply.parts + UIMessagePart.Image("data:image/png;base64,AQID")))
                 awaitCancellation()
             }.onCompletion {
                 session.finishGeneration()
@@ -505,7 +511,40 @@ class ConversationSessionTest {
         val persisted = store.persisted!!
         assertEquals(session.state.value, persisted)
         assertEquals("partial reply", (persisted.currentMessages.single().parts[1] as UIMessagePart.Text).text)
+        assertEquals(savedImage, persisted.currentMessages.single().parts.last())
+        assertFalse(persisted.currentMessages.single().hasBase64Part())
         session.cleanup()
+    }
+
+    @Test
+    fun `intermediate flush localizes tool images without overwriting a newer stream update`() = runBlocking {
+        val id = Uuid.random()
+        val store = FakeConversationStore(Conversation.ofId(id))
+        val session = ConversationSession(id, Conversation.ofId(id), this, store, {})
+        session.initialize(load = { store.persisted })
+        val localizing = CompletableDeferred<Unit>()
+        val allowSave = CompletableDeferred<Unit>()
+        val savedImage = UIMessagePart.Image("file:///upload/result.png")
+        store.saveImage = {
+            localizing.complete(Unit)
+            allowSave.await()
+            savedImage.url
+        }
+        val reply = partialReply()
+        val tool = (reply.parts.last() as UIMessagePart.Tool).copy(
+            output = listOf(UIMessagePart.Image("data:image/png;base64,AQID")),
+        )
+        val checkpoint = reply.copy(parts = reply.parts.dropLast(1) + tool)
+        session.update { it.updateCurrentMessages(listOf(checkpoint)) }
+        val flush = launch(start = CoroutineStart.UNDISPATCHED) { session.flush() }
+        localizing.await()
+        val newer = checkpoint.copy(parts = checkpoint.parts + UIMessagePart.Text("more output"))
+        session.update { it.updateCurrentMessages(listOf(newer)) }
+        allowSave.complete(Unit)
+        flush.join()
+        val persisted = store.persisted!!.currentMessages.single()
+        assertEquals(listOf(savedImage), (persisted.parts.last() as UIMessagePart.Tool).output)
+        assertEquals(newer, session.state.value.currentMessages.single())
     }
 
     private fun partialReply() = UIMessage(
