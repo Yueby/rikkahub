@@ -60,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -517,6 +518,14 @@ private fun ModelList(
     var warningExpanded by rememberSaveable(providerSetting.id.toString()) { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
+    LaunchedEffect(missingModels.isNotEmpty()) {
+        if (missingModels.isNotEmpty() &&
+            lazyListState.firstVisibleItemIndex <= 1 &&
+            lazyListState.firstVisibleItemScrollOffset == 0
+        ) {
+            lazyListState.scrollToItem(0)
+        }
+    }
     val reorderableLazyListState = rememberReorderableLazyListState(lazyListState) { from, to ->
         val fromIndex = providerSetting.models.indexOfFirst { it.id == from.key }
         val toIndex = providerSetting.models.indexOfFirst { it.id == to.key }

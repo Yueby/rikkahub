@@ -370,23 +370,31 @@ private fun McpCommonOptionsConfigure(
 
         HorizontalDivider()
 
-        FormItem(
-            label = { Text(stringResource(R.string.setting_mcp_page_forward_instructions)) },
-            description = { Text(stringResource(R.string.setting_mcp_page_forward_instructions_desc)) },
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(stringResource(R.string.setting_mcp_page_forward_instructions))
-                Spacer(Modifier.weight(1f))
-                Switch(
-                    checked = config.commonOptions.forwardInstructions,
-                    onCheckedChange = { forward ->
-                        update(config.clone(commonOptions = config.commonOptions.copy(forwardInstructions = forward)))
-                    },
+                Text(
+                    text = stringResource(R.string.setting_mcp_page_forward_instructions),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = stringResource(R.string.setting_mcp_page_forward_instructions_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Switch(
+                checked = config.commonOptions.forwardInstructions,
+                onCheckedChange = { forward ->
+                    update(config.clone(commonOptions = config.commonOptions.copy(forwardInstructions = forward)))
+                },
+            )
         }
 
         HorizontalDivider()

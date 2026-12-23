@@ -235,11 +235,13 @@ private fun AssistantPromptContent(
         }
 
         CardGroup {
-            formItem {
+            formItem(
+                headlineContent = { Text(stringResource(R.string.assistant_page_compress_prompt)) },
+                supportingContent = { Text(stringResource(R.string.assistant_page_compress_prompt_hint)) },
+            ) {
                 OutlinedTextField(
                     value = assistant.compressPrompt,
                     onValueChange = { onUpdate(assistant.copy(compressPrompt = it)) },
-                    label = { Text(stringResource(R.string.assistant_page_compress_prompt)) },
                     placeholder = { Text(stringResource(R.string.assistant_page_compress_prompt_hint)) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 4,
