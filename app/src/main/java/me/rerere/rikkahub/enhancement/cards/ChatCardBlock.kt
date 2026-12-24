@@ -30,10 +30,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -82,6 +86,7 @@ import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Eye
 import me.rerere.hugeicons.stroke.Moon02
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.hugeicons.stroke.View
@@ -329,6 +334,7 @@ internal fun ChatCardBlock(
     val bodyInstance = remember(bodyMode) { Any() }
     val cardTitle = piece.localizedTitle()
     val titleTooltipState = rememberTooltipState()
+    var menuExpanded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Surface(
@@ -388,50 +394,80 @@ internal fun ChatCardBlock(
                         )
                     }
                 }
-                IconButton(
-                    onClick = {
-                        reloadEpoch++
-                        reloadRequested = true
-                        source = false
-                        expanded = true
-                    },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Refresh03,
-                        contentDescription = stringResource(R.string.ex_card_reload),
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        source = !source
-                        expanded = true
-                    },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = if (source) HugeIcons.View else HugeIcons.Code,
-                        contentDescription = if (source) stringResource(R.string.ex_card_return_to_preview) else stringResource(R.string.ex_card_view_source),
-                        modifier = Modifier.size(18.dp),
-                        tint = if (source) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                IconButton(
-                    onClick = { fullscreen = true },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Eye,
-                        contentDescription = stringResource(R.string.ex_card_fullscreen),
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.MoreVertical,
+                            contentDescription = stringResource(R.string.more_options),
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenuPopup(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 1)) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.ex_card_fullscreen)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    fullscreen = true
+                                },
+                                shape = MenuDefaults.itemShape(index = 0, count = 3).shape,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = HugeIcons.Eye,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (source) R.string.ex_card_return_to_preview else R.string.ex_card_view_source,
+                                        ),
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    source = !source
+                                    expanded = true
+                                },
+                                shape = MenuDefaults.itemShape(index = 1, count = 3).shape,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (source) HugeIcons.View else HugeIcons.Code,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.ex_card_reload)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    reloadEpoch++
+                                    reloadRequested = true
+                                    source = false
+                                    expanded = true
+                                },
+                                shape = MenuDefaults.itemShape(index = 2, count = 3).shape,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = HugeIcons.Refresh03,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
                 }
                 IconButton(
                     onClick = { expanded = !expanded },
