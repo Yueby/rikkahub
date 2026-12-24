@@ -20,9 +20,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +55,7 @@ import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Code
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.stroke.View
@@ -70,6 +75,7 @@ internal fun CardFullscreenDialog(
     var reloadEpoch by rememberSaveable(cardKey.contentHash) { mutableIntStateOf(0) }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var exporting by remember { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Dialog(
@@ -139,58 +145,104 @@ internal fun CardFullscreenDialog(
                                 )
                             }
                         }
-                        if (!source) {
+                        Box {
                             IconButton(
-                                enabled = webView != null && !exporting,
-                                onClick = {
-                                    webView?.let { preview ->
-                                        exporting = true
-                                        scope.launch {
-                                            try {
-                                                val image = captureWebViewToPng(context, preview, title)
-                                                shareCardImage(context, image)
-                                            } catch (error: CancellationException) {
-                                                throw error
-                                            } catch (_: Exception) {
-                                                Toast.makeText(context, R.string.ex_card_share_image_failed, Toast.LENGTH_SHORT).show()
-                                            } finally {
-                                                exporting = false
-                                            }
-                                        }
-                                    }
-                                },
+                                enabled = !exporting,
+                                onClick = { menuExpanded = true },
                             ) {
                                 if (exporting) {
                                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                                 } else {
-                                    Icon(HugeIcons.Share04, stringResource(R.string.ex_card_share_image), Modifier.size(20.dp))
+                                    Icon(
+                                        imageVector = HugeIcons.MoreVertical,
+                                        contentDescription = stringResource(R.string.more_options),
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
-                        }
-                        IconButton(
-                            onClick = {
-                                reloadEpoch++
-                                source = false
-                            },
-                        ) {
-                            Icon(
-                                imageVector = HugeIcons.Refresh03,
-                                contentDescription = stringResource(R.string.ex_card_reload),
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = { source = !source }) {
-                            Icon(
-                                imageVector = if (source) HugeIcons.View else HugeIcons.Code,
-                                contentDescription = if (source) stringResource(R.string.ex_card_return_to_preview) else stringResource(R.string.ex_card_view_source),
-                                modifier = Modifier.size(20.dp),
-                                tint = if (source) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
+                            DropdownMenuPopup(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                            ) {
+                                val itemCount = if (!source) 3 else 2
+                                var itemIndex = 0
+                                DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 1)) {
+                                    if (!source) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.ex_card_share_image)) },
+                                            enabled = webView != null && !exporting,
+                                            onClick = {
+                                                menuExpanded = false
+                                                webView?.let { preview ->
+                                                    exporting = true
+                                                    scope.launch {
+                                                        try {
+                                                            val image = captureWebViewToPng(context, preview, title)
+                                                            shareCardImage(context, image)
+                                                        } catch (error: CancellationException) {
+                                                            throw error
+                                                        } catch (_: Exception) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                R.string.ex_card_share_image_failed,
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        } finally {
+                                                            exporting = false
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            shape = MenuDefaults.itemShape(index = itemIndex++, count = itemCount).shape,
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = HugeIcons.Share04,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (source) R.string.ex_card_return_to_preview else R.string.ex_card_view_source,
+                                                ),
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            source = !source
+                                        },
+                                        shape = MenuDefaults.itemShape(index = itemIndex++, count = itemCount).shape,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (source) HugeIcons.View else HugeIcons.Code,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.ex_card_reload)) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            reloadEpoch++
+                                            source = false
+                                        },
+                                        shape = MenuDefaults.itemShape(index = itemIndex, count = itemCount).shape,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = HugeIcons.Refresh03,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
                         }
                         IconButton(onClick = onDismiss) {
                             Icon(
