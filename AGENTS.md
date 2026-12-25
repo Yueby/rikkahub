@@ -111,3 +111,8 @@ App 有一个 `distribution` 维度的 product flavor：`github`（默认）和 
 
 - Git commit 信息、PR 标题与描述、Release 发布说明默认使用中文。
 - Commit 保留 Conventional Commits 英文类型前缀配中文描述（例如 `feat(cards): ...`、`fix(cards): ...`、`chore(release): 升级版本号至 ...`），以便 `.github/workflows/ex-release.yml` 自动分类生成中文发布说明。
+
+## Upstream Issue Tracking (RikkaHub Ex)
+
+- 在调研上游 `rikkahub/rikkahub` Issues、筛选候选需求或规划新特性前，必须先查阅 `docs/ex-implemented-issues.md`，避免重复提议或重复实现 RikkaHub Ex 已完成、已等价覆盖或已明确撤回/排除的 Issue。
+- 每次完成对应上游 Issue 的功能/修复，或明确决定撤回/暂不纳入某个上游 Issue 后，应同步更新 `docs/ex-implemented-issues.md`。
