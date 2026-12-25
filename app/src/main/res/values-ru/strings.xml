@@ -238,6 +238,7 @@
   <string name="chat_message_add_favorite">Добавить в избранное</string>
   <string name="chat_message_remove_favorite">Удалить из избранного</string>
   <string name="chat_message_quote">Цитировать</string>
+  <string name="chat_message_quote_and_ask">Цитировать и спросить</string>
   <string name="chat_message_remove_quote">Удалить цитату</string>
   <string name="chat_message_tool_approve">Одобрить</string>
   <string name="chat_message_tool_ask_questions">Задать %d вопросов</string>
@@ -2113,6 +2114,7 @@
   <string name="ex_card_view_source">Исходный код</string>
   <string name="ex_card_close_fullscreen">Выйти из полноэкранного режима</string>
   <string name="ex_card_title">HTML-карточка</string>
+  <string name="ex_card_svg_title">SVG-карточка</string>
   <string name="ex_card_confirm_message">Отправить сообщение из карточки?</string>
   <string name="ex_card_message_source">Из «%1$s»</string>
   <string name="ex_card_move_to_input">Перенести в поле ввода</string>

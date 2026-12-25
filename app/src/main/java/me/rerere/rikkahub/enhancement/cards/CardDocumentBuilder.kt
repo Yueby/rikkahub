@@ -13,6 +13,7 @@ data class CardTheme(val dark: Boolean, val colors: Map<String, String>) {
 
 object CardDocumentBuilder {
     const val ORIGIN = "https://cards.rikkahub-ex.invalid/"
+    private val xmlDeclaration = Regex("""^[\s\uFEFF]*<\?xml(?=\s)[\s\S]*?\?>""", RegexOption.IGNORE_CASE)
     private val doctype = Regex("""^\s*<!doctype\s+html[^>]*>""", RegexOption.IGNORE_CASE)
     private val root = Regex("""^\s*<html(?=\s|>)(?:[^>"']|"[^"]*"|'[^']*')*>""", RegexOption.IGNORE_CASE)
     private val head = Regex("""^\s*<head(?=\s|>)(?:[^>"']|"[^"]*"|'[^']*')*>""", RegexOption.IGNORE_CASE)
@@ -32,7 +33,7 @@ object CardDocumentBuilder {
             "style-src 'unsafe-inline'$https; img-src data: blob:$https; " +
             "font-src data:$https; media-src data: blob:; connect-src 'none'; " +
             "frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"
-        val withoutDoctype = doctype.replaceFirst(html.trimStart('\uFEFF'), "")
+        val withoutDoctype = doctype.replaceFirst(xmlDeclaration.replaceFirst(html.trimStart('\uFEFF'), ""), "")
         val htmlTag = root.find(withoutDoctype)
         val document = if (htmlTag == null) {
             withoutDoctype
@@ -56,6 +57,8 @@ object CardDocumentBuilder {
                     ":where(body){margin:0;padding:0;max-width:100%;overflow-x:auto;display:flow-root;" +
                     "background:transparent;color:var(--md-on-surface);" +
                     "font-family:system-ui,-apple-system,Roboto,sans-serif}" +
+                    ":where(body > svg[viewBox]){display:block;max-width:100%;height:auto;margin:0 auto}" +
+                    ":where(body > svg:not([viewBox])){display:block;margin:0 auto}" +
                     ":where(a){color:var(--md-primary)}" +
                     ":where(hr){border:none;border-top:1px solid var(--md-outline-variant)}" +
                     ":where(code,pre){background:var(--md-surface-container-high);color:var(--md-on-surface);border-radius:6px}" +

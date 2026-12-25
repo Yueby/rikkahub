@@ -240,6 +240,7 @@
   <string name="chat_message_add_favorite">Add Favorite</string>
   <string name="chat_message_remove_favorite">Remove Favorite</string>
   <string name="chat_message_quote">Quote</string>
+  <string name="chat_message_quote_and_ask">Quote &amp; ask</string>
   <string name="chat_message_remove_quote">Remove quote</string>
   <string name="chat_message_tool_approve">Approve</string>
   <string name="chat_message_tool_ask_questions">Ask %d questions</string>
@@ -2113,6 +2114,7 @@
   <string name="ex_card_view_source">View source</string>
   <string name="ex_card_close_fullscreen">Close full screen</string>
   <string name="ex_card_title">HTML card</string>
+  <string name="ex_card_svg_title">SVG card</string>
   <string name="ex_card_confirm_message">Send card message?</string>
   <string name="ex_card_message_source">From “%1$s”</string>
   <string name="ex_card_move_to_input">Move to chat input</string>

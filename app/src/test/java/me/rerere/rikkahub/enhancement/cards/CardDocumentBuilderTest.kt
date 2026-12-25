@@ -12,6 +12,20 @@ class CardDocumentBuilderTest {
     private val theme = CardTheme(true, mapOf("--md-surface" to "#111111"))
 
     @Test
+    fun dropsLeadingXmlDeclarationAndStylesTopLevelSvg() {
+        val svg = "<svg viewBox='0 0 10 10'><circle r='5'/></svg>"
+        val result = CardDocumentBuilder.build(" \n\uFEFF\t<?XML version='1.0'?>\n$svg", theme, false)
+
+        assertTrue(result.startsWith("<!DOCTYPE html>"))
+        assertFalse(result.contains("<?xml", ignoreCase = true))
+        assertTrue(result.contains(svg))
+        assertTrue(
+            result.contains(":where(body > svg[viewBox]){display:block;max-width:100%;height:auto;margin:0 auto}")
+        )
+        assertTrue(result.contains(":where(body > svg:not([viewBox])){display:block;margin:0 auto}"))
+    }
+
+    @Test
     fun readsLiveMediaMatchesAndUpdatesRetentionWithSubscriptions() = runTest {
         val html = CardDocumentBuilder.build("<div>Card</div>", theme, false)
         val runtime = html.substringAfter("<script>").substringBefore("</script>")

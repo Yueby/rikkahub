@@ -458,6 +458,7 @@ private fun MessagePartsBlock(
                                         assistant = assistant,
                                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
                                         messageDepth = messageDepth,
+                                        onQuoteText = onQuoteText,
                                     )
                                 }
                             }
@@ -684,7 +685,7 @@ private fun MessagePartsBlock(
                         }
 
                         // Markdown 由 BetterText 渲染，要用它自己的选择容器；生成中也可以选择
-                        SelectableContent {
+                        SelectableContent(onQuoteSelection = onQuoteText) {
                             textContent()
                         }
                     }

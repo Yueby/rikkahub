@@ -220,6 +220,7 @@
   <string name="chat_message_add_favorite">Zu Favoriten hinzufügen</string>
   <string name="chat_message_remove_favorite">Aus Favoriten entfernen</string>
   <string name="chat_message_quote">Zitieren</string>
+  <string name="chat_message_quote_and_ask">Zitieren &amp; fragen</string>
   <string name="chat_message_remove_quote">Zitat entfernen</string>
   <string name="chat_message_tool_approve">Genehmigen</string>
   <string name="chat_message_tool_ask_questions">%d Fragen stellen</string>
@@ -2111,6 +2112,7 @@
   <string name="ex_card_view_source">Quelltext anzeigen</string>
   <string name="ex_card_close_fullscreen">Vollbild schließen</string>
   <string name="ex_card_title">HTML-Karte</string>
+  <string name="ex_card_svg_title">SVG-Karte</string>
   <string name="ex_card_confirm_message">Kartennachricht senden?</string>
   <string name="ex_card_message_source">Von „%1$s“</string>
   <string name="ex_card_move_to_input">Ins Chat-Eingabefeld verschieben</string>

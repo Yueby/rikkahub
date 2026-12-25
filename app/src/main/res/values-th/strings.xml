@@ -200,6 +200,7 @@
   <string name="chat_message_add_favorite">เพิ่มในรายการโปรด</string>
   <string name="chat_message_remove_favorite">นำออกจากรายการโปรด</string>
   <string name="chat_message_quote">อ้างอิง</string>
+  <string name="chat_message_quote_and_ask">อ้างอิงและถาม</string>
   <string name="chat_message_remove_quote">นำข้อความอ้างอิงออก</string>
   <string name="chat_message_tool_approve">อนุมัติ</string>
   <string name="chat_message_tool_ask_questions">ถาม %d คำถาม</string>
@@ -2113,6 +2114,7 @@
   <string name="ex_card_view_source">ดูซอร์ส</string>
   <string name="ex_card_close_fullscreen">ปิดโหมดเต็มหน้าจอ</string>
   <string name="ex_card_title">การ์ด HTML</string>
+  <string name="ex_card_svg_title">การ์ด SVG</string>
   <string name="ex_card_confirm_message">ส่งข้อความการ์ดหรือไม่</string>
   <string name="ex_card_message_source">จาก “%1$s”</string>
   <string name="ex_card_move_to_input">ย้ายไปยังช่องป้อนข้อความแชท</string>

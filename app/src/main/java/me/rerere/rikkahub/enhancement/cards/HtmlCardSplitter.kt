@@ -6,6 +6,7 @@ sealed interface MessagePiece {
         val html: String,
         val title: String,
         val collapsedByDefault: Boolean = false,
+        val sourceLanguage: String = "html",
     ) : MessagePiece
 }
 
@@ -23,6 +24,11 @@ object HtmlCardSplitter {
     private val rawText = setOf("style", "script", "textarea", "title")
     private val voidTags = setOf("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
     private val cardAttributes = setOf("style", "class", "id")
+    private val svgOpening = Regex("""<svg(?=\s|>|/)""", RegexOption.IGNORE_CASE)
+    private val svgClosing = Regex("""</svg\s*>""", RegexOption.IGNORE_CASE)
+    private val svgGraphics = setOf(
+        "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "g", "use", "image", "foreignobject",
+    )
     private val summary = Regex("""^\s*<summary\b[^>]*>([\s\S]*?)</summary\s*>""", RegexOption.IGNORE_CASE)
     private val htmlAttribute = Regex("""([^\s=/<>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?""")
     private val titles = listOf(
@@ -62,13 +68,14 @@ object HtmlCardSplitter {
             val protected = codeCursor.at(start)
             if (protected != null) {
                 cursor = protected.end
-                if (protected.language in setOf("html-card", "rikka-card", "rikka-status") ||
+                val svgFence = protected.language == "svg" || protected.language == "svg-card"
+                if (svgFence || protected.language in setOf("html-card", "rikka-card", "rikka-status") ||
                     autoRender && protected.language in setOf("html", "htm")
                 ) {
                     val html = content.substring(protected.bodyStart, protected.bodyEnd).trim()
-                    if (html.isNotEmpty()) {
+                    if (html.isNotEmpty() && (!svgFence || containsSvgElement(html))) {
                         renderedFence = true
-                        emit(protected.start, cursor, card(html))
+                        emit(protected.start, cursor, card(html, isSvg = svgFence))
                     }
                 }
                 continue
@@ -153,6 +160,7 @@ object HtmlCardSplitter {
                 heading?.groupValues?.get(1)?.let(::readableTitle) ?: inner.first().title,
                 collapsedByDefault = htmlAttribute.findAll(first.value, "<details".length)
                     .none { it.groupValues[1].equals("open", ignoreCase = true) },
+                sourceLanguage = if (inner.size == 1 && inner.first().sourceLanguage == "svg") "svg" else "html",
             )
         }
         if (name == "style" || name == "script") {
@@ -182,25 +190,61 @@ object HtmlCardSplitter {
         val followingExample = index.exampleStarts.binarySearch(start).let { if (it < 0) -it - 1 else it }
         if (index.exampleStarts.getOrNull(followingExample)?.let { it < end } == true) return null
         val html = content.substring(start, end)
-        return if (shouldRenderAsHtmlCard(html)) end to card(html) else null
+        if (!shouldRenderAsHtmlCard(html)) return null
+        val isStandaloneSvg = svgOpening.matchAt(first.value, 0) != null && end == ends[start]
+        return end to card(html, isSvg = isStandaloneSvg)
     }
 
     fun shouldRenderAsHtmlCard(html: String): Boolean {
         var uiCount = 0
         var hasContainer = false
-        for (opening in tag.findAll(html).filterNot { it.value.startsWith("</") }) {
+        var svgDepth = 0
+        for (opening in tag.findAll(html)) {
             val name = opening.name()
+            if (opening.value.startsWith("</")) {
+                if (svgDepth > 0 && svgClosing.matches(opening.value)) svgDepth--
+                continue
+            }
+            val isSvg = name == "svg" && svgOpening.matchAt(opening.value, 0) != null
+            if (isSvg && !opening.value.endsWith("/>")) svgDepth++
+            if (svgDepth > 0 && name in svgGraphics) return true
             if (name == "html" || name in widgets || opening.value.startsWith("<!doctype", true)) return true
             if (name in containers) {
                 hasContainer = true
                 if (htmlAttribute.findAll(opening.value, name.length + 1).any {
-                        it.groupValues[1].lowercase() in cardAttributes && '=' in it.value
+                        val attribute = it.groupValues[1].lowercase()
+                        '=' in it.value && (attribute in cardAttributes || isSvg && attribute == "viewbox")
                     }
                 ) return true
             }
             if (name in nestedUi) uiCount++
         }
         return hasContainer && uiCount >= 4
+    }
+
+    private fun containsSvgElement(html: String): Boolean {
+        var depth = 0
+        var hasCompleteSvg = false
+        var cursor = 0
+        for (match in tag.findAll(html)) {
+            if (match.range.first < cursor) continue
+            val markup = match.value
+            val name = match.name()
+            if (name == "svg" && svgOpening.matchAt(markup, 0) != null) {
+                if (markup.endsWith("/>")) {
+                    if (depth == 0) hasCompleteSvg = true
+                } else {
+                    depth++
+                }
+            } else if (svgClosing.matches(markup)) {
+                if (depth == 0) return false
+                depth--
+                if (depth == 0) hasCompleteSvg = true
+            } else if (name in rawText && !markup.startsWith("</") && !markup.endsWith("/>")) {
+                cursor = rawEnd(html, name, match.range.last + 1) ?: return false
+            }
+        }
+        return hasCompleteSvg && depth == 0
     }
 
     private fun adjacentTag(content: String, end: Int): MatchResult? {
@@ -383,7 +427,11 @@ object HtmlCardSplitter {
 
     private fun MatchResult.name(): String = groupValues[1].lowercase()
 
-    private fun card(html: String) = MessagePiece.HtmlCard(html, title(html) ?: "HTML 卡片")
+    private fun card(html: String, isSvg: Boolean) = MessagePiece.HtmlCard(
+        html = html,
+        title = title(html) ?: if (isSvg) "SVG 卡片" else "HTML 卡片",
+        sourceLanguage = if (isSvg) "svg" else "html",
+    )
 
     private fun title(html: String): String? =
         titles.firstNotNullOfOrNull { it.find(html)?.groupValues?.get(1)?.let(::readableTitle) }

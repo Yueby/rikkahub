@@ -490,10 +490,12 @@ internal fun ChatCardBlock(
                     CardBodyMode.HIDDEN -> Unit
                     CardBodyMode.SOURCE -> CardSource(
                         html = piece.html,
+                        language = piece.sourceLanguage,
                         modifier = Modifier.padding(8.dp),
                     )
                     CardBodyMode.PREVIEW -> CardPreview(
                         html = piece.html,
+                        sourceLanguage = piece.sourceLanguage,
                         cardKey = cardKey,
                         config = config,
                         title = cardTitle,
@@ -516,11 +518,15 @@ internal fun ChatCardBlock(
 
 @Composable
 internal fun MessagePiece.HtmlCard.localizedTitle(): String =
-    if (title == "HTML 卡片") stringResource(R.string.ex_card_title) else title
+    when (title) {
+        "HTML 卡片" -> stringResource(R.string.ex_card_title)
+        "SVG 卡片" -> stringResource(R.string.ex_card_svg_title)
+        else -> title
+    }
 
 @Composable
-internal fun CardSource(html: String, modifier: Modifier = Modifier) {
-    HighlightCodeBlock(code = html, language = "html", modifier = modifier.fillMaxWidth(), allowPreview = false)
+internal fun CardSource(html: String, language: String = "html", modifier: Modifier = Modifier) {
+    HighlightCodeBlock(code = html, language = language, modifier = modifier.fillMaxWidth(), allowPreview = false)
 }
 
 @Composable
@@ -537,6 +543,7 @@ internal fun CardPreview(
     messageDepth: Int = 0,
     onRequestExpand: () -> Unit = {},
     onWebViewChanged: ((WebView?) -> Unit)? = null,
+    sourceLanguage: String = "html",
 ) {
     val runtime = LocalCardRuntime.current ?: remember(config.allowExternalResources) {
         CardRuntime(hasListHost = false)
@@ -674,7 +681,7 @@ internal fun CardPreview(
                             }
                         }
                     }
-                    CardSource(html)
+                    CardSource(html, language = sourceLanguage)
                 }
             }
 
