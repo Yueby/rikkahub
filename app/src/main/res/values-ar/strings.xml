@@ -268,6 +268,7 @@
   <string name="chat_message_add_favorite">إضافة إلى المفضلة</string>
   <string name="chat_message_remove_favorite">إزالة من المفضلة</string>
   <string name="chat_message_quote">اقتباس</string>
+  <string name="chat_message_quote_and_ask">اقتباس وسؤال</string>
   <string name="chat_message_remove_quote">إزالة الاقتباس</string>
   <string name="chat_message_tool_approve">موافقة</string>
   <string name="chat_message_tool_ask_questions">اطرح %d أسئلة</string>
@@ -2111,6 +2112,7 @@
   <string name="ex_card_view_source">عرض المصدر</string>
   <string name="ex_card_close_fullscreen">إغلاق وضع ملء الشاشة</string>
   <string name="ex_card_title">بطاقة HTML</string>
+  <string name="ex_card_svg_title">بطاقة SVG</string>
   <string name="ex_card_confirm_message">هل تريد إرسال رسالة البطاقة؟</string>
   <string name="ex_card_message_source">من «%1$s»</string>
   <string name="ex_card_move_to_input">نقل إلى حقل إدخال المحادثة</string>

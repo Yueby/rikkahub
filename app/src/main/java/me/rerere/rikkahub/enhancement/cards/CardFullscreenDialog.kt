@@ -270,11 +270,12 @@ internal fun CardFullscreenDialog(
                                 .verticalScroll(rememberScrollState())
                                 .padding(12.dp),
                         ) {
-                            CardSource(piece.html)
+                            CardSource(piece.html, language = piece.sourceLanguage)
                         }
                     } else {
                         CardPreview(
                             html = piece.html,
+                            sourceLanguage = piece.sourceLanguage,
                             cardKey = cardKey,
                             config = config,
                             fullscreen = true,

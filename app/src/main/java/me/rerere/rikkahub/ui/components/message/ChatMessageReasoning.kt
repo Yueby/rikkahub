@@ -137,6 +137,7 @@ private fun ReasoningContent(
     fadeHeight: Float,
     loading: Boolean,
     messageDepth: Int,
+    onQuoteText: ((String) -> Unit)?,
 ) {
     val isPreview = expandState == ReasoningCardState.Preview
     val fontSizeRatio = LocalSettings.current.displaySetting.fontSizeRatio
@@ -194,7 +195,7 @@ private fun ReasoningContent(
             )
         }
         // Markdown 由 BetterText 渲染，要用它自己的选择容器；生成中也可以选择
-        SelectableContent {
+        SelectableContent(onQuoteSelection = onQuoteText) {
             reasoningContent()
         }
     }
@@ -208,6 +209,7 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
     fadeHeight: Float = 64f,
     collapsedAdaptiveWidth: Boolean = false,
     messageDepth: Int = 0,
+    onQuoteText: ((String) -> Unit)? = null,
 ) {
     // 文本样式默认收起，生成中也不自动展开预览
     val previewWhileLoading = style == ChainOfThoughtStyle.CARD
@@ -271,6 +273,7 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
                 fadeHeight = fadeHeight,
                 loading = loading,
                 messageDepth = messageDepth,
+                onQuoteText = onQuoteText,
             )
         },
     )

@@ -2,8 +2,20 @@ package me.rerere.rikkahub.ui.components.richtext
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.launch
 import me.rerere.bettertext.text.BetterSelectionContainer
+import me.rerere.rikkahub.R
 
 private val LocalInSelectionContainer = staticCompositionLocalOf { false }
 
@@ -15,12 +27,56 @@ private val LocalInSelectionContainer = staticCompositionLocalOf { false }
  * 里层的容器会把文字从外层拿走。
  */
 @Composable
-fun SelectableContent(content: @Composable () -> Unit) {
+fun SelectableContent(
+    onQuoteSelection: ((String) -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     if (LocalInSelectionContainer.current) {
         content()
-    } else {
+        return
+    }
+    val view = LocalView.current
+    val baseClipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val quoteLabel = stringResource(R.string.chat_message_quote_and_ask)
+    val currentOnQuote by rememberUpdatedState(onQuoteSelection)
+    val quoteEnabled = onQuoteSelection != null
+    val quoteClipboard = remember(baseClipboard) { QuoteInterceptingClipboard(baseClipboard) }
+    val toolbar = remember(view, quoteClipboard, scope) {
+        QuoteTextToolbar(view, quoteLabel, quoteEnabled) { triggerCopy, finish ->
+            val consumer: (String?) -> Unit = { selected ->
+                extractQuoteAndClearSelection(
+                    selectedText = selected,
+                    clearSelection = {},
+                    onQuote = { quote -> currentOnQuote?.invoke(quote) },
+                )
+            }
+            quoteClipboard.armNextCopyForQuote(consumer)
+            triggerCopy()
+            finish()
+            scope.launch { quoteClipboard.disarmQuote(consumer) }
+        }
+    }
+    SideEffect {
+        toolbar.quoteLabel = quoteLabel
+        toolbar.quoteEnabled = quoteEnabled
+    }
+    DisposableEffect(toolbar, quoteClipboard) {
+        onDispose {
+            quoteClipboard.clearPendingQuote()
+            toolbar.hide()
+        }
+    }
+    CompositionLocalProvider(
+        LocalClipboard provides quoteClipboard,
+        LocalTextToolbar provides toolbar,
+    ) {
         BetterSelectionContainer {
-            CompositionLocalProvider(LocalInSelectionContainer provides true, content)
+            CompositionLocalProvider(
+                LocalClipboard provides baseClipboard,
+                LocalInSelectionContainer provides true,
+                content = content,
+            )
         }
     }
 }

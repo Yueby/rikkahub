@@ -7,6 +7,81 @@ import org.junit.Test
 
 class HtmlCardSplitterTest {
     @Test
+    fun promotesFencedSvgWithoutEnablingFencedHtml() {
+        val titled = "<svg><title>Chart</title><path d='M0 0'/></svg>"
+        val untitled = "<SVG viewBox='0 0 10 10'/>"
+        assertEquals(
+            MessagePiece.HtmlCard(titled, "Chart", sourceLanguage = "svg"),
+            HtmlCardSplitter.split("```svg\n$titled\n```").single(),
+        )
+        assertEquals(
+            MessagePiece.HtmlCard(untitled, "SVG 卡片", sourceLanguage = "svg"),
+            HtmlCardSplitter.split("~~~svg-card\n$untitled\n~~~").single(),
+        )
+    }
+
+    @Test
+    fun keepsSvgFencesWithoutAnSvgElementAsMarkdown() {
+        val examples = listOf(
+            "<div class='chart'>example</div>",
+            "<svg-icon></svg-icon>",
+            "<svg><circle/>",
+            "<svg><svg/></svg",
+            "<svg><svg></svg>",
+            "<svg></svg><svg>",
+            "</svg><svg></svg>",
+            "<!-- <svg/> -->",
+            "<script>const example = '<svg/>';</script>",
+        )
+        for (body in examples) {
+            val fenced = "```svg\n$body\n```"
+            assertEquals(
+                listOf(MessagePiece.Markdown(fenced)),
+                HtmlCardSplitter.split(fenced, autoRenderFencedHtml = true)
+            )
+        }
+    }
+
+    @Test
+    fun promotesStandaloneSvgWithAViewBoxOrGraphicElement() {
+        val withViewBox = "<svg viewBox='0 0 10 10'></svg>"
+        val withCircle = "<svg><circle r='5'/></svg>"
+        for (svg in listOf(withViewBox, withCircle)) {
+            assertEquals(
+                MessagePiece.HtmlCard(svg, "SVG 卡片", sourceLanguage = "svg"),
+                HtmlCardSplitter.split(svg).single(),
+            )
+        }
+        assertEquals(
+            MessagePiece.HtmlCard(withCircle, "Diagram", sourceLanguage = "svg"),
+            HtmlCardSplitter.split("<!-- title: Diagram -->\n$withCircle").single(),
+        )
+        val mixedWithScript = "$withViewBox<script>console.log(1)</script>"
+        assertEquals(
+            MessagePiece.HtmlCard(mixedWithScript, "HTML 卡片", sourceLanguage = "html"),
+            HtmlCardSplitter.split(mixedWithScript).single(),
+        )
+    }
+
+    @Test
+    fun detailsUsesSvgSourceLanguageOnlyWhenEveryCardIsSvg() {
+        val svg = "<svg><circle r='5'/></svg>"
+        val html = "<div class='chart'>Legend</div>"
+        assertEquals(
+            MessagePiece.HtmlCard(svg, "Diagram", collapsedByDefault = true, sourceLanguage = "svg"),
+            HtmlCardSplitter.split("<details><summary>Diagram</summary>\n```svg\n$svg\n```\n</details>").single(),
+        )
+        assertEquals(
+            MessagePiece.HtmlCard("$svg\n$svg", "Diagram", sourceLanguage = "html"),
+            HtmlCardSplitter.split("<details open><summary>Diagram</summary>$svg$svg</details>").single(),
+        )
+        assertEquals(
+            MessagePiece.HtmlCard("$svg\n$html", "Diagram"),
+            HtmlCardSplitter.split("<details open><summary>Diagram</summary>$svg$html</details>").single(),
+        )
+    }
+
+    @Test
     fun protectsNestedFencesAndIndentedExamplesBeforeRealCards() {
         val example = "<div class='example'>Sample</div>"
         val card = "<div class='card'>Card</div>"
