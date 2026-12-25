@@ -86,22 +86,22 @@ internal class QuoteInterceptingClipboard(
 
 internal class QuoteTextToolbar(
     private val view: View,
-    quoteLabel: String,
-    quoteEnabled: Boolean = true,
+    initialQuoteLabel: String,
+    initialQuoteEnabled: Boolean = true,
     private val onQuoteRequested: ((triggerCopy: () -> Unit, finish: () -> Unit) -> Unit)?,
 ) : TextToolbar {
     private var actionMode: ActionMode? = null
     private var rect = Rect.Zero
     private var actions = emptyMap<SelectionMenuAction, (() -> Unit)?>()
 
-    var quoteLabel = quoteLabel
+    var quoteLabel = initialQuoteLabel
         set(value) {
             if (field == value) return
             field = value
             actionMode?.invalidate()
         }
 
-    var quoteEnabled = quoteEnabled
+    var quoteEnabled = initialQuoteEnabled
         set(value) {
             if (field == value) return
             field = value
@@ -110,6 +110,19 @@ internal class QuoteTextToolbar(
 
     override val status: TextToolbarStatus
         get() = if (actionMode == null) TextToolbarStatus.Hidden else TextToolbarStatus.Shown
+
+    internal fun currentMenuLabels(resolveLabel: (Int) -> String): Map<SelectionMenuAction, String> = buildMap {
+        actions.forEach { (action, callback) ->
+            if (callback == null) return@forEach
+            if (action == SelectionMenuAction.AUTOFILL && Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
+                return@forEach
+            }
+            put(action, resolveLabel(action.titleRes))
+        }
+        if (quoteEnabled && onQuoteRequested != null && actions[SelectionMenuAction.COPY] != null) {
+            put(SelectionMenuAction.QUOTE, quoteLabel)
+        }
+    }
 
     private val callback = object : ActionMode.Callback2() {
         private var items = emptyList<SelectionMenuItem>()
@@ -120,18 +133,7 @@ internal class QuoteTextToolbar(
         }
 
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
-            val labels = buildMap {
-                actions.forEach { (action, callback) ->
-                    if (callback == null) return@forEach
-                    if (action == SelectionMenuAction.AUTOFILL && Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
-                        return@forEach
-                    }
-                    put(action, view.context.getString(action.titleRes))
-                }
-                if (quoteEnabled && onQuoteRequested != null && actions[SelectionMenuAction.COPY] != null) {
-                    put(SelectionMenuAction.QUOTE, quoteLabel)
-                }
-            }
+            val labels = currentMenuLabels(view.context::getString)
             items = selectionMenuUpdate(items, labels) ?: return false
             menu.clear()
             items.forEach { (action, label) ->

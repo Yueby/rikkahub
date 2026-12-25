@@ -108,4 +108,59 @@ class QuoteTextToolbarTest {
         assertEquals(2, delegateWrites)
         assertEquals(listOf("Quoted snippet"), secondQuoted)
     }
+
+    @Test
+    fun quoteEnabledAndLabelMutationsReflectInActiveMenuLabels() {
+        val toolbar = QuoteTextToolbar(
+            view = nullViewStub(),
+            initialQuoteLabel = "Quote & ask",
+            initialQuoteEnabled = false,
+            onQuoteRequested = { _, _ -> },
+        )
+        // Simulate active copy & select-all callbacks without needing an Android Window
+        val actionsField = QuoteTextToolbar::class.java.getDeclaredField("actions")
+        actionsField.isAccessible = true
+        actionsField.set(
+            toolbar,
+            mapOf(
+                SelectionMenuAction.COPY to {},
+                SelectionMenuAction.SELECT_ALL to {},
+            ),
+        )
+        val resolver: (Int) -> String = { res ->
+            when (res) {
+                android.R.string.copy -> "Copy"
+                android.R.string.selectAll -> "Select all"
+                else -> ""
+            }
+        }
+
+        // Disabled initially (e.g. while streaming)
+        assertEquals(
+            mapOf(
+                SelectionMenuAction.COPY to "Copy",
+                SelectionMenuAction.SELECT_ALL to "Select all",
+            ),
+            toolbar.currentMenuLabels(resolver),
+        )
+
+        // Enabling after streaming finishes must immediately expose Quote & ask
+        toolbar.quoteEnabled = true
+        toolbar.quoteLabel = "引用并提问"
+        assertEquals(
+            mapOf(
+                SelectionMenuAction.COPY to "Copy",
+                SelectionMenuAction.QUOTE to "引用并提问",
+                SelectionMenuAction.SELECT_ALL to "Select all",
+            ),
+            toolbar.currentMenuLabels(resolver),
+        )
+    }
+
+    private fun nullViewStub(): android.view.View {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val allocateInstance = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        return allocateInstance.invoke(theUnsafe, android.view.View::class.java) as android.view.View
+    }
 }
