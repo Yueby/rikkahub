@@ -56,6 +56,7 @@ internal enum class ScrollEdge { NONE, TOP, BOTTOM }
 
 private data class KeepAliveCandidate(
     val key: CardKey,
+    val isProtected: Boolean,
     val inComposition: Boolean,
     val pixelGap: Float,
     val nodeDistance: Int,
@@ -69,6 +70,7 @@ internal class CardPoolManager {
     private val bounds = mutableMapOf<CardKey, VerticalBounds>()
     private val manualPins = LinkedHashSet<CardKey>()
     private val active = mutableStateMapOf<CardKey, Any>()
+    private val sleeping = mutableStateMapOf<CardKey, Boolean>()
     private val mounted = mutableMapOf<CardKey, () -> Unit>()
     private val heights = LinkedHashMap<CardKey, Int>(32, 0.75f, true)
     private val _boundsVersion = MutableStateFlow(0)
@@ -85,6 +87,12 @@ internal class CardPoolManager {
 
     fun isActive(key: CardKey): Boolean = activationOf(key) != null
 
+    val activeCount: Int get() = order.size
+
+    fun isSleeping(key: CardKey): Boolean = sleeping[key] == true
+
+    fun hasPendingCandidates(): Boolean = candidates.keys.any { !isActive(it) && !isSleeping(it) }
+
     fun isDetached(key: CardKey): Boolean = key in detached
 
     val hasDetachedCards: Boolean
@@ -99,6 +107,14 @@ internal class CardPoolManager {
         return reattached || depthChanged
     }
 
+    fun tryActivateImmediately(key: CardKey, limit: Int, depth: Int, scrolling: Boolean): Boolean {
+        registerCandidate(key, depth)
+        if (isActive(key)) return true
+        if (scrolling || activeCount >= limit.coerceIn(1, 4)) return false
+        activate(key)
+        return true
+    }
+
     fun detachCandidate(key: CardKey) {
         candidates.remove(key)
         clearBounds(key)
@@ -106,6 +122,8 @@ internal class CardPoolManager {
         if (isActive(key)) {
             detached.add(key)
             syncHasDetached()
+        } else {
+            sleeping.remove(key)
         }
     }
 
@@ -121,6 +139,7 @@ internal class CardPoolManager {
     fun disposeAll() {
         val keys = (order.toList() + mounted.keys.toList()).distinct()
         candidates.clear()
+        sleeping.clear()
         detached.clear()
         syncHasDetached()
         bounds.clear()
@@ -189,12 +208,16 @@ internal class CardPoolManager {
         activeMessageIds: Set<String>? = null,
         keepAliveNodeDistance: Int = DEFAULT_KEEP_ALIVE_NODE_DISTANCE,
         preserveActiveDuringIme: Boolean = false,
+        protectedNodeId: String? = null,
     ) {
         val cap = limit.coerceIn(1, 4)
         val ordered = candidates.entries.toList().asReversed()
         val visible = if (viewport == null || bounds.isEmpty()) {
             ordered.filter { (key, _) -> visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds }
-                .sortedBy { it.value }
+                .sortedWith(
+                    compareByDescending<Map.Entry<CardKey, Int>> { protectedNodeId != null && it.key.nodeId == protectedNodeId }
+                        .thenBy { it.value },
+                )
         } else {
             manualPins.removeAll { key -> bounds[key]?.overlapWith(viewport) == 0f }
             val hysteresis = viewport.height * 0.08f
@@ -204,6 +227,9 @@ internal class CardPoolManager {
             }.sortedWith(
                 compareByDescending<Map.Entry<CardKey, Int>> { it.key in manualPins }
                     .thenByDescending { (key, _) -> isFullyVisible(bounds[key], viewport) }
+                    .thenByDescending { (key, _) ->
+                        edge != ScrollEdge.TOP && protectedNodeId != null && key.nodeId == protectedNodeId
+                    }
                     .thenBy { (key, _) ->
                         val card = bounds[key]
                         when (edge) {
@@ -251,11 +277,12 @@ internal class CardPoolManager {
                     val isDetachedCard = key in detached
                     if (!inComposition && !isDetachedCard) return@mapNotNull null
 
+                    val isProtected = protectedNodeId != null && key.nodeId == protectedNodeId
                     val cardBounds = bounds[key]
                     val nodeDistance = nodeDistanceOf(key, nodeIndexById, minVisibleIndex, maxVisibleIndex)
 
                     val eligible = when {
-                        preserveActiveDuringIme -> true
+                        isProtected || preserveActiveDuringIme -> true
                         inComposition && keepAliveBounds != null && cardBounds != null ->
                             cardBounds.overlapWith(keepAliveBounds) > 0f
                         nodeDistance != null -> nodeDistance <= keepAliveNodeDistance
@@ -273,6 +300,7 @@ internal class CardPoolManager {
                     }
                     KeepAliveCandidate(
                         key = key,
+                        isProtected = isProtected,
                         inComposition = inComposition,
                         pixelGap = pixelGap,
                         nodeDistance = nodeDistance ?: Int.MAX_VALUE,
@@ -280,7 +308,8 @@ internal class CardPoolManager {
                     )
                 }
                 .sortedWith(
-                    compareByDescending<KeepAliveCandidate> { it.inComposition }
+                    compareByDescending<KeepAliveCandidate> { it.isProtected }
+                        .thenByDescending { it.inComposition }
                         .thenBy { it.pixelGap }
                         .thenBy { it.nodeDistance }
                         .thenByDescending { it.recency },
@@ -293,9 +322,12 @@ internal class CardPoolManager {
             .sortedBy { it.nodeId in visibleNodeIds }
             .forEach(::release)
         desired.filterNot(::isActive).forEach(::activate)
+        candidates.keys.forEach { key ->
+            if (key in desired) sleeping.remove(key) else sleeping[key] = true
+        }
     }
 
-    fun activateManual(key: CardKey, limit: Int, depth: Int) {
+    fun activateManual(key: CardKey, limit: Int, depth: Int, protectedNodeId: String? = null) {
         registerCandidate(key, depth)
         val cap = limit.coerceIn(1, 4)
         manualPins.remove(key)
@@ -303,12 +335,16 @@ internal class CardPoolManager {
         while (manualPins.size > cap) manualPins.remove(manualPins.first())
         if (isActive(key)) touch(key) else activate(key)
         while (order.size > cap) {
-            val victim = order.firstOrNull { it != key && it in detached } ?: order.first()
+            val victim = order.firstOrNull { it in detached && (protectedNodeId == null || it.nodeId != protectedNodeId) }
+                ?: order.firstOrNull { it in detached }
+                ?: order.firstOrNull { it != key && (protectedNodeId == null || it.nodeId != protectedNodeId) }
+                ?: order.first()
             release(victim)
         }
     }
 
     private fun activate(key: CardKey) {
+        sleeping.remove(key)
         order.add(key)
         active[key] = Any()
     }
@@ -333,6 +369,7 @@ internal class CardPoolManager {
         detached.remove(key)
         syncHasDetached()
         active.remove(key)
+        if (key in candidates) sleeping[key] = true else sleeping.remove(key)
         mounted.remove(key)?.invoke()
     }
 
