@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +61,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +82,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import me.rerere.ai.core.MessageRole
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.ArrowDown01
@@ -105,6 +109,8 @@ private class CardRuntime(val hasListHost: Boolean) {
     val viewportBounds: VerticalBounds? get() = viewportBoundsFlow.value
     var settledEdge: ScrollEdge = ScrollEdge.NONE
     var stableViewportHeightPx: Float = 0f
+    var isScrolling: Boolean = false
+    var latestAssistantNodeId: String? = null
     private val retainedCards = mutableMapOf<CardKey, RetainedCard>()
 
     fun peekRetained(
@@ -195,6 +201,14 @@ internal fun HtmlCardHost(
     val topInsetPx by rememberUpdatedState(with(density) { contentPadding.calculateTopPadding().toPx() })
     val bottomInsetPx by rememberUpdatedState(with(density) { contentPadding.calculateBottomPadding().toPx() })
     val latestMessageNodes by rememberUpdatedState(messageNodes)
+    val latestAssistantNodeId = latestMessageNodes.lastOrNull { it.currentMessage.role == MessageRole.ASSISTANT }
+        ?.id?.toString()
+    SideEffect {
+        if (runtime.latestAssistantNodeId != latestAssistantNodeId) {
+            runtime.latestAssistantNodeId = latestAssistantNodeId
+            runtime.pool.scheduleReconcile()
+        }
+    }
     if (listState != null) {
         LaunchedEffect(runtime) {
             runtime.pool.hasDetachedCardsFlow.collectLatest { hasDetached ->
@@ -207,6 +221,7 @@ internal fun HtmlCardHost(
             }
         }
         LaunchedEffect(runtime, listState, maxActiveCards) {
+            runtime.isScrolling = listState.isScrollInProgress
             val scrollFlow = snapshotFlow {
                 val edge = when {
                     !listState.canScrollForward -> ScrollEdge.BOTTOM
@@ -228,6 +243,7 @@ internal fun HtmlCardHost(
                 runtime.pool.boundsVersionFlow,
                 runtime.pool.reconcileVersionFlow,
             ) { scroll, viewport, boundsVersion, reconcileVersion ->
+                runtime.isScrolling = scroll.scrolling
                 ScrollReconcileSnapshot(
                     scrolling = scroll.scrolling,
                     firstItemIndex = scroll.firstItemIndex,
@@ -241,7 +257,11 @@ internal fun HtmlCardHost(
                 )
             }.collectLatest { state ->
                 if (!state.scrolling) {
-                    delay(180L)
+                    if (runtime.pool.hasPendingCandidates() && runtime.pool.activeCount < maxActiveCards.coerceIn(1, 4)) {
+                        withFrameNanos { }
+                    } else {
+                        delay(180L)
+                    }
                     val imeVisible = state.imeBottomPx > 0
                     val viewport = state.viewport
                     if (!imeVisible && viewport != null && viewport.height > 0f) {
@@ -271,6 +291,7 @@ internal fun HtmlCardHost(
                         nodeIndexById = nodeIndexById,
                         activeMessageIds = activeMessageIds,
                         preserveActiveDuringIme = imeVisible,
+                        protectedNodeId = runtime.latestAssistantNodeId,
                     )
                 }
             }
@@ -566,6 +587,15 @@ internal fun CardPreview(
     var attempt by remember(webKey) { mutableIntStateOf(0) }
     var height by remember(webKey, pool) { mutableIntStateOf(pool.height(slotKey) ?: pool.height(cardKey) ?: 132) }
     val activation = pool.activationOf(slotKey)
+    val isSleeping = pool.isSleeping(slotKey)
+    val cap = (LocalConfiguration.current.screenHeightDp * if (fullscreen) 0.86f else 0.65f)
+        .toInt().coerceIn(48, 800)
+    val cachedHeightDp = pool.height(slotKey) ?: pool.height(cardKey)
+    val placeholderHeightModifier = if (cachedHeightDp != null) {
+        Modifier.height(cachedHeightDp.coerceIn(minOf(80, cap), cap).dp)
+    } else {
+        Modifier.heightIn(min = 96.dp)
+    }
     val reportBounds = if (fullscreen) Modifier else Modifier.onGloballyPositioned { coords ->
         if (!lifecycle.disposed && coords.isAttached) {
             // Keep un-clipped bounds so a narrow sliver does not count as the entire card.
@@ -574,17 +604,28 @@ internal fun CardPreview(
         }
     }
 
-    DisposableEffect(runtime, slotKey) {
-        lifecycle.disposed = false
-        if (fullscreen) {
-            pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
-        } else {
-            pool.registerCandidate(slotKey, messageDepth)
+    fun activatePreview() {
+        if (!pool.tryActivateImmediately(slotKey, config.maxActiveCards, messageDepth, runtime.isScrolling)) {
             if (runtime.hasListHost) {
                 pool.scheduleReconcile()
             } else {
-                pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
+                pool.reconcileVisible(
+                    runtime.settledVisibleNodes,
+                    config.maxActiveCards,
+                    runtime.viewportBounds,
+                    runtime.settledEdge,
+                    protectedNodeId = runtime.latestAssistantNodeId,
+                )
             }
+        }
+    }
+
+    DisposableEffect(runtime, slotKey) {
+        lifecycle.disposed = false
+        if (fullscreen) {
+            pool.activateManual(slotKey, config.maxActiveCards, messageDepth, runtime.latestAssistantNodeId)
+        } else {
+            activatePreview()
         }
         onDispose {
             lifecycle.disposed = true
@@ -598,24 +639,18 @@ internal fun CardPreview(
         }
     }
     LaunchedEffect(runtime, slotKey, messageDepth) {
-        if (!fullscreen && !crashed && pool.registerCandidate(slotKey, messageDepth)) {
-            if (runtime.hasListHost) {
-                pool.scheduleReconcile()
-            } else {
-                pool.reconcileVisible(runtime.settledVisibleNodes, config.maxActiveCards, runtime.viewportBounds, runtime.settledEdge)
-            }
-        }
+        if (!fullscreen && !crashed) activatePreview()
     }
     var handledReloadEpoch by remember(runtime, slotKey) { mutableIntStateOf(reloadEpoch) }
     LaunchedEffect(runtime, slotKey, reloadEpoch, reloadRequested) {
         if (reloadRequested || (fullscreen && reloadEpoch != handledReloadEpoch)) {
-            pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
+            pool.activateManual(slotKey, config.maxActiveCards, messageDepth, runtime.latestAssistantNodeId)
             handledReloadEpoch = reloadEpoch
             onReloadHandled()
         }
     }
 
-    val previewSlotToken = remember(crashed, activation) { Any() }
+    val previewSlotToken = remember(crashed, activation, isSleeping) { Any() }
     val previewHostModifier = if (fullscreen && modifier != Modifier) {
         Modifier.fillMaxSize()
     } else {
@@ -663,7 +698,7 @@ internal fun CardPreview(
                                 onClick = {
                                     crashed = false
                                     attempt++
-                                    pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
+                                    pool.activateManual(slotKey, config.maxActiveCards, messageDepth, runtime.latestAssistantNodeId)
                                 },
                                 colors = ButtonDefaults.filledTonalButtonColors(
                                     containerColor = MaterialTheme.colorScheme.error,
@@ -685,67 +720,82 @@ internal fun CardPreview(
                 }
             }
 
+            activation == null && !isSleeping -> {
+                Box(
+                    modifier = modifier.fillMaxWidth().then(placeholderHeightModifier).then(reportBounds),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CardRenderingPill()
+                }
+            }
+
             activation == null -> {
-                Surface(
-                    onClick = {
-                        attempt++
-                        pool.activateManual(slotKey, config.maxActiveCards, messageDepth)
-                    },
+                Box(
                     modifier = modifier
                         .then(reportBounds)
                         .fillMaxWidth()
+                        .then(placeholderHeightModifier)
                         .padding(10.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Surface(
+                        onClick = {
+                            attempt++
+                            pool.activateManual(slotKey, config.maxActiveCards, messageDepth, runtime.latestAssistantNodeId)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
-                        CardGroupIcon(
-                            icon = HugeIcons.Moon02,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.ex_card_sleeping),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            CardGroupIcon(
+                                icon = HugeIcons.Moon02,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
-                            Text(
-                                text = stringResource(R.string.ex_card_wake_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Icon(
-                                    imageVector = HugeIcons.Play,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
+                                Text(
+                                    text = stringResource(R.string.ex_card_sleeping),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = stringResource(R.string.ex_card_wake),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = stringResource(R.string.ex_card_wake_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = HugeIcons.Play,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ex_card_wake),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
                             }
                         }
                     }
@@ -774,8 +824,6 @@ internal fun CardPreview(
                     }
                 }
 
-                val cap = (LocalConfiguration.current.screenHeightDp * if (fullscreen) 0.86f else 0.65f)
-                    .toInt().coerceIn(48, 800)
                 val previewModifier = when {
                     fullscreen && modifier != Modifier -> modifier.fillMaxWidth()
                     fullscreen -> Modifier.fillMaxWidth().height(cap.dp)
@@ -793,141 +841,161 @@ internal fun CardPreview(
                         contentModifier = Modifier.fillMaxSize(),
                     ) {
                         val slot = remember { MountedCard() }
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { viewContext ->
-                                FrameLayout(viewContext).apply {
-                                    val retained = runtime.peekRetained(
-                                        slotKey,
-                                        webKey,
-                                        activation,
-                                        reloadEpoch,
-                                        viewContext,
+                        fun attachOrUpdate(container: FrameLayout) {
+                            val current = slot.retained
+                            val needsAttach = current == null ||
+                                current.card.isDestroyed ||
+                                current.card.view.parent !== container
+                            if (needsAttach) {
+                                val viewContext = container.context
+                                val retained = runtime.peekRetained(
+                                    slotKey,
+                                    webKey,
+                                    activation,
+                                    reloadEpoch,
+                                    viewContext,
+                                )
+                                val entry = if (retained != null) {
+                                    retained.callbacks?.rebind(
+                                        title = { latestTitle },
+                                        actions = {
+                                            latestHostActions?.takeIf { it.conversationId == webKey.conversationId }
+                                        },
+                                        onExpand = { latestExpand() },
                                     )
-                                    val entry = if (retained != null) {
-                                        retained.callbacks?.rebind(
+                                    retained
+                                } else {
+                                    var createdCard: CardWebView? = null
+                                    val callbacks = if (webKey.interaction) {
+                                        CardBridgeCallbackRef(
                                             title = { latestTitle },
                                             actions = {
                                                 latestHostActions?.takeIf { it.conversationId == webKey.conversationId }
                                             },
                                             onExpand = { latestExpand() },
                                         )
-                                        retained.card.resumeForAttach()
-                                        retained
                                     } else {
-                                        var createdCard: CardWebView? = null
-                                        val callbacks = if (webKey.interaction) {
-                                            CardBridgeCallbackRef(
-                                                title = { latestTitle },
-                                                actions = {
-                                                    latestHostActions?.takeIf { it.conversationId == webKey.conversationId }
-                                                },
-                                                onExpand = { latestExpand() },
-                                            )
-                                        } else {
-                                            null
-                                        }
-                                        val bridge = if (callbacks != null) {
-                                            val messagePart = if (fullscreen) {
-                                                cardKey.messagePart.removeSuffix(":fullscreen")
-                                            } else {
-                                                cardKey.messagePart
-                                            }
-                                            CardBridgeDispatcher(
-                                                store = CardStateStore.forContext(viewContext),
-                                                cardStateId = "$messagePart:${slotKey.pieceIndex}",
-                                                cardTitle = { callbacks.title() },
-                                                enableCommunityCompat = webKey.communityCompat,
-                                                actions = {
-                                                    requireNotNull(callbacks.actions()) { "Card interaction is unavailable" }
-                                                },
-                                                onExpand = { callbacks.onExpand() },
-                                                allowExternalResources = config.allowExternalResources,
-                                                consumeRecentUserInteraction = {
-                                                    createdCard?.consumeRecentUserInteraction() == true
-                                                },
-                                                isAttached = { callbacks.attached },
-                                            )
-                                        } else {
-                                            null
-                                        }
-                                        val card = CardWebView(
-                                            viewContext,
-                                            html,
-                                            theme,
-                                            config.allowExternalResources,
-                                            bridge,
-                                            webKey.communityCompat,
-                                        )
-                                        createdCard = card
-                                        val created = RetainedCard(
-                                            webKey = webKey,
-                                            activation = activation,
-                                            reloadEpoch = reloadEpoch,
-                                            card = card,
-                                            callbacks = callbacks,
-                                            onDispose = { runtime.removeRetained(slotKey, it) },
-                                        )
-                                        if (!pool.mount(slotKey, activation, created.dispose)) {
-                                            created.dispose()
-                                            return@apply
-                                        }
-                                        runtime.putRetained(slotKey, created)
-                                        created
+                                        null
                                     }
-                                    slot.retained = entry
-                                    val card = entry.card
+                                    val bridge = if (callbacks != null) {
+                                        val messagePart = if (fullscreen) {
+                                            cardKey.messagePart.removeSuffix(":fullscreen")
+                                        } else {
+                                            cardKey.messagePart
+                                        }
+                                        CardBridgeDispatcher(
+                                            store = CardStateStore.forContext(viewContext),
+                                            cardStateId = "$messagePart:${slotKey.pieceIndex}",
+                                            cardTitle = { callbacks.title() },
+                                            enableCommunityCompat = webKey.communityCompat,
+                                            actions = {
+                                                requireNotNull(callbacks.actions()) { "Card interaction is unavailable" }
+                                            },
+                                            onExpand = { callbacks.onExpand() },
+                                            allowExternalResources = config.allowExternalResources,
+                                            consumeRecentUserInteraction = {
+                                                createdCard?.consumeRecentUserInteraction() == true
+                                            },
+                                            isAttached = { callbacks.attached },
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                    val card = CardWebView(
+                                        viewContext,
+                                        html,
+                                        theme,
+                                        config.allowExternalResources,
+                                        bridge,
+                                        webKey.communityCompat,
+                                    )
+                                    createdCard = card
+                                    val created = RetainedCard(
+                                        webKey = webKey,
+                                        activation = activation,
+                                        reloadEpoch = reloadEpoch,
+                                        card = card,
+                                        callbacks = callbacks,
+                                        onDispose = { runtime.removeRetained(slotKey, it) },
+                                    )
+                                    if (!pool.mount(slotKey, activation, created.dispose)) {
+                                        created.dispose()
+                                        return
+                                    }
+                                    runtime.putRetained(slotKey, created)
+                                    created
+                                }
+                                slot.retained = entry
+                                val card = entry.card
+                                if (card.view.parent !== container) {
                                     (card.view.parent as? ViewGroup)?.removeView(card.view)
-                                    addView(card.view, FrameLayout.LayoutParams(-1, -1))
-                                    onWebViewChanged?.invoke(card.view)
-                                    if (card.height > 0 && card.height != height) {
-                                        height = card.height
-                                        pool.saveHeight(slotKey, card.height)
-                                    }
-                                    if (card.isReady) {
+                                    container.removeAllViews()
+                                    container.addView(card.view, FrameLayout.LayoutParams(-1, -1))
+                                }
+                                if (retained != null) {
+                                    card.resumeForAttach()
+                                }
+                                onWebViewChanged?.invoke(card.view)
+                                if (card.height > 0 && card.height != height) {
+                                    height = card.height
+                                    pool.saveHeight(slotKey, card.height)
+                                }
+                                if (card.isReady) {
+                                    contentReady = true
+                                }
+                                card.onResize = {
+                                    if (!lifecycle.disposed) {
+                                        height = it
+                                        pool.saveHeight(slotKey, it)
                                         contentReady = true
                                     }
-                                    card.onResize = {
-                                        if (!lifecycle.disposed) {
-                                            height = it
-                                            pool.saveHeight(slotKey, it)
-                                            contentReady = true
-                                        }
-                                    }
-                                    card.onTouch = {
-                                        if (!lifecycle.disposed) pool.touch(slotKey)
-                                    }
-                                    card.onCrash = {
-                                        if (!lifecycle.disposed) {
-                                            crashed = true
-                                        }
-                                        pool.unregisterCandidate(slotKey)
-                                    }
                                 }
-                            },
-                            update = {
-                                slot.retained?.card?.let { card ->
-                                    card.heightCapped = fullscreen || height >= cap
-                                    card.applyTheme(theme)
-                                    card.updateHtml(html)
+                                card.onTouch = {
+                                    if (!lifecycle.disposed) pool.touch(slotKey)
                                 }
-                            },
-                            onRelease = {
-                                onWebViewChanged?.invoke(null)
-                                val entry = slot.retained
-                                slot.retained = null
-                                if (entry != null) {
-                                    if (!fullscreen &&
-                                        runtime.hasListHost &&
-                                        pool.isActive(slotKey) &&
-                                        runtime.isCurrentRetained(slotKey, entry)
-                                    ) {
-                                        entry.detachFromHost(onDetachedCrash = { pool.unregisterCandidate(slotKey) })
-                                    } else {
+                                card.onCrash = {
+                                    if (!lifecycle.disposed) {
+                                        crashed = true
+                                    }
+                                    pool.unregisterCandidate(slotKey)
+                                }
+                            }
+                            slot.retained?.card?.let { card ->
+                                card.heightCapped = fullscreen || height >= cap
+                                card.applyTheme(theme)
+                                card.updateHtml(html)
+                            }
+                        }
+                        fun detachFromContainer(container: FrameLayout) {
+                            onWebViewChanged?.invoke(null)
+                            val entry = slot.retained
+                            slot.retained = null
+                            if (entry != null) {
+                                if (!fullscreen &&
+                                    runtime.hasListHost &&
+                                    pool.isActive(slotKey) &&
+                                    runtime.isCurrentRetained(slotKey, entry)
+                                ) {
+                                    entry.detachFromHost(
+                                        expectedParent = container,
+                                        onDetachedCrash = { pool.unregisterCandidate(slotKey) },
+                                    )
+                                } else {
+                                    val parent = entry.card.view.parent as? ViewGroup
+                                    if (parent == null || parent === container) {
                                         pool.unmount(slotKey, entry.dispose)
                                     }
                                 }
+                            }
+                        }
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { viewContext ->
+                                FrameLayout(viewContext).also(::attachOrUpdate)
                             },
+                            update = ::attachOrUpdate,
+                            onReset = ::detachFromContainer,
+                            onRelease = ::detachFromContainer,
                         )
                     }
 
@@ -943,31 +1011,36 @@ internal fun CardPreview(
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(15.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.ex_card_rendering),
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                            }
+                            CardRenderingPill()
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CardRenderingPill() {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(15.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = stringResource(R.string.ex_card_rendering),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
@@ -1016,12 +1089,17 @@ private class RetainedCard(
     val callbacks: CardBridgeCallbackRef?,
     private val onDispose: (RetainedCard) -> Unit,
 ) {
-    fun detachFromHost(onDetachedCrash: () -> Unit) {
+    fun detachFromHost(
+        expectedParent: ViewGroup? = null,
+        onDetachedCrash: () -> Unit,
+    ) {
+        val currentParent = card.view.parent as? ViewGroup
+        if (expectedParent != null && currentParent != null && currentParent !== expectedParent) return
         card.onResize = null
         card.onTouch = null
         card.onCrash = onDetachedCrash
         callbacks?.clearForDetach()
-        card.pauseForDetach()
+        card.pauseForDetach(expectedParent)
     }
 
     val dispose: () -> Unit = {

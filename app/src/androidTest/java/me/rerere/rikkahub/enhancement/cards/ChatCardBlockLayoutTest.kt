@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.enhancement.cards
 
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.layout.Box
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.Text
@@ -28,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -183,6 +188,7 @@ class ChatCardBlockLayoutTest {
         composeRule.waitForIdle()
         val expandedHeight = cardHeightPx
         assertTrue("Expected expanded card height > 0, got $expandedHeight", expandedHeight > 0)
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.ex_card_sleeping)).assertDoesNotExist()
 
         val titleNode = composeRule.onNodeWithText(cardTitle)
         titleNode.performClick()
@@ -238,5 +244,112 @@ class ChatCardBlockLayoutTest {
             collapsedHeight,
             cardHeightPx,
         )
+    }
+
+    @Test
+    fun retainedCardReattachesWebViewAfterScrollingOffscreenAndBack() {
+        val html = """
+            <!doctype html>
+            <html>
+            <body style="margin:0;padding:12px;font-family:sans-serif;">
+              <div style="height:180px;">Retained card body</div>
+            </body>
+            </html>
+        """.trimIndent()
+        val piece = MessagePiece.HtmlCard(
+            html = html,
+            title = "Retained Card",
+            collapsedByDefault = false,
+        )
+        val cardKey = CardKey.of("conv-reattach:node-card:msg-1:0", 0, html)
+        val config = CardRenderConfig(
+            enabled = true,
+            autoRenderFencedHtml = true,
+            maxActiveCards = 3,
+            allowExternalResources = false,
+            enableInteraction = false,
+            enableCommunityCompat = false,
+        )
+        lateinit var listState: LazyListState
+
+        composeRule.setContent {
+            MaterialExpressiveTheme {
+                CompositionLocalProvider(
+                    LocalNavController provides Navigator(mutableListOf()),
+                    LocalSettings provides Settings(),
+                ) {
+                    SharedTransitionLayout {
+                        listState = rememberLazyListState()
+                        HtmlCardHost(
+                            conversationId = "conv-reattach",
+                            allowExternalResources = false,
+                            maxActiveCards = config.maxActiveCards,
+                            listState = listState,
+                        ) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                item(key = "node-card") {
+                                    ChatCardBlock(
+                                        piece = piece,
+                                        cardKey = cardKey,
+                                        config = config,
+                                        messageDepth = 0,
+                                    )
+                                }
+                                items(count = 12, key = { "filler-$it" }) { idx ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(360.dp),
+                                    ) {
+                                        Text("Filler $idx")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            findAttachedWebViews(composeRule.activity.window.decorView).isNotEmpty()
+        }
+        val initialWebView = findAttachedWebViews(composeRule.activity.window.decorView).single()
+
+        // Scroll far off-screen so LazyColumn deactivates/releases the card item while pool keeps it active.
+        composeRule.runOnIdle {
+            runBlocking { listState.scrollToItem(10) }
+        }
+        composeRule.waitForIdle()
+
+        // Scroll back to the card and verify the retained WebView is re-attached to the window (never blank).
+        composeRule.runOnIdle {
+            runBlocking { listState.scrollToItem(0) }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            findAttachedWebViews(composeRule.activity.window.decorView).isNotEmpty()
+        }
+        val reattachedWebView = findAttachedWebViews(composeRule.activity.window.decorView).single()
+        assertTrue("Re-attached WebView must be attached to window", reattachedWebView.isAttachedToWindow)
+        assertTrue("Re-attached WebView must have non-zero height", reattachedWebView.height > 0)
+        assertTrue("Expected retained WebView instance to be reused", reattachedWebView === initialWebView)
+    }
+
+    private fun findAttachedWebViews(root: View): List<WebView> {
+        val result = mutableListOf<WebView>()
+        fun walk(view: View) {
+            if (view is WebView) {
+                result += view
+            } else if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    walk(view.getChildAt(index))
+                }
+            }
+        }
+        walk(root)
+        return result
     }
 }

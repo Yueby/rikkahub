@@ -254,13 +254,15 @@ internal class CardWebView(
         return null
     }
 
-    fun pauseForDetach() {
+    fun pauseForDetach(expectedParent: ViewGroup? = null) {
         if (destroyed) return
+        val currentParent = view.parent as? ViewGroup
+        if (expectedParent != null && currentParent != null && currentParent !== expectedParent) return
         detached = true
         clickAuthorization.cancel()
         bridgeScope.coroutineContext.cancelChildren()
         view.clearFocus()
-        (view.parent as? ViewGroup)?.removeView(view)
+        currentParent?.removeView(view)
         view.onPause()
     }
 
@@ -270,6 +272,13 @@ internal class CardWebView(
         view.onResume()
         view.requestLayout()
         view.invalidate()
+        view.post {
+            if (!destroyed && !detached) {
+                view.onResume()
+                view.requestLayout()
+                view.invalidate()
+            }
+        }
     }
 
     fun dispose() {
