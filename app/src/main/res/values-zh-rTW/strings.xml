@@ -2144,8 +2144,8 @@
   <string name="ex_card_interaction">允許卡片互動與儲存狀態</string>
   <string name="ex_card_compatibility_description">允許相容卡片讀取近期聊天訊息、讀寫常用變數及使用基本斜線指令</string>
   <string name="ex_card_compatibility">啟用社群前端卡片的相容 API</string>
-  <string name="ex_card_active_limit">同時啟用的卡片數量上限</string>
-  <string name="ex_card_active_limit_description">超出上限後會自動休眠，捲動回卡片或點按即可喚醒</string>
+  <string name="ex_card_active_limit">歷史活躍卡片上限</string>
+  <string name="ex_card_active_limit_description">最新回覆免休眠（最多 12 張）；歷史卡片超出上限後會自動休眠，捲動回卡片或點按即可喚醒</string>
   <string name="ex_card_active_count">%1$d 張</string>
   <string name="ex_highlight_current">目前</string>
   <string name="ex_highlight_light">淺色</string>

@@ -2146,8 +2146,8 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="ex_card_interaction">カードの操作と状態の保存を許可</string>
   <string name="ex_card_compatibility_description">対応カードによる直近のチャットの読み取り、一般的な変数の読み書き、基本的なスラッシュコマンドの使用を許可します</string>
   <string name="ex_card_compatibility">コミュニティ製カード向けの互換 API を有効にする</string>
-  <string name="ex_card_active_limit">同時に有効にできるカードの上限</string>
-  <string name="ex_card_active_limit_description">上限を超えると自動でスリープします。スクロールで戻るかタップすると再開します</string>
+  <string name="ex_card_active_limit">履歴カードの有効上限</string>
+  <string name="ex_card_active_limit_description">最新の返信は休止しません（最大12枚）。上限を超えた履歴カードは自動で休止し、スクロールで戻るかタップすると再開します</string>
   <string name="ex_card_active_count">%1$d 枚</string>
   <string name="ex_highlight_current">現在</string>
   <string name="ex_highlight_light">ライト</string>

@@ -2146,8 +2146,8 @@
   <string name="ex_card_interaction">อนุญาตให้โต้ตอบกับการ์ดและบันทึกสถานะ</string>
   <string name="ex_card_compatibility_description">ให้การ์ดที่รองรับอ่านข้อความแชทล่าสุด อ่านและเขียนตัวแปรทั่วไป และใช้คำสั่งสแลชพื้นฐาน</string>
   <string name="ex_card_compatibility">เปิดใช้ API รองรับการ์ดจากชุมชน</string>
-  <string name="ex_card_active_limit">จำนวนการ์ดที่ทำงานพร้อมกันสูงสุด</string>
-  <string name="ex_card_active_limit_description">การ์ดที่เกินขีดจำกัดจะพักการทำงาน เลื่อนย้อนกลับหรือแตะเพื่อปลุก</string>
+  <string name="ex_card_active_limit">ขีดจำกัดการ์ดประวัติที่ทำงานพร้อมกัน</string>
+  <string name="ex_card_active_limit_description">คำตอบล่าสุดจะไม่พักการทำงาน (สูงสุด 12 ใบ) การ์ดเก่าที่เกินขีดจำกัดจะพักการทำงาน เลื่อนย้อนกลับหรือแตะเพื่อปลุก</string>
   <string name="ex_card_active_count">%1$d</string>
   <string name="ex_highlight_current">ปัจจุบัน</string>
   <string name="ex_highlight_light">สว่าง</string>

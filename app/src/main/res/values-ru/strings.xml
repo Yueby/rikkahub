@@ -2146,8 +2146,8 @@
   <string name="ex_card_interaction">Разрешить взаимодействие с карточками и сохранение их состояния</string>
   <string name="ex_card_compatibility_description">Разрешить совместимым карточкам читать недавние сообщения чата, читать и изменять общие переменные и использовать основные команды со слешем</string>
   <string name="ex_card_compatibility">Включить API совместимости с карточками сообщества</string>
-  <string name="ex_card_active_limit">Максимум активных карточек</string>
-  <string name="ex_card_active_limit_description">Карточки сверх лимита переходят в спящий режим. Прокрутите чат до них или нажмите на них, чтобы активировать.</string>
+  <string name="ex_card_active_limit">Лимит активных старых карточек</string>
+  <string name="ex_card_active_limit_description">Последний ответ не уходит в спящий режим (до 12). Старые карточки сверх лимита засыпают; прокрутите к ним или нажмите для активации.</string>
   <string name="ex_card_active_count">%1$d</string>
   <string name="ex_highlight_current">Текущая</string>
   <string name="ex_highlight_light">Светлая</string>

@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
@@ -76,6 +77,7 @@ import me.rerere.rikkahub.enhancement.cards.CardKey
 import me.rerere.rikkahub.enhancement.cards.CardRenderConfig
 import me.rerere.rikkahub.enhancement.cards.ChatCardBlock
 import me.rerere.rikkahub.enhancement.cards.HtmlCardSplitter
+import me.rerere.rikkahub.enhancement.cards.LocalCardRuntime
 import me.rerere.rikkahub.enhancement.cards.MessagePiece
 import me.rerere.rikkahub.enhancement.highlight.MarkdownTextHighlighter
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -244,10 +246,28 @@ fun MarkdownBlock(
         )
     }
 
-    if (cardRenderConfig?.enabled == true) {
-        val pieces = cardPieces ?: remember(content, cardRenderConfig.autoRenderFencedHtml, streaming) {
+    val pieces = if (cardRenderConfig?.enabled == true) {
+        cardPieces ?: remember(content, cardRenderConfig.autoRenderFencedHtml, streaming) {
             HtmlCardSplitter.split(content, cardRenderConfig.autoRenderFencedHtml, streaming = streaming)
         }
+    } else {
+        emptyList()
+    }
+    val runtime = LocalCardRuntime.current
+    if (cardMessageKey.isNotEmpty() && runtime != null) {
+        val currentCardKeys = remember(cardMessageKey, pieces) {
+            buildSet {
+                pieces.forEachIndexed { index, piece ->
+                    if (piece is MessagePiece.HtmlCard) add(CardKey.slot(cardMessageKey, index))
+                }
+            }
+        }
+        LaunchedEffect(runtime, cardMessageKey, currentCardKeys) {
+            runtime.pruneMessagePart(cardMessageKey, currentCardKeys)
+        }
+    }
+
+    if (cardRenderConfig?.enabled == true) {
         if (pieces.any { it is MessagePiece.HtmlCard }) {
             Column(modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 pieces.forEachIndexed { index, piece ->

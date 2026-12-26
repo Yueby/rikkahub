@@ -221,6 +221,62 @@ class CardPoolAndScrollZonesTest {
         assertTrue(pool.isSleeping(latest.first()))
         assertTrue(latest.drop(1).all(pool::isActive))
         assertTrue(pool.isActive(historical))
+
+        // A historical wake must preserve the protected pin, even if viewport bounds shift.
+        val newlyWokenHistorical = CardKey("chat:old:m1:1", 0, "")
+        pool.updateBounds(latest.last(), 100f, 200f)
+        pool.updateBounds(newlyWokenHistorical, 0f, 100f)
+        pool.activateManual(newlyWokenHistorical, limit = 1, depth = 1, protectedNodeId = "latest")
+        pool.reconcileVisible(
+            setOf("latest", "old"),
+            limit = 1,
+            viewport = VerticalBounds(0f, 100f),
+            protectedNodeId = "latest"
+        )
+
+        assertTrue(pool.isActive(latest.last()))
+        assertEquals(MAX_LATEST_MESSAGE_ACTIVE_CARDS + 1, pool.activeCount)
+        assertTrue(pool.isActive(newlyWokenHistorical))
+    }
+
+    @Test
+    fun pruningMessagePartReleasesMissingCardsAndPreservesOtherSlots() {
+        val pool = CardPoolManager()
+        val messagePart = "chat:latest:m2:0"
+        val retained = CardKey.slot(messagePart, 0)
+        val attached = CardKey.slot(messagePart, 1)
+        val detached = CardKey.slot(messagePart, 2)
+        val sleeping = CardKey.slot(messagePart, MAX_LATEST_MESSAGE_ACTIVE_CARDS)
+        val pending = CardKey.slot(messagePart, MAX_LATEST_MESSAGE_ACTIVE_CARDS + 1)
+        val otherPart = CardKey.slot("chat:latest:m2:1", 0)
+        val mounted = listOf(retained, attached, detached, otherPart)
+        val filler = List(MAX_LATEST_MESSAGE_ACTIVE_CARDS - mounted.size) { CardKey.slot(messagePart, it + 3) }
+        val disposed = mutableSetOf<CardKey>()
+        (mounted + filler).forEach { card ->
+            assertTrue(pool.tryActivateImmediately(card, 1, 0, scrolling = true, protectedNodeId = "latest"))
+            assertTrue(pool.mount(card, checkNotNull(pool.activationOf(card))) { disposed += card })
+        }
+        pool.registerCandidate(sleeping, depth = 0)
+        pool.reconcileVisible(setOf("latest"), limit = 1, protectedNodeId = "latest")
+        assertTrue(pool.isSleeping(sleeping))
+        pool.detachCandidate(detached)
+        assertTrue(pool.isDetached(detached))
+        pool.registerCandidate(pending, depth = 0)
+        val kept = setOf(retained) + filler
+        val expectedPruned = setOf(attached, detached, sleeping, pending)
+
+        assertEquals(expectedPruned, pool.pruneMessagePart(messagePart, kept))
+        assertTrue(expectedPruned.none(pool::isActive))
+        assertTrue(expectedPruned.none(pool::isSleeping))
+        assertFalse(pool.hasDetachedCards)
+        assertTrue(pool.isActive(otherPart))
+        assertEquals(setOf(attached, detached), disposed)
+        assertEquals(emptySet<CardKey>(), pool.pruneMessagePart(messagePart, kept))
+
+        pool.reconcileVisible(setOf("latest"), limit = 1, protectedNodeId = "latest")
+        assertTrue(expectedPruned.none(pool::isActive))
+        assertTrue(kept.all(pool::isActive))
+        assertTrue(pool.isActive(otherPart))
     }
 
     @Test
@@ -944,5 +1000,46 @@ class CardPoolAndScrollZonesTest {
                 isDestroyed = false,
             ),
         )
+    }
+
+    @Test
+    fun pruneRemovedMessagePartsReleasesCardsFromDisappearedTextPartsOnly() {
+        val pool = CardPoolManager()
+        val keptPartCard = CardKey.slot("conv:n2:m2:0", 0)
+        val removedPartCard = CardKey.slot("conv:n2:m2:1", 0)
+        val otherBranchCard = CardKey.slot("conv:n2:m2_alt:1", 0)
+
+        assertTrue(
+            pool.tryActivateImmediately(keptPartCard, limit = 2, depth = 0, scrolling = false, protectedNodeId = "n2")
+        )
+        assertTrue(
+            pool.tryActivateImmediately(
+                removedPartCard,
+                limit = 2,
+                depth = 0,
+                scrolling = false,
+                protectedNodeId = "n2"
+            )
+        )
+        assertTrue(
+            pool.tryActivateImmediately(
+                otherBranchCard,
+                limit = 2,
+                depth = 0,
+                scrolling = false,
+                protectedNodeId = "n2"
+            )
+        )
+        pool.detachCandidate(removedPartCard)
+
+        val pruned = pool.pruneRemovedMessageParts(
+            messagePrefix = "conv:n2:m2",
+            activeMessageParts = setOf("conv:n2:m2:0"),
+        )
+        assertEquals(setOf(removedPartCard), pruned)
+        assertTrue(pool.isActive(keptPartCard))
+        assertFalse(pool.isActive(removedPartCard))
+        assertFalse(pool.isDetached(removedPartCard))
+        assertTrue(pool.isActive(otherBranchCard))
     }
 }

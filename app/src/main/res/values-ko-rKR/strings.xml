@@ -2146,8 +2146,8 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="ex_card_interaction">카드 상호작용 및 상태 저장 허용</string>
   <string name="ex_card_compatibility_description">호환 카드는 최근 채팅 메시지를 읽고, 공용 변수를 읽고 쓰며, 기본 슬래시 명령을 사용할 수 있습니다.</string>
   <string name="ex_card_compatibility">커뮤니티 카드 호환 API 사용</string>
-  <string name="ex_card_active_limit">최대 활성 카드 수</string>
-  <string name="ex_card_active_limit_description">한도를 넘은 카드는 절전 상태가 됩니다. 다시 스크롤하거나 탭하여 깨우세요.</string>
+  <string name="ex_card_active_limit">이전 활성 카드 수 한도</string>
+  <string name="ex_card_active_limit_description">최신 응답은 절전되지 않습니다(최대 12개). 한도를 넘은 이전 카드는 절전 상태가 되며, 다시 스크롤하거나 탭하여 깨울 수 있습니다.</string>
   <string name="ex_card_active_count">%1$d</string>
   <string name="ex_highlight_current">현재</string>
   <string name="ex_highlight_light">라이트</string>

@@ -33,11 +33,16 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
+import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.ui.components.message.resolveStreamingCardRenderConfig
+import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
+import me.rerere.ui.toast.rememberToasterState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -48,6 +53,55 @@ import org.junit.runner.RunWith
 class ChatCardBlockLayoutTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun streamingMarkdownMountsClosedCardWithoutShowingTheHtmlFence() {
+        val title = "Streaming preview"
+        val html = "<div>Unique streaming card body</div>"
+        var content by mutableStateOf("```html\n<!-- title: $title -->\n$html")
+        val config = CardRenderConfig(
+            enabled = true,
+            autoRenderFencedHtml = true,
+            allowExternalResources = false,
+            maxActiveCards = 1,
+            enableInteraction = false,
+            enableCommunityCompat = false,
+        )
+
+        composeRule.setContent {
+            MaterialExpressiveTheme {
+                CompositionLocalProvider(
+                    LocalNavController provides Navigator(mutableListOf()),
+                    LocalSettings provides Settings(),
+                    LocalToaster provides rememberToasterState(),
+                ) {
+                    HtmlCardHost(
+                        conversationId = "streaming-card",
+                        allowExternalResources = false,
+                        maxActiveCards = config.maxActiveCards,
+                        activeReplyNodeId = "reply",
+                    ) {
+                        MarkdownBlock(
+                            content = content,
+                            streaming = true,
+                            cardMessageKey = "streaming-card:reply:message:0",
+                            cardRenderConfig = resolveStreamingCardRenderConfig(MessageRole.ASSISTANT, true, config),
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithText(title).assertDoesNotExist()
+        composeRule.runOnIdle { content += "\n```\nContinued response" }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            findAttachedWebViews(composeRule.activity.window.decorView).any { it.isAttachedToWindow && it.height > 0 }
+        }
+        composeRule.onNodeWithText(title).assertIsDisplayed()
+        composeRule.onNodeWithText(html, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("html", useUnmergedTree = true).assertDoesNotExist()
+    }
 
     @Test
     fun safeCardSlotLayout_collapsesToZeroAndSwapsCleanlyInsideSharedTransitionLayout() {

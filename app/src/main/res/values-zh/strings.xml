@@ -2148,8 +2148,8 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_card_interaction">允许卡片交互与保存状态</string>
   <string name="ex_card_compatibility_description">允许兼容卡片读取近期聊天消息，并使用常见变量读写和基础斜杠命令</string>
   <string name="ex_card_compatibility">启用社区前端卡兼容 API</string>
-  <string name="ex_card_active_limit">同时活跃卡片上限</string>
-  <string name="ex_card_active_limit_description">超出后自动休眠，滚回或点击唤醒</string>
+  <string name="ex_card_active_limit">历史活跃卡片上限</string>
+  <string name="ex_card_active_limit_description">最新回复免休眠（最多 12 张）；历史卡片超出上限后自动休眠，滚回或点击唤醒</string>
   <string name="ex_card_active_count">%1$d 张</string>
   <string name="ex_highlight_current">当前</string>
   <string name="ex_highlight_light">浅色</string>
