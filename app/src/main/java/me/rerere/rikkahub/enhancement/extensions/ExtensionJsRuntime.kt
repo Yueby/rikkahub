@@ -44,13 +44,16 @@ class ExtensionJsRuntime(
         role: String,
         conversationId: String? = null,
         assistantId: String? = null,
+        streaming: Boolean = false,
+        suppressLogs: Boolean = streaming,
     ): String =
-        capture(ext, Invocation.RENDER) {
+        capture(ext, Invocation.RENDER, suppressLogs) {
             run(ext, Invocation.RENDER, conversationId, assistantId, buildJsonObject {
                 put("text", text)
                 put("depth", depth)
                 put("role", role)
-            })
+                put("streaming", streaming)
+            }, suppressLogs = suppressLogs)
         }.output ?: text
 
     suspend fun runTool(
@@ -144,6 +147,7 @@ class ExtensionJsRuntime(
         conversationId: String?,
         assistantId: String?,
         vararg args: JsonElement,
+        suppressLogs: Boolean = false,
     ): String? {
         require(ext.enabled && invocation.capability in ext.manifest.capabilities) { "Extension hook is unavailable" }
         val canUseKv = ext.manifest.permissions.kv
@@ -154,7 +158,7 @@ class ExtensionJsRuntime(
         return if (canUseKv && invocation.writesKv) {
             storage.transactionWithSession(ext.manifest.id, conversationId) { snapshot, session ->
                 check(isCurrent(ext)) { "Extension is no longer active" }
-                evaluate(ext, invocation, context, snapshot, session, args, snapshot, session)
+                evaluate(ext, invocation, context, snapshot, session, args, snapshot, session, suppressLogs)
             }
         } else {
             val snapshot = if (canUseKv) storage.readSnapshot(ext.manifest.id) else null
@@ -164,7 +168,7 @@ class ExtensionJsRuntime(
                 null
             }
             check(isCurrent(ext)) { "Extension is no longer active" }
-            evaluate(ext, invocation, context, snapshot, session, args)
+            evaluate(ext, invocation, context, snapshot, session, args, suppressLogs = suppressLogs)
         }
     }
 
@@ -177,6 +181,7 @@ class ExtensionJsRuntime(
         args: Array<out JsonElement>,
         writable: MutableMap<String, JsonElement>? = null,
         sessionWritable: MutableMap<String, JsonElement>? = null,
+        suppressLogs: Boolean = false,
     ): String? = withContext(Dispatchers.Default) {
         val manifest = ext.manifest
         val script =
@@ -194,7 +199,7 @@ class ExtensionJsRuntime(
                 evaluationTimeoutMillis = invocation.timeoutMillis
                 var logs = 0
                 function("__extLog") { values ->
-                    if (logs < 10) {
+                    if (!suppressLogs && logs < 10) {
                         logs++
                         if (isCurrent(ext)) {
                             ExtensionLogStore.append(
@@ -333,6 +338,7 @@ class ExtensionJsRuntime(
     private suspend fun capture(
         ext: InstalledExtension,
         invocation: Invocation,
+        suppressLogs: Boolean = false,
         block: suspend () -> String?,
     ): ExtensionCallResult = try {
         ExtensionCallResult(ok = true, output = block(), error = null)
@@ -340,7 +346,7 @@ class ExtensionJsRuntime(
         throw e
     } catch (e: Exception) {
         val message = e.conciseMessage()
-        if (isCurrent(ext)) {
+        if (!suppressLogs && isCurrent(ext)) {
             ExtensionLogStore.append(ext.manifest.id, ExtensionLogLevel.ERROR, invocation.name.lowercase(), message)
         }
         ExtensionCallResult(ok = false, output = null, error = message)

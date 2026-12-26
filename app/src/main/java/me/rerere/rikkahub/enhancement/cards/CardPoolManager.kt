@@ -11,6 +11,7 @@ import kotlin.math.abs
 
 internal const val DEFAULT_KEEP_ALIVE_VIEWPORT_MULTIPLIER = 1.5f
 internal const val DEFAULT_KEEP_ALIVE_NODE_DISTANCE = 6
+internal const val MAX_LATEST_MESSAGE_ACTIVE_CARDS = 12
 
 internal data class CardKey(val messagePart: String, val pieceIndex: Int, val contentHash: String) {
     /** Message node id parsed from `$conversationId:$nodeId:$messageId:$partIndex` when present. */
@@ -56,7 +57,6 @@ internal enum class ScrollEdge { NONE, TOP, BOTTOM }
 
 private data class KeepAliveCandidate(
     val key: CardKey,
-    val isProtected: Boolean,
     val inComposition: Boolean,
     val pixelGap: Float,
     val nodeDistance: Int,
@@ -93,6 +93,14 @@ internal class CardPoolManager {
 
     fun hasPendingCandidates(): Boolean = candidates.keys.any { !isActive(it) && !isSleeping(it) }
 
+    fun historicalActiveCount(protectedNodeId: String?): Int =
+        order.count { !isProtected(it, protectedNodeId) }
+
+    fun hasPendingProtectedCandidates(protectedNodeId: String?): Boolean =
+        protectedNodeId != null && candidates.keys.any {
+            isProtected(it, protectedNodeId) && !isActive(it) && !isSleeping(it)
+        }
+
     fun isDetached(key: CardKey): Boolean = key in detached
 
     val hasDetachedCards: Boolean
@@ -107,10 +115,21 @@ internal class CardPoolManager {
         return reattached || depthChanged
     }
 
-    fun tryActivateImmediately(key: CardKey, limit: Int, depth: Int, scrolling: Boolean): Boolean {
+    fun tryActivateImmediately(
+        key: CardKey,
+        limit: Int,
+        depth: Int,
+        scrolling: Boolean,
+        protectedNodeId: String? = null,
+    ): Boolean {
         registerCandidate(key, depth)
         if (isActive(key)) return true
-        if (scrolling || activeCount >= limit.coerceIn(1, 4)) return false
+        if (isProtected(key, protectedNodeId)) {
+            val protectedActiveCount = order.count { isProtected(it, protectedNodeId) }
+            if (protectedActiveCount >= MAX_LATEST_MESSAGE_ACTIVE_CARDS) return false
+        } else if (scrolling || historicalActiveCount(protectedNodeId) >= limit.coerceIn(1, 4)) {
+            return false
+        }
         activate(key)
         return true
     }
@@ -167,6 +186,9 @@ internal class CardPoolManager {
         return card.overlapWith(viewport) >= minOf(card.height * 0.90f, viewport.height * 0.60f)
     }
 
+    private fun isProtected(key: CardKey, protectedNodeId: String?): Boolean =
+        protectedNodeId != null && key.nodeId == protectedNodeId
+
     private fun isKeyValidForConversation(
         key: CardKey,
         nodeIndexById: Map<String, Int>?,
@@ -211,15 +233,33 @@ internal class CardPoolManager {
         protectedNodeId: String? = null,
     ) {
         val cap = limit.coerceIn(1, 4)
-        val ordered = candidates.entries.toList().asReversed()
+        if (viewport != null && bounds.isNotEmpty()) {
+            manualPins.removeAll { key -> bounds[key]?.overlapWith(viewport) == 0f }
+        }
+        val protectedDesired = if (protectedNodeId == null) {
+            emptyList()
+        } else {
+            (candidates.keys union order)
+                .filter { key ->
+                    isProtected(key, protectedNodeId) && isKeyValidForConversation(key, nodeIndexById, activeMessageIds)
+                }
+                .sortedWith(
+                    compareByDescending<CardKey> { it in candidates }
+                        .thenByDescending { key ->
+                            val card = bounds[key]
+                            if (viewport != null && card != null) card.overlapWith(viewport) > 0f
+                            else visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds
+                        }
+                        .thenByDescending { it in manualPins }
+                        .thenBy { it.pieceIndex },
+                )
+                .take(MAX_LATEST_MESSAGE_ACTIVE_CARDS)
+        }
+        val ordered = candidates.entries.filterNot { isProtected(it.key, protectedNodeId) }.asReversed()
         val visible = if (viewport == null || bounds.isEmpty()) {
             ordered.filter { (key, _) -> visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds }
-                .sortedWith(
-                    compareByDescending<Map.Entry<CardKey, Int>> { protectedNodeId != null && it.key.nodeId == protectedNodeId }
-                        .thenBy { it.value },
-                )
+                .sortedBy { it.value }
         } else {
-            manualPins.removeAll { key -> bounds[key]?.overlapWith(viewport) == 0f }
             val hysteresis = viewport.height * 0.08f
             ordered.filter { (key, _) ->
                 bounds[key]?.let { it.overlapWith(viewport) > 0f }
@@ -227,9 +267,6 @@ internal class CardPoolManager {
             }.sortedWith(
                 compareByDescending<Map.Entry<CardKey, Int>> { it.key in manualPins }
                     .thenByDescending { (key, _) -> isFullyVisible(bounds[key], viewport) }
-                    .thenByDescending { (key, _) ->
-                        edge != ScrollEdge.TOP && protectedNodeId != null && key.nodeId == protectedNodeId
-                    }
                     .thenBy { (key, _) ->
                         val card = bounds[key]
                         when (edge) {
@@ -246,11 +283,11 @@ internal class CardPoolManager {
                     .thenBy { it.value },
             )
         }
-        val desired = visible
+        val historicalDesired = visible
             .take(cap)
             .mapTo(LinkedHashSet()) { it.key }
 
-        val remainingSlots = cap - desired.size
+        val remainingSlots = cap - historicalDesired.size
         if (remainingSlots > 0 && order.isNotEmpty()) {
             val effectiveMargin = (
                 keepAliveMarginPx ?: ((viewport?.height ?: 0f) * DEFAULT_KEEP_ALIVE_VIEWPORT_MULTIPLIER)
@@ -269,7 +306,7 @@ internal class CardPoolManager {
 
             order
                 .asSequence()
-                .filter { key -> key !in desired }
+                .filter { key -> !isProtected(key, protectedNodeId) && key !in historicalDesired }
                 .mapNotNull { key ->
                     if (!isKeyValidForConversation(key, nodeIndexById, activeMessageIds)) return@mapNotNull null
 
@@ -277,12 +314,11 @@ internal class CardPoolManager {
                     val isDetachedCard = key in detached
                     if (!inComposition && !isDetachedCard) return@mapNotNull null
 
-                    val isProtected = protectedNodeId != null && key.nodeId == protectedNodeId
                     val cardBounds = bounds[key]
                     val nodeDistance = nodeDistanceOf(key, nodeIndexById, minVisibleIndex, maxVisibleIndex)
 
                     val eligible = when {
-                        isProtected || preserveActiveDuringIme -> true
+                        preserveActiveDuringIme -> true
                         inComposition && keepAliveBounds != null && cardBounds != null ->
                             cardBounds.overlapWith(keepAliveBounds) > 0f
                         nodeDistance != null -> nodeDistance <= keepAliveNodeDistance
@@ -300,7 +336,6 @@ internal class CardPoolManager {
                     }
                     KeepAliveCandidate(
                         key = key,
-                        isProtected = isProtected,
                         inComposition = inComposition,
                         pixelGap = pixelGap,
                         nodeDistance = nodeDistance ?: Int.MAX_VALUE,
@@ -308,16 +343,19 @@ internal class CardPoolManager {
                     )
                 }
                 .sortedWith(
-                    compareByDescending<KeepAliveCandidate> { it.isProtected }
-                        .thenByDescending { it.inComposition }
+                    compareByDescending<KeepAliveCandidate> { it.inComposition }
                         .thenBy { it.pixelGap }
                         .thenBy { it.nodeDistance }
                         .thenByDescending { it.recency },
                 )
                 .take(remainingSlots)
-                .forEach { desired.add(it.key) }
+                .forEach { historicalDesired.add(it.key) }
         }
 
+        val desired = LinkedHashSet<CardKey>(protectedDesired.size + historicalDesired.size).apply {
+            addAll(protectedDesired)
+            addAll(historicalDesired)
+        }
         order.filter { it !in desired }
             .sortedBy { it.nodeId in visibleNodeIds }
             .forEach(::release)
@@ -330,16 +368,23 @@ internal class CardPoolManager {
     fun activateManual(key: CardKey, limit: Int, depth: Int, protectedNodeId: String? = null) {
         registerCandidate(key, depth)
         val cap = limit.coerceIn(1, 4)
-        manualPins.remove(key)
-        manualPins.add(key)
-        while (manualPins.size > cap) manualPins.remove(manualPins.first())
+        val protected = isProtected(key, protectedNodeId)
+        if (!protected) {
+            manualPins.removeAll { it == key || isProtected(it, protectedNodeId) }
+            manualPins.add(key)
+            while (manualPins.size > cap) manualPins.remove(manualPins.first())
+        }
         if (isActive(key)) touch(key) else activate(key)
-        while (order.size > cap) {
-            val victim = order.firstOrNull { it in detached && (protectedNodeId == null || it.nodeId != protectedNodeId) }
-                ?: order.firstOrNull { it in detached }
-                ?: order.firstOrNull { it != key && (protectedNodeId == null || it.nodeId != protectedNodeId) }
-                ?: order.first()
-            release(victim)
+        if (protected) {
+            while (order.count { isProtected(it, protectedNodeId) } > MAX_LATEST_MESSAGE_ACTIVE_CARDS) {
+                release(order.first { isProtected(it, protectedNodeId) })
+            }
+        } else {
+            while (historicalActiveCount(protectedNodeId) > cap) {
+                val victim = order.firstOrNull { it in detached && !isProtected(it, protectedNodeId) }
+                    ?: order.first { it != key && !isProtected(it, protectedNodeId) }
+                release(victim)
+            }
         }
     }
 

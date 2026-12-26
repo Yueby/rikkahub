@@ -9,6 +9,8 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.enhancement.cards.HtmlCardSplitter
+import me.rerere.rikkahub.enhancement.cards.MessagePiece
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -306,6 +308,47 @@ class ExtensionJsRuntimeTest {
         assertNull(runtime.runPrompt(attemptsWrite, "", 0))
         assertEquals(expected, runtime.runPrompt(ext, "", 0))
         assertEquals(committedRevision, ExtensionMessageRenderer.revisionFlow.value)
+    }
+
+    @Test fun streamingRendererPreviewsClosedStatusWithoutLoggingOrUsingTheFinalCache() = runBlocking {
+        val repo = ExtensionRepository(folder.root.resolve("extensions"), ExtensionStorage(folder.root.resolve("kv")))
+        val manifest = extension("").manifest.copy(id = "streaming-kit")
+        val ext = repo.createExtension(manifest, """
+            function renderMessage({text, streaming}) {
+                RikkaExt.log(streaming ? 'preview' : 'final');
+                if (text === 'incomplete') throw new Error('partial status');
+                const phase = streaming ? 'Preview' : 'Final';
+                const opening = '[rpg-status]';
+                const closing = '[/rpg-status]';
+                const start = text.indexOf(opening);
+                const end = text.indexOf(closing, start + opening.length);
+                if (start < 0 || end < 0) return text;
+                return '```rikka-card\n<div><h2>' + phase + '</h2>' +
+                    text.slice(start + opening.length, end) +
+                    '<img src="https://new.example/card.png"></div>\n```' + text.slice(end + closing.length);
+            }
+        """.trimIndent())
+        val ids = setOf(ext.manifest.id)
+        val partialStatus = "\n\n[rpg-status]hp=2"
+        val text = "[rpg-status]hp=5[/rpg-status]$partialStatus"
+
+        val preview = ExtensionMessageRenderer.render(repo, ids, text, 0, "assistant", streaming = true)
+        assertTrue(preview.transformed)
+        val pieces = HtmlCardSplitter.split(preview.text, streaming = true)
+        val card = pieces.first() as MessagePiece.HtmlCard
+        assertEquals("Preview", card.title)
+        assertTrue(card.html.contains("hp=5"))
+        assertFalse(card.html.contains("https://new.example/"))
+        assertEquals(MessagePiece.Markdown(partialStatus), pieces.last())
+        val failed = ExtensionMessageRenderer.render(repo, ids, "incomplete", 0, "assistant", streaming = true)
+        assertEquals(ExtensionRenderResult("incomplete", transformed = false), failed)
+        assertTrue(ExtensionLogStore.logsFor(manifest.id).isEmpty())
+
+        val final = ExtensionMessageRenderer.render(repo, ids, text, 0, "assistant")
+        assertTrue(final.text.contains("<h2>Final</h2>"))
+        assertEquals(preview, ExtensionMessageRenderer.render(repo, ids, text, 0, "assistant", streaming = true))
+        assertSame(final, ExtensionMessageRenderer.render(repo, ids, text, 0, "assistant"))
+        assertEquals(listOf("final"), ExtensionLogStore.logsFor(manifest.id).map { it.message })
     }
 
     @Test fun rendererStripsNewRemoteImagesAndKeepsOriginalImagesAndSafeMarkup() = runBlocking {

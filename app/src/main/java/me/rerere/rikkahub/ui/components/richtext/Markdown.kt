@@ -244,29 +244,30 @@ fun MarkdownBlock(
         )
     }
 
-    if (!streaming && cardRenderConfig?.enabled == true) {
-        val pieces = cardPieces ?: remember(content, cardRenderConfig.autoRenderFencedHtml) {
-            HtmlCardSplitter.split(content, cardRenderConfig.autoRenderFencedHtml)
+    if (cardRenderConfig?.enabled == true) {
+        val pieces = cardPieces ?: remember(content, cardRenderConfig.autoRenderFencedHtml, streaming) {
+            HtmlCardSplitter.split(content, cardRenderConfig.autoRenderFencedHtml, streaming = streaming)
         }
         if (pieces.any { it is MessagePiece.HtmlCard }) {
             Column(modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 pieces.forEachIndexed { index, piece ->
                     when (piece) {
                         is MessagePiece.Markdown -> if (piece.content.isNotBlank()) {
-                            val highlightedPiece = remember(piece.content, useSemanticHighlight, textHighlightConfig, isDark) {
+                            val pieceStreaming = streaming && index == pieces.lastIndex
+                            val highlightedPiece = remember(piece.content, useSemanticHighlight, textHighlightConfig, isDark, pieceStreaming) {
                                 if (useSemanticHighlight) {
                                     MarkdownTextHighlighter.highlight(
                                         content = piece.content,
                                         config = textHighlightConfig,
                                         dark = isDark,
-                                        streaming = false,
+                                        streaming = pieceStreaming,
                                     )
                                 } else {
                                     piece.content
                                 }
                             }
                             CompositionLocalProvider(LocalUriHandler provides uriHandler) {
-                                MaterialMarkdown(highlightedPiece, style = style, theme = theme, components = components)
+                                MaterialMarkdown(highlightedPiece, style = style, theme = theme, components = components, streaming = pieceStreaming)
                             }
                         }
                         is MessagePiece.HtmlCard -> {
