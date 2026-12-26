@@ -2144,8 +2144,8 @@
   <string name="ex_card_interaction">السماح بالتفاعل مع البطاقات وحفظ حالتها</string>
   <string name="ex_card_compatibility_description">السماح للبطاقات المتوافقة بقراءة رسائل المحادثة الأخيرة، وقراءة المتغيرات المشتركة وتعديلها، واستخدام الأوامر الأساسية التي تبدأ بشرطة مائلة</string>
   <string name="ex_card_compatibility">تفعيل API التوافق مع بطاقات المجتمع</string>
-  <string name="ex_card_active_limit">الحد الأقصى للبطاقات النشطة</string>
-  <string name="ex_card_active_limit_description">تدخل البطاقات التي تتجاوز الحد في وضع السكون. مرّر للعودة إليها أو اضغط عليها لتنشيطها.</string>
+  <string name="ex_card_active_limit">الحد الأقصى لبطاقات السجل النشطة</string>
+  <string name="ex_card_active_limit_description">يبقى أحدث رد نشطاً (حتى 12 بطاقة). البطاقات الأقدم التي تتجاوز الحد تدخل في وضع السكون؛ مرّر للعودة إليها أو اضغط عليها لتنشيطها.</string>
   <string name="ex_card_active_count">%1$d</string>
   <string name="ex_highlight_current">الحالية</string>
   <string name="ex_highlight_light">فاتح</string>

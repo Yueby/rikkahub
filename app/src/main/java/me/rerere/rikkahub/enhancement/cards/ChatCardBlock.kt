@@ -101,7 +101,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.utils.toCssHex
 
-private class CardRuntime(val hasListHost: Boolean) {
+internal class CardRuntime(val hasListHost: Boolean) {
     val pool = CardPoolManager()
     val scheduler = CardLoadScheduler()
     var settledVisibleNodes: Set<String> = emptySet()
@@ -147,6 +147,18 @@ private class CardRuntime(val hasListHost: Boolean) {
         }
     }
 
+    fun pruneMessagePart(messagePart: String, retainedKeys: Set<CardKey>) {
+        val pruned = pool.pruneMessagePart(messagePart, retainedKeys)
+        pruned.forEach { retainedCards.remove(it)?.dispose?.invoke() }
+        if (pruned.isNotEmpty()) pool.scheduleReconcile()
+    }
+
+    fun pruneRemovedMessageParts(messagePrefix: String, activeMessageParts: Set<String>) {
+        val pruned = pool.pruneRemovedMessageParts(messagePrefix, activeMessageParts)
+        pruned.forEach { retainedCards.remove(it)?.dispose?.invoke() }
+        if (pruned.isNotEmpty()) pool.scheduleReconcile()
+    }
+
     fun disposeAll() {
         pool.disposeAll()
         val leftover = retainedCards.values.toList()
@@ -176,7 +188,7 @@ private data class ScrollReconcileSnapshot(
     val reconcileVersion: Long,
 )
 
-private val LocalCardRuntime = staticCompositionLocalOf<CardRuntime?> { null }
+internal val LocalCardRuntime = staticCompositionLocalOf<CardRuntime?> { null }
 
 @Composable
 internal fun HtmlCardHost(
@@ -186,6 +198,7 @@ internal fun HtmlCardHost(
     listState: LazyListState? = null,
     contentPadding: PaddingValues = PaddingValues(),
     messageNodes: List<MessageNode> = emptyList(),
+    activeReplyNodeId: String? = null,
     content: @Composable () -> Unit,
 ) {
     val runtime = remember(conversationId, allowExternalResources, listState != null) {
@@ -201,11 +214,11 @@ internal fun HtmlCardHost(
     val topInsetPx by rememberUpdatedState(with(density) { contentPadding.calculateTopPadding().toPx() })
     val bottomInsetPx by rememberUpdatedState(with(density) { contentPadding.calculateBottomPadding().toPx() })
     val latestMessageNodes by rememberUpdatedState(messageNodes)
-    val latestAssistantNodeId = latestMessageNodes.lastOrNull { it.currentMessage.role == MessageRole.ASSISTANT }
-        ?.id?.toString()
+    val protectedNodeId = activeReplyNodeId
+        ?: latestMessageNodes.lastOrNull { it.currentMessage.role == MessageRole.ASSISTANT }?.id?.toString()
     SideEffect {
-        if (runtime.latestAssistantNodeId != latestAssistantNodeId) {
-            runtime.latestAssistantNodeId = latestAssistantNodeId
+        if (runtime.latestAssistantNodeId != protectedNodeId) {
+            runtime.latestAssistantNodeId = protectedNodeId
             runtime.pool.scheduleReconcile()
         }
     }
@@ -341,7 +354,7 @@ internal fun ChatCardBlock(
     messageDepth: Int = 0,
 ) {
     val runtime = LocalCardRuntime.current
-    val slotKey = remember(cardKey.messagePart, cardKey.pieceIndex) { cardKey.copy(contentHash = "") }
+    val slotKey = remember(cardKey.messagePart, cardKey.pieceIndex) { CardKey.slot(cardKey.messagePart, cardKey.pieceIndex) }
     var expanded by rememberSaveable(slotKey.messagePart, slotKey.pieceIndex) { mutableStateOf(!piece.collapsedByDefault) }
     var source by rememberSaveable(slotKey.messagePart, slotKey.pieceIndex) { mutableStateOf(false) }
     var fullscreen by rememberSaveable(slotKey.messagePart, slotKey.pieceIndex) { mutableStateOf(false) }
@@ -582,7 +595,7 @@ internal fun CardPreview(
     val latestHostActions by rememberUpdatedState(hostActions)
     val latestTitle by rememberUpdatedState(title ?: stringResource(R.string.ex_card_title))
     val latestExpand by rememberUpdatedState(onRequestExpand)
-    val slotKey = remember(cardKey.messagePart, cardKey.pieceIndex) { cardKey.copy(contentHash = "") }
+    val slotKey = remember(cardKey.messagePart, cardKey.pieceIndex) { CardKey.slot(cardKey.messagePart, cardKey.pieceIndex) }
     val lifecycle = remember(runtime, slotKey) { CardPreviewLifecycle() }
     val webKey = CardWebViewKey(
         card = slotKey,
@@ -1070,7 +1083,7 @@ private class CardPreviewLifecycle {
     var disposed: Boolean = false
 }
 
-private class CardBridgeCallbackRef(
+internal class CardBridgeCallbackRef(
     @Volatile var title: () -> String,
     @Volatile var actions: () -> CardHostActions?,
     @Volatile var onExpand: () -> Unit,
@@ -1096,7 +1109,7 @@ private class CardBridgeCallbackRef(
     }
 }
 
-private class RetainedCard(
+internal class RetainedCard(
     val webKey: CardWebViewKey,
     val activation: Any,
     val reloadEpoch: Int,

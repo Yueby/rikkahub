@@ -86,6 +86,7 @@ fun ChatList(
     loading: Boolean,
     compressing: Boolean = false,
     processingStatus: String? = null,
+    replyMessageId: Uuid? = null,
     previewMode: Boolean,
     onPreviewModeChange: (Boolean) -> Unit,
     settings: Settings,
@@ -109,6 +110,9 @@ fun ChatList(
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     onQuoteText: ((String) -> Unit)? = null,
 ) {
+    val activeReplyNodeId = replyMessageId?.let { id ->
+        conversation.messageNodes.firstOrNull { node -> node.messages.any { it.id == id } }?.id
+    }
     val previewProgress = rememberPreviewSwipeProgress(previewMode)
     val scope = rememberCoroutineScope()
     val currentPreviewMode by rememberUpdatedState(previewMode)
@@ -152,6 +156,7 @@ fun ChatList(
                 listState = state,
                 contentPadding = innerPadding,
                 messageNodes = conversation.messageNodes,
+                activeReplyNodeId = activeReplyNodeId?.takeIf { loading && !compressing }?.toString(),
             ) {
                 ChatListNormal(
                     innerPadding = innerPadding,
@@ -161,6 +166,8 @@ fun ChatList(
                     loading = loading,
                     compressing = compressing,
                     processingStatus = processingStatus,
+                    replyMessageId = replyMessageId,
+                    activeReplyNodeId = activeReplyNodeId,
                     settings = settings,
                     hazeState = hazeState,
                     errors = errors,
@@ -237,6 +244,8 @@ private fun ChatListNormal(
     loading: Boolean,
     compressing: Boolean,
     processingStatus: String? = null,
+    replyMessageId: Uuid?,
+    activeReplyNodeId: Uuid?,
     settings: Settings,
     hazeState: HazeState,
     errors: List<ChatError>,
@@ -375,6 +384,10 @@ private fun ChatListNormal(
                 items = conversation.messageNodes,
                 key = { index, item -> item.id },
             ) { index, node ->
+                val isNodeGenerating = loading && !compressing &&
+                    (if (activeReplyNodeId != null) node.id == activeReplyNodeId else index == lastMessageIndex)
+                val isCurrentBranchLoading = isNodeGenerating &&
+                    (replyMessageId == null || node.currentMessage.id == replyMessageId)
                 Column(
                     modifier = if (index == lastMessageIndex) Modifier.chatAnchorMinHeight(lastNodeMinHeight) else Modifier,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -399,7 +412,7 @@ private fun ChatListNormal(
                             model = node.currentMessage.modelId?.let(modelById::get)
                                 ?: node.currentMessage.snapshotModel(),
                             assistant = assistant,
-                            loading = loading && !compressing && index == lastMessageIndex,
+                            loading = isCurrentBranchLoading,
                             onRegenerate = {
                                 onRegenerate(node.currentMessage)
                             },
@@ -437,8 +450,13 @@ private fun ChatListNormal(
                             lastMessage = index == lastMessageIndex,
                         )
                     }
-                    // 加载行放在最后一条消息的 item 里，置顶补的空白才会在它下面，而不是把它挤到输入框上面
-                    if (loading && index == lastMessageIndex) {
+                    // 加载行跟随正在生成的消息；压缩或回复创建前放在最后一条消息内。
+                    val showLoadingIndicator = if (compressing) {
+                        loading && index == lastMessageIndex
+                    } else {
+                        isNodeGenerating || (loading && activeReplyNodeId == null && index == lastMessageIndex)
+                    }
+                    if (showLoadingIndicator) {
                         ChatLoadingIndicator(
                             processingStatus = processingStatus,
                             modifier = Modifier.align(Alignment.CenterHorizontally),

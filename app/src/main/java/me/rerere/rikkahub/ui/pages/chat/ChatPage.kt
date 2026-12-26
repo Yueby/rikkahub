@@ -146,6 +146,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
     val conversation by vm.conversation.collectAsStateWithLifecycle()
     val loadingJob by vm.conversationJob.collectAsStateWithLifecycle()
     val processingStatus by vm.processingStatus.collectAsStateWithLifecycle()
+    val replyMessageId by vm.replyMessageId.collectAsStateWithLifecycle()
     val currentChatModel by vm.currentChatModel.collectAsStateWithLifecycle()
     val assistant by vm.assistant.collectAsStateWithLifecycle()
     val errors by vm.errors.collectAsStateWithLifecycle()
@@ -223,6 +224,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                 inputState = inputState,
                 loadingJob = loadingJob,
                 processingStatus = processingStatus,
+                replyMessageId = replyMessageId,
                 setting = setting,
                 conversation = conversation,
                 drawerState = drawerState,
@@ -255,6 +257,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                     inputState = inputState,
                     loadingJob = loadingJob,
                     processingStatus = processingStatus,
+                    replyMessageId = replyMessageId,
                     setting = setting,
                     conversation = conversation,
                     drawerState = drawerState,
@@ -288,6 +291,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                     inputState = inputState,
                     loadingJob = loadingJob,
                     processingStatus = processingStatus,
+                    replyMessageId = replyMessageId,
                     setting = setting,
                     conversation = conversation,
                     drawerState = drawerState,
@@ -315,6 +319,7 @@ private fun ChatPageContent(
     inputState: ChatInputState,
     loadingJob: Job?,
     processingStatus: String? = null,
+    replyMessageId: Uuid?,
     setting: Settings,
     bigScreen: Boolean,
     imMode: Boolean = false,
@@ -635,6 +640,7 @@ private fun ChatPageContent(
                     loading = loadingJob != null,
                     compressing = sessionActivity == SessionActivity.Compressing,
                     processingStatus = processingStatus,
+                    replyMessageId = replyMessageId,
                     previewMode = previewMode,
                     onPreviewModeChange = { previewMode = it },
                     settings = setting,

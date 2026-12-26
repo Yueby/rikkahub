@@ -2144,8 +2144,8 @@
   <string name="ex_card_interaction">Karteninteraktion und Zustandsspeicherung erlauben</string>
   <string name="ex_card_compatibility_description">Kompatible Karten dürfen aktuelle Chatnachrichten lesen, gemeinsame Variablen lesen und schreiben und grundlegende Slash-Befehle verwenden.</string>
   <string name="ex_card_compatibility">Kompatibilitäts-API für Community-Karten aktivieren</string>
-  <string name="ex_card_active_limit">Maximale Anzahl aktiver Karten</string>
-  <string name="ex_card_active_limit_description">Karten oberhalb des Limits ruhen. Scrolle zurück oder tippe darauf, um sie zu reaktivieren.</string>
+  <string name="ex_card_active_limit">Limit aktiver Verlaufskarten</string>
+  <string name="ex_card_active_limit_description">Die neueste Antwort bleibt aktiv (bis zu 12). Ältere Karten über dem Limit ruhen; zurückscrollen oder tippen zum Aufwecken.</string>
   <string name="ex_card_active_count">%1$d</string>
   <string name="ex_highlight_current">Aktuell</string>
   <string name="ex_highlight_light">Hell</string>

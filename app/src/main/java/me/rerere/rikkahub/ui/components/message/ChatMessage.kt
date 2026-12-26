@@ -99,7 +99,9 @@ import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.enhancement.cards.AssistantHtmlCardMode
+import me.rerere.rikkahub.enhancement.cards.CardRenderConfig
 import me.rerere.rikkahub.enhancement.cards.HtmlCardSplitter
+import me.rerere.rikkahub.enhancement.cards.LocalCardRuntime
 import me.rerere.rikkahub.enhancement.cards.MessagePiece
 import me.rerere.rikkahub.enhancement.cards.resolveHtmlCards
 import me.rerere.rikkahub.enhancement.extensions.ExtensionMessageRenderer
@@ -131,17 +133,62 @@ import me.rerere.ui.webview.WebViewContentCache
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
-private data class StreamingExtensionSnapshot(
+internal data class StreamingExtensionSnapshot(
     val input: String,
     val result: ExtensionRenderResult,
     val streaming: Boolean,
 )
 
-private val extensionClosingBoundary = Regex("```|~~~|\\[/|</")
+private val extensionClosingBoundary = Regex("```|~~~|\\[/[^\\]]{1,64}\\]|</[^>]{1,64}>")
 
-private fun hasAppendedExtensionBoundary(input: String, text: String): Boolean =
+internal fun hasAppendedExtensionBoundary(input: String, text: String): Boolean =
     text.length > input.length && text.startsWith(input) &&
-        extensionClosingBoundary.findAll(text, (input.length - 2).coerceAtLeast(0)).any { it.range.last >= input.length }
+        extensionClosingBoundary.findAll(text, (input.length - 68).coerceAtLeast(0)).any { it.range.last >= input.length }
+
+internal fun resolveStreamingExtensionResult(
+    regexedText: String,
+    rendered: StreamingExtensionSnapshot?,
+    loading: Boolean,
+): ExtensionRenderResult {
+    if (rendered == null) return ExtensionRenderResult(regexedText, transformed = false)
+    if (rendered.input == regexedText) return rendered.result
+    if (!loading && !rendered.streaming) return ExtensionRenderResult(regexedText, transformed = false)
+    if (!regexedText.startsWith(rendered.input)) return rendered.result
+    if (!rendered.result.transformed) return ExtensionRenderResult(regexedText, transformed = false)
+
+    val input = rendered.input
+    val result = rendered.result
+    if ('\n' !in input || '\n' !in result.text) return result
+
+    val inputTail = input.substringAfterLast('\n')
+    val resultTail = result.text.substringAfterLast('\n')
+    val trimmedTail = resultTail.trimStart()
+    val delta = regexedText.substring(input.length)
+    // Keep the previous preview unless the suffix continues an unchanged single-line prose tail.
+    return if (
+        resultTail.isNotEmpty() && inputTail == resultTail &&
+        !trimmedTail.startsWith("```") && !trimmedTail.startsWith("~~~") && !trimmedTail.startsWith(">") &&
+        '<' !in resultTail && '[' !in resultTail && '&' !in resultTail &&
+        '\n' !in delta && '\r' !in delta &&
+        '<' !in delta && '[' !in delta && '`' !in delta && '~' !in delta && '&' !in delta
+    ) {
+        result.copy(text = result.text + delta)
+    } else {
+        result
+    }
+}
+
+internal fun resolveStreamingCardRenderConfig(
+    role: MessageRole,
+    loading: Boolean,
+    cardConfig: CardRenderConfig?,
+    extensionsEnabled: Boolean = false,
+    transformed: Boolean = false,
+): CardRenderConfig? = when {
+    role != MessageRole.ASSISTANT && loading -> null
+    transformed || (role == MessageRole.ASSISTANT && extensionsEnabled) -> cardConfig?.copy(allowExternalResources = false)
+    else -> cardConfig
+}
 
 @Composable
 fun ChatMessage(
@@ -434,6 +481,24 @@ private fun MessagePartsBlock(
 
     // Render parts in original order (group thinking/tool as chain-of-thought)
     val groupedParts = remember(parts) { parts.groupMessageParts() }
+    val cardRuntime = LocalCardRuntime.current
+    if (cardMessageKey.isNotEmpty() && cardRuntime != null) {
+        val activeTextPartKeys = remember(cardMessageKey, groupedParts, role) {
+            buildSet {
+                groupedParts.forEach { block ->
+                    if (block is MessagePartBlock.ContentBlock) {
+                        val textPart = block.part as? UIMessagePart.Text
+                        if (textPart != null && (role != MessageRole.USER || textPart.text.isNotBlank())) {
+                            add("$cardMessageKey:${block.index}")
+                        }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(cardRuntime, cardMessageKey, activeTextPartKeys) {
+            cardRuntime.pruneRemovedMessageParts(cardMessageKey, activeTextPartKeys)
+        }
+    }
     groupedParts.fastForEach { block ->
         when (block) {
             is MessagePartBlock.ThinkingBlock -> {
@@ -518,9 +583,9 @@ private fun MessagePartsBlock(
                         // 只有正在生成的最后一段文字可能停在没写完的语法上
                         val streamingText = loading && block.index == parts.lastIndex
                         val cardKey = "$cardMessageKey:${block.index}"
-                        val renderConfig = cardConfig.takeUnless { loading }
                         val textContent = @Composable {
                             if (role == MessageRole.USER) {
+                                val renderConfig = resolveStreamingCardRenderConfig(role, loading, cardConfig)
                                 val customContainer = bubbleColors.userContainer
                                 val container = customContainer ?: MaterialTheme.colorScheme.primaryContainer
                                 val opacity = settings.displaySetting.bubbleOpacity
@@ -582,18 +647,19 @@ private fun MessagePartsBlock(
                                     messageDepth = messageDepth,
                                 )
                                 val extensionIds = assistant?.enabledExtensionIds.orEmpty()
-                                val renderResult = if (role == MessageRole.ASSISTANT && extensionIds.isNotEmpty()) {
+                                val extensionsEnabled = role == MessageRole.ASSISTANT && extensionIds.isNotEmpty()
+                                val renderResult = if (extensionsEnabled) {
                                     val repository = remember(context) { ExtensionRepository.forContext(context) }
                                     val installed by repository.extensionsFlow.collectAsState()
                                     val revision by ExtensionMessageRenderer.revisionFlow.collectAsState()
                                     val renderConversationId = cardMessageKey.substringBefore(':').takeIf { it.isNotEmpty() }
                                     val renderAssistantId = assistant?.id?.toString()
                                     var snapshot by remember(
-                                        repository, installed, extensionIds, revision, messageDepth, renderConversationId, renderAssistantId,
+                                        cardKey, repository, extensionIds, renderConversationId, renderAssistantId,
                                     ) { mutableStateOf<StreamingExtensionSnapshot?>(null) }
                                     val latestRegexedText by rememberUpdatedState(regexedText)
                                     LaunchedEffect(
-                                        repository, installed, extensionIds, revision, messageDepth, renderConversationId, renderAssistantId, loading,
+                                        cardKey, repository, installed, extensionIds, revision, messageDepth, renderConversationId, renderAssistantId, loading,
                                     ) {
                                         var lastRunMs: Long? = null
                                         snapshotFlow { latestRegexedText }.conflate().collect {
@@ -623,29 +689,21 @@ private fun MessagePartsBlock(
                                             snapshot = StreamingExtensionSnapshot(input, result, streaming = loading)
                                         }
                                     }
-                                    val rendered = snapshot
-                                    when {
-                                        rendered == null -> ExtensionRenderResult(regexedText, transformed = false)
-                                        rendered.input == regexedText -> rendered.result
-                                        // Keep the preview visible while the final render catches up to the last tokens.
-                                        (loading || rendered.streaming) && regexedText.startsWith(rendered.input) -> ExtensionRenderResult(
-                                            text = rendered.result.text + regexedText.substring(rendered.input.length),
-                                            transformed = rendered.result.transformed,
-                                        )
-                                        else -> ExtensionRenderResult(regexedText, transformed = false)
-                                    }
+                                    resolveStreamingExtensionResult(regexedText, snapshot, loading)
                                 } else {
                                     ExtensionRenderResult(regexedText, transformed = false)
                                 }
                                 val content = renderResult.text
-                                val assistantRenderConfig = if (renderResult.transformed) {
-                                    renderConfig?.copy(allowExternalResources = false)
-                                } else {
-                                    renderConfig
-                                }
-                                val cardPieces = remember(content, streamingText, assistantRenderConfig) {
+                                val assistantRenderConfig = resolveStreamingCardRenderConfig(
+                                    role,
+                                    loading,
+                                    cardConfig,
+                                    extensionsEnabled = extensionsEnabled,
+                                    transformed = renderResult.transformed,
+                                )
+                                val cardPieces = remember(content, loading, assistantRenderConfig) {
                                     if (assistantRenderConfig?.enabled == true) {
-                                        HtmlCardSplitter.split(content, assistantRenderConfig.autoRenderFencedHtml, streaming = streamingText)
+                                        HtmlCardSplitter.split(content, assistantRenderConfig.autoRenderFencedHtml, streaming = loading)
                                     } else {
                                         null
                                     }
@@ -694,7 +752,7 @@ private fun MessagePartsBlock(
                                                             modifier = if (canQuote) Modifier.weight(1f, fill = false) else Modifier,
                                                             streaming = streamingText && index == paragraphs.lastIndex,
                                                             onClickCitation = handleClickCitation,
-                                                            cardMessageKey = cardKey,
+                                                            cardMessageKey = cardKey.takeIf { index == 0 }.orEmpty(),
                                                             cardRenderConfig = assistantRenderConfig.takeIf { hasHtmlCards },
                                                             cardPieces = cardPieces.takeIf { hasHtmlCards },
                                                             cardMessageDepth = messageDepth,

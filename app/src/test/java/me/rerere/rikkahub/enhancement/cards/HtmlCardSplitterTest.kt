@@ -33,6 +33,56 @@ class HtmlCardSplitterTest {
     }
 
     @Test
+    fun holdsInnerCardsUntilTheStreamingDetailsCloses() {
+        val prefix = "```rikka-card\n<div>Earlier card</div>\n```"
+        val openDetails = "\n\n<details open><summary>Preview</summary>\n\n"
+        for (body in listOf("```rikka-card\n<div>Nested card</div>\n```", "<svg><circle r='5'/></svg>")) {
+            val tail = "$openDetails$body\n"
+            val firstCard = HtmlCardSplitter.split(prefix, streaming = true).single()
+            assertTrue(firstCard is MessagePiece.HtmlCard)
+            assertEquals(listOf(firstCard, MessagePiece.Markdown(tail)), HtmlCardSplitter.split(prefix + tail, streaming = true))
+
+            val closed = HtmlCardSplitter.split("$prefix$tail</details>", streaming = true)
+            assertEquals(firstCard, closed.first())
+            assertEquals("Preview", (closed.last() as MessagePiece.HtmlCard).title)
+        }
+    }
+
+    @Test
+    fun holdsStreamingHtmlInsideAnUnclosedInlineCodeSpan() {
+        val open = "Use ``<svg><circle r='5'/></svg>"
+        assertEquals(listOf(MessagePiece.Markdown(open)), HtmlCardSplitter.split(open, streaming = true))
+        assertTrue(HtmlCardSplitter.split(open).any { it is MessagePiece.HtmlCard })
+
+        val closed = "$open``\n\n"
+        val fence = "```rikka-card\n<div>Ready</div>\n```"
+        val pieces = HtmlCardSplitter.split(closed + fence, streaming = true)
+        assertEquals(MessagePiece.Markdown(closed), pieces.first())
+        assertTrue(pieces.last() is MessagePiece.HtmlCard)
+    }
+
+    @Test
+    fun holdsLeadingAssetsUntilTheirStreamingBodyIsComplete() {
+        val style = "<style>.card { color: red; }</style>"
+        val script = "<script>document.title = 'Ready';</script>"
+        val body = "<div class='card'><button>Ready</button>"
+        for (assets in listOf(style, script, style + script)) {
+            assertEquals(listOf(MessagePiece.Markdown(assets)), HtmlCardSplitter.split(assets, streaming = true))
+
+            val open = assets + body
+            assertEquals(listOf(MessagePiece.Markdown(open)), HtmlCardSplitter.split(open, streaming = true))
+
+            val closed = "$open</div>"
+            val expected = HtmlCardSplitter.split(closed).single()
+            assertTrue(expected is MessagePiece.HtmlCard)
+            assertEquals(
+                listOf(expected, MessagePiece.Markdown("\nMore text")),
+                HtmlCardSplitter.split("$closed\nMore text", streaming = true),
+            )
+        }
+    }
+
+    @Test
     fun waitsForAdjacentScriptOrStyleBeforeStreamingABareCard() {
         val html = "<div class='card'><button>Ready</button></div>"
         val script = "<script type='text/javascript'>document.title = 'Ready';</script>"
@@ -300,5 +350,37 @@ class HtmlCardSplitterTest {
         assertEquals(MessagePiece.Markdown(plain), HtmlCardSplitter.split(plain).single())
         val wrapped = "<details data-note=' open '><summary>Status</summary>$html</details>"
         assertTrue((HtmlCardSplitter.split(wrapped).single() as MessagePiece.HtmlCard).collapsedByDefault)
+    }
+
+    @Test
+    fun streamingHoldsWidgetsInsideUnclosedContainersAndDocuments() {
+        val unclosedContainer = """<div class="card"><button>Ready</button>"""
+        assertEquals(
+            listOf(MessagePiece.Markdown(unclosedContainer)),
+            HtmlCardSplitter.split(unclosedContainer, streaming = true),
+        )
+        val unclosedForm = """<form><button>Submit</button>"""
+        assertEquals(
+            listOf(MessagePiece.Markdown(unclosedForm)),
+            HtmlCardSplitter.split(unclosedForm, streaming = true),
+        )
+        val unclosedDoc = """<!doctype html><html><body><button>Ready</button>"""
+        assertEquals(
+            listOf(MessagePiece.Markdown(unclosedDoc)),
+            HtmlCardSplitter.split(unclosedDoc, streaming = true),
+        )
+    }
+
+    @Test
+    fun streamingStandaloneStyleSeparatedByProseDoesNotBlockFollowingClosedCard() {
+        val text = "<style>.x { color:red }</style>\n\n后续说明\n\n```rikka-card\n<div>Ready</div>\n```"
+        val pieces = HtmlCardSplitter.split(text, streaming = true)
+        assertEquals(
+            listOf(
+                MessagePiece.Markdown("<style>.x { color:red }</style>\n\n后续说明\n\n"),
+                MessagePiece.HtmlCard("<div>Ready</div>", "HTML 卡片"),
+            ),
+            pieces,
+        )
     }
 }

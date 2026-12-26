@@ -55,9 +55,9 @@ object HtmlCardSplitter {
         val decoded by lazy(LazyThreadSafetyMode.NONE) { decodeWithOffsets(content) }
         val code = protectedCodeRanges(content)
         val codeCursor = CodeRangeCursor(code)
-        val index by lazy(LazyThreadSafetyMode.NONE) { indexElementEnds(content, code) }
+        val index by lazy(LazyThreadSafetyMode.NONE) { indexElementEnds(content, code, streaming) }
         val decodedIndex by lazy(LazyThreadSafetyMode.NONE) {
-            indexElementEnds(decoded.first, protectedCodeRanges(decoded.first))
+            indexElementEnds(decoded.first, protectedCodeRanges(decoded.first), streaming)
         }
         fun emit(start: Int, end: Int, card: MessagePiece.HtmlCard) {
             if (start > markdownStart) pieces += MessagePiece.Markdown(content.substring(markdownStart, start))
@@ -85,7 +85,7 @@ object HtmlCardSplitter {
                 continue
             }
             if (next.value.startsWith('`') || next.value.startsWith('~')) {
-                cursor = skipInlineCode(content, next)
+                cursor = skipInlineCode(content, next, streaming)
                 continue
             }
             if (start > 0 && content[start - 1] == '\\') continue
@@ -106,13 +106,24 @@ object HtmlCardSplitter {
                 cursor = parsed.first
                 parsed.second?.let { emit(start, cursor, it) }
             } else {
-                cursor = tag.matchAt(content, start)?.let { match ->
-                    if (match.name() == "details" && !match.value.startsWith("</")) {
-                        index.ends[start] ?: match.range.last + 1
-                    } else {
-                        match.range.last + 1
+                val match = tag.matchAt(content, start) ?: continue
+                cursor = match.range.last + 1
+                val isOpening = !match.value.startsWith("</") && !match.value.endsWith("/>")
+                if (isOpening) {
+                    val matchName = match.name()
+                    val end = index.ends[start]
+                    when {
+                        matchName == "details" -> {
+                            if (end != null) cursor = end
+                            else if (streaming) break
+                        }
+                        streaming && (
+                            match.value.startsWith("<!doctype", ignoreCase = true) &&
+                                index.documentElements[start]?.let(index.ends::get) == null ||
+                                (matchName in containers || matchName == "html" || matchName == "form") && end == null
+                            ) -> break
                     }
-                } ?: cursor
+                }
             }
         }
         if (markdownStart < content.length) pieces += MessagePiece.Markdown(content.substring(markdownStart))
@@ -173,13 +184,37 @@ object HtmlCardSplitter {
         }
         if (name == "style" || name == "script") {
             // Leading styles and scripts belong to the next container.
+            var absorbedBody = false
+            var trailingBoundary = true
             while (true) {
-                val next = tag.find(content, end) ?: break
-                if (content.substring(end, next.range.first).isNotBlank() || next.value.startsWith("</")) break
+                val next = tag.find(content, end)
+                if (next == null) {
+                    val tail = content.substring(end).trimStart()
+                    if (tail.isNotEmpty() && !tail.startsWith("<")) trailingBoundary = false
+                    break
+                }
+                if (content.substring(end, next.range.first).isNotBlank() || next.value.startsWith("</")) {
+                    trailingBoundary = false
+                    break
+                }
                 val nextName = next.name()
-                if (nextName !in widgets && nextName !in containers) break
-                end = ends[next.range.first] ?: break
-                if (nextName != "style" && nextName != "script") break
+                if (nextName !in widgets && nextName !in containers) {
+                    trailingBoundary = false
+                    break
+                }
+                val nextEnd = ends[next.range.first]
+                if (nextEnd == null) {
+                    if (streaming) return content.length to null
+                    break
+                }
+                end = nextEnd
+                if (nextName != "style" && nextName != "script") {
+                    absorbedBody = true
+                    break
+                }
+            }
+            if (streaming && !absorbedBody) {
+                return if (trailingBoundary) content.length to null else end to null
             }
         }
         if (name in containers || name == "style" || name == "script") {
@@ -285,7 +320,7 @@ object HtmlCardSplitter {
         val exampleStarts: List<Int>,
     )
 
-    private fun indexElementEnds(content: String, code: List<CodeRange>): ElementIndex {
+    private fun indexElementEnds(content: String, code: List<CodeRange>, streaming: Boolean): ElementIndex {
         val ends = mutableMapOf<Int, Int>()
         val openings = mutableMapOf<String, ArrayDeque<Int>>()
         val documentElements = mutableMapOf<Int, Int>()
@@ -303,7 +338,7 @@ object HtmlCardSplitter {
                 continue
             }
             if (next.value.startsWith('`') || next.value.startsWith('~')) {
-                cursor = skipInlineCode(content, next)
+                cursor = skipInlineCode(content, next, streaming)
                 continue
             }
             if (start > 0 && content[start - 1] == '\\') continue
@@ -442,10 +477,11 @@ object HtmlCardSplitter {
         return result
     }
 
-    private fun skipInlineCode(content: String, marker: MatchResult): Int {
+    private fun skipInlineCode(content: String, marker: MatchResult, streaming: Boolean): Int {
         val end = marker.range.last + 1
         if (!marker.value.startsWith('`')) return end
-        return Regex("(?<!`)" + marker.value + "(?!`)").find(content, end)?.range?.last?.plus(1) ?: end
+        return Regex("(?<!`)" + marker.value + "(?!`)").find(content, end)?.range?.last?.plus(1)
+            ?: if (streaming) content.length else end
     }
 
     private fun rawEnd(content: String, name: String, start: Int): Int? =

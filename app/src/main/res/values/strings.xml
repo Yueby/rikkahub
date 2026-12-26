@@ -2146,8 +2146,8 @@
   <string name="ex_card_interaction">Allow card interaction and saved state</string>
   <string name="ex_card_compatibility_description">Let compatible cards read recent chat messages, read and write common variables, and use basic slash commands</string>
   <string name="ex_card_compatibility">Enable community card compatibility API</string>
-  <string name="ex_card_active_limit">Maximum active cards</string>
-  <string name="ex_card_active_limit_description">Cards above the limit go to sleep. Scroll back or tap to wake them.</string>
+  <string name="ex_card_active_limit">Historical active cards limit</string>
+  <string name="ex_card_active_limit_description">Latest reply stays active (up to 12). Older cards above this limit sleep; scroll back or tap to wake them.</string>
   <string name="ex_card_active_count">%1$d</string>
   <string name="ex_highlight_current">Current</string>
   <string name="ex_highlight_light">Light</string>

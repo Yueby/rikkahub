@@ -23,6 +23,8 @@ internal data class CardKey(val messagePart: String, val pieceIndex: Int, val co
         get() = messagePart.split(':').getOrNull(2)?.takeIf { it.isNotEmpty() }
 
     companion object {
+        fun slot(messagePart: String, pieceIndex: Int): CardKey = CardKey(messagePart, pieceIndex, contentHash = "")
+
         fun of(messagePart: String, pieceIndex: Int, html: String): CardKey {
             val hash = MessageDigest.getInstance("SHA-256").digest(html.toByteArray())
                 .joinToString("") { "%02x".format(it) }
@@ -155,6 +157,23 @@ internal class CardPoolManager {
         release(key)
     }
 
+    fun pruneMessagePart(messagePart: String, retainedKeys: Set<CardKey>): Set<CardKey> {
+        val pruned = (order + detached + candidates.keys + sleeping.keys).filterTo(mutableSetOf()) { key ->
+            key.messagePart == messagePart && key !in retainedKeys
+        }
+        pruned.forEach(::unregisterCandidate)
+        return pruned
+    }
+
+    fun pruneRemovedMessageParts(messagePrefix: String, activeMessageParts: Set<String>): Set<CardKey> {
+        val prefix = "$messagePrefix:"
+        val pruned = (order + detached + candidates.keys + sleeping.keys).filterTo(mutableSetOf()) { key ->
+            key.messagePart.startsWith(prefix) && key.messagePart !in activeMessageParts
+        }
+        pruned.forEach(::unregisterCandidate)
+        return pruned
+    }
+
     fun disposeAll() {
         val keys = (order.toList() + mounted.keys.toList()).distinct()
         candidates.clear()
@@ -234,7 +253,7 @@ internal class CardPoolManager {
     ) {
         val cap = limit.coerceIn(1, 4)
         if (viewport != null && bounds.isNotEmpty()) {
-            manualPins.removeAll { key -> bounds[key]?.overlapWith(viewport) == 0f }
+            manualPins.removeAll { key -> !isProtected(key, protectedNodeId) && bounds[key]?.overlapWith(viewport) == 0f }
         }
         val protectedDesired = if (protectedNodeId == null) {
             emptyList()
@@ -245,12 +264,12 @@ internal class CardPoolManager {
                 }
                 .sortedWith(
                     compareByDescending<CardKey> { it in candidates }
+                        .thenByDescending { it in manualPins }
                         .thenByDescending { key ->
                             val card = bounds[key]
                             if (viewport != null && card != null) card.overlapWith(viewport) > 0f
                             else visibleNodeIds.isEmpty() || key.nodeId in visibleNodeIds
                         }
-                        .thenByDescending { it in manualPins }
                         .thenBy { it.pieceIndex },
                 )
                 .take(MAX_LATEST_MESSAGE_ACTIVE_CARDS)
@@ -369,15 +388,15 @@ internal class CardPoolManager {
         registerCandidate(key, depth)
         val cap = limit.coerceIn(1, 4)
         val protected = isProtected(key, protectedNodeId)
-        if (!protected) {
-            manualPins.removeAll { it == key || isProtected(it, protectedNodeId) }
-            manualPins.add(key)
-            while (manualPins.size > cap) manualPins.remove(manualPins.first())
-        }
+        manualPins.remove(key)
+        manualPins.add(key)
+        val pinCap = if (protected) MAX_LATEST_MESSAGE_ACTIVE_CARDS else cap
+        val samePoolPins = manualPins.filter { isProtected(it, protectedNodeId) == protected }
+        manualPins.removeAll(samePoolPins.dropLast(pinCap).toSet())
         if (isActive(key)) touch(key) else activate(key)
         if (protected) {
             while (order.count { isProtected(it, protectedNodeId) } > MAX_LATEST_MESSAGE_ACTIVE_CARDS) {
-                release(order.first { isProtected(it, protectedNodeId) })
+                release(order.first { it != key && isProtected(it, protectedNodeId) })
             }
         } else {
             while (historicalActiveCount(protectedNodeId) > cap) {
