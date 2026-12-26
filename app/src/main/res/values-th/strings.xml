@@ -1124,7 +1124,7 @@
   <string name="text_area_import_failed">นำเข้าไฟล์ไม่สำเร็จ</string>
   <string name="shortcut_take_picture">ถ่ายรูป &amp; ถาม</string>
   <string name="silicon_flow_description">**ผู้ให้บริการความสามารถ AI ชั้นนำระดับโลก เร่งการพัฒนา AGI เพื่อประโยชน์ต่อมนุษยชาติ**</string>
-  <string name="silicon_flow_website">เว็บไซต์: [https://cloud.siliconflow.cn/](https://cloud.siliconflow.cn/i/u1Ia4Ycf)</string>
+  <string name="silicon_flow_website">เว็บไซต์: [https://cloud.siliconflow.cn/](https://cloud.siliconflow.cn/)</string>
   <string name="skill_detail_page_content">เนื้อหา</string>
   <string name="skill_detail_page_create">สร้าง</string>
   <string name="skill_detail_page_delete_confirm">คุณแน่ใจหรือไม่ว่าต้องการลบไฟล์ \"%s\"?</string>

@@ -1198,7 +1198,7 @@
   <string name="share_handler_page_title">اختر مساعدًا</string>
   <string name="shortcut_take_picture">التقط صورة واسأل</string>
   <string name="silicon_flow_description">**مزوّد عالمي رائد لقدرات الذكاء الاصطناعي، يسرّع AGI لخير البشرية.**</string>
-  <string name="silicon_flow_website">الموقع الإلكتروني: [https://cloud.siliconflow.cn/](https://cloud.siliconflow.cn/i/u1Ia4Ycf)</string>
+  <string name="silicon_flow_website">الموقع الإلكتروني: [https://cloud.siliconflow.cn/](https://cloud.siliconflow.cn/)</string>
   <string name="skill_detail_page_content">المحتوى</string>
   <string name="skill_detail_page_create">إنشاء</string>
   <string name="skill_detail_page_delete_confirm">هل أنت متأكد من أنك تريد حذف الملف \"%s\"؟</string>

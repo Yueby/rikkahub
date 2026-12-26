@@ -2,18 +2,19 @@ package me.rerere.rikkahub.utils
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AIIconMatcherTest {
 
     @Test
-    fun `sean ai provider and rumeng models match sean ai icon`() {
+    fun `sean ai provider and rumeng models have no dedicated icon`() {
         listOf(
             "Sean AI",
             "SeanAI",
             "入梦 Flash",
         ).forEach { name ->
-            assertEquals(name, "seanai-color.svg", computeAIIconByName(name))
+            assertNull(name, computeAIIconByName(name))
         }
     }
 
