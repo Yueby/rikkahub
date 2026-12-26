@@ -38,11 +38,15 @@ object HtmlCardSplitter {
     )
     private val entity = Regex("""&(lt|gt|quot|apos|amp|nbsp|#39);""", RegexOption.IGNORE_CASE)
     private val escapedCardStart = Regex("""&lt;(?:!doctype\b|html\b|style\b)""", RegexOption.IGNORE_CASE)
+    private val trailingRawTags = listOf("<script", "<style")
 
-    fun split(content: String, autoRenderFencedHtml: Boolean = false): List<MessagePiece> =
-        split(content, autoRenderFencedHtml, allowDetails = true)
+    fun split(
+        content: String,
+        autoRenderFencedHtml: Boolean = false,
+        streaming: Boolean = false,
+    ): List<MessagePiece> = split(content, autoRenderFencedHtml, allowDetails = true, streaming = streaming)
 
-    private fun split(content: String, autoRender: Boolean, allowDetails: Boolean): List<MessagePiece> {
+    private fun split(content: String, autoRender: Boolean, allowDetails: Boolean, streaming: Boolean): List<MessagePiece> {
         if (!marker.containsMatchIn(content)) return listOf(MessagePiece.Markdown(content))
         val pieces = mutableListOf<MessagePiece>()
         var cursor = 0
@@ -90,17 +94,17 @@ object HtmlCardSplitter {
                 val (decodedText, originalOffsets) = decoded
                 val decodedStart = originalOffsets.binarySearch(start)
                 if (decodedStart < 0) continue
-                val parsed = rawCard(decodedText, decodedStart, autoRender, allowDetails, decodedIndex)
+                val parsed = rawCard(decodedText, decodedStart, autoRender, allowDetails, decodedIndex, streaming)
                 if (parsed != null) {
                     cursor = originalOffsets[parsed.first]
-                    emit(start, cursor, parsed.second)
+                    parsed.second?.let { emit(start, cursor, it) }
                 }
                 continue
             }
-            val parsed = rawCard(content, start, autoRender, allowDetails, index)
+            val parsed = rawCard(content, start, autoRender, allowDetails, index, streaming)
             if (parsed != null) {
                 cursor = parsed.first
-                emit(start, cursor, parsed.second)
+                parsed.second?.let { emit(start, cursor, it) }
             } else {
                 cursor = tag.matchAt(content, start)?.let { match ->
                     if (match.name() == "details" && !match.value.startsWith("</")) {
@@ -125,7 +129,8 @@ object HtmlCardSplitter {
         autoRender: Boolean,
         allowDetails: Boolean,
         index: ElementIndex,
-    ): Pair<Int, MessagePiece.HtmlCard>? {
+        streaming: Boolean,
+    ): Pair<Int, MessagePiece.HtmlCard?>? {
         val first = tag.matchAt(content, start) ?: return null
         if (first.value.startsWith("</")) return null
         val ends = index.ends
@@ -139,8 +144,9 @@ object HtmlCardSplitter {
                 val next = tag.find(content, first.range.last + 1)?.takeUnless { it.value.startsWith("<!--") }
                     ?: return null
                 if (content.substring(first.range.last + 1, next.range.first).isNotBlank()) return null
-                val (nextEnd, nextCard) = rawCard(content, next.range.first, autoRender, allowDetails, index) ?: return null
-                return nextEnd to nextCard.copy(title = title(first.value) ?: nextCard.title)
+                val (nextEnd, nextCard) = rawCard(content, next.range.first, autoRender, allowDetails, index, streaming)
+                    ?: return null
+                return nextEnd to nextCard?.let { it.copy(title = title(first.value) ?: it.title) }
             }
             name in containers || name in widgets || name == "html" || name == "details" ->
                 ends[start] ?: return null
@@ -150,7 +156,9 @@ object HtmlCardSplitter {
             if (!allowDetails || first.value.endsWith("/>")) return null
             val body = content.substring(first.range.last + 1, content.lastIndexOf("</", end - 1))
             val heading = summary.find(body)
-            val pieces = split(body.drop(heading?.let { it.range.last + 1 } ?: 0), autoRender, allowDetails = false)
+            val pieces = split(
+                body.drop(heading?.let { it.range.last + 1 } ?: 0), autoRender, allowDetails = false, streaming = false,
+            )
             val inner = pieces.filterIsInstance<MessagePiece.HtmlCard>()
             if (inner.isEmpty() || pieces.any { it is MessagePiece.Markdown && it.content.isNotBlank() }) {
                 return null
@@ -185,6 +193,10 @@ object HtmlCardSplitter {
                     break
                 }
                 end = nextEnd
+            }
+            if (streaming && awaitingTrailingRawTag(content, end, ends)) {
+                // Advance past the held fragment so nested widgets cannot render on their own.
+                return end to null
             }
         }
         val followingExample = index.exampleStarts.binarySearch(start).let { if (it < 0) -it - 1 else it }
@@ -247,11 +259,25 @@ object HtmlCardSplitter {
         return hasCompleteSvg && depth == 0
     }
 
-    private fun adjacentTag(content: String, end: Int): MatchResult? {
+    private fun awaitingTrailingRawTag(content: String, end: Int, ends: Map<Int, Int>): Boolean {
+        val start = firstNonWhitespaceIndex(content, end)
+        val length = content.length - start
+        if (length == 0) return true
+        return trailingRawTags.any { name ->
+            content.regionMatches(start, name, 0, minOf(length, name.length), ignoreCase = true) &&
+                (length <= name.length || content[start + name.length].let { it.isWhitespace() || it == '>' || it == '/' }) &&
+                start !in ends
+        }
+    }
+
+    private fun firstNonWhitespaceIndex(content: String, end: Int): Int {
         var start = end
         while (start < content.length && content[start].isWhitespace()) start++
-        return tag.matchAt(content, start)?.takeUnless { it.value.startsWith("</") }
+        return start
     }
+
+    private fun adjacentTag(content: String, end: Int): MatchResult? =
+        tag.matchAt(content, firstNonWhitespaceIndex(content, end))?.takeUnless { it.value.startsWith("</") }
 
     private data class ElementIndex(
         val ends: Map<Int, Int>,

@@ -222,6 +222,7 @@ internal fun HtmlCardHost(
         }
         LaunchedEffect(runtime, listState, maxActiveCards) {
             runtime.isScrolling = listState.isScrollInProgress
+            var reconciledProtectedNodeId: String? = null
             val scrollFlow = snapshotFlow {
                 val edge = when {
                     !listState.canScrollForward -> ScrollEdge.BOTTOM
@@ -256,8 +257,14 @@ internal fun HtmlCardHost(
                     reconcileVersion = reconcileVersion,
                 )
             }.collectLatest { state ->
-                if (!state.scrolling) {
-                    if (runtime.pool.hasPendingCandidates() && runtime.pool.activeCount < maxActiveCards.coerceIn(1, 4)) {
+                val protectedNodeId = runtime.latestAssistantNodeId
+                val protectionChanged = reconciledProtectedNodeId != protectedNodeId
+                if (!state.scrolling || protectionChanged) {
+                    val canWakeHistoricalCard = runtime.pool.hasPendingCandidates() &&
+                        runtime.pool.historicalActiveCount(protectedNodeId) < maxActiveCards.coerceIn(1, 4)
+                    if (protectionChanged || runtime.pool.hasPendingProtectedCandidates(protectedNodeId) ||
+                        canWakeHistoricalCard
+                    ) {
                         withFrameNanos { }
                     } else {
                         delay(180L)
@@ -291,8 +298,9 @@ internal fun HtmlCardHost(
                         nodeIndexById = nodeIndexById,
                         activeMessageIds = activeMessageIds,
                         preserveActiveDuringIme = imeVisible,
-                        protectedNodeId = runtime.latestAssistantNodeId,
+                        protectedNodeId = protectedNodeId,
                     )
+                    reconciledProtectedNodeId = protectedNodeId
                 }
             }
         }
@@ -605,7 +613,14 @@ internal fun CardPreview(
     }
 
     fun activatePreview() {
-        if (!pool.tryActivateImmediately(slotKey, config.maxActiveCards, messageDepth, runtime.isScrolling)) {
+        val activated = pool.tryActivateImmediately(
+            slotKey,
+            config.maxActiveCards,
+            messageDepth,
+            runtime.isScrolling,
+            runtime.latestAssistantNodeId,
+        )
+        if (!activated) {
             if (runtime.hasListHost) {
                 pool.scheduleReconcile()
             } else {

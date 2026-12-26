@@ -7,6 +7,78 @@ import org.junit.Test
 
 class HtmlCardSplitterTest {
     @Test
+    fun streamsClosedFencesBeforeProseOrAnIncompleteSecondCard() {
+        val html = "<div class='card'>Ready</div>"
+        val svg = "<svg><circle r='5'/></svg>"
+        for ((language, body) in listOf(
+            "rikka-card" to html, "html-card" to html, "rikka-status" to html,
+            "svg" to svg, "svg-card" to svg, "html" to html, "htm" to html,
+        )) {
+            val closed = "```$language\n$body\n```"
+            val expected = HtmlCardSplitter.split(closed, autoRenderFencedHtml = true).single()
+            assertTrue(expected is MessagePiece.HtmlCard)
+            for (tail in listOf("", "\nMore text", "\n```rikka-card\n$html", "\n<div class='loading'>")) {
+                val pieces = HtmlCardSplitter.split(closed + tail, autoRenderFencedHtml = true, streaming = true)
+                assertEquals(expected, pieces.first())
+                assertEquals(if (tail.isEmpty()) emptyList() else listOf(MessagePiece.Markdown(tail)), pieces.drop(1))
+            }
+        }
+    }
+
+    @Test
+    fun leavesIncompleteCardsInStreamingMarkdown() {
+        for (content in listOf("```rikka-card\n<div class='card'>Ready</div>", "<div class='card'>Loading")) {
+            assertEquals(listOf(MessagePiece.Markdown(content)), HtmlCardSplitter.split(content, streaming = true))
+        }
+    }
+
+    @Test
+    fun waitsForAdjacentScriptOrStyleBeforeStreamingABareCard() {
+        val html = "<div class='card'><button>Ready</button></div>"
+        val script = "<script type='text/javascript'>document.title = 'Ready';</script>"
+        val style = "<style>.card { color: red; }</style>"
+        for (tail in listOf("", "\n  ", "<", "<s", "<SC", "<scr", "<scri", "<scrip", "<script", "<script ", "<script>wait", "<st", "<sty", "<styl", "<style", "<style/", "<style>.card", script, style)) {
+            val content = html + tail
+            assertEquals(tail, listOf(MessagePiece.Markdown(content)), HtmlCardSplitter.split(content, streaming = true))
+        }
+        for (assets in listOf("", script, style, style + script)) {
+            val card = HtmlCardSplitter.split(html + assets).single()
+            assertTrue(card is MessagePiece.HtmlCard)
+            assertEquals(
+                listOf(card, MessagePiece.Markdown("\nMore text")),
+                HtmlCardSplitter.split("$html$assets\nMore text", streaming = true),
+            )
+        }
+        for (tail in listOf("<scripture>", "<styles>")) {
+            assertTrue(HtmlCardSplitter.split(html + tail, streaming = true).first() is MessagePiece.HtmlCard)
+        }
+    }
+
+    @Test
+    fun streamsClosedDetailsAndDocumentsAtTheEndOfTheMessage() {
+        val html = "<div class='card'>Ready</div>"
+        for (content in listOf("<details><summary>Preview</summary>$html</details>", "<!doctype html><html><body>$html</body></html>")) {
+            val card = HtmlCardSplitter.split(content).single()
+            assertTrue(card is MessagePiece.HtmlCard)
+            assertEquals(card, HtmlCardSplitter.split(content, streaming = true).single())
+        }
+        val svg = "<svg><circle r='5'/></svg>"
+        assertEquals(listOf(MessagePiece.Markdown(svg)), HtmlCardSplitter.split(svg, streaming = true))
+        assertEquals(HtmlCardSplitter.split(svg).single(), HtmlCardSplitter.split("$svg\nMore text", streaming = true).first())
+    }
+
+    @Test
+    fun keepsEarlierCardAtTheSamePieceIndexAsContentIsAppended() {
+        val firstCard = "Before\n\n```rikka-card\n<div>First</div>\n```"
+        val firstPieces = HtmlCardSplitter.split(firstCard, streaming = true)
+        assertTrue(firstPieces[1] is MessagePiece.HtmlCard)
+        for (tail in listOf("\n\nMore", "\n\nMore\n\n```html-card\n<div>Second</div>", "\n\nMore\n\n```html-card\n<div>Second</div>\n```")) {
+            val pieces = HtmlCardSplitter.split(firstCard + tail, streaming = true)
+            assertEquals(firstPieces, pieces.take(2))
+        }
+    }
+
+    @Test
     fun promotesFencedSvgWithoutEnablingFencedHtml() {
         val titled = "<svg><title>Chart</title><path d='M0 0'/></svg>"
         val untitled = "<SVG viewBox='0 0 10 10'/>"

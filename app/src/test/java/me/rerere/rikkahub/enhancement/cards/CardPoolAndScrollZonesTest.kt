@@ -67,38 +67,55 @@ class CardPoolAndScrollZonesTest {
     }
 
     @Test
-    fun visibleLatestReplyOutranksDepthAndDistanceButRespectsTopEdgeVisibilityAndManualPins() {
+    fun allFiveLatestReplyCardsActivateImmediatelyAndThroughReconciliation() {
         val pool = CardPoolManager()
-        val older = CardKey("chat:old:m1:0", 0, "")
-        val latest = CardKey("chat:latest:m2:0", 0, "")
-        val nodes = setOf("old", "latest")
-        val viewport = VerticalBounds(0f, 1000f)
-        pool.registerCandidate(older, depth = 0)
-        pool.registerCandidate(latest, depth = 1)
+        val latest = List(5) { CardKey("chat:latest:m2:0", it, "") }
 
-        pool.reconcileVisible(nodes, limit = 1, protectedNodeId = "latest")
-        assertTrue(pool.isActive(latest))
-        pool.updateBounds(older, 400f, 600f)
-        pool.updateBounds(latest, 680f, 880f)
-        pool.reconcileVisible(nodes, 1, viewport, protectedNodeId = "latest")
-        assertTrue(pool.isActive(latest))
+        latest.forEach { card ->
+            assertTrue(
+                pool.tryActivateImmediately(card, limit = 2, depth = 0, scrolling = true, protectedNodeId = "latest")
+            )
+        }
+        assertTrue(latest.all { pool.isActive(it) && !pool.isSleeping(it) })
 
-        pool.reconcileVisible(nodes, 1, viewport, ScrollEdge.TOP, protectedNodeId = "latest")
-        assertTrue(pool.isActive(older))
-        pool.updateBounds(latest, 970f, 1170f)
-        pool.reconcileVisible(nodes, 1, viewport, ScrollEdge.BOTTOM, protectedNodeId = "latest")
-        assertTrue(pool.isActive(older))
-
-        pool.updateBounds(latest, 680f, 880f)
-        pool.activateManual(older, limit = 1, depth = 0, protectedNodeId = "latest")
-        pool.reconcileVisible(nodes, 1, viewport, ScrollEdge.BOTTOM, protectedNodeId = "latest")
-        assertTrue(pool.isActive(older))
-        assertTrue(pool.isSleeping(latest))
-        assertEquals(1, pool.activeCount)
+        pool.disposeAll()
+        latest.forEach { pool.registerCandidate(it, depth = 0) }
+        assertTrue(pool.hasPendingProtectedCandidates("latest"))
+        pool.reconcileVisible(setOf("old"), limit = 2, protectedNodeId = "latest")
+        assertTrue(latest.all { pool.isActive(it) && !pool.isSleeping(it) })
+        assertFalse(pool.hasPendingProtectedCandidates("latest"))
     }
 
     @Test
-    fun latestReplyGetsSpareSlotsAheadOfNearbyOlderCardsEvenWhenDetached() {
+    fun scrollingWakesOnlyTwoHistoricalCardsAlongsideFiveLatestReplyCards() {
+        val pool = CardPoolManager()
+        val latest = List(5) { CardKey("chat:latest:m2:0", it, "") }
+        val older = List(3) { CardKey("chat:old:m1:0", it, "") }
+        val viewport = VerticalBounds(0f, 1000f)
+        latest.forEach { pool.registerCandidate(it, depth = 0) }
+        older.forEach { pool.registerCandidate(it, depth = 1) }
+        pool.reconcileVisible(setOf("latest"), limit = 2, viewport = viewport, protectedNodeId = "latest")
+        assertTrue(older.all(pool::isSleeping))
+
+        pool.updateBounds(older[0], 100f, 300f)
+        pool.updateBounds(older[1], 400f, 600f)
+        pool.updateBounds(older[2], 700f, 900f)
+        pool.reconcileVisible(
+            setOf("old"),
+            limit = 2,
+            viewport = viewport,
+            edge = ScrollEdge.TOP,
+            protectedNodeId = "latest"
+        )
+
+        assertTrue(older.take(2).all(pool::isActive))
+        assertTrue(pool.isSleeping(older.last()))
+        assertEquals(2, pool.historicalActiveCount("latest"))
+        assertTrue(latest.all { pool.isActive(it) && !pool.isSleeping(it) })
+    }
+
+    @Test
+    fun detachedLatestReplyStaysActiveAlongsideNearbyOlderCard() {
         val pool = CardPoolManager()
         val older = CardKey("chat:old:m1:0", 0, "")
         val latest = CardKey("chat:latest:m2:0", 0, "")
@@ -118,33 +135,92 @@ class CardPoolAndScrollZonesTest {
                 protectedNodeId = "latest",
             )
             assertEquals(activation, pool.activationOf(latest))
-            assertFalse(pool.isActive(older))
+            assertTrue(pool.isActive(older))
         }
 
         reconcile()
-        assertTrue(pool.tryActivateImmediately(older, limit = 2, depth = 9, scrolling = false))
         pool.detachCandidate(latest)
         reconcile()
         assertTrue(pool.isDetached(latest))
     }
 
     @Test
-    fun manualWakeEvictsUnprotectedDetachedCardFirstAndRespectsHardCap() {
+    fun manualHistoricalWakeEvictsDetachedHistoricalCardBeforeLatestReplyCards() {
         val pool = CardPoolManager()
-        val latest = CardKey("chat:latest:m2:0", 0, "")
+        val latest = List(5) { CardKey("chat:latest:m2:0", it, "") }
         val older = CardKey("chat:old:m1:0", 0, "")
-        val visible = List(3) { CardKey("chat:visible:m3:0", it, "") }
-        val initial = listOf(latest, older) + visible.take(2)
-        initial.forEach { assertTrue(pool.tryActivateImmediately(it, limit = 9, depth = 0, scrolling = false)) }
-        pool.detachCandidate(latest)
+        val visible = List(2) { CardKey("chat:visible:m3:0", it, "") }
+        val initial = latest + older + visible.first()
+        initial.forEach {
+            assertTrue(
+                pool.tryActivateImmediately(it, limit = 2, depth = 0, scrolling = false, protectedNodeId = "latest")
+            )
+        }
+        latest.forEach(pool::detachCandidate)
         pool.detachCandidate(older)
-        assertFalse(pool.tryActivateImmediately(visible.last(), limit = 9, depth = 0, scrolling = false))
+        assertFalse(
+            pool.tryActivateImmediately(
+                visible.last(),
+                limit = 2,
+                depth = 0,
+                scrolling = false,
+                protectedNodeId = "latest"
+            ),
+        )
 
-        pool.activateManual(visible.last(), limit = 9, depth = 0, protectedNodeId = "latest")
-        assertTrue(pool.isActive(latest))
+        pool.activateManual(visible.last(), limit = 2, depth = 0, protectedNodeId = "latest")
+        assertTrue(latest.all { pool.isActive(it) && !pool.isSleeping(it) })
         assertFalse(pool.isActive(older))
         assertTrue(visible.all(pool::isActive))
-        assertEquals(4, pool.activeCount)
+        assertEquals(2, pool.historicalActiveCount("latest"))
+    }
+
+    @Test
+    fun previousLatestReplyEntersHistoricalPoolWhenNewReplyArrives() {
+        val pool = CardPoolManager()
+        val firstReply = List(5) { CardKey("chat:node1:m1:0", it, "") }
+        val newReply = CardKey("chat:node2:m2:0", 0, "")
+        val disposed = mutableListOf<CardKey>()
+        firstReply.forEachIndexed { index, card ->
+            pool.registerCandidate(card, depth = 0)
+            val top = index * 400f
+            pool.updateBounds(card, top, top + 200f)
+        }
+        val viewport = VerticalBounds(0f, 600f)
+        pool.reconcileVisible(setOf("node1"), limit = 2, viewport = viewport, protectedNodeId = "node1")
+        firstReply.forEach { card ->
+            assertTrue(pool.mount(card, checkNotNull(pool.activationOf(card))) { disposed += card })
+        }
+        pool.registerCandidate(newReply, depth = 0)
+
+        pool.reconcileVisible(setOf("node1"), limit = 2, viewport = viewport, protectedNodeId = "node2")
+
+        assertTrue(pool.isActive(newReply))
+        assertTrue(firstReply.take(2).all(pool::isActive))
+        assertTrue(firstReply.drop(2).all { !pool.isActive(it) && pool.isSleeping(it) })
+        assertEquals(firstReply.drop(2), disposed)
+    }
+
+    @Test
+    fun latestReplySafetyCeilingAppliesToAutomaticAndManualActivation() {
+        val pool = CardPoolManager()
+        val latest = List(MAX_LATEST_MESSAGE_ACTIVE_CARDS + 1) { CardKey("chat:latest:m2:0", it, "") }
+        val historical = CardKey("chat:old:m1:0", 0, "")
+        assertTrue(pool.tryActivateImmediately(historical, limit = 1, depth = 1, scrolling = false))
+        latest.forEachIndexed { index, card ->
+            assertEquals(
+                index < MAX_LATEST_MESSAGE_ACTIVE_CARDS,
+                pool.tryActivateImmediately(card, limit = 1, depth = 0, scrolling = true, protectedNodeId = "latest"),
+            )
+        }
+        pool.reconcileVisible(setOf("old"), limit = 1, protectedNodeId = "latest")
+        assertTrue(latest.dropLast(1).all(pool::isActive))
+        assertTrue(pool.isSleeping(latest.last()))
+
+        pool.activateManual(latest.last(), limit = 1, depth = 0, protectedNodeId = "latest")
+        assertTrue(pool.isSleeping(latest.first()))
+        assertTrue(latest.drop(1).all(pool::isActive))
+        assertTrue(pool.isActive(historical))
     }
 
     @Test

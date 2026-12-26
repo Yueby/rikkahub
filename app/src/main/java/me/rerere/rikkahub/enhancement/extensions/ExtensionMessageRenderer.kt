@@ -27,6 +27,7 @@ object ExtensionMessageRenderer {
         role: String,
         conversationId: String? = null,
         assistantId: String? = null,
+        streaming: Boolean = false,
     ): ExtensionRenderResult = render(
         ExtensionRepository.forContext(context),
         extensionIds,
@@ -35,6 +36,7 @@ object ExtensionMessageRenderer {
         role,
         conversationId,
         assistantId,
+        streaming,
     )
 
     internal suspend fun render(
@@ -45,10 +47,24 @@ object ExtensionMessageRenderer {
         role: String,
         conversationId: String? = null,
         assistantId: String? = null,
+        streaming: Boolean = false,
     ): ExtensionRenderResult = withContext(Dispatchers.Default) {
         val initialRevision = revision.value
         val extensions = repository.selected(extensionIds, ExtensionCapability.RENDER)
         if (extensions.isEmpty()) return@withContext ExtensionRenderResult(text, transformed = false)
+        val runtime = repository.runtime
+        if (streaming) {
+            return@withContext applyExtensions(
+                runtime,
+                extensions,
+                text,
+                depth,
+                role,
+                conversationId,
+                assistantId,
+                streaming = true
+            )
+        }
         val key = CacheKey(
             repository,
             extensions.map { it.manifest.id to it.manifest.version },
@@ -61,7 +77,6 @@ object ExtensionMessageRenderer {
         synchronized(cache) {
             if (initialRevision == revision.value) cache[key]?.let { return@withContext it }
         }
-        val runtime = repository.runtime
         val rendered = applyExtensions(runtime, extensions, text, depth, role, conversationId, assistantId)
         synchronized(cache) {
             if (initialRevision == revision.value) {
@@ -80,6 +95,7 @@ object ExtensionMessageRenderer {
         role: String,
         conversationId: String? = null,
         assistantId: String? = null,
+        streaming: Boolean = false,
     ): ExtensionRenderResult {
         var transformed = false
         var output = text
@@ -91,6 +107,8 @@ object ExtensionMessageRenderer {
                 role,
                 conversationId = conversationId,
                 assistantId = assistantId,
+                streaming = streaming,
+                suppressLogs = streaming,
             )
             transformed = transformed || next != output
             output = next
