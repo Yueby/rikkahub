@@ -10,13 +10,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,9 +29,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.ui.components.ui.ImageSourcePickerSheet
 import org.koin.compose.koinInject
 
 @Composable
@@ -46,8 +45,6 @@ fun BackgroundPicker(
 ) {
     val filesManager: FilesManager = koinInject()
     var showPickOption by remember { mutableStateOf(false) }
-    var showUrlInput by remember { mutableStateOf(false) }
-    var urlInput by remember { mutableStateOf("") }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -113,100 +110,29 @@ fun BackgroundPicker(
     }
 
     if (showPickOption) {
-        AlertDialog(
-            onDismissRequest = {
-                showPickOption = false
+        ImageSourcePickerSheet(
+            title = stringResource(R.string.assistant_page_select_background),
+            cancelText = stringResource(R.string.assistant_page_cancel),
+            galleryLabel = stringResource(R.string.assistant_page_select_from_gallery),
+            urlOptionLabel = stringResource(R.string.assistant_page_enter_image_url),
+            urlPageTitle = stringResource(R.string.assistant_page_enter_image_url),
+            urlFieldLabel = stringResource(R.string.assistant_page_image_url),
+            urlConfirmText = stringResource(R.string.assistant_page_confirm),
+            onDismiss = { showPickOption = false },
+            onPickGallery = { imagePickerLauncher.launch("image/*") },
+            onConfirmUrl = { url -> onUpdate(url) },
+            clearLabel = if (background != null) {
+                stringResource(R.string.assistant_page_remove_background)
+            } else {
+                null
             },
-            title = {
-                Text(stringResource(R.string.assistant_page_select_background))
+            clearIcon = HugeIcons.Delete01,
+            clearIsDestructive = true,
+            onClear = if (background != null) {
+                { onUpdate(null) }
+            } else {
+                null
             },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            showPickOption = false
-                            imagePickerLauncher.launch("image/*")
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.assistant_page_select_from_gallery))
-                    }
-                    Button(
-                        onClick = {
-                            showPickOption = false
-                            urlInput = ""
-                            showUrlInput = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.assistant_page_enter_image_url))
-                    }
-                    if (background != null) {
-                        Button(
-                            onClick = {
-                                showPickOption = false
-                                onUpdate(null)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(stringResource(R.string.assistant_page_remove_background))
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showPickOption = false
-                    }
-                ) {
-                    Text(stringResource(R.string.assistant_page_cancel))
-                }
-            }
-        )
-    }
-
-    if (showUrlInput) {
-        AlertDialog(
-            onDismissRequest = {
-                showUrlInput = false
-            },
-            title = {
-                Text(stringResource(R.string.assistant_page_enter_image_url))
-            },
-            text = {
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text(stringResource(R.string.assistant_page_image_url)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("https://example.com/image.jpg") },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (urlInput.isNotBlank()) {
-                            onUpdate(urlInput.trim())
-                            showUrlInput = false
-                        }
-                    }
-                ) {
-                    Text(stringResource(R.string.assistant_page_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showUrlInput = false
-                    }
-                ) {
-                    Text(stringResource(R.string.assistant_page_cancel))
-                }
-            }
         )
     }
 }

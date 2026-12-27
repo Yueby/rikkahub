@@ -41,7 +41,8 @@ fun normalizeStorageMountPath(input: String, sharedRoot: String = sharedStorageR
     if (!trimmed.startsWith("/")) {
         throw InvalidStorageMountPathException(InvalidStorageMountPathException.Reason.NOT_ABSOLUTE, input)
     }
-    val normalized = Paths.get(trimmed).normalize().toString().trimEnd('/').ifEmpty { "/" }
+    // 挂载点使用 Android 路径格式，宿主 JVM 的路径分隔符可能不同。
+    val normalized = Paths.get(trimmed).normalize().toFile().invariantSeparatorsPath.trimEnd('/').ifEmpty { "/" }
     val resolved = SHARED_STORAGE_ALIASES.firstNotNullOfOrNull { alias ->
         when {
             normalized == alias -> sharedRoot

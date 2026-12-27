@@ -1,139 +1,157 @@
 package me.rerere.rikkahub.ui.components.ai
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Codesandbox
+import me.rerere.hugeicons.stroke.Settings02
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.rikkahub.ui.pages.extensions.workspace.statusLabel
 
+// 工作区选择页，作为子页面嵌在加号 sheet 里
 @Composable
-internal fun WorkspaceSelectSheet(
+internal fun WorkspaceSelectPage(
     assistant: Assistant,
     workspaces: List<WorkspaceEntity>,
     onSelect: (String?) -> Unit,
     onManage: () -> Unit,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
-        ),
+    var handled by remember { mutableStateOf(false) }
+    val totalItems = workspaces.size + 1
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .maxHeightFraction(0.7f)
+            .padding(horizontal = 16.dp),
     ) {
-        Column(
+        SheetHeader(
+            title = stringResource(R.string.workspace_select),
+            navigationIcon = {
+                IconButton(
+                    onClick = {
+                        if (!handled) {
+                            handled = true
+                            onBack()
+                        }
+                    },
+                ) {
+                    Icon(HugeIcons.ArrowLeft01, contentDescription = stringResource(R.string.back))
+                }
+            },
+        )
+
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .weight(1f, fill = false)
+                .selectableGroup(),
+            contentPadding = PaddingValues(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
-            Text(
-                text = stringResource(R.string.workspace_select),
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                // 不绑定
-                WorkspaceSelectRow(
+            item(key = "__unbound__") {
+                WorkspaceSelectItem(
                     title = stringResource(R.string.workspace_no_binding),
                     selected = assistant.workspaceId == null,
-                    onClick = { onSelect(null) },
+                    shapes = ListItemDefaults.segmentedShapes(index = 0, count = totalItems),
+                    onClick = {
+                        if (!handled) {
+                            handled = true
+                            onSelect(null)
+                        }
+                    },
                 )
-                workspaces.forEach { workspace ->
-                    WorkspaceSelectRow(
-                        title = workspace.name,
-                        status = workspace.statusLabel(),
-                        selected = workspace.id == assistant.workspaceId?.toString(),
-                        onClick = { onSelect(workspace.id) },
-                    )
-                }
             }
+            itemsIndexed(workspaces, key = { _, workspace -> workspace.id }) { index, workspace ->
+                WorkspaceSelectItem(
+                    title = workspace.name,
+                    status = workspace.statusLabel(),
+                    selected = workspace.id == assistant.workspaceId?.toString(),
+                    shapes = ListItemDefaults.segmentedShapes(index = index + 1, count = totalItems),
+                    onClick = {
+                        if (!handled) {
+                            handled = true
+                            onSelect(workspace.id)
+                        }
+                    },
+                )
+            }
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-            // 管理工作区
-            ListItem(
-                leadingContent = {
-                    Icon(HugeIcons.Codesandbox, contentDescription = null)
-                },
-                headlineContent = {
-                    Text(stringResource(R.string.workspace_manage))
-                },
-                trailingContent = {
-                    Icon(
-                        imageVector = HugeIcons.ArrowRight01,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier
-                    .clip(MaterialTheme.shapes.large)
-                    .clickable { onManage() },
-            )
+        // 管理工作区
+        SegmentedListItem(
+            onClick = {
+                if (!handled) {
+                    handled = true
+                    onManage()
+                }
+            },
+            shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+            modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
+            leadingContent = {
+                Icon(HugeIcons.Settings02, contentDescription = null)
+            },
+            trailingContent = {
+                Icon(
+                    imageVector = HugeIcons.ArrowRight01,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+        ) {
+            Text(stringResource(R.string.workspace_manage))
         }
     }
 }
 
 @Composable
-private fun WorkspaceSelectRow(
+private fun WorkspaceSelectItem(
     title: String,
     selected: Boolean,
+    shapes: ListItemShapes,
     onClick: () -> Unit,
     status: String? = null,
 ) {
-    ListItem(
+    SegmentedListItem(
+        selected = selected,
+        onClick = onClick,
+        shapes = shapes,
         leadingContent = {
             Icon(HugeIcons.Codesandbox, contentDescription = null)
-        },
-        headlineContent = {
-            Text(
-                text = title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         },
         supportingContent = status?.let {
             {
                 Text(
                     text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -148,15 +166,11 @@ private fun WorkspaceSelectRow(
                 )
             }
         } else null,
-        colors = ListItemDefaults.colors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            } else {
-                Color.Transparent
-            }
-        ),
-        modifier = Modifier
-            .clip(MaterialTheme.shapes.large)
-            .clickable { onClick() },
-    )
+    ) {
+        Text(
+            text = title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }

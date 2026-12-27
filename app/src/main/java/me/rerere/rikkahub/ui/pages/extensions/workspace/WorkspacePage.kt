@@ -9,21 +9,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,14 +43,15 @@ import me.rerere.hugeicons.stroke.CloudServer
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.FolderCode
 import me.rerere.hugeicons.stroke.PencilEdit01
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
-import androidx.compose.ui.res.stringResource
-import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -62,7 +66,6 @@ fun WorkspacePage(vm: WorkspaceVM = koinViewModel()) {
     val workspaces by vm.workspaces.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var showTypeSheet by rememberSaveable { mutableStateOf(false) }
-    var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<WorkspaceEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<WorkspaceEntity?>(null) }
 
@@ -110,52 +113,23 @@ fun WorkspacePage(vm: WorkspaceVM = koinViewModel()) {
     }
 
     if (showTypeSheet) {
-        ModalBottomSheet(onDismissRequest = { showTypeSheet = false }) {
-            CardGroup(
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp),
-                title = { Text(stringResource(R.string.workspace_page_create)) },
-            ) {
-                item(
-                    onClick = {
-                        showTypeSheet = false
-                        showAddDialog = true
-                    },
-                    leadingContent = { CardGroupIcon(HugeIcons.FolderCode) },
-                    supportingContent = { Text(stringResource(R.string.workspace_page_type_local_desc)) },
-                    headlineContent = { Text(stringResource(R.string.workspace_page_type_local)) },
-                )
-                item(
-                    onClick = {
-                        showTypeSheet = false
-                        navController.navigate(Screen.WorkspaceSshEditor())
-                    },
-                    leadingContent = { CardGroupIcon(HugeIcons.CloudServer) },
-                    supportingContent = { Text(stringResource(R.string.workspace_page_type_ssh_desc)) },
-                    headlineContent = { Text(stringResource(R.string.workspace_page_type_ssh)) },
-                )
-            }
-        }
-    }
-
-    if (showAddDialog) {
-        EditWorkspaceDialog(
-            title = stringResource(R.string.workspace_page_create),
-            initialName = "",
+        CreateWorkspaceSheet(
             existingNames = workspaces.map { it.name.trim() }.toSet(),
-            onDismiss = { showAddDialog = false },
-            onConfirm = { name ->
+            onDismiss = { showTypeSheet = false },
+            onCreateLocal = { name ->
                 vm.create(name)
-                showAddDialog = false
+                showTypeSheet = false
+            },
+            onOpenSshEditor = {
+                showTypeSheet = false
+                navController.navigate(Screen.WorkspaceSshEditor())
             },
         )
     }
 
     editTarget?.let { workspace ->
-        EditWorkspaceDialog(
-            title = stringResource(R.string.workspace_page_rename),
-            initialName = workspace.name,
+        EditWorkspaceSheet(
+            workspace = workspace,
             existingNames = workspaces.filter { it.id != workspace.id }.map { it.name.trim() }.toSet(),
             onDismiss = { editTarget = null },
             onConfirm = { name ->
@@ -240,45 +214,146 @@ private fun WorkspaceItem(
 }
 
 @Composable
-private fun EditWorkspaceDialog(
-    title: String,
-    initialName: String,
+private fun CreateWorkspaceSheet(
+    existingNames: Set<String>,
+    onDismiss: () -> Unit,
+    onCreateLocal: (String) -> Unit,
+    onOpenSshEditor: () -> Unit,
+) {
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    var name by rememberSaveable { mutableStateOf("") }
+    val typeScrollState = rememberScrollState()
+    val localScrollState = rememberScrollState()
+    val trimmedName = name.trim()
+    val isDuplicate = trimmedName.isNotEmpty() && trimmedName in existingNames
+    val canConfirm = name.isNotBlank() && !isDuplicate
+
+    EditorSheet(
+        page = page,
+        onDismiss = onDismiss,
+        onBack = if (page == 1) {
+            { page = 0 }
+        } else {
+            null
+        },
+        swipeToDismiss = page == 0,
+    ) { targetPage ->
+        when (targetPage) {
+            0 -> EditorPage(
+                title = stringResource(R.string.workspace_page_create),
+                onCancel = {
+                    if (page == 0) onDismiss()
+                },
+                cancelText = stringResource(R.string.common_cancel),
+                scrollState = typeScrollState,
+            ) {
+                CardGroup {
+                    item(
+                        onClick = {
+                            if (page == 0) {
+                                name = ""
+                                page = 1
+                            }
+                        },
+                        leadingContent = { CardGroupIcon(HugeIcons.FolderCode) },
+                        supportingContent = { Text(stringResource(R.string.workspace_page_type_local_desc)) },
+                        headlineContent = { Text(stringResource(R.string.workspace_page_type_local)) },
+                    )
+                    item(
+                        onClick = {
+                            if (page == 0) onOpenSshEditor()
+                        },
+                        leadingContent = { CardGroupIcon(HugeIcons.CloudServer) },
+                        supportingContent = { Text(stringResource(R.string.workspace_page_type_ssh_desc)) },
+                        headlineContent = { Text(stringResource(R.string.workspace_page_type_ssh)) },
+                    )
+                }
+            }
+
+            else -> EditorPage(
+                title = stringResource(R.string.workspace_page_type_local),
+                subtitle = stringResource(R.string.workspace_page_create),
+                onCancel = {
+                    if (page == 1) page = 0
+                },
+                onConfirm = {
+                    if (page == 1 && canConfirm) onCreateLocal(trimmedName)
+                },
+                confirmEnabled = canConfirm,
+                confirmText = stringResource(R.string.common_save),
+                cancelText = stringResource(R.string.common_cancel),
+                isChild = true,
+                scrollState = localScrollState,
+            ) {
+                WorkspaceNameForm(
+                    name = name,
+                    onNameChange = { name = it },
+                    isDuplicate = isDuplicate,
+                    onDone = {
+                        if (page == 1 && canConfirm) onCreateLocal(trimmedName)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditWorkspaceSheet(
+    workspace: WorkspaceEntity,
     existingNames: Set<String>,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
+    var name by rememberSaveable(workspace.id) { mutableStateOf(workspace.name) }
+    val scrollState = rememberScrollState()
     val trimmedName = name.trim()
     val isDuplicate = trimmedName.isNotEmpty() && trimmedName in existingNames
+    val canConfirm = name.isNotBlank() && !isDuplicate
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.workspace_page_name)) },
-                singleLine = true,
-                isError = isDuplicate,
-                supportingText = if (isDuplicate) {
-                    { Text(stringResource(R.string.workspace_page_name_duplicate)) }
-                } else null,
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
+    ) {
+        EditorPage(
+            title = stringResource(R.string.workspace_page_rename),
+            onCancel = onDismiss,
+            onConfirm = { onConfirm(trimmedName) },
+            confirmEnabled = canConfirm,
+            confirmText = stringResource(R.string.common_save),
+            cancelText = stringResource(R.string.common_cancel),
+            scrollState = scrollState,
+        ) {
+            WorkspaceNameForm(
+                name = name,
+                onNameChange = { name = it },
+                isDuplicate = isDuplicate,
+                onDone = { if (canConfirm) onConfirm(trimmedName) },
             )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceNameForm(
+    name: String,
+    onNameChange: (String) -> Unit,
+    isDuplicate: Boolean,
+    onDone: () -> Unit,
+) {
+    OutlinedTextField(
+        value = name,
+        onValueChange = onNameChange,
+        label = { Text(stringResource(R.string.workspace_page_name)) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        isError = isDuplicate,
+        supportingText = if (isDuplicate) {
+            { Text(stringResource(R.string.workspace_page_name_duplicate)) }
+        } else {
+            null
         },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(trimmedName) },
-                enabled = name.isNotBlank() && !isDuplicate,
-            ) {
-                Text(stringResource(R.string.common_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
     )
 }

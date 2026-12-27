@@ -6,12 +6,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -101,13 +104,15 @@ fun ExtensionSelector(
             state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .weight(1f, fill = false),
+            verticalAlignment = Alignment.Top,
         ) { page ->
             val tab = ExtensionTab.entries[page]
             when (tab) {
                 ExtensionTab.QUICK_MESSAGES -> {
                     if (settings.quickMessages.isNotEmpty()) {
                         QuickMessagesContent(
+                            modifier = Modifier.fillMaxWidth(),
                             quickMessages = settings.quickMessages,
                             selectedIds = assistant.quickMessageIds,
                             onToggle = { id, checked ->
@@ -122,6 +127,9 @@ fun ExtensionSelector(
                         )
                     } else {
                         ExtensionEmptyState(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
                             message = stringResource(R.string.extension_selector_quick_messages_empty),
                             buttonText = stringResource(R.string.extension_selector_go_to_extensions),
                             onAction = onNavigateToQuickMessages,
@@ -133,6 +141,7 @@ fun ExtensionSelector(
                 ExtensionTab.MODE_INJECTIONS -> {
                     if (settings.modeInjections.isNotEmpty()) {
                         ModeInjectionsContent(
+                            modifier = Modifier.fillMaxWidth(),
                             modeInjections = settings.modeInjections,
                             selectedIds = assistant.modeInjectionIds,
                             onToggle = { id, checked ->
@@ -147,6 +156,9 @@ fun ExtensionSelector(
                         )
                     } else {
                         ExtensionEmptyState(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
                             message = stringResource(R.string.extension_selector_mode_injections_empty),
                             buttonText = stringResource(R.string.extension_selector_go_to_extensions),
                             onAction = onNavigateToPrompts,
@@ -158,6 +170,7 @@ fun ExtensionSelector(
                 ExtensionTab.LOREBOOKS -> {
                     if (settings.lorebooks.isNotEmpty()) {
                         LorebooksContent(
+                            modifier = Modifier.fillMaxWidth(),
                             lorebooks = settings.lorebooks,
                             selectedIds = assistant.lorebookIds,
                             onToggle = { id, checked ->
@@ -172,6 +185,9 @@ fun ExtensionSelector(
                         )
                     } else {
                         ExtensionEmptyState(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
                             message = stringResource(R.string.extension_selector_lorebooks_empty),
                             buttonText = stringResource(R.string.extension_selector_go_to_extensions),
                             onAction = onNavigateToPrompts,
@@ -183,6 +199,7 @@ fun ExtensionSelector(
                 ExtensionTab.SKILLS -> {
                     if (skills.isNotEmpty()) {
                         SkillsContent(
+                            modifier = Modifier.fillMaxWidth(),
                             skills = skills,
                             enabledSkills = assistant.enabledSkills,
                             onToggle = { name, checked ->
@@ -197,6 +214,9 @@ fun ExtensionSelector(
                         )
                     } else {
                         ExtensionEmptyState(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
                             message = stringResource(R.string.extension_selector_skills_empty),
                             buttonText = stringResource(R.string.extension_selector_go_to_skills),
                             onAction = onNavigateToSkills,
@@ -208,6 +228,7 @@ fun ExtensionSelector(
                 ExtensionTab.SCRIPT_EXTENSIONS -> {
                     if (scriptExtensions.isNotEmpty()) {
                         ScriptExtensionsContent(
+                            modifier = Modifier.fillMaxWidth(),
                             extensions = scriptExtensions,
                             selectedIds = assistant.enabledExtensionIds,
                             onToggle = { id, checked ->
@@ -222,6 +243,9 @@ fun ExtensionSelector(
                         )
                     } else {
                         ExtensionEmptyState(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
                             message = stringResource(R.string.ex_core_scripts_empty),
                             buttonText = stringResource(R.string.ex_core_scripts_manage),
                             onAction = onNavigateToScriptExtensions,

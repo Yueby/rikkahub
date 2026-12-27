@@ -2,8 +2,13 @@ package me.rerere.rikkahub.ui.pages.extensions.skills
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +28,59 @@ import java.net.URL
 import java.util.LinkedHashMap
 import java.util.zip.ZipInputStream
 import kotlin.collections.iterator
+
+// Only the live sheet consumes the result. A completed, unconsumed write still blocks resubmission.
+internal class SkillSubmission(
+    private val context: Application,
+    private val scope: CoroutineScope,
+    private val save: (String, String) -> Unit,
+    private val download: (String) -> String,
+) {
+    class Result(val success: Boolean, val message: String?)
+
+    var busy by mutableStateOf(false)
+        private set
+    var result by mutableStateOf<Result?>(null)
+        private set
+
+    fun saveManual(name: String, content: String) = submit(manual = true) {
+        save(name, content)
+        null
+    }
+
+    fun importGitHub(url: String) = submit(manual = false) {
+        context.getString(R.string.skills_page_import_success, download(url))
+    }
+
+    private fun submit(manual: Boolean, operation: () -> String?) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                result = Result(true, withContext(Dispatchers.IO) { operation() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = if (manual) {
+                    context.getString(R.string.skills_page_save_failed)
+                } else {
+                    val reason = e.message ?: context.getString(R.string.skills_page_unknown_error)
+                    context.getString(R.string.skills_page_import_failed, reason)
+                }
+                result = Result(false, message)
+            } finally {
+                if (result == null) busy = false
+            }
+        }
+    }
+
+    fun consume(expected: Result): Boolean {
+        if (result !== expected) return false
+        result = null
+        busy = false
+        return true
+    }
+}
 
 class SkillsVM(
     private val context: Application,
@@ -56,15 +114,15 @@ class SkillsVM(
         }
     }
 
-    fun saveSkill(name: String, content: String, onResult: (Boolean) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = skillManager.saveSkill(name, content)
+    internal val submission = SkillSubmission(
+        context = context,
+        scope = viewModelScope,
+        save = { name, content ->
+            checkNotNull(skillManager.saveSkill(name, content))
             refreshSkills()
-            withContext(Dispatchers.Main) {
-                onResult(result != null)
-            }
-        }
-    }
+        },
+        download = ::importSkillFromGitHub,
+    )
 
     fun deleteSkill(skill: SkillMetadata) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -106,83 +164,33 @@ class SkillsVM(
         }
     }
 
-    fun importSkillFromGitHub(repoUrl: String, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val info = parseGitHubUrl(repoUrl) ?: run {
-                    withContext(
-                        Dispatchers.Main
-                    ) { onResult(false, context.getString(R.string.skills_page_import_error_invalid_github_url)) }
-                    return@launch
-                }
-
-                // Collect all files recursively via GitHub Contents API
-                val files = mutableListOf<Pair<String, String>>() // relativePath -> downloadUrl
-                val listed = listFilesRecursively(info.owner, info.repo, info.branch, info.path, info.path, files)
-                if (!listed) {
-                    withContext(
-                        Dispatchers.Main
-                    ) { onResult(false, context.getString(R.string.skills_page_import_error_github_list_failed)) }
-                    return@launch
-                }
-
-                val skillMdEntry = files.find { it.first == "SKILL.md" } ?: run {
-                    withContext(
-                        Dispatchers.Main
-                    ) { onResult(false, context.getString(R.string.skills_page_import_error_no_skill_md)) }
-                    return@launch
-                }
-
-                val skillMdBytes = downloadBytes(skillMdEntry.second) ?: run {
-                    withContext(
-                        Dispatchers.Main
-                    ) { onResult(false, context.getString(R.string.skills_page_import_error_download_skill_md)) }
-                    return@launch
-                }
-
-                val name = SkillValidator.validate(skillMdBytes.toString(Charsets.UTF_8)).getOrElse {
-                    withContext(Dispatchers.Main) { onResult(false, invalidFormatMessage("SKILL.md", it)) }
-                    return@launch
-                }
-
-                // 按字节下载保存，避免图片等二进制附属文件被当作 UTF-8 文本解码而损坏
-                val fileContents = LinkedHashMap<String, ByteArray>()
-                for ((relativePath, downloadUrl) in files) {
-                    val content = if (relativePath == "SKILL.md") skillMdBytes else downloadBytes(downloadUrl)
-                    if (content == null) {
-                        withContext(
-                            Dispatchers.Main
-                        ) {
-                            onResult(
-                                false,
-                                context.getString(R.string.skills_page_import_error_download_file, relativePath)
-                            )
-                        }
-                        return@launch
-                    }
-                    fileContents[relativePath] = content
-                }
-
-                val saved = skillManager.saveSkillFileBytesAtomically(name, fileContents)
-                if (!saved) {
-                    withContext(
-                        Dispatchers.Main
-                    ) { onResult(false, context.getString(R.string.skills_page_import_error_save_failed, name)) }
-                    return@launch
-                }
-
-                refreshSkills()
-                withContext(Dispatchers.Main) { onResult(true, name) }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                withContext(Dispatchers.Main) {
-                    onResult(
-                        false,
-                        e.message ?: context.getString(R.string.skills_page_unknown_error)
-                    )
-                }
-            }
+    private fun importSkillFromGitHub(repoUrl: String): String {
+        val info = parseGitHubUrl(repoUrl)
+            ?: error(context.getString(R.string.skills_page_import_error_invalid_github_url))
+        val files = mutableListOf<Pair<String, String>>() // relativePath -> downloadUrl
+        check(listFilesRecursively(info.owner, info.repo, info.branch, info.path, info.path, files)) {
+            context.getString(R.string.skills_page_import_error_github_list_failed)
         }
+        val skillMdEntry = files.find { it.first == "SKILL.md" }
+            ?: error(context.getString(R.string.skills_page_import_error_no_skill_md))
+        val skillMdBytes = downloadBytes(skillMdEntry.second)
+            ?: error(context.getString(R.string.skills_page_import_error_download_skill_md))
+        val name = SkillValidator.validate(skillMdBytes.toString(Charsets.UTF_8)).getOrElse {
+            error(invalidFormatMessage("SKILL.md", it))
+        }
+
+        // 按字节下载保存，避免图片等二进制附属文件被当作 UTF-8 文本解码而损坏
+        val fileContents = LinkedHashMap<String, ByteArray>()
+        for ((relativePath, downloadUrl) in files) {
+            val content = if (relativePath == "SKILL.md") skillMdBytes else downloadBytes(downloadUrl)
+            fileContents[relativePath] = content
+                ?: error(context.getString(R.string.skills_page_import_error_download_file, relativePath))
+        }
+        check(skillManager.saveSkillFileBytesAtomically(name, fileContents)) {
+            context.getString(R.string.skills_page_import_error_save_failed, name)
+        }
+        refreshSkills()
+        return name
     }
 
     private fun invalidFormatMessage(path: String, error: Throwable): String {

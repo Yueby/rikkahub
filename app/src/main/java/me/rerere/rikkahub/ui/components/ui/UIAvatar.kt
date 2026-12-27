@@ -5,8 +5,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,23 +14,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,10 +40,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import java.security.MessageDigest
-import kotlin.math.abs
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -53,13 +53,22 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Edit03
+import me.rerere.hugeicons.stroke.Image02
+import me.rerere.hugeicons.stroke.InLove
+import me.rerere.hugeicons.stroke.Link01
+import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.ui.components.ai.useCropLauncher
 import me.rerere.rikkahub.ui.hooks.rememberAvatarShape
+import me.rerere.rikkahub.utils.Emoji
 import org.koin.compose.koinInject
+import java.security.MessageDigest
+import kotlin.math.abs
 
 @Composable
 fun TextAvatar(
@@ -102,9 +111,6 @@ fun UIAvatar(
 ) {
     val filesManager: FilesManager = koinInject()
     var showPickOption by remember { mutableStateOf(false) }
-    var showEmojiPicker by remember { mutableStateOf(false) }
-    var showUrlInput by remember { mutableStateOf(false) }
-    var urlInput by remember { mutableStateOf("") }
 
     fun saveAvatarImage(uri: Uri) {
         val localUris = filesManager.createChatFilesByContents(listOf(uri))
@@ -197,128 +203,241 @@ fun UIAvatar(
         }
     }
 
-    if (showPickOption) {
-        AlertDialog(
-            onDismissRequest = {
-                showPickOption = false
-            },
-            title = {
-                Text(text = stringResource(id = R.string.avatar_change_avatar))
-            },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            showPickOption = false
-                            imagePickerLauncher.launch("image/*")
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(text = stringResource(id = R.string.avatar_pick_image))
-                    }
-                    Button(
-                        onClick = {
-                            showPickOption = false
-                            showEmojiPicker = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(text = stringResource(id = R.string.avatar_pick_emoji))
-                    }
-                    Button(
-                        onClick = {
-                            showPickOption = false
-                            urlInput = ""
-                            showUrlInput = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(text = stringResource(id = R.string.avatar_input_url))
-                    }
-                    Button(
-                        onClick = {
-                            showPickOption = false
-                            onUpdate?.invoke(Avatar.Dummy)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(text = stringResource(id = R.string.avatar_reset))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showPickOption = false
-                    }
-                ) {
-                    Text(stringResource(id = R.string.avatar_cancel))
-                }
-            }
+    if (showPickOption && onUpdate != null) {
+        ImageSourcePickerSheet(
+            title = stringResource(R.string.avatar_change_avatar),
+            cancelText = stringResource(R.string.avatar_cancel),
+            galleryLabel = stringResource(R.string.avatar_pick_image),
+            urlOptionLabel = stringResource(R.string.avatar_input_url),
+            urlPageTitle = stringResource(R.string.avatar_url_dialog_title),
+            urlFieldLabel = stringResource(R.string.avatar_url_hint),
+            urlConfirmText = stringResource(R.string.avatar_url_confirm),
+            onDismiss = { showPickOption = false },
+            onPickGallery = { imagePickerLauncher.launch("image/*") },
+            onConfirmUrl = { url -> onUpdate(Avatar.Image(url)) },
+            emojiOptionLabel = stringResource(R.string.avatar_pick_emoji),
+            onSelectEmoji = { emoji -> onUpdate(Avatar.Emoji(content = emoji.emoji)) },
+            clearLabel = stringResource(R.string.avatar_reset),
+            clearIcon = HugeIcons.Refresh03,
+            clearIsDestructive = false,
+            onClear = { onUpdate(Avatar.Dummy) },
         )
     }
+}
 
-    if (showEmojiPicker) {
-        ModalBottomSheet(
-            onDismissRequest = {
-                showEmojiPicker = false
-            },
-            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
-        ) {
-            EmojiPicker(
-                onEmojiSelected = { emoji ->
-                    onUpdate?.invoke(Avatar.Emoji(content = emoji.emoji))
-                    showEmojiPicker = false
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .wrapContentHeight()
-                    .padding(16.dp)
-            )
-        }
+private const val IMAGE_PICKER_PAGE_SOURCE = 0
+private const val IMAGE_PICKER_PAGE_URL = 1
+private const val IMAGE_PICKER_PAGE_EMOJI = 2
+
+@Composable
+internal fun ImageSourcePickerSheet(
+    title: String,
+    cancelText: String,
+    galleryLabel: String,
+    urlOptionLabel: String,
+    urlPageTitle: String,
+    urlFieldLabel: String,
+    urlConfirmText: String,
+    onDismiss: () -> Unit,
+    onPickGallery: () -> Unit,
+    onConfirmUrl: (String) -> Unit,
+    urlPlaceholder: String = "https://example.com/image.jpg",
+    emojiOptionLabel: String? = null,
+    onSelectEmoji: ((Emoji) -> Unit)? = null,
+    clearLabel: String? = null,
+    clearIcon: ImageVector = HugeIcons.Delete01,
+    clearIsDestructive: Boolean = false,
+    onClear: (() -> Unit)? = null,
+) {
+    var page by rememberSaveable { mutableIntStateOf(IMAGE_PICKER_PAGE_SOURCE) }
+    var urlInput by rememberSaveable { mutableStateOf("") }
+    var applied by remember { mutableStateOf(false) }
+
+    val sourceScrollState = rememberScrollState()
+    val urlScrollState = rememberScrollState()
+    val emojiScrollState = rememberScrollState()
+
+    val backToSource: () -> Unit = { page = IMAGE_PICKER_PAGE_SOURCE }
+
+    fun applyOnce(action: () -> Unit) {
+        if (applied) return
+        applied = true
+        onDismiss()
+        action()
     }
 
-    if (showUrlInput) {
-        AlertDialog(
-            onDismissRequest = {
-                showUrlInput = false
-            },
-            title = {
-                Text(text = stringResource(id = R.string.avatar_url_dialog_title))
-            },
-            text = {
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text(stringResource(id = R.string.avatar_url_hint)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (urlInput.isNotBlank()) {
-                            onUpdate?.invoke(Avatar.Image(urlInput.trim()))
-                            showUrlInput = false
+    EditorSheet(
+        page = page,
+        onDismiss = onDismiss,
+        onBack = if (page != IMAGE_PICKER_PAGE_SOURCE) backToSource else null,
+        swipeToDismiss = page == IMAGE_PICKER_PAGE_SOURCE,
+    ) { targetPage ->
+        when {
+            targetPage == IMAGE_PICKER_PAGE_URL -> {
+                val trimmedUrl = urlInput.trim()
+                val canConfirmUrl = trimmedUrl.isNotEmpty() && !applied
+                val confirmUrl: () -> Unit = {
+                    if (page == IMAGE_PICKER_PAGE_URL && canConfirmUrl) {
+                        applyOnce { onConfirmUrl(trimmedUrl) }
+                    }
+                }
+                EditorPage(
+                    title = urlPageTitle,
+                    subtitle = title,
+                    onCancel = backToSource,
+                    onConfirm = confirmUrl,
+                    confirmEnabled = canConfirmUrl,
+                    confirmText = urlConfirmText,
+                    cancelText = cancelText,
+                    isChild = true,
+                    scrollState = urlScrollState,
+                ) {
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text(urlFieldLabel) },
+                        placeholder = { Text(urlPlaceholder) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { confirmUrl() },
+                        ),
+                    )
+                }
+            }
+
+            targetPage == IMAGE_PICKER_PAGE_EMOJI && emojiOptionLabel != null && onSelectEmoji != null -> {
+                EditorPage(
+                    title = emojiOptionLabel,
+                    subtitle = title,
+                    onCancel = backToSource,
+                    cancelText = cancelText,
+                    isChild = true,
+                    scrollState = emojiScrollState,
+                ) {
+                    EmojiPicker(
+                        onEmojiSelected = { emoji ->
+                            if (page == IMAGE_PICKER_PAGE_EMOJI) {
+                                applyOnce { onSelectEmoji(emoji) }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            else -> {
+                EditorPage(
+                    title = title,
+                    onCancel = {
+                        if (page == IMAGE_PICKER_PAGE_SOURCE) onDismiss()
+                    },
+                    cancelText = cancelText,
+                    isChild = false,
+                    scrollState = sourceScrollState,
+                ) {
+                    CardGroup {
+                        item(
+                            onClick = {
+                                if (page == IMAGE_PICKER_PAGE_SOURCE) applyOnce(onPickGallery)
+                            },
+                            leadingContent = {
+                                CardGroupIcon(
+                                    icon = HugeIcons.Image02,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            },
+                            headlineContent = { Text(galleryLabel) },
+                        )
+                        if (emojiOptionLabel != null && onSelectEmoji != null) {
+                            item(
+                                onClick = {
+                                    if (page == IMAGE_PICKER_PAGE_SOURCE) page = IMAGE_PICKER_PAGE_EMOJI
+                                },
+                                leadingContent = {
+                                    CardGroupIcon(
+                                        icon = HugeIcons.InLove,
+                                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    )
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = HugeIcons.ArrowRight01,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                headlineContent = { Text(emojiOptionLabel) },
+                            )
+                        }
+                        item(
+                            onClick = {
+                                if (page == IMAGE_PICKER_PAGE_SOURCE) {
+                                    urlInput = ""
+                                    page = IMAGE_PICKER_PAGE_URL
+                                }
+                            },
+                            leadingContent = {
+                                CardGroupIcon(
+                                    icon = HugeIcons.Link01,
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            },
+                            trailingContent = {
+                                Icon(
+                                    imageVector = HugeIcons.ArrowRight01,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            headlineContent = { Text(urlOptionLabel) },
+                        )
+                    }
+
+                    if (clearLabel != null && onClear != null) {
+                        CardGroup {
+                            item(
+                                onClick = {
+                                    if (page == IMAGE_PICKER_PAGE_SOURCE) applyOnce(onClear)
+                                },
+                                leadingContent = {
+                                    CardGroupIcon(
+                                        icon = clearIcon,
+                                        containerColor = if (clearIsDestructive) {
+                                            MaterialTheme.colorScheme.errorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        },
+                                        contentColor = if (clearIsDestructive) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                },
+                                headlineContent = {
+                                    Text(
+                                        text = clearLabel,
+                                        color = if (clearIsDestructive) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                },
+                            )
                         }
                     }
-                ) {
-                    Text(stringResource(id = R.string.avatar_url_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showUrlInput = false
-                    }
-                ) {
-                    Text(stringResource(id = R.string.avatar_cancel))
                 }
             }
-        )
+        }
     }
 }
 

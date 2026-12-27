@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.extensions.skills
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.StringRes
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,31 +12,30 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,11 +51,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Alert01
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Download01
@@ -73,6 +75,8 @@ import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.Tag
@@ -92,8 +96,7 @@ fun SkillsPage() {
     val toaster = LocalToaster.current
     val context = LocalContext.current
     var showImportSheet by rememberSaveable { mutableStateOf(false) }
-    var showAddDialog by rememberSaveable { mutableStateOf(false) }
-    var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    var importSheetSessionId by rememberSaveable { mutableIntStateOf(0) }
     val invalidSkillDirs by vm.invalidSkillDirs.collectAsStateWithLifecycle()
     var deleteTarget by remember { mutableStateOf<SkillMetadata?>(null) }
     var invalidDeleteTarget by remember { mutableStateOf<InvalidSkillDir?>(null) }
@@ -124,6 +127,15 @@ fun SkillsPage() {
         }
     }
 
+    val openImportSheet = {
+        importSheetSessionId++
+        showImportSheet = true
+    }
+    val dismissImportSheet = {
+        importSheetSessionId++
+        showImportSheet = false
+    }
+
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
@@ -134,7 +146,7 @@ fun SkillsPage() {
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showImportSheet = true }) {
+            FloatingActionButton(onClick = openImportSheet) {
                 Icon(HugeIcons.Add01, contentDescription = null)
             }
         },
@@ -225,58 +237,24 @@ fun SkillsPage() {
     }
 
     if (showImportSheet) {
-        SkillImportSheet(
-            onDismiss = { showImportSheet = false },
-            onAddManually = {
-                showImportSheet = false
-                showAddDialog = true
-            },
-            onImportFromFile = {
-                showImportSheet = false
-                fileImportLauncher.launch(
-                    arrayOf(
-                        "text/*",
-                        "application/zip",
-                        "application/x-zip-compressed",
-                        "application/octet-stream",
+        key(importSheetSessionId) {
+            SkillImportSheet(
+                submission = vm.submission,
+                onMessage = { toaster.show(it) },
+                onDismiss = dismissImportSheet,
+                onImportFromFile = {
+                    dismissImportSheet()
+                    fileImportLauncher.launch(
+                        arrayOf(
+                            "text/*",
+                            "application/zip",
+                            "application/x-zip-compressed",
+                            "application/octet-stream",
+                        )
                     )
-                )
-            },
-            onImportFromGitHub = {
-                showImportSheet = false
-                showImportDialog = true
-            },
-        )
-    }
-
-    if (showAddDialog) {
-        AddSkillDialog(
-            onDismiss = { showAddDialog = false },
-            onConfirm = { name, content ->
-                vm.saveSkill(name, content) { success ->
-                    showAddDialog = false
-                    if (!success) {
-                        toaster.show(context.getString(R.string.skills_page_save_failed))
-                    }
-                }
-            },
-        )
-    }
-
-    if (showImportDialog) {
-        ImportSkillDialog(
-            onDismiss = { showImportDialog = false },
-            onConfirm = { repoUrl ->
-                vm.importSkillFromGitHub(repoUrl) { success, message ->
-                    showImportDialog = false
-                    if (success) {
-                        toaster.show(context.getString(R.string.skills_page_import_success, message))
-                    } else {
-                        toaster.show(context.getString(R.string.skills_page_import_failed, message))
-                    }
-                }
-            },
-        )
+                },
+            )
+        }
     }
 
     RikkaConfirmDialog(
@@ -441,43 +419,115 @@ private fun SkillCard(
     }
 }
 
+private const val SKILL_SHEET_PAGE_SOURCE = 0
+private const val SKILL_SHEET_PAGE_MANUAL = 1
+private const val SKILL_SHEET_PAGE_GITHUB = 2
+
 @Composable
-private fun SkillImportSheet(
+internal fun SkillImportSheet(
+    submission: SkillSubmission,
+    onMessage: (String) -> Unit,
     onDismiss: () -> Unit,
-    onAddManually: () -> Unit,
     onImportFromFile: () -> Unit,
-    onImportFromGitHub: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.skills_page_add_title),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            )
-            CardGroup {
-                item(
-                    onClick = onAddManually,
-                    headlineContent = { Text(stringResource(R.string.skills_page_add_manually)) },
-                    leadingContent = { CardGroupIcon(HugeIcons.Add01) },
+    var currentPage by rememberSaveable { mutableIntStateOf(SKILL_SHEET_PAGE_SOURCE) }
+    var manualContent by rememberSaveable { mutableStateOf("") }
+    var githubUrl by rememberSaveable { mutableStateOf("") }
+    val submitting = submission.busy
+    var manualError by rememberSaveable { mutableStateOf<String?>(null) }
+    var githubError by rememberSaveable { mutableStateOf<String?>(null) }
+    val result = submission.result
+    LifecycleResumeEffect(submission, result) {
+        if (result != null && submission.consume(result)) {
+            result.message?.let(onMessage)
+            when {
+                result.success -> onDismiss()
+                currentPage == SKILL_SHEET_PAGE_MANUAL -> manualError = result.message
+                else -> githubError = result.message
+            }
+        }
+        onPauseOrDispose {}
+    }
+
+    val sourceScrollState = rememberScrollState()
+    val manualScrollState = rememberScrollState()
+    val githubScrollState = rememberScrollState()
+
+    // 保存任务由 ViewModel 持有，关闭面板不会中止写入。
+    val handleDismiss = { if (!submission.busy) onDismiss() }
+    val handleBackToSource = {
+        if (!submission.busy) currentPage = SKILL_SHEET_PAGE_SOURCE
+    }
+
+    EditorSheet(
+        page = currentPage,
+        onDismiss = handleDismiss,
+        dismissEnabled = !submitting,
+        onBack = if (currentPage != SKILL_SHEET_PAGE_SOURCE) handleBackToSource else null,
+        swipeToDismiss = currentPage == SKILL_SHEET_PAGE_SOURCE,
+    ) { targetPage ->
+        when (targetPage) {
+            SKILL_SHEET_PAGE_SOURCE -> {
+                SkillImportSourcePage(
+                    scrollState = sourceScrollState,
+                    onCancel = {
+                        if (currentPage == SKILL_SHEET_PAGE_SOURCE) handleDismiss()
+                    },
+                    onAddManually = {
+                        if (currentPage != SKILL_SHEET_PAGE_SOURCE) return@SkillImportSourcePage
+                        manualContent = ""
+                        manualError = null
+                        currentPage = SKILL_SHEET_PAGE_MANUAL
+                    },
+                    onImportFromFile = {
+                        if (currentPage == SKILL_SHEET_PAGE_SOURCE) onImportFromFile()
+                    },
+                    onImportFromGitHub = {
+                        if (currentPage != SKILL_SHEET_PAGE_SOURCE) return@SkillImportSourcePage
+                        githubUrl = ""
+                        githubError = null
+                        currentPage = SKILL_SHEET_PAGE_GITHUB
+                    },
                 )
-                item(
-                    onClick = onImportFromFile,
-                    headlineContent = { Text(stringResource(R.string.skills_page_import_from_file)) },
-                    leadingContent = { CardGroupIcon(HugeIcons.FileImport) },
+            }
+
+            SKILL_SHEET_PAGE_MANUAL -> {
+                AddSkillPage(
+                    content = manualContent,
+                    onContentChange = {
+                        manualContent = it
+                        if (manualError != null) manualError = null
+                    },
+                    submitting = submitting,
+                    submitError = manualError,
+                    scrollState = manualScrollState,
+                    onBack = handleBackToSource,
+                    onConfirm = { name ->
+                        if (submitting || currentPage != SKILL_SHEET_PAGE_MANUAL) return@AddSkillPage
+                        manualError = null
+                        submission.saveManual(name, manualContent)
+                    },
                 )
-                item(
-                    onClick = onImportFromGitHub,
-                    headlineContent = { Text(stringResource(R.string.skills_page_import_from_github)) },
-                    leadingContent = { CardGroupIcon(HugeIcons.Download01) },
+            }
+
+            else -> {
+                ImportSkillPage(
+                    url = githubUrl,
+                    onUrlChange = {
+                        githubUrl = it
+                        if (githubError != null) githubError = null
+                    },
+                    submitting = submitting,
+                    submitError = githubError,
+                    scrollState = githubScrollState,
+                    onBack = handleBackToSource,
+                    onConfirm = {
+                        if (submitting || currentPage != SKILL_SHEET_PAGE_GITHUB || githubUrl.isBlank()) {
+                            return@ImportSkillPage
+                        }
+                        githubError = null
+                        submission.importGitHub(githubUrl)
+                    },
                 )
             }
         }
@@ -485,117 +535,234 @@ private fun SkillImportSheet(
 }
 
 @Composable
-private fun AddSkillDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (name: String, content: String) -> Unit,
+private fun SkillImportSourcePage(
+    scrollState: ScrollState,
+    onCancel: () -> Unit,
+    onAddManually: () -> Unit,
+    onImportFromFile: () -> Unit,
+    onImportFromGitHub: () -> Unit,
 ) {
-    var content by rememberSaveable { mutableStateOf("") }
+    EditorPage(
+        title = stringResource(R.string.skills_page_add_title),
+        onCancel = onCancel,
+        onConfirm = null,
+        cancelText = stringResource(R.string.cancel),
+        isChild = false,
+        scrollState = scrollState,
+    ) {
+        CardGroup {
+            item(
+                onClick = onAddManually,
+                headlineContent = { Text(stringResource(R.string.skills_page_add_manually)) },
+                supportingContent = { Text(stringResource(R.string.skills_page_paste_hint)) },
+                leadingContent = {
+                    CardGroupIcon(
+                        icon = HugeIcons.Add01,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                },
+                trailingContent = {
+                    Icon(
+                        imageVector = HugeIcons.ArrowRight01,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+            item(
+                onClick = onImportFromFile,
+                headlineContent = { Text(stringResource(R.string.skills_page_import_from_file)) },
+                leadingContent = {
+                    CardGroupIcon(
+                        icon = HugeIcons.FileImport,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                },
+            )
+            item(
+                onClick = onImportFromGitHub,
+                headlineContent = { Text(stringResource(R.string.skills_page_import_from_github)) },
+                supportingContent = { Text(stringResource(R.string.skills_page_repo_url_hint)) },
+                leadingContent = {
+                    CardGroupIcon(
+                        icon = HugeIcons.Download01,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                },
+                trailingContent = {
+                    Icon(
+                        imageVector = HugeIcons.ArrowRight01,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+        }
+    }
+}
 
+@Composable
+private fun AddSkillPage(
+    content: String,
+    onContentChange: (String) -> Unit,
+    submitting: Boolean,
+    submitError: String?,
+    scrollState: ScrollState,
+    onBack: () -> Unit,
+    onConfirm: (name: String) -> Unit,
+) {
     val validation = remember(content) { SkillValidator.validate(content) }
     val name = validation.getOrNull()
     val nameError = content.isNotBlank() && name == null
     val validationError = (validation.exceptionOrNull() as? SkillValidationException)?.error
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.skills_page_add_title)) },
-        text = {
-            OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
-                label = { Text(stringResource(R.string.skills_page_skill_content_label)) },
-                placeholder = {
-                    Text(
-                        "---\nname: my-skill\ndescription: \"...\"\n---\n\n" +
-                            stringResource(R.string.skills_page_skill_body_placeholder),
-                        fontFamily = FontFamily.Monospace,
-                    )
-                },
-                supportingText = {
-                    if (nameError) Text(
+    EditorPage(
+        title = stringResource(R.string.skills_page_add_manually),
+        subtitle = name?.let { stringResource(R.string.skills_page_skill_name, it) },
+        onCancel = onBack,
+        onConfirm = { name?.let(onConfirm) },
+        confirmEnabled = name != null && !submitting,
+        cancelEnabled = !submitting,
+        confirmText = stringResource(R.string.skills_page_save),
+        cancelText = stringResource(R.string.cancel),
+        isChild = true,
+        scrollState = scrollState,
+    ) {
+        OutlinedTextField(
+            value = content,
+            onValueChange = onContentChange,
+            enabled = !submitting,
+            label = { Text(stringResource(R.string.skills_page_skill_content_label)) },
+            placeholder = {
+                Text(
+                    "---\nname: my-skill\ndescription: \"...\"\n---\n\n" +
+                        stringResource(R.string.skills_page_skill_body_placeholder),
+                    fontFamily = FontFamily.Monospace,
+                )
+            },
+            supportingText = {
+                when {
+                    nameError -> Text(
                         validationError?.let { stringResource(it.messageRes, *it.formatArgs) }.orEmpty(),
-                        color = MaterialTheme.colorScheme.error
+                        color = MaterialTheme.colorScheme.error,
                     )
-                    else if (name != null) Text(stringResource(R.string.skills_page_skill_name, name))
-                    else Text(stringResource(R.string.skills_page_paste_hint))
-                },
-                isError = nameError,
-                minLines = 8,
-                maxLines = 14,
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { name?.let { onConfirm(it, content) } },
-                enabled = name != null,
-            ) {
-                Text(stringResource(R.string.skills_page_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+
+                    name != null -> Text(stringResource(R.string.skills_page_skill_name, name))
+                    else -> Text(stringResource(R.string.skills_page_paste_hint))
+                }
+            },
+            isError = nameError,
+            minLines = 10,
+            shape = RoundedCornerShape(14.dp),
+            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (submitError != null) {
+            SkillSheetErrorBanner(message = submitError)
+        }
+    }
 }
 
 @Composable
-private fun ImportSkillDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (repoUrl: String) -> Unit,
+private fun ImportSkillPage(
+    url: String,
+    onUrlChange: (String) -> Unit,
+    submitting: Boolean,
+    submitError: String?,
+    scrollState: ScrollState,
+    onBack: () -> Unit,
+    onConfirm: () -> Unit,
 ) {
-    var url by rememberSaveable { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = { if (!loading) onDismiss() },
-        title = { Text(stringResource(R.string.skills_page_import_from_github)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    EditorPage(
+        title = stringResource(R.string.skills_page_import_from_github),
+        onCancel = onBack,
+        onConfirm = onConfirm,
+        confirmEnabled = url.isNotBlank() && !submitting,
+        cancelEnabled = !submitting,
+        confirmText = stringResource(R.string.skills_page_import_confirm),
+        cancelText = stringResource(R.string.cancel),
+        isChild = true,
+        scrollState = scrollState,
+    ) {
+        Text(
+            text = stringResource(R.string.skills_page_import_description),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = url,
+            onValueChange = onUrlChange,
+            label = { Text(stringResource(R.string.skills_page_repo_url_label)) },
+            placeholder = { Text("https://github.com/owner/repo", fontFamily = FontFamily.Monospace) },
+            supportingText = { Text(stringResource(R.string.skills_page_repo_url_hint)) },
+            singleLine = true,
+            enabled = !submitting,
+            isError = submitError != null,
+            shape = RoundedCornerShape(14.dp),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    if (url.isNotBlank() && !submitting) {
+                        onConfirm()
+                    }
+                }
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (submitting) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularWavyProgressIndicator(modifier = Modifier.size(16.dp))
                 Text(
-                    text = stringResource(R.string.skills_page_import_description),
+                    text = stringResource(R.string.skills_page_downloading),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text(stringResource(R.string.skills_page_repo_url_label)) },
-                    placeholder = { Text("https://github.com/owner/repo", fontFamily = FontFamily.Monospace) },
-                    supportingText = { Text(stringResource(R.string.skills_page_repo_url_hint)) },
-                    singleLine = true,
-                    enabled = !loading,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (loading) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularWavyProgressIndicator(modifier = Modifier.size(16.dp))
-                        Text(
-                            stringResource(R.string.skills_page_downloading),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    loading = true
-                    onConfirm(url)
-                },
-                enabled = url.isNotBlank() && !loading,
-            ) {
-                Text(stringResource(R.string.skills_page_import_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !loading) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+        }
+
+        if (submitError != null) {
+            SkillSheetErrorBanner(message = submitError)
+        }
+    }
+}
+
+@Composable
+private fun SkillSheetErrorBanner(message: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = HugeIcons.Alert01,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(18.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
 }

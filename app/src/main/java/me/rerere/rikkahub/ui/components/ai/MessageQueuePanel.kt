@@ -10,13 +10,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +37,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.service.InboxState
 import me.rerere.rikkahub.service.QueuedMessage
 import me.rerere.rikkahub.service.QueuedNotice
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 
 @Composable
@@ -154,40 +155,46 @@ internal fun MessageQueuePanel(
             }
         }
         val finishEdit by rememberUpdatedState(onFinishEdit)
-        // Leaving the page or dismissing the dialog must release the queue item.
+        var submitted by remember(message.id) { mutableStateOf(false) }
+        // Leaving the page or dismissing the sheet must release the queue item.
         DisposableEffect(message.id) {
             onDispose { finishEdit(message.id, null) }
         }
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text(stringResource(R.string.chat_page_queue_edit_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (input.messageContent.isNotEmpty()) MediaFileInputRow(input)
-                    TextField(
+        EditorSheet(
+            page = 0,
+            onDismiss = { editing = null },
+        ) {
+            EditorPage(
+                title = stringResource(R.string.chat_page_queue_edit_title),
+                onCancel = { editing = null },
+                onConfirm = {
+                    if (!submitted && !input.isEmpty()) {
+                        submitted = true
+                        onFinishEdit(message.id, input.getContents())
+                        editing = null
+                    }
+                },
+                confirmEnabled = !input.isEmpty() && !submitted,
+                confirmText = stringResource(R.string.chat_page_save),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (input.messageContent.isNotEmpty()) {
+                        MediaFileInputRow(input)
+                    }
+                    OutlinedTextField(
                         state = input.textContent,
+                        enabled = !submitted,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("chat_queue_edit_text"),
-                        lineLimits = TextFieldLineLimits.MultiLine(
-                            minHeightInLines = 3,
-                            maxHeightInLines = 8
-                        ),
+                        shape = MaterialTheme.shapes.large,
+                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 3),
                     )
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !input.isEmpty(),
-                    onClick = {
-                        onFinishEdit(message.id, input.getContents())
-                        editing = null
-                    },
-                ) { Text(stringResource(R.string.chat_page_save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { editing = null }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
+            }
+        }
     }
 }
