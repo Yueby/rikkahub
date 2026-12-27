@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.components.ai
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -34,8 +34,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,6 +47,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
@@ -81,6 +85,7 @@ import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.workspace.WorkspaceShellStatus
 import org.koin.compose.koinInject
@@ -88,10 +93,13 @@ import org.koin.compose.koinInject
 // 顺序决定切换方向：往后是进入下一级，往前是返回
 private enum class FilesPickerPage {
     MAIN,
+    WORKSPACE,
+    WORKSPACE_CWD,
     MCP,
     EXTENSIONS,
     SEARCH,
     SEARCH_PROVIDER,
+    COMPRESS_CONTEXT,
 }
 
 private val FilesPickerPage.parent: FilesPickerPage
@@ -113,8 +121,6 @@ internal fun FilesPicker(
     onUpdateWorkspaceCwd: (String?) -> Unit,
     onUpdateSearchMode: (SearchMode) -> Unit,
     onUpdateSearchService: (Int) -> Unit,
-    showCompressDialog: Boolean,
-    onShowCompressDialogChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onTakePic: () -> Unit,
     onPickImage: () -> Unit,
@@ -134,27 +140,80 @@ internal fun FilesPicker(
         workspaces.find { it.id == assistant.workspaceId?.toString() }
     }
     val showCwd = boundWorkspace != null && boundWorkspace.shellStatus == WorkspaceShellStatus.READY.name
-    var showCwdSheet by remember { mutableStateOf(false) }
+    // 限制了上下文消息数就是滚动上下文，旧消息会自动移出，不需要压缩
+    val showCompress = assistant.contextMessageLimit <= 0
+    val mainScrollState = rememberScrollState()
 
     var page by remember { mutableStateOf(FilesPickerPage.MAIN) }
+    LaunchedEffect(page, boundWorkspace, showCwd, showCompress) {
+        if (page == FilesPickerPage.WORKSPACE_CWD && (!showCwd || boundWorkspace == null)) {
+            page = FilesPickerPage.MAIN
+        } else if (page == FilesPickerPage.COMPRESS_CONTEXT && !showCompress) {
+            page = FilesPickerPage.MAIN
+        }
+    }
     // 在子页面时，返回键回到上一级而不是关闭 sheet
     BackHandler(enabled = page != FilesPickerPage.MAIN) {
         page = page.parent
     }
+    val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
+    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val sizeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<IntSize>()
     AnimatedContent(
         targetState = page,
         transitionSpec = {
-            if (targetState > initialState) {
-                slideInHorizontally { it } + fadeIn() togetherWith
-                    slideOutHorizontally { -it } + fadeOut()
+            val transition = if (targetState > initialState) {
+                (slideInHorizontally(spatialSpec) { it } + fadeIn(effectsSpec)) togetherWith
+                    (slideOutHorizontally(spatialSpec) { -it } + fadeOut(effectsSpec))
             } else {
-                slideInHorizontally { -it } + fadeIn() togetherWith
-                    slideOutHorizontally { it } + fadeOut()
+                (slideInHorizontally(spatialSpec) { -it } + fadeIn(effectsSpec)) togetherWith
+                    (slideOutHorizontally(spatialSpec) { it } + fadeOut(effectsSpec))
             }
+            transition using SizeTransform(
+                clip = true,
+                sizeAnimationSpec = { _, _ -> sizeSpec },
+            )
         },
         label = "FilesPickerPage"
     ) { currentPage ->
         when (currentPage) {
+            FilesPickerPage.WORKSPACE -> WorkspaceSelectPage(
+                assistant = assistant,
+                workspaces = workspaces,
+                onSelect = { workspaceId ->
+                    val newId = workspaceId?.let { Uuid.parse(it) }
+                    if (newId != assistant.workspaceId) {
+                        // 会话的工作目录随工作区一并重置
+                        onUpdateAssistant(assistant.copy(workspaceId = newId))
+                    }
+                    page = FilesPickerPage.MAIN
+                },
+                onManage = {
+                    onDismiss()
+                    navController.navigate(Screen.Workspaces)
+                },
+                onBack = { page = FilesPickerPage.MAIN },
+            )
+
+            FilesPickerPage.WORKSPACE_CWD -> {
+                if (boundWorkspace != null) {
+                    WorkspaceCwdPickerPage(
+                        workspaceId = boundWorkspace.id,
+                        workspaceDir = boundWorkspace.workspaceDir(),
+                        currentCwd = conversation.workspaceCwd,
+                        onSelectCwd = { newCwd ->
+                            onUpdateWorkspaceCwd(newCwd)
+                            page = FilesPickerPage.MAIN
+                        },
+                        onBack = { page = FilesPickerPage.MAIN },
+                    )
+                } else {
+                    Spacer(
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
             FilesPickerPage.MCP -> McpPickerPage(
                 assistant = assistant,
                 servers = settings.mcpServers,
@@ -190,11 +249,22 @@ internal fun FilesPicker(
                 onBack = { page = FilesPickerPage.SEARCH },
             )
 
+            FilesPickerPage.COMPRESS_CONTEXT -> key(assistant.id) {
+                CompressContextPage(
+                    initialPrompt = assistant.compressPrompt,
+                    onBack = { page = FilesPickerPage.MAIN },
+                    onConfirm = { additionalPrompt, keepRecentMessages ->
+                        onCompressContext(additionalPrompt, keepRecentMessages)
+                        onDismiss()
+                    },
+                )
+            }
+
             // 矮屏上放不下时可以滚动，避免底部的压缩对话等入口被挤出屏幕
             FilesPickerPage.MAIN -> Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(mainScrollState)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -218,8 +288,6 @@ internal fun FilesPicker(
                 // 分段列表：各项按显示条件依次占位，首尾项才有大圆角
                 val showWorkspace = workspaces.isNotEmpty()
                 val showMcp = settings.mcpServers.isNotEmpty()
-                // 限制了上下文消息数就是滚动上下文，旧消息会自动移出，不需要压缩
-                val showCompress = assistant.contextMessageLimit <= 0
                 val itemCount = 2 + listOf(showWorkspace, showWorkspace && showCwd, showMcp, showCompress).count { it }
                 var itemIndex = 0
                 Column(
@@ -238,7 +306,7 @@ internal fun FilesPicker(
                             assistant = assistant,
                             workspaces = workspaces,
                             shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
-                            onUpdateAssistant = onUpdateAssistant,
+                            onClick = { page = FilesPickerPage.WORKSPACE },
                             onNavigateToDetail = { id ->
                                 onDismiss()
                                 navController.navigate(Screen.WorkspaceDetail(id))
@@ -247,16 +315,12 @@ internal fun FilesPicker(
                                 onDismiss()
                                 navController.navigate(Screen.WorkspaceTerminal(id))
                             },
-                            onNavigateToManage = {
-                                onDismiss()
-                                navController.navigate(Screen.Workspaces)
-                            },
                         )
 
                         // Workspace CWD
                         if (showCwd) {
                             SegmentedListItem(
-                                onClick = { showCwdSheet = true },
+                                onClick = { page = FilesPickerPage.WORKSPACE_CWD },
                                 shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
                                 leadingContent = {
                                     Icon(
@@ -315,7 +379,7 @@ internal fun FilesPicker(
                     // Compress History Button
                     if (showCompress) {
                         SegmentedListItem(
-                            onClick = { onShowCompressDialogChange(true) },
+                            onClick = { page = FilesPickerPage.COMPRESS_CONTEXT },
                             shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
                             leadingContent = {
                                 Icon(
@@ -361,32 +425,6 @@ internal fun FilesPicker(
             }
         }
     }
-
-    if (showCwdSheet && boundWorkspace != null) {
-        WorkspaceCwdPickerSheet(
-            workspaceId = boundWorkspace.id,
-            workspaceDir = boundWorkspace.workspaceDir(),
-            currentCwd = conversation.workspaceCwd,
-            onSelectCwd = { newCwd ->
-                onUpdateWorkspaceCwd(newCwd)
-            },
-            onDismiss = { showCwdSheet = false },
-        )
-    }
-
-    // Compress Context Dialog
-    if (showCompressDialog) {
-        androidx.compose.runtime.key(assistant.id) {
-            CompressContextDialog(
-                initialPrompt = assistant.compressPrompt,
-                onDismiss = {
-                    onShowCompressDialogChange(false)
-                    onDismiss()
-                },
-                onConfirm = onCompressContext,
-            )
-        }
-    }
 }
 
 @Composable
@@ -394,18 +432,16 @@ private fun WorkspacePickerListItem(
     assistant: Assistant,
     workspaces: List<WorkspaceEntity>,
     shapes: ListItemShapes,
-    onUpdateAssistant: (Assistant) -> Unit,
+    onClick: () -> Unit,
     onNavigateToDetail: (String) -> Unit,
     onNavigateToTerminal: (String) -> Unit,
-    onNavigateToManage: () -> Unit,
 ) {
-    var showSheet by remember { mutableStateOf(false) }
     val boundWorkspace = remember(workspaces, assistant.workspaceId) {
         workspaces.find { it.id == assistant.workspaceId?.toString() }
     }
 
     SegmentedListItem(
-        onClick = { showSheet = true },
+        onClick = onClick,
         shapes = shapes,
         leadingContent = {
             Icon(
@@ -445,26 +481,6 @@ private fun WorkspacePickerListItem(
     ) {
         Text(stringResource(R.string.assistant_page_workspace))
     }
-
-    if (showSheet) {
-        WorkspaceSelectSheet(
-            assistant = assistant,
-            workspaces = workspaces,
-            onSelect = { workspaceId ->
-                val newId = workspaceId?.let { Uuid.parse(it) }
-                if (newId != assistant.workspaceId) {
-                    // 会话的工作目录随工作区一并重置
-                    onUpdateAssistant(assistant.copy(workspaceId = newId))
-                }
-                showSheet = false
-            },
-            onManage = {
-                showSheet = false
-                onNavigateToManage()
-            },
-            onDismiss = { showSheet = false },
-        )
-    }
 }
 
 // 扩展选择页，作为子页面嵌在加号 sheet 里
@@ -481,7 +497,7 @@ private fun ExtensionPickerPage(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.75f)
+            .maxHeightFraction(0.75f)
             .padding(horizontal = 16.dp),
     ) {
         SheetHeader(
@@ -496,7 +512,7 @@ private fun ExtensionPickerPage(
             assistant = assistant,
             settings = settings,
             onUpdate = onUpdateAssistant,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f, fill = false),
             onNavigateToQuickMessages = {
                 onDismissAll()
                 navController.navigate(Screen.QuickMessages)

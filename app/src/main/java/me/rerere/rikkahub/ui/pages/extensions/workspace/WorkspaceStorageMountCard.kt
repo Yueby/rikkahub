@@ -13,39 +13,37 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert02
+import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.FolderAdd
 import me.rerere.hugeicons.stroke.FolderLinks
 import me.rerere.hugeicons.stroke.FolderOpen
-import androidx.compose.ui.res.stringResource
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
@@ -55,6 +53,9 @@ import me.rerere.rikkahub.data.model.normalizeStorageMountPath
 import me.rerere.rikkahub.data.model.sharedStorageRoot
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
+import me.rerere.rikkahub.ui.components.ui.switchItem
 import java.io.File
 
 @Composable
@@ -135,8 +136,10 @@ internal fun WorkspaceStorageMountCard(
 
     editingIndex?.let { index ->
         val editing = mounts.getOrNull(index)
-        StorageMountDialog(
+        StorageMountEditorSheet(
             initial = editing,
+            hasPermission = hasPermission,
+            onRequestPermission = { context.openAllFilesAccessSettings() },
             onDismiss = { editingIndex = null },
             onConfirm = { mount ->
                 onMountsChange(
@@ -155,17 +158,20 @@ internal fun WorkspaceStorageMountCard(
 }
 
 @Composable
-private fun StorageMountDialog(
+private fun StorageMountEditorSheet(
     initial: WorkspaceStorageMount?,
+    hasPermission: Boolean,
+    onRequestPermission: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (WorkspaceStorageMount) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    var path by rememberSaveable { mutableStateOf(initial?.path ?: "${sharedStorageRoot()}/") }
-    var writable by rememberSaveable { mutableStateOf(initial?.writable ?: false) }
+    var path by rememberSaveable(initial?.path) { mutableStateOf(initial?.path ?: "${sharedStorageRoot()}/") }
+    var writable by rememberSaveable(initial?.path) { mutableStateOf(initial?.writable ?: false) }
     // 选择器返回的目录无法换算成路径 / 保存时目录不可访问; 改动路径后清除
-    var pickFailed by rememberSaveable { mutableStateOf(false) }
-    var unavailable by rememberSaveable { mutableStateOf(false) }
+    var pickFailed by rememberSaveable(initial?.path) { mutableStateOf(false) }
+    var unavailable by rememberSaveable(initial?.path) { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
     val normalizedPath = runCatching { normalizeStorageMountPath(path) }
     val pathError = when ((normalizedPath.exceptionOrNull() as? InvalidStorageMountPathException)?.reason) {
         null -> null
@@ -189,91 +195,90 @@ private fun StorageMountDialog(
         if (picked != null) path = picked
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                stringResource(
-                    if (initial == null) R.string.workspace_detail_storage_add else R.string.workspace_detail_storage_edit
-                )
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = path,
-                    onValueChange = {
-                        path = it
-                        pickFailed = false
-                        unavailable = false
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.workspace_detail_storage_path)) },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                    isError = errorText != null,
-                    supportingText = errorText?.let { message -> { Text(message) } },
-                    maxLines = 3,
-                )
-                FilledTonalButton(
-                    onClick = { folderPicker.launch(null) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize),
-                    )
-                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(stringResource(R.string.workspace_detail_storage_pick_folder))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.workspace_detail_storage_writable),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Text(
-                            text = stringResource(R.string.workspace_detail_storage_writable_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = writable, onCheckedChange = { writable = it })
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val target = normalizedPath.getOrNull() ?: return@TextButton
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
+    ) {
+        EditorPage(
+            title = stringResource(
+                if (initial == null) R.string.workspace_detail_storage_add else R.string.workspace_detail_storage_edit
+            ),
+            onCancel = onDismiss,
+            onConfirm = {
+                val target = normalizedPath.getOrNull()
+                if (target != null) {
                     // 新路径要能访问, 否则 PRoot 会跳过挂载; 原有路径不再校验, 失效时仍能改开关
                     if (target != initial?.path && !File(target).isDirectory) {
                         unavailable = true
                     } else {
                         onConfirm(WorkspaceStorageMount(path = target, writable = writable))
                     }
-                },
-                enabled = pathError == null && !unavailable,
-            ) {
-                Text(stringResource(R.string.common_save))
-            }
-        },
-        dismissButton = {
-            Row {
-                onDelete?.let {
-                    TextButton(onClick = it) {
-                        Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmEnabled = pathError == null && !unavailable,
+            confirmText = stringResource(R.string.common_save),
+            cancelText = stringResource(R.string.common_cancel),
+            scrollState = scrollState,
+            actions = {
+                onDelete?.let { delete ->
+                    IconButton(onClick = delete) {
+                        Icon(
+                            imageVector = HugeIcons.Delete01,
+                            contentDescription = stringResource(R.string.common_delete),
+                            tint = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.common_cancel))
+            },
+        ) {
+            if (!hasPermission) {
+                CardGroup {
+                    item(
+                        onClick = onRequestPermission,
+                        leadingContent = { CardGroupIcon(HugeIcons.Alert02) },
+                        headlineContent = { Text(stringResource(R.string.workspace_detail_storage_permission_missing)) },
+                        supportingContent = {
+                            Text(stringResource(R.string.workspace_detail_storage_permission_missing_desc))
+                        },
+                    )
                 }
             }
-        },
-    )
+            OutlinedTextField(
+                value = path,
+                onValueChange = {
+                    path = it
+                    pickFailed = false
+                    unavailable = false
+                },
+                label = { Text(stringResource(R.string.workspace_detail_storage_path)) },
+                modifier = Modifier.fillMaxWidth(),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                isError = errorText != null,
+                supportingText = errorText?.let { message -> { Text(message) } },
+                maxLines = 3,
+            )
+            FilledTonalButton(
+                onClick = { folderPicker.launch(null) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = HugeIcons.FolderOpen,
+                    contentDescription = null,
+                    modifier = Modifier.size(ButtonDefaults.IconSize),
+                )
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                Text(stringResource(R.string.workspace_detail_storage_pick_folder))
+            }
+            CardGroup {
+                switchItem(
+                    checked = writable,
+                    onCheckedChange = { writable = it },
+                    headlineContent = { Text(stringResource(R.string.workspace_detail_storage_writable)) },
+                    supportingContent = { Text(stringResource(R.string.workspace_detail_storage_writable_desc)) },
+                )
+            }
+        }
+    }
 }
 
 private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"

@@ -166,12 +166,16 @@ class ExtensionStorage(private val rootDir: File) {
     }
 }
 
-internal fun File.writeAtomically(bytes: ByteArray) {
+internal fun File.writeAtomically(bytes: ByteArray, preservePermissions: Boolean = false) {
     val directory = checkNotNull(parentFile)
     directory.mkdirs()
     val temporary = File.createTempFile(".extension-", ".tmp", directory)
     try {
         temporary.writeBytes(bytes)
+        if (preservePermissions && isFile && File.separatorChar == '/') {
+            // 在移动前恢复原文件的权限，避免更新脚本时丢掉执行位或扩大授权。
+            Files.setPosixFilePermissions(temporary.toPath(), Files.getPosixFilePermissions(toPath()))
+        }
         Files.move(temporary.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     } finally {
         temporary.delete()

@@ -1,7 +1,11 @@
 package me.rerere.ai.agent
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.selects.select
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
@@ -14,7 +18,12 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.finishReasoning
+import me.rerere.ai.ui.withoutStreamingTools
+import me.rerere.ai.util.HttpException
 import me.rerere.ai.util.json
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.net.SocketTimeoutException
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.TimeMark
@@ -22,6 +31,7 @@ import kotlin.time.TimeSource
 
 // 输出为空的工具会被当成没执行过，之后每一步都会再执行一次，所以换成占位文本
 private const val EMPTY_TOOL_OUTPUT = "(no output)"
+private const val MAX_PARALLEL_READS = 3
 
 private class StreamChunkHandlingException(override val cause: Throwable) : RuntimeException(cause)
 
@@ -36,12 +46,13 @@ internal class AgentLoop(
     private var message: UIMessage?
 
     init {
-        val last = request.messages.lastOrNull()
+        val messages = request.messages.map { it.withoutStreamingTools() }
+        val last = messages.lastOrNull()
         if (last?.role == MessageRole.ASSISTANT) {
-            history = request.messages.dropLast(1)
+            history = messages.dropLast(1)
             message = last
         } else {
-            history = request.messages
+            history = messages
             message = null
         }
     }
@@ -141,7 +152,7 @@ internal class AgentLoop(
                         throw StreamChunkHandlingException(e)
                     }
                 }
-                attempt.withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO)
+                attempt.withoutStreamingTools().withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO)
             }
         } catch (e: StreamChunkHandlingException) {
             throw e.cause
@@ -172,30 +183,51 @@ internal class AgentLoop(
         return generated
     }
 
-    // 按调用顺序逐个执行，每执行完一个就更新一次，中途取消时已经执行的结果不会丢
-    private suspend fun executeTools() {
-        val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
-        for (tool in tools) {
-            // 只给真正运行的工具计时；开始时先写一次，界面才能在执行中实时显示耗时
-            val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
-            if (runs) updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
-            val output = execute(tool)
-            updateTool(tool.toolCallId) {
-                it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
+    private suspend fun executeTools() = coroutineScope {
+        val reads = mutableMapOf<Int, Deferred<UIMessagePart.Tool>>()
+
+        // 谁先完成就先保存谁，只有父协程按原位置更新消息并发送事件。
+        suspend fun finishOneRead() {
+            val (index, result) = select<Pair<Int, UIMessagePart.Tool>> {
+                reads.forEach { (index, read) -> read.onAwait { index to it } }
+            }
+            reads.remove(index)
+            updateTool(index, result)
+        }
+
+        for ((index, part) in checkNotNull(message).parts.withIndex()) {
+            val parallel = part is UIMessagePart.Tool && !part.isExecuted &&
+                part.approvalState == ToolApprovalState.Auto && findTool(part.toolName)?.parallelRead == true
+            if (!parallel) {
+                while (reads.isNotEmpty()) finishOneRead()
+            } else if (reads.size == MAX_PARALLEL_READS) {
+                finishOneRead()
+            }
+            if (part !is UIMessagePart.Tool || part.isExecuted) continue
+
+            val runs = part.approvalState == ToolApprovalState.Auto || part.approvalState == ToolApprovalState.Approved
+            if (!runs) {
+                updateTool(index, part.copy(output = execute(part)))
+                continue
+            }
+            val started = part.copy(startedAt = Clock.System.now(), finishedAt = null)
+            updateTool(index, started)
+            if (parallel) {
+                reads[index] = async { runTool(started) }
+            } else {
+                updateTool(index, runTool(started))
             }
         }
+        while (reads.isNotEmpty()) finishOneRead()
     }
 
-    private suspend fun updateTool(toolCallId: String, transform: (UIMessagePart.Tool) -> UIMessagePart.Tool) {
+    private suspend fun updateTool(index: Int, tool: UIMessagePart.Tool) {
         val current = checkNotNull(message)
-        update(
-            current.copy(
-                parts = current.parts.map { part ->
-                    if (part is UIMessagePart.Tool && part.toolCallId == toolCallId) transform(part) else part
-                }
-            )
-        )
+        update(current.copy(parts = current.parts.toMutableList().apply { this[index] = tool }))
     }
+
+    private suspend fun runTool(started: UIMessagePart.Tool) =
+        started.copy(output = execute(started), finishedAt = Clock.System.now())
 
     private suspend fun execute(tool: UIMessagePart.Tool): List<UIMessagePart> =
         when (val state = tool.approvalState) {
@@ -204,20 +236,53 @@ internal class AgentLoop(
             )
 
             is ToolApprovalState.Answered -> listOf(UIMessagePart.Text(state.answer))
-            ToolApprovalState.Auto, ToolApprovalState.Approved -> runTool(tool)
+            ToolApprovalState.Auto, ToolApprovalState.Approved -> invokeTool(tool)
             ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")
         }
 
-    private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> = try {
-        val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
-        val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }
-            .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
-        definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
-    } catch (e: CancellationException) {
-        // 取消必须向上传播，否则停止生成会被误报为工具执行错误
-        throw e
-    } catch (e: Throwable) {
-        errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
+    private suspend fun invokeTool(tool: UIMessagePart.Tool): List<UIMessagePart> {
+        val definition = findTool(tool.toolName)
+            ?: return errorOutput("Unknown tool. Choose a tool from the available list.", "tool_not_found")
+        val args = try {
+            json.parseToJsonElement(tool.input.ifBlank { "{}" })
+        } catch (_: IllegalArgumentException) {
+            return errorOutput("Invalid tool arguments. Provide valid JSON matching the schema.", "invalid_arguments")
+        }
+        return try {
+            definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 异常消息可能含完整请求或凭据，仅传递可操作的分类。超时不能证明写入失败。
+            when (e) {
+                is SocketTimeoutException -> errorOutput(
+                    "Timed out. Check the outcome before repeating any action.",
+                    "tool_timeout"
+                )
+                is FileNotFoundException -> errorOutput(
+                    "File unavailable. Verify the path and access.",
+                    "file_unavailable"
+                )
+                is SecurityException -> errorOutput("Access denied. Check tool permissions.", "permission_denied")
+                is IllegalArgumentException -> errorOutput(
+                    "Check the argument types and allowed ranges.",
+                    "invalid_arguments"
+                )
+                is HttpException -> when (e.statusCode) {
+                    401, 403 -> errorOutput("Access denied. Check the service authorization.", "permission_denied")
+                    429 -> errorOutput("Service rate limit reached. Wait before retrying.", "rate_limited")
+                    else -> errorOutput(
+                        "Service request failed. Check the outcome before repeating any action.",
+                        "service_error"
+                    )
+                }
+                is IOException -> errorOutput("I/O failure. Verify the result before repeating any action.", "io_error")
+                else -> errorOutput(
+                    "Tool execution failed. Check the inputs and tool availability.",
+                    "tool_execution_failed"
+                )
+            }
+        }
     }
 
     private fun findTool(name: String) = request.tools.find { it.name == name }
@@ -240,8 +305,11 @@ internal class AgentLoop(
 private fun UIMessagePart?.isModelsTurn() =
     (this is UIMessagePart.Tool && isExecuted) || this is UIMessagePart.Notice
 
-private fun errorOutput(error: String): List<UIMessagePart> =
-    listOf(UIMessagePart.Text(buildJsonObject { put("error", error) }.toString()))
+private fun errorOutput(error: String, code: String? = null): List<UIMessagePart> =
+    listOf(UIMessagePart.Text(buildJsonObject {
+        put("error", error)
+        if (code != null) put("code", code)
+    }.toString()))
 
 // 把本步的 usage 和生成耗时累加到之前步骤的统计上；接收者只带本步的 usage
 private fun UIMessage.withStepStats(stepBase: UIMessage, stepTime: Duration): UIMessage = copy(

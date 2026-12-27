@@ -8,12 +8,67 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.TextGenerationResult
+import me.rerere.ai.util.json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StreamChunkHandlerTest {
     private val model = Model(modelId = "test-model")
+
+    @Test
+    fun progressIsTransientAndIndependentForEachTool() {
+        val handler = StreamChunkHandler(model)
+        var messages = listOf(UIMessage.user("go"))
+        fun apply(chunk: StreamChunk): List<UIMessagePart.Tool> {
+            messages = handler.handle(messages, chunk)
+            return messages.last().getTools()
+        }
+        assertEquals(0, apply(StreamChunk.ToolCallStart("a", "first")).single().streamingInputChars)
+        apply(StreamChunk.ToolCallStart("b", "second"))
+        apply(StreamChunk.ToolCallDelta("b", inputChars = 19))
+        apply(StreamChunk.ToolCallDelta("a", inputDelta = "{"))
+        val tools = apply(StreamChunk.ToolCallDelta("a", inputDelta = "}"))
+        assertEquals(listOf(2, 19), tools.map { it.streamingInputChars })
+        assertFalse(json.encodeToString(tools).contains("streamingInputChars"))
+        assertNull(apply(StreamChunk.ToolCallEnd("a")).first().streamingInputChars)
+        assertNull(apply(StreamChunk.ToolCallOutput("b", "done")).last().streamingInputChars)
+        apply(StreamChunk.ToolCallStart("c", "third"))
+        val finished = apply(StreamChunk.Finish("stop"))
+        assertEquals(listOf("a", "b"), finished.map { it.toolCallId })
+        assertTrue(finished.first().copy(approvalState = ToolApprovalState.Approved).canResumeExecution)
+        assertTrue(finished.last().isExecuted)
+    }
+
+    @Test
+    fun toolInputOrderFollowsStartsAndArgumentDeltasButNotSignatures() {
+        val handler = StreamChunkHandler(model)
+        var messages = listOf(UIMessage.user("go"))
+        fun apply(chunk: StreamChunk): List<UIMessagePart.Tool> {
+            messages = handler.handle(messages, chunk)
+            return messages.last().getTools()
+        }
+
+        apply(StreamChunk.ToolCallStart("a", "first"))
+        val started = apply(StreamChunk.ToolCallStart("b", "second"))
+        assertTrue(started.last().streamingInputOrder > started.first().streamingInputOrder)
+        apply(StreamChunk.ToolCallDelta("b", inputDelta = "{}"))
+        val resumed = apply(StreamChunk.ToolCallDelta("a", inputChars = 128))
+        assertEquals(listOf("a", "b"), resumed.map { it.toolCallId })
+        assertTrue(resumed.first().streamingInputOrder > resumed.last().streamingInputOrder)
+        val signature = buildJsonObject { put("thoughtSignature", "late") }
+        val refreshed = apply(StreamChunk.ToolCallDelta("b", metadata = signature))
+        assertEquals(signature, refreshed.last().metadata)
+        assertEquals(resumed.last().streamingInputOrder, refreshed.last().streamingInputOrder)
+        val updated = apply(StreamChunk.ToolCallDelta("b", inputDelta = " "))
+        assertTrue(updated.last().streamingInputOrder > updated.first().streamingInputOrder)
+        assertFalse(json.encodeToString(updated).contains("streamingInputOrder"))
+        assertEquals(0L, apply(StreamChunk.ToolCallEnd("a")).first().streamingInputOrder)
+        assertEquals(0L, apply(StreamChunk.ToolCallOutput("b", "done")).last().streamingInputOrder)
+    }
 
     @Test
     fun `text lifecycle should create and update assistant message`() {
@@ -42,7 +97,8 @@ class StreamChunkHandlerTest {
         messages = handler.handle(messages, StreamChunk.ReasoningDelta("reasoning-1", "think"))
         messages = handler.handle(messages, StreamChunk.ReasoningEnd("reasoning-1"))
         messages = handler.handle(messages, StreamChunk.ToolCallStart("call-1"))
-        messages = handler.handle(messages,
+        messages = handler.handle(
+            messages,
             StreamChunk.ToolCallDelta(
                 id = "call-1",
                 toolNameDelta = "search",
@@ -50,7 +106,8 @@ class StreamChunkHandlerTest {
             ),
         )
         messages = handler.handle(messages, StreamChunk.ToolCallEnd("call-1"))
-        messages = handler.handle(messages,
+        messages = handler.handle(
+            messages,
             StreamChunk.Usage(TokenUsage(promptTokens = 10, completionTokens = 5)),
         )
 

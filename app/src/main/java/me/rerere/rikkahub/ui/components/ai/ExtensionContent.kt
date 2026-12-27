@@ -49,7 +49,7 @@ fun ModeInjectionsContent(
     modeInjections: List<PromptInjection.ModeInjection>,
     selectedIds: Set<Uuid>,
     onToggle: (Uuid, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxSize(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
     colors: ListItemColors = ListItemDefaults.segmentedColors(),
     onManage: (() -> Unit)? = null,
@@ -75,7 +75,7 @@ fun LorebooksContent(
     lorebooks: List<Lorebook>,
     selectedIds: Set<Uuid>,
     onToggle: (Uuid, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxSize(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
     colors: ListItemColors = ListItemDefaults.segmentedColors(),
     onManage: (() -> Unit)? = null,
@@ -102,7 +102,7 @@ fun SkillsContent(
     skills: List<SkillMetadata>,
     enabledSkills: Set<String>,
     onToggle: (String, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxSize(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
     colors: ListItemColors = ListItemDefaults.segmentedColors(),
     onManage: (() -> Unit)? = null,
@@ -130,7 +130,7 @@ fun QuickMessagesContent(
     quickMessages: List<QuickMessage>,
     selectedIds: Set<Uuid>,
     onToggle: (Uuid, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxSize(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
     colors: ListItemColors = ListItemDefaults.segmentedColors(),
     onManage: (() -> Unit)? = null,
@@ -166,7 +166,7 @@ private fun <T> ExtensionList(
 ) {
     val itemKey: ((Int, T) -> Any)? = key?.let { keyOf -> { _, item -> keyOf(item) } }
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier,
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
@@ -238,14 +238,14 @@ private fun ManageButton(onClick: () -> Unit) {
 @Composable
 fun ExtensionEmptyState(
     message: String,
+    modifier: Modifier = Modifier.fillMaxSize(),
     description: String? = null,
     buttonText: String? = null,
     onAction: (() -> Unit)? = null,
     icon: ImageVector = HugeIcons.Package,
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = modifier
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),

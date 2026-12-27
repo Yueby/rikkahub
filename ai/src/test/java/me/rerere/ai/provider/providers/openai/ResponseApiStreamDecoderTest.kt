@@ -437,12 +437,125 @@ class ResponseApiStreamDecoderTest {
         }
 
         assertSingleSearchTool(chunks)
+        assertEquals(1, chunks.count { it is StreamChunk.ToolCallOutput })
         val handler = StreamChunkHandler(Model(modelId = "test-model"))
         val tool = chunks.fold(listOf(UIMessage.user("search"))) { messages, chunk ->
             handler.handle(messages, chunk)
         }.last().getTools().single()
         assertTrue(tool.isExecuted)
         assertEquals("result", tool.output.filterIsInstance<UIMessagePart.Text>().single().text)
+    }
+
+    @Test
+    fun conflictingTerminalArgumentsNeverCommitEvenWhenTheNameArrivesLate() {
+        val delta = """{"type":"response.function_call_arguments.delta","call_id":"a","delta":"{\"query\":\"A\"}"}"""
+        val argumentsDone = """{"type":"response.function_call_arguments.done","call_id":"a","arguments":"{\"query\":\"B\"}"}"""
+        fun terminal(query: String) = """{"type":"response.completed","response":{"status":"completed","output":[
+            {"type":"function_call","call_id":"a","name":"search_web","arguments":"{ \"query\": \"$query\" }"}
+        ]}}"""
+        for (events in listOf(listOf(delta, terminal("B")), listOf(delta, argumentsDone, terminal("A")))) {
+            val decoder = ResponseApiStreamDecoder()
+            val chunks = events.flatMap { decoder.accept(SseEvent(data = it)).chunks }
+            assertTrue(chunks.none { it is StreamChunk.ToolCallEnd })
+            assertTrue(chunks.fold(listOf(UIMessage.user("search")), StreamChunkHandler()::handle).last().getTools().isEmpty())
+        }
+        val decoder = ResponseApiStreamDecoder()
+        val chunks = listOf(delta, terminal("A")).flatMap { decoder.accept(SseEvent(data = it)).chunks }
+        assertEquals(1, chunks.count { it is StreamChunk.ToolCallEnd })
+    }
+
+    @Test
+    fun lateNameOnItemDoneWaitsForFinalArgumentAndNameValidation() {
+        val delta = """{"type":"response.function_call_arguments.delta","call_id":"a","delta":"{\"query\":\"A\"}"}"""
+        val itemDone = """{"type":"response.output_item.done","item":{
+            "type":"function_call","call_id":"a","name":"search_web","arguments":"","status":"completed"
+        }}"""
+        fun terminal(name: String, query: String) = """{"type":"response.completed","response":{"output":[
+            {"type":"function_call","call_id":"a","name":"$name","arguments":"{\"query\":\"$query\"}"}
+        ]}}"""
+        for ((name, query) in listOf("search_web" to "B", "different" to "A", "search_web" to "A")) {
+            val decoder = ResponseApiStreamDecoder()
+            val progress = listOf(delta, itemDone).flatMap { decoder.accept(SseEvent(data = it)).chunks }
+            assertTrue(progress.any { it is StreamChunk.ToolCallDelta && it.toolNameDelta == "search_web" })
+            assertTrue(progress.none { it is StreamChunk.ToolCallEnd })
+            val chunks = progress + decoder.accept(SseEvent(data = terminal(name, query))).chunks
+            val expected = if (name == "search_web" && query == "A") 1 else 0
+            assertEquals(expected, chunks.count { it is StreamChunk.ToolCallEnd })
+            val messages = chunks.fold(listOf(UIMessage.user("search")), StreamChunkHandler()::handle)
+            assertEquals(expected, messages.last().getTools().size)
+        }
+    }
+
+    @Test
+    fun terminalNameCompletesArgumentsReceivedBeforeAdded() {
+        val decoder = ResponseApiStreamDecoder()
+        val delta = """{"type":"response.function_call_arguments.delta","call_id":"call_1","delta":"{\"query\":\"Kotlin\"}"}"""
+        val done = """{"type":"response.completed","response":{"output":[
+            {"type":"function_call","call_id":"call_1","name":"search_web","arguments":"{\"query\":\"Kotlin\"}"},
+            {"type":"function_call_output","call_id":"call_1","output":"result"}
+        ]}}"""
+        val chunks = listOf(delta, done).flatMap { decoder.accept(SseEvent(data = it)).chunks }
+        assertSingleSearchTool(chunks)
+        assertEquals(1, chunks.count { it is StreamChunk.ToolCallOutput })
+    }
+
+    @Test
+    fun neverPersistAnonymousCallWhenEvenTheResultOmitsItsName() {
+        val decoder = ResponseApiStreamDecoder()
+        val delta = """{"type":"response.function_call_arguments.delta","call_id":"call_1","delta":"{}"}"""
+        val done = """{"type":"response.completed","response":{"output":[
+            {"type":"function_call_output","call_id":"call_1","output":"result"}
+        ]}}"""
+        val chunks = listOf(delta, done).flatMap { decoder.accept(SseEvent(data = it)).chunks }
+        val handler = StreamChunkHandler()
+        val messages = chunks.fold(listOf(UIMessage.user("search")), handler::handle)
+        assertTrue(messages.last().getTools().isEmpty())
+    }
+
+    @Test
+    fun `terminal snapshot alone restores only calls with a matching server result`() {
+        val decoder = ResponseApiStreamDecoder()
+        val data = """{"type":"response.completed","response":{"output":[
+            {"type":"function_call","call_id":"other","name":"search_web","arguments":"{}"},
+            {"type":"function_call","call_id":"call_1","name":"search_web","arguments":"{\"query\":\"Kotlin\"}"},
+            {"type":"function_call_output","call_id":"call_1","output":[{"type":"input_text","text":"result"}]}
+        ]}}"""
+        val chunks = decoder.accept(SseEvent(data = data)).chunks
+        assertSingleSearchTool(chunks)
+        val result = chunks.filterIsInstance<StreamChunk.ToolCallOutput>().single()
+        assertEquals(StreamChunk.ToolCallOutput("call_1", "result"), result)
+    }
+
+    @Test
+    fun `early or repeated server output waits for terminal arguments and matches only its call`() {
+        val decoder = ResponseApiStreamDecoder()
+        val output = functionCallOutputItemEvent("response.output_item.added")
+        val chunks = buildList {
+            addAll(decoder.decode(output))
+            addAll(decoder.decode(functionCallItemEvent("response.output_item.added", id = "fc_1")))
+            addAll(decoder.decode(functionCallOutputItemEvent("response.output_item.done")))
+            addAll(decoder.decode(buildJsonObject {
+                put("type", "response.completed")
+                put("response", buildJsonObject {
+                    put("output", buildJsonArray {
+                        add(output.getValue("item"))
+                        add(buildJsonObject {
+                            put("type", "function_call_output")
+                            put("call_id", "other")
+                            put("output", "unrelated")
+                        })
+                        add(buildJsonObject {
+                            put("type", "function_call")
+                            put("call_id", "call_1")
+                            put("arguments", "{\"query\":\"Kotlin\"}")
+                        })
+                    })
+                })
+            }))
+        }
+        assertSingleSearchTool(chunks)
+        val result = chunks.filterIsInstance<StreamChunk.ToolCallOutput>().single()
+        assertEquals(StreamChunk.ToolCallOutput("call_1", "result"), result)
     }
 
     @Test

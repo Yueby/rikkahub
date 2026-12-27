@@ -2,6 +2,7 @@ package me.rerere.ai.core
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.provider.Model
@@ -15,6 +16,8 @@ data class Tool(
     val parameters: () -> InputSchema? = { null },
     val systemPrompt: (model: Model, messages: List<UIMessage>) -> String = { _, _ -> "" },
     val needsApproval: (JsonElement) -> Boolean = { false },
+    /** 仅独立、无副作用且可并发调用的读取工具可开启；本地调度信息不发给模型。 */
+    @Transient val parallelRead: Boolean = false,
     val execute: suspend (JsonElement) -> List<UIMessagePart>
 )
 

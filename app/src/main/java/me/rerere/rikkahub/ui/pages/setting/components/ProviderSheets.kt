@@ -3,11 +3,10 @@ package me.rerere.rikkahub.ui.pages.setting.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Button
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -15,7 +14,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,14 +22,56 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
-import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
+
+// 服务商类型选择列表，供单步选型面板与多步新建面板复用
+@Composable
+internal fun <T> ProviderTypeList(
+    types: List<T>,
+    typeName: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+    ) {
+        types.fastForEachIndexed { index, type ->
+            val name = typeName(type)
+            Surface(
+                onClick = { onSelect(type) },
+                shape = cardGroupItemShape(index, types.size),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AutoAIIcon(
+                        name = name,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                }
+            }
+        }
+    }
+}
 
 // 新建服务商时先选类型的面板
 @Composable
@@ -61,35 +101,11 @@ internal fun <T> ProviderTypeSheet(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(bottom = 4.dp)
             )
-            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                types.fastForEachIndexed { index, type ->
-                    val name = typeName(type)
-                    Surface(
-                        onClick = { onSelect(type) },
-                        shape = cardGroupItemShape(index, types.size),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AutoAIIcon(
-                                name = name,
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Text(
-                                text = name,
-                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(HugeIcons.ArrowRight01, contentDescription = null)
-                        }
-                    }
-                }
-            }
+            ProviderTypeList(
+                types = types,
+                typeName = typeName,
+                onSelect = onSelect,
+            )
         }
     }
 }
@@ -105,46 +121,23 @@ internal fun <T> ProviderEditSheet(
     content: @Composable (value: T, onValueChange: (T) -> Unit, modifier: Modifier) -> Unit,
 ) {
     var current by remember(initial) { mutableStateOf(initial) }
+    val scrollState = rememberScrollState()
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
-        ),
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.8f)
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        EditorPage(
+            title = title,
+            onCancel = onDismiss,
+            onConfirm = {
+                onConfirm(current)
+                onDismiss()
+            },
+            confirmText = confirmText,
+            scrollState = scrollState,
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-
-            content(current, { current = it }, Modifier.weight(1f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-            ) {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.cancel))
-                }
-                Button(
-                    onClick = {
-                        onConfirm(current)
-                        onDismiss()
-                    }
-                ) {
-                    Text(confirmText)
-                }
-            }
+            content(current, { current = it }, Modifier.fillMaxWidth())
         }
     }
 }

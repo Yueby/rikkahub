@@ -38,6 +38,7 @@ import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
+import me.rerere.ai.provider.reportToolDeclarations
 import me.rerere.ai.provider.stream.SseEvent
 import me.rerere.ai.registry.ModelRegistry
 import me.rerere.ai.ui.OpenAIReasoningMetadata
@@ -341,6 +342,7 @@ class ResponseAPI(
                 }
             }
         }.mergeCustomBody(params.customBody)
+            .also { params.reportToolDeclarations(it) }
     }
 
     internal fun buildMessages(messages: List<UIMessage>) = buildJsonArray {

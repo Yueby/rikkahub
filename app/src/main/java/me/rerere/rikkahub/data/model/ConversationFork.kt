@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.model
 
+import me.rerere.ai.ui.withoutStreamingTools
 import kotlin.uuid.Uuid
 
 private val forkTitleSuffixRegex = Regex("""\((\d+)\)$""")
@@ -44,7 +45,8 @@ internal fun Conversation.fork(
             node.copy(
                 id = Uuid.random(),
                 messages = node.messages.map { message ->
-                    message.copy(parts = message.parts.map { it.mapLocalFileUrls(copyFile) })
+                    val retained = message.withoutStreamingTools()
+                    retained.copy(parts = retained.parts.map { it.mapLocalFileUrls(copyFile) })
                 },
             )
         },

@@ -107,8 +107,8 @@ fun createSkillTools(
 
 internal fun createSaveSkillTool(skillManager: SkillManager) = Tool(
     name = "save_skill",
-    description = "Create or update a UTF-8 text file in a user skill on the device, with user approval. " +
-        "Write SKILL.md first, with frontmatter containing the matching name and a description.",
+    description = "Save one on-device skill file with approval. Start with SKILL.md (matching name and description in frontmatter). " +
+        "For settings management, prefer skill_write if available.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {

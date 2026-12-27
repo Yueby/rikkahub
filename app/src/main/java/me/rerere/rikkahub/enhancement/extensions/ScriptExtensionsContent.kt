@@ -19,7 +19,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Link01
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.WebDesign01
@@ -66,13 +64,13 @@ fun ScriptExtensionsContent(
     extensions: List<InstalledExtension>,
     selectedIds: Set<String>,
     onToggle: (String, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxSize(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
     colors: ListItemColors = ListItemDefaults.segmentedColors(),
     onManage: (() -> Unit)? = null,
 ) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier,
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
@@ -163,28 +161,43 @@ fun ScriptExtensionsContent(
 }
 
 @Composable
-internal fun ExtensionUrlImportButton(enabled: Boolean = true, compact: Boolean = false) {
+private fun ExtensionUrlImportButton() {
+    var showDialog by remember { mutableStateOf(false) }
+
+    FilledTonalButton(onClick = { showDialog = true }) {
+        Text(stringResource(R.string.ex_ext_import_link))
+    }
+
+    ExtensionUrlImportDialog(
+        show = showDialog,
+        onDismiss = { showDialog = false },
+    )
+}
+
+@Composable
+internal fun ExtensionUrlImportDialog(
+    show: Boolean,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val repository = remember(context) { ExtensionRepository.forContext(context) }
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
-    var showDialog by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    if (compact) {
-        IconButton(onClick = { showDialog = true }, enabled = enabled) {
-            Icon(HugeIcons.Link01, contentDescription = stringResource(R.string.ex_ext_import_link))
-        }
-    } else {
-        FilledTonalButton(onClick = { showDialog = true }, enabled = enabled) {
-            Text(stringResource(R.string.ex_ext_import_link))
+    val handleDismiss = {
+        if (!importing) {
+            url = ""
+            error = null
+            onDismiss()
         }
     }
-    if (showDialog) {
+
+    if (show) {
         AlertDialog(
-            onDismissRequest = { if (!importing) showDialog = false },
+            onDismissRequest = handleDismiss,
             title = { Text(stringResource(R.string.ex_ext_import_link_title)) },
             text = {
                 OutlinedTextField(
@@ -210,9 +223,15 @@ internal fun ExtensionUrlImportButton(enabled: Boolean = true, compact: Boolean 
                         scope.launch {
                             try {
                                 val extension = repository.installFromUrl(url)
-                                showDialog = false
                                 url = ""
-                                toaster.show(context.getString(R.string.ex_ext_imported, extension.manifest.name))
+                                onDismiss()
+                                toaster.show(
+                                    if (extension.enabled) {
+                                        context.getString(R.string.ex_ext_imported, extension.manifest.name)
+                                    } else {
+                                        context.getString(R.string.ex_ext_imported_disabled, extension.manifest.name)
+                                    },
+                                )
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -227,7 +246,9 @@ internal fun ExtensionUrlImportButton(enabled: Boolean = true, compact: Boolean 
                 }
             },
             dismissButton = {
-                TextButton(enabled = !importing, onClick = { showDialog = false }) { Text(stringResource(R.string.cancel)) }
+                TextButton(enabled = !importing, onClick = handleDismiss) {
+                    Text(stringResource(R.string.cancel))
+                }
             },
         )
     }

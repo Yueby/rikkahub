@@ -31,6 +31,25 @@ import kotlin.uuid.Uuid
 
 class ConversationSessionTest {
     @Test
+    fun `flush keeps previews in memory only and cancellation clears them without losing history`() = runBlocking {
+        val id = Uuid.random()
+        val store = FakeConversationStore(Conversation.ofId(id))
+        val session = ConversationSession(id, Conversation.ofId(id), this, store, {})
+        session.initialize(load = { store.persisted })
+        val completed = UIMessagePart.Tool("done", "read", "{}", output = listOf(UIMessagePart.Text("ok")))
+        val preview = UIMessagePart.Tool("new", "save", "", streamingInputChars = 10)
+        val reply = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(completed, preview))
+        session.update { it.updateCurrentMessages(listOf(reply)) }
+
+        session.flush()
+        assertEquals(listOf(completed, preview), session.state.value.currentMessages.single().getTools())
+        assertEquals(listOf(completed), store.persisted!!.currentMessages.single().getTools())
+        session.finishGeneration()
+        assertEquals(listOf(completed), session.state.value.currentMessages.single().getTools())
+        assertEquals(listOf(completed), store.persisted!!.currentMessages.single().getTools())
+    }
+
+    @Test
     fun `metadata edits survive reopening and final generation save`() = runBlocking {
         val id = Uuid.random()
         val oldAssistant = Uuid.random()

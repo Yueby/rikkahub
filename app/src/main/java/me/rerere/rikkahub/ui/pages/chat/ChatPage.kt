@@ -827,12 +827,6 @@ private fun ChatFilesPickerSheet(
     val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var showCompressDialog by remember { mutableStateOf(false) }
-
-    fun dismissAll() {
-        showCompressDialog = false
-        onDismiss()
-    }
 
     val filesSheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -840,7 +834,7 @@ private fun ChatFilesPickerSheet(
     )
     ModalBottomSheet(
         sheetState = filesSheetState,
-        onDismissRequest = { dismissAll() },
+        onDismissRequest = onDismiss,
     ) {
         FilesPicker(
             conversation = conversation,
@@ -860,9 +854,7 @@ private fun ChatFilesPickerSheet(
             onUpdateSearchService = { index ->
                 vm.updateSettings { it.copy(searchServiceSelected = index) }
             },
-            showCompressDialog = showCompressDialog,
-            onShowCompressDialogChange = { showCompressDialog = it },
-            onDismiss = { dismissAll() },
+            onDismiss = onDismiss,
             onTakePic = attachmentPickerActions.onTakePicture,
             onPickImage = attachmentPickerActions.onPickImage,
             onPickVideo = attachmentPickerActions.onPickVideo,
@@ -874,7 +866,7 @@ private fun ChatFilesPickerSheet(
                 voiceState.phase == VoicePhase.Off
             ) {
                 {
-                    dismissAll()
+                    onDismiss()
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
                     onStartVoiceMode()

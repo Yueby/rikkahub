@@ -304,7 +304,7 @@ private fun validateSourceSize(source: String) {
     require(source.encodeToByteArray().size <= MAX_ENTRY_BYTES) { "Extension entry is too large" }
 }
 
-private const val MAX_ENTRY_BYTES = 256 * 1024
+internal const val MAX_ENTRY_BYTES = 256 * 1024
 private const val MAX_TOTAL_BYTES = 1024 * 1024
 private const val MAX_ARCHIVE_BYTES = MAX_TOTAL_BYTES + 128 * 1024
 private const val MAX_ENTRIES = 32
@@ -370,6 +370,13 @@ private suspend fun downloadExtension(rawUrl: String): Pair<String, ByteArray> =
 private fun readImport(fileName: String, bytes: ByteArray): Pair<ExtensionManifest, String> {
     require(bytes.size <= importLimit(fileName)) { "扩展包过大" }
     return if (fileName.endsWith(".zip", ignoreCase = true)) readZip(bytes) else readScript(bytes)
+}
+
+internal fun validateExtensionExport(extension: InstalledExtension, fileName: String, bytes: ByteArray) {
+    val (manifest, source) = readImport(fileName, bytes)
+    validateManifest(manifest)
+    validateSourceSize(source)
+    require(manifest == extension.manifest && source == extension.scriptSource) { "导出后扩展内容不一致" }
 }
 
 private fun validateManifest(manifest: ExtensionManifest) {

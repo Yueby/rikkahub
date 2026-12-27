@@ -12,6 +12,7 @@ import me.rerere.rikkahub.service.InboxState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class FloatingChatUiStateTest {
@@ -80,5 +81,52 @@ class FloatingChatUiStateTest {
         val state = state(regenerated(UIMessage.assistant("new answer")), replyMessageId = null, generating = true)
         assertFalse(state.hasReply)
         assertEquals("", state.preview)
+    }
+
+    @Test
+    fun `streaming tool arguments and executing tool phases are surfaced distinctly`() {
+        val streamingReply = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Tool(
+                    toolCallId = "1",
+                    toolName = "workspace_write_file",
+                    input = "{\"path\":\"a",
+                    streamingInputChars = 8326,
+                ),
+            ),
+        )
+        val streamingState = state(regenerated(streamingReply), streamingReply.id, generating = true)
+        assertEquals(
+            GenerationPhase.GeneratingToolArguments(toolName = "workspace_write_file", inputChars = 8326),
+            streamingState.phase,
+        )
+
+        val executingReply = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Tool(
+                    toolCallId = "1",
+                    toolName = "workspace_write_file",
+                    input = "{\"path\":\"a.kt\",\"text\":\"ok\"}",
+                    startedAt = Instant.parse("2026-08-20T00:00:00Z"),
+                ),
+            ),
+        )
+        val executingState = state(regenerated(executingReply), executingReply.id, generating = true)
+        assertEquals(
+            GenerationPhase.RunningTool(
+                toolName = "workspace_write_file",
+                input = "{\"path\":\"a.kt\",\"text\":\"ok\"}"
+            ),
+            executingState.phase,
+        )
+    }
+
+    @Test
+    fun `pending approval tool does not report running tool phase`() {
+        val reply = pendingToolReply()
+        val state = state(regenerated(reply), reply.id, generating = true)
+        assertEquals(GenerationPhase.Waiting, state.phase)
     }
 }

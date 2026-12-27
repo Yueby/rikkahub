@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.message.tools
 
+import android.content.Context
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,7 +29,9 @@ import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.stripMcpToolPrefix
 import me.rerere.rikkahub.enhancement.context.ReadHistoryMessageToolUI
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolUI
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
@@ -36,6 +40,8 @@ import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.components.FormItem
+import java.text.NumberFormat
+import java.util.Locale
 
 /**
  * 工具调用的渲染上下文, 预解析好工具入参与输出, 避免各渲染器重复解析
@@ -61,6 +67,14 @@ data class ToolUIContext(
 interface ToolUIRenderer {
     /** 渲染器对应的工具名 */
     val toolName: String
+
+    /**
+     * 不依赖入参的通用工具名称资源，用于参数流式生成、通知和悬浮窗等场景。
+     * 返回 null 时由 [ToolUIRegistry.displayToolName] 回退为去掉 MCP 前缀的工具名。
+     */
+    @get:StringRes
+    val genericTitleRes: Int?
+        get() = null
 
     /** 折叠步骤的图标 */
     fun icon(context: ToolUIContext): ImageVector = HugeIcons.Tools
@@ -119,7 +133,70 @@ object ToolUIRegistry {
 
     /** 查找工具对应的渲染器, 未注册时返回默认渲染器 */
     fun resolve(toolName: String): ToolUIRenderer = renderers[toolName] ?: DefaultToolUIRenderer
+
+    /** 去掉 MCP 服务器前缀，供未注册工具与通用展示回退使用 */
+    fun displayToolName(toolName: String): String = stripMcpToolPrefix(toolName)
+
+    /** 查找不依赖入参的本地化通用名称资源 ID（含 ask_user 等特殊工具）；未注册工具返回 null */
+    @StringRes
+    fun genericTitleRes(toolName: String): Int? = when (toolName) {
+        ASK_USER_TOOL_NAME -> R.string.assistant_page_local_tools_ask_user_title
+        "eval_javascript" -> R.string.assistant_page_local_tools_javascript_engine_title
+        else -> renderers[toolName]?.genericTitleRes
+    }
+
+    /** 在 Compose 中获取不依赖入参的本地化通用工具名称，不解析入参 JSON */
+    @Composable
+    fun genericTitle(toolName: String): String {
+        val res = genericTitleRes(toolName)
+        return if (res != null) stringResource(res) else displayToolName(toolName)
+    }
+
+    /** 在非 Compose 场景（如系统通知）中获取不依赖入参的本地化通用工具名称 */
+    fun genericTitle(context: Context, toolName: String): String {
+        val res = genericTitleRes(toolName)
+        return if (res != null) context.getString(res) else displayToolName(toolName)
+    }
 }
+
+private const val STREAMING_TOOL_LABEL_MAX_CHARS = 32
+
+/** 按区域设置格式化工具流式参数字符数（例如 8326 -> "8,326"，0 -> "0"） */
+internal fun formatToolInputCharCount(chars: Int, locale: Locale = Locale.getDefault()): String =
+    NumberFormat.getIntegerInstance(locale).format(chars.coerceAtLeast(0))
+
+/** 单行展示时裁剪过长的工具名（例如超长 MCP 工具名），避免挤压末尾字符数 */
+internal fun truncateToolProgressLabel(
+    label: String,
+    maxChars: Int = STREAMING_TOOL_LABEL_MAX_CHARS,
+): String = if (label.length > maxChars) label.take(maxChars) + "…" else label
+
+/** 在 Compose 中格式化流式参数进度文案，例如“正在生成参数 · 写入文件 · 8,326 字符” */
+@Composable
+internal fun formatGeneratingToolArguments(
+    toolName: String,
+    inputChars: Int,
+    truncateLabel: Boolean = false,
+): String {
+    val rawLabel = ToolUIRegistry.genericTitle(toolName)
+    val label = if (truncateLabel) truncateToolProgressLabel(rawLabel) else rawLabel
+    return stringResource(
+        R.string.tool_status_generating_arguments,
+        label,
+        formatToolInputCharCount(inputChars),
+    )
+}
+
+/** 在非 Compose 场景中格式化流式参数进度文案 */
+internal fun formatGeneratingToolArguments(
+    context: Context,
+    toolName: String,
+    inputChars: Int,
+): String = context.getString(
+    R.string.tool_status_generating_arguments,
+    ToolUIRegistry.genericTitle(context, toolName),
+    formatToolInputCharCount(inputChars),
+)
 
 internal fun JsonElement?.getStringContent(key: String): String? =
     this?.jsonObjectOrNull?.get(key)?.jsonPrimitiveOrNull?.contentOrNull

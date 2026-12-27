@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import android.content.ClipData
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,14 +13,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -27,20 +26,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -74,6 +69,10 @@ import me.rerere.hugeicons.stroke.Share03
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupScope
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -390,125 +389,116 @@ private fun CustomThemeItem(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CustomThemeEditSheet(
     theme: CustomTheme?,
     onDismiss: () -> Unit,
     onSave: (CustomTheme) -> Unit,
 ) {
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
-    var currentTheme by remember {
+    var currentTheme by remember(theme?.id) {
         mutableStateOf(theme ?: CustomTheme())
     }
+    val scrollState = rememberScrollState()
+    val darkMode = LocalDarkMode.current
+    val scheme = remember(currentTheme, darkMode) { currentTheme.generateColorScheme(darkMode) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp),
+        EditorPage(
+            title = if (theme == null) {
+                stringResource(R.string.setting_theme_page_create_theme)
+            } else {
+                stringResource(R.string.setting_theme_page_edit_theme)
+            },
+            onCancel = onDismiss,
+            onConfirm = {
+                if (currentTheme.name.isNotBlank()) {
+                    onSave(currentTheme)
+                }
+            },
+            confirmEnabled = currentTheme.name.isNotBlank(),
+            confirmText = stringResource(R.string.setting_theme_page_save),
+            scrollState = scrollState,
         ) {
-            Text(
-                text = if (theme == null) stringResource(R.string.setting_theme_page_create_theme)
-                else stringResource(R.string.setting_theme_page_edit_theme),
-                style = MaterialTheme.typography.titleLarge,
+            OutlinedTextField(
+                value = currentTheme.name,
+                onValueChange = { currentTheme = currentTheme.copy(name = it) },
+                label = { Text(stringResource(R.string.setting_theme_page_theme_name)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
             )
 
-            Spacer(Modifier.height(16.dp))
+            CardGroup {
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.setting_theme_page_primary_color)) },
+                ) {
+                    ColorPickerRow(
+                        color = Color(currentTheme.primaryColorArgb.toInt()),
+                        onColorChange = {
+                            currentTheme = currentTheme.copy(
+                                primaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL
+                            )
+                        }
+                    )
+                }
 
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                OutlinedTextField(
-                    value = currentTheme.name,
-                    onValueChange = { currentTheme = currentTheme.copy(name = it) },
-                    label = { Text(stringResource(R.string.setting_theme_page_theme_name)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.setting_theme_page_secondary_color)) },
+                ) {
+                    ColorPickerRow(
+                        color = if (currentTheme.secondaryColorArgb != null) {
+                            Color(currentTheme.secondaryColorArgb!!.toInt())
+                        } else {
+                            Color(currentTheme.generateColorScheme(false).secondary.toArgb())
+                        },
+                        onColorChange = {
+                            currentTheme = currentTheme.copy(
+                                secondaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL
+                            )
+                        }
+                    )
+                }
 
-                Text(
-                    text = stringResource(R.string.setting_theme_page_primary_color),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                ColorPickerRow(
-                    color = Color(currentTheme.primaryColorArgb.toInt()),
-                    onColorChange = {
-                        currentTheme = currentTheme.copy(primaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL)
-                    }
-                )
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.setting_theme_page_tertiary_color)) },
+                ) {
+                    ColorPickerRow(
+                        color = if (currentTheme.tertiaryColorArgb != null) {
+                            Color(currentTheme.tertiaryColorArgb!!.toInt())
+                        } else {
+                            Color(currentTheme.generateColorScheme(false).tertiary.toArgb())
+                        },
+                        onColorChange = {
+                            currentTheme = currentTheme.copy(
+                                tertiaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL
+                            )
+                        }
+                    )
+                }
+            }
 
-                Text(
-                    text = stringResource(R.string.setting_theme_page_secondary_color),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                ColorPickerRow(
-                    color = if (currentTheme.secondaryColorArgb != null) {
-                        Color(currentTheme.secondaryColorArgb!!.toInt())
-                    } else {
-                        Color(currentTheme.generateColorScheme(false).secondary.toArgb())
-                    },
-                    onColorChange = {
-                        currentTheme = currentTheme.copy(secondaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL)
-                    }
-                )
-
-                Text(
-                    text = stringResource(R.string.setting_theme_page_tertiary_color),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                ColorPickerRow(
-                    color = if (currentTheme.tertiaryColorArgb != null) {
-                        Color(currentTheme.tertiaryColorArgb!!.toInt())
-                    } else {
-                        Color(currentTheme.generateColorScheme(false).tertiary.toArgb())
-                    },
-                    onColorChange = {
-                        currentTheme = currentTheme.copy(tertiaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL)
-                    }
-                )
-
-                val darkMode = LocalDarkMode.current
-                val scheme = remember(currentTheme, darkMode) { currentTheme.generateColorScheme(darkMode) }
-                OptionalBubbleColorPicker(
-                    label = stringResource(R.string.setting_theme_page_user_bubble_color),
+            CardGroup {
+                optionalBubbleColorFormItem(
+                    labelRes = R.string.setting_theme_page_user_bubble_color,
                     argb = currentTheme.userBubbleColorArgb,
                     defaultColor = scheme.primaryContainer,
                     onColorChange = { currentTheme = currentTheme.copy(userBubbleColorArgb = it) },
                 )
-                OptionalBubbleColorPicker(
-                    label = stringResource(R.string.setting_theme_page_assistant_bubble_color),
+                optionalBubbleColorFormItem(
+                    labelRes = R.string.setting_theme_page_assistant_bubble_color,
                     argb = currentTheme.assistantBubbleColorArgb,
                     defaultColor = scheme.surfaceContainerHigh,
                     onColorChange = { currentTheme = currentTheme.copy(assistantBubbleColorArgb = it) },
                 )
-
-                ThemePreview(currentTheme)
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(android.R.string.cancel))
-                }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = { onSave(currentTheme) },
-                    enabled = currentTheme.name.isNotBlank()
+            CardGroup {
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.setting_theme_page_preview)) },
                 ) {
-                    Text(stringResource(R.string.setting_theme_page_save))
+                    ThemePreview(currentTheme)
                 }
             }
         }
@@ -566,22 +556,24 @@ private fun ImportThemeDialog(
     )
 }
 
-@Composable
-private fun OptionalBubbleColorPicker(
-    label: String,
+private fun CardGroupScope.optionalBubbleColorFormItem(
+    @StringRes labelRes: Int,
     argb: Long?,
     defaultColor: Color,
     onColorChange: (Long?) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            if (argb != null) {
+    formItem(
+        headlineContent = { Text(stringResource(labelRes)) },
+        trailingContent = if (argb != null) {
+            {
                 TextButton(onClick = { onColorChange(null) }) {
                     Text(stringResource(R.string.setting_model_page_reset_to_default))
                 }
             }
-        }
+        } else {
+            null
+        },
+    ) {
         ColorPickerRow(
             color = argb?.let { Color(it.toInt()) } ?: defaultColor,
             onColorChange = { onColorChange(it.toArgb().toLong() and 0xFFFFFFFFL) },
@@ -730,10 +722,6 @@ private fun ThemePreview(theme: CustomTheme) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = stringResource(R.string.setting_theme_page_preview),
-            style = MaterialTheme.typography.titleSmall,
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()

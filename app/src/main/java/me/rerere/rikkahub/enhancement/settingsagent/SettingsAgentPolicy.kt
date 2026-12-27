@@ -14,13 +14,16 @@ import java.util.concurrent.ConcurrentHashMap
 
 private val settingsAgentWriteTools = setOf(
     SettingsAgentToolNames.SETTINGS_PATCH,
+    SettingsAgentToolNames.SETTINGS_EDIT,
     SettingsAgentToolNames.SETTINGS_ROLLBACK,
     SettingsAgentToolNames.ASSISTANT_DELETE,
     SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY,
     SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY,
     SettingsAgentToolNames.EXTENSION_UPSERT,
+    SettingsAgentToolNames.EXTENSION_EDIT,
     SettingsAgentToolNames.EXTENSION_DELETE,
     SettingsAgentToolNames.SKILL_WRITE,
+    SettingsAgentToolNames.SKILL_EDIT,
     SettingsAgentToolNames.SKILL_DELETE,
 )
 

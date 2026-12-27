@@ -56,6 +56,7 @@ import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Clean
 import me.rerere.hugeicons.stroke.DashboardSpeed02
+import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -365,6 +366,40 @@ private fun PromptDebugOverviewCard(diagnosis: PromptCacheDiagnosis) {
                     value = "~${diagnosis.estimatedPrefixTokens} / ~${diagnosis.estimatedTotalTokens} tok",
                     modifier = Modifier.weight(1f),
                 )
+            }
+
+            diagnosis.toolDeclarations?.takeIf { it.count > 0 }?.let { metrics ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Tools,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.ex_reliability_tool_declaration_stats,
+                                metrics.count,
+                                metrics.utf8Bytes,
+                                metrics.estimatedTokens,
+                                metrics.duplicateDescriptionCount,
+                            ),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             }
 
             Surface(

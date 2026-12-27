@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -22,15 +23,24 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.ai.transformers.quotedText
-import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
+import me.rerere.rikkahub.data.ai.transformers.quotedText
+import me.rerere.rikkahub.data.model.activeToolOrNull
+import me.rerere.rikkahub.data.model.isExecuting
+import me.rerere.rikkahub.data.model.isStreamingArguments
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
+import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
+import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.extractThinkingTitle
 import kotlinx.coroutines.delay
@@ -63,10 +73,55 @@ sealed interface ThinkingStep {
 }
 
 /**
+ * 从思考步骤中选出当前真正处于进行中的步骤，用于文本样式折叠摘要。
+ *
+ * 优先级：
+ * 1. 真正执行中的客户端工具（[UIMessagePart.Tool.isExecuting]，即 startedAt != null 且未完成）
+ * 2. 正在流式生成参数的客户端工具（[UIMessagePart.Tool.isStreamingArguments]，即 streamingInputChars != null）
+ * 3. 进行中的服务端工具或进行中的推理
+ *
+ * 队列中尚未开始执行（startedAt == null 且未流式生成参数）或等待审批的工具不会被误判为执行中。
+ */
+internal fun selectActiveThinkingStep(
+    steps: List<ThinkingStep>,
+    loading: Boolean,
+): ThinkingStep? {
+    if (!loading) return null
+    steps.activeToolOrNull { (it as? ThinkingStep.ToolStep)?.tool }?.let { return it }
+    return steps.lastOrNull { step ->
+        when (step) {
+            is ThinkingStep.ServerToolStep -> !step.tool.isFinished
+            is ThinkingStep.ReasoningStep -> step.reasoning.finishedAt == null
+            is ThinkingStep.ToolStep,
+            is ThinkingStep.NoticeStep,
+            -> false
+        }
+    }
+}
+
+/**
+ * 折叠摘要的阶段切换键：同一工具在参数流式增长期间保持同一键，不触发逐 token 动画；
+ * 仅在工具切换或阶段从“生成参数”切入“执行中”时触发一次阶段切换动画。
+ */
+internal fun thinkingStepContentKey(step: ThinkingStep?): String = when (step) {
+    is ThinkingStep.ReasoningStep ->
+        "reasoning:${step.reasoning.createdAt}:${step.reasoning.reasoning.extractThinkingTitle()}"
+
+    is ThinkingStep.ToolStep -> when {
+        step.tool.isStreamingArguments -> "tool:${step.tool.toolCallId}:streaming"
+        step.tool.isExecuting -> "tool:${step.tool.toolCallId}:executing"
+        else -> "tool:${step.tool.toolCallId}:idle"
+    }
+
+    is ThinkingStep.ServerToolStep -> "server_tool:${step.tool.toolCallId}"
+    else -> "finished"
+}
+
+/**
  * 文本样式下思考链折叠后的一行摘要。
  *
  * 生成中显示正在进行的步骤，带加载动画：思考时显示思考标题和实时计时（没有标题时为"思考了 N 秒"），
- * 运行工具时显示工具标题；
+ * 生成工具参数时显示“正在生成参数 · 通用工具名 · N 字符”，真正执行工具时显示“正在执行 · 工具标题”；
  * 否则汇总思考时长和工具调用次数，例如"思考了 5.2 秒 · 调用了 3 个工具"。
  */
 @Composable
@@ -75,21 +130,12 @@ fun ThinkingStepsSummary(
     loading: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val activeStep = steps.lastOrNull()?.takeIf { loading && it.isRunning() }
-    // 只在阶段变化时（换了思考标题、换了工具、进入汇总）播放切换动画；
-    // 同一阶段内的更新（计时、流式参数）直接刷新，不触发动画
+    val activeStep = selectActiveThinkingStep(steps = steps, loading = loading)
+    // 只在阶段变化时（换了思考标题、换了工具、从生成参数进入执行、进入汇总）播放切换动画；
+    // 同一阶段内的更新（计时、流式参数字符数增长）直接刷新，不触发动画
     AnimatedContent(
         targetState = activeStep,
-        contentKey = { step ->
-            when (step) {
-                is ThinkingStep.ReasoningStep ->
-                    "reasoning:${step.reasoning.createdAt}:${step.reasoning.reasoning.extractThinkingTitle()}"
-
-                is ThinkingStep.ToolStep -> "tool:${step.tool.toolCallId}"
-                is ThinkingStep.ServerToolStep -> "server_tool:${step.tool.toolCallId}"
-                else -> "finished"
-            }
-        },
+        contentKey = ::thinkingStepContentKey,
         transitionSpec = {
             (slideInVertically { height -> height } + fadeIn())
                 .togetherWith(slideOutVertically { height -> -height } + fadeOut())
@@ -102,12 +148,39 @@ fun ThinkingStepsSummary(
 
             is ThinkingStep.ToolStep -> {
                 val tool = step.tool
-                SummaryText(
-                    text = ToolUIRegistry.resolve(tool.toolName).title(
-                        ToolUIContext(tool = tool, arguments = tool.inputAsJson(), content = null, loading = true)
-                    ),
-                    loading = true,
-                )
+                when {
+                    tool.isStreamingArguments -> SummaryText(
+                        text = formatGeneratingToolArguments(
+                            toolName = tool.toolName,
+                            inputChars = tool.streamingInputChars ?: 0,
+                            truncateLabel = true,
+                        ),
+                        loading = true,
+                        tabularNums = true,
+                    )
+
+                    tool.isExecuting -> {
+                        val toolTitle = if (tool.toolName == ASK_USER_TOOL_NAME) {
+                            ToolUIRegistry.genericTitle(tool.toolName)
+                        } else {
+                            val arguments = remember(tool.toolCallId, tool.input) { tool.inputAsJson() }
+                            ToolUIRegistry.resolve(tool.toolName).title(
+                                ToolUIContext(
+                                    tool = tool,
+                                    arguments = arguments,
+                                    content = null,
+                                    loading = true,
+                                )
+                            )
+                        }
+                        SummaryText(
+                            text = stringResource(R.string.tool_status_executing, toolTitle),
+                            loading = true,
+                        )
+                    }
+
+                    else -> SummaryText(text = finishedSummary(steps), loading = false)
+                }
             }
 
             is ThinkingStep.ServerToolStep -> SummaryText(
@@ -121,10 +194,15 @@ fun ThinkingStepsSummary(
 }
 
 @Composable
-private fun SummaryText(text: String, loading: Boolean) {
+private fun SummaryText(
+    text: String,
+    loading: Boolean,
+    tabularNums: Boolean = false,
+) {
+    val baseStyle = summaryTextStyle()
     Text(
         text = text,
-        style = summaryTextStyle(),
+        style = if (tabularNums) baseStyle.copy(fontFeatureSettings = "tnum") else baseStyle,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -208,14 +286,6 @@ private fun finishedSummary(steps: List<ThinkingStep>): String {
     }
 }
 
-/** 步骤是否还在进行中；等待审批的工具不算，它会单独显示出来 */
-private fun ThinkingStep.isRunning(): Boolean = when (this) {
-    is ThinkingStep.ReasoningStep -> reasoning.finishedAt == null
-    is ThinkingStep.ToolStep -> !tool.isExecuted && !tool.isPending
-    is ThinkingStep.ServerToolStep -> !tool.isFinished
-    is ThinkingStep.NoticeStep -> false
-}
-
 /**
  * 消息部分块类型，用于保持渲染顺序
  */
@@ -286,6 +356,87 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
         }
     }
     flushThinkingSteps()
+    return result
+}
+
+internal val GROUPABLE_SAFE_SETTINGS_READ_TOOLS: Set<String> = setOf(
+    SettingsAgentToolNames.SETTINGS_OVERVIEW,
+    SettingsAgentToolNames.SETTINGS_SCHEMA,
+    SettingsAgentToolNames.SETTINGS_GET,
+    SettingsAgentToolNames.LOREBOOK_SEARCH,
+    SettingsAgentToolNames.EXTENSION_GET,
+    SettingsAgentToolNames.SKILL_GET,
+)
+
+/**
+ * 思考链展示节点：将连续且成功完成的同一安全设置只读工具折叠为单个可展开分组行，
+ * 原始 [ThinkingStep] 列表仍用于实际步骤计数及流式/执行态判断。
+ */
+internal sealed interface ThinkingDisplayItem {
+    val actualStepCount: Int
+
+    data class Single(val step: ThinkingStep) : ThinkingDisplayItem {
+        override val actualStepCount: Int get() = 1
+    }
+
+    data class SafeReadGroup(
+        val toolName: String,
+        val tools: List<UIMessagePart.Tool>,
+    ) : ThinkingDisplayItem {
+        override val actualStepCount: Int get() = tools.size
+    }
+}
+
+internal fun isGroupableSafeSettingsRead(tool: UIMessagePart.Tool): Boolean {
+    if (tool.toolName !in GROUPABLE_SAFE_SETTINGS_READ_TOOLS) return false
+    if (!tool.isExecuted) return false
+    if (tool.isPending || tool.isStreamingArguments || tool.isExecuting) return false
+    if (tool.approvalState is ToolApprovalState.Denied) return false
+    if (tool.output.any { it is UIMessagePart.Image }) return false
+    val rawText = tool.output
+        .filterIsInstance<UIMessagePart.Text>()
+        .joinToString("\n") { it.text }
+        .trim()
+    if (rawText.isEmpty()) return false
+    val outputJson = runCatching { JsonInstant.parseToJsonElement(rawText) }.getOrNull() ?: return false
+    val hasError = outputJson.jsonObjectOrNull?.get("error").let { it != null && it !is JsonNull }
+    return !hasError
+}
+
+/**
+ * 将连续且成功完成的同一安全设置只读工具合并为单个可展开展示分组；
+ * 单次读取、失败调用、等待审批、流式参数或执行中的步骤保持原样独立展示。
+ */
+internal fun groupThinkingDisplayItems(steps: List<ThinkingStep>): List<ThinkingDisplayItem> {
+    if (steps.size < 2) return steps.map { ThinkingDisplayItem.Single(it) }
+    val result = ArrayList<ThinkingDisplayItem>(steps.size)
+    var index = 0
+    while (index < steps.size) {
+        val step = steps[index]
+        val tool = (step as? ThinkingStep.ToolStep)?.tool
+        if (tool != null && isGroupableSafeSettingsRead(tool)) {
+            val run = mutableListOf(tool)
+            var next = index + 1
+            while (next < steps.size) {
+                val nextTool = (steps[next] as? ThinkingStep.ToolStep)?.tool
+                if (nextTool != null && nextTool.toolName == tool.toolName && isGroupableSafeSettingsRead(nextTool)) {
+                    run.add(nextTool)
+                    next++
+                } else {
+                    break
+                }
+            }
+            if (run.size >= 2) {
+                result.add(ThinkingDisplayItem.SafeReadGroup(toolName = tool.toolName, tools = run))
+            } else {
+                result.add(ThinkingDisplayItem.Single(step))
+            }
+            index = next
+        } else {
+            result.add(ThinkingDisplayItem.Single(step))
+            index++
+        }
+    }
     return result
 }
 

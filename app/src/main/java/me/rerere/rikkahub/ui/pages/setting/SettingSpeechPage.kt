@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +39,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +64,8 @@ import me.rerere.rikkahub.data.datastore.DEFAULT_SYSTEM_TTS_ID
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.PagerTab
@@ -70,7 +76,7 @@ import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.pages.setting.components.ASRProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderEditSheet
-import me.rerere.rikkahub.ui.pages.setting.components.ProviderTypeSheet
+import me.rerere.rikkahub.ui.pages.setting.components.ProviderTypeList
 import me.rerere.rikkahub.ui.pages.setting.components.TTSProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.typeName
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -383,11 +389,33 @@ private fun AddTTSProviderButton(onAdd: (TTSProviderSetting) -> Unit) {
     }
 }
 
-// 新建时先选类型，再进配置面板
+private const val ASR_ADD_ROOT_PAGE = 0
+private const val ASR_ADD_CONFIG_PAGE = 1
+
+// 新建时在同一面板内先选类型，再切到配置子页
 @Composable
 private fun AddASRProviderButton(onAdd: (ASRProviderSetting) -> Unit) {
-    var showTypeSheet by remember { mutableStateOf(false) }
-    var newProvider by remember { mutableStateOf<ASRProviderSetting?>(null) }
+    var showAddSheet by remember { mutableStateOf(false) }
+
+    IconButton(
+        onClick = { showAddSheet = true }
+    ) {
+        Icon(HugeIcons.Add01, stringResource(R.string.setting_asr_page_add_provider))
+    }
+
+    if (showAddSheet) {
+        AddASRProviderSheet(
+            onAdd = onAdd,
+            onDismiss = { showAddSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun AddASRProviderSheet(
+    onAdd: (ASRProviderSetting) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val factories = remember {
         listOf<() -> ASRProviderSetting>(
             { ASRProviderSetting.OpenAIRealtime() },
@@ -398,35 +426,85 @@ private fun AddASRProviderButton(onAdd: (ASRProviderSetting) -> Unit) {
             { ASRProviderSetting.DeepSeek() },
         )
     }
+    var activePage by remember { mutableIntStateOf(ASR_ADD_ROOT_PAGE) }
+    var draft by remember { mutableStateOf<ASRProviderSetting?>(null) }
+    var configSessionKey by remember { mutableIntStateOf(0) }
+    val typeScrollState = rememberScrollState()
+    val configScrollState = remember(configSessionKey) { ScrollState(0) }
 
-    IconButton(
-        onClick = { showTypeSheet = true }
-    ) {
-        Icon(HugeIcons.Add01, stringResource(R.string.setting_asr_page_add_provider))
+    val openConfig: (() -> ASRProviderSetting) -> Unit = { create ->
+        if (activePage == ASR_ADD_ROOT_PAGE) {
+            draft = create()
+            configSessionKey++
+            activePage = ASR_ADD_CONFIG_PAGE
+        }
+    }
+    // 返回/取消子页只切回根页，保留 draft 供 AnimatedContent 退出动画渲染
+    val backToTypeList: () -> Unit = {
+        if (activePage == ASR_ADD_CONFIG_PAGE) {
+            activePage = ASR_ADD_ROOT_PAGE
+        }
+    }
+    val confirmAdd: () -> Unit = {
+        if (activePage == ASR_ADD_CONFIG_PAGE) {
+            draft?.let { current ->
+                onAdd(current)
+                onDismiss()
+            }
+        }
     }
 
-    if (showTypeSheet) {
-        ProviderTypeSheet(
-            title = stringResource(R.string.setting_asr_page_add_provider),
-            types = factories,
-            typeName = { create -> remember(create) { create() }.typeName },
-            onSelect = { create ->
-                showTypeSheet = false
-                newProvider = create()
-            },
-            onDismiss = { showTypeSheet = false },
-        )
-    }
+    EditorSheet(
+        page = activePage,
+        onDismiss = onDismiss,
+        onBack = if (activePage == ASR_ADD_CONFIG_PAGE) backToTypeList else null,
+        swipeToDismiss = activePage == ASR_ADD_ROOT_PAGE,
+    ) { targetPage ->
+        when (targetPage) {
+            ASR_ADD_ROOT_PAGE -> EditorPage(
+                title = stringResource(R.string.setting_asr_page_add_provider),
+                onCancel = {
+                    if (activePage == ASR_ADD_ROOT_PAGE) {
+                        onDismiss()
+                    }
+                },
+                scrollState = typeScrollState,
+            ) {
+                ProviderTypeList(
+                    types = factories,
+                    typeName = { create -> remember(create) { create() }.typeName },
+                    onSelect = openConfig,
+                )
+            }
 
-    newProvider?.let { provider ->
-        ProviderEditSheet(
-            title = stringResource(R.string.setting_asr_page_add_provider),
-            initial = provider,
-            confirmText = stringResource(R.string.setting_tts_page_add),
-            onConfirm = onAdd,
-            onDismiss = { newProvider = null },
-        ) { value, onValueChange, modifier ->
-            ASRProviderConfigure(setting = value, onValueChange = onValueChange, modifier = modifier)
+            else -> {
+                val currentDraft = draft
+                EditorPage(
+                    title = currentDraft?.typeName
+                        ?: stringResource(R.string.setting_asr_page_add_provider),
+                    subtitle = stringResource(R.string.setting_asr_page_add_provider),
+                    isChild = true,
+                    onCancel = backToTypeList,
+                    onConfirm = confirmAdd,
+                    confirmEnabled = currentDraft != null,
+                    confirmText = stringResource(R.string.setting_tts_page_add),
+                    scrollState = configScrollState,
+                ) {
+                    key(configSessionKey) {
+                        currentDraft?.let { setting ->
+                            ASRProviderConfigure(
+                                setting = setting,
+                                onValueChange = { updated ->
+                                    if (activePage == ASR_ADD_CONFIG_PAGE) {
+                                        draft = updated
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

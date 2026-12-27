@@ -9,8 +9,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -19,7 +20,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,6 +44,8 @@ import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -101,7 +104,7 @@ fun QuickMessagesPage(vm: QuickMessagesVM = koinViewModel()) {
     }
 
     if (showAddDialog) {
-        EditQuickMessageDialog(
+        EditQuickMessageSheet(
             title = stringResource(R.string.quick_messages_page_add_title),
             initialQuickMessage = null,
             onDismiss = { showAddDialog = false },
@@ -113,7 +116,7 @@ fun QuickMessagesPage(vm: QuickMessagesVM = koinViewModel()) {
     }
 
     editTarget?.let { quickMessage ->
-        EditQuickMessageDialog(
+        EditQuickMessageSheet(
             title = stringResource(R.string.quick_messages_page_edit_title),
             initialQuickMessage = quickMessage,
             onDismiss = { editTarget = null },
@@ -198,7 +201,7 @@ private fun QuickMessageCard(
 }
 
 @Composable
-private fun EditQuickMessageDialog(
+private fun EditQuickMessageSheet(
     title: String,
     initialQuickMessage: QuickMessage?,
     onDismiss: () -> Unit,
@@ -210,41 +213,36 @@ private fun EditQuickMessageDialog(
     var quickMessageContent by rememberSaveable(initialQuickMessage?.id) {
         mutableStateOf(initialQuickMessage?.content ?: "")
     }
+    val scrollState = rememberScrollState()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = quickMessageTitle,
-                    onValueChange = { quickMessageTitle = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.assistant_page_quick_message_title)) },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = quickMessageContent,
-                    onValueChange = { quickMessageContent = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.assistant_page_quick_message_content)) },
-                    minLines = 4,
-                    maxLines = 8,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(quickMessageTitle.trim(), quickMessageContent.trim()) },
-                enabled = quickMessageTitle.isNotBlank() && quickMessageContent.isNotBlank(),
-            ) {
-                Text(stringResource(R.string.assistant_page_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
-    )
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
+    ) {
+        EditorPage(
+            title = title,
+            onCancel = onDismiss,
+            onConfirm = { onConfirm(quickMessageTitle.trim(), quickMessageContent.trim()) },
+            confirmEnabled = quickMessageTitle.isNotBlank() && quickMessageContent.isNotBlank(),
+            confirmText = stringResource(R.string.assistant_page_save),
+            cancelText = stringResource(R.string.cancel),
+            scrollState = scrollState,
+        ) {
+            OutlinedTextField(
+                value = quickMessageTitle,
+                onValueChange = { quickMessageTitle = it },
+                label = { Text(stringResource(R.string.assistant_page_quick_message_title)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            )
+            OutlinedTextField(
+                value = quickMessageContent,
+                onValueChange = { quickMessageContent = it },
+                label = { Text(stringResource(R.string.assistant_page_quick_message_content)) },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 6,
+            )
+        }
+    }
 }

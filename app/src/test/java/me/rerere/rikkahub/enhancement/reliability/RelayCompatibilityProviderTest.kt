@@ -11,6 +11,7 @@ import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
+import me.rerere.ai.provider.ToolDeclarationMetrics
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.UIMessage
@@ -41,6 +42,7 @@ class RelayCompatibilityProviderTest {
         val wrapper = wrapWithEnhancements(delegate, conversationId, disabled.copy(enableSystemPromptInChat = true))
         val messages = listOf(UIMessage.system("rules"), UIMessage.assistant("welcome"), UIMessage.user("question"))
         wrapper.generateText(providerSetting, messages, params)
+        assertSame(params, delegate.requestParams.single())
         val sent = delegate.requests.single()
         assertEquals(listOf(MessageRole.USER, MessageRole.ASSISTANT, MessageRole.USER), sent.map { it.role })
         assertEquals("<system_instructions>\nrules\n</system_instructions>", sent[0].toText())
@@ -83,6 +85,31 @@ class RelayCompatibilityProviderTest {
     }
 
     @Test
+    fun attachesDiagnosticsOnlyWhileEnabledAcrossStreamingAndNonStreamingRequests() = runBlocking {
+        val delegate = FakeProvider { UIMessage.assistant("ok") }
+        var enabled = true
+        val wrapper = wrapWithEnhancements(
+            delegate,
+            conversationId,
+            disabled.copy(enablePromptCacheDiagnostics = true),
+            diagnosticsEnabled = { enabled },
+        )
+        val input = listOf(UIMessage.user("fixture"))
+        val metrics = ToolDeclarationMetrics(1, 100, 25, 0)
+        wrapper.generateText(providerSetting, input, params)
+        checkNotNull(delegate.requestParams.single().onToolDeclarations)(metrics)
+        assertEquals(metrics, PromptDebugCache.diagnose(conversationId.toString())?.toolDeclarations)
+        wrapper.streamText(providerSetting, input, params).toList()
+        val report = checkNotNull(delegate.requestParams.last().onToolDeclarations)
+        enabled = false
+        report(metrics)
+        assertNull(PromptDebugCache.diagnose(conversationId.toString())?.toolDeclarations)
+        wrapper.generateText(providerSetting, input, params)
+        assertSame(params, delegate.requestParams.last())
+        PromptDebugCache.clear(conversationId.toString())
+    }
+
+    @Test
     fun diagnosticsClearPreventsInflightRetryFromRefillingCache() = runBlocking {
         val delegate = FakeProvider { attempt ->
             if (attempt == 1) {
@@ -99,6 +126,7 @@ class RelayCompatibilityProviderTest {
         )
         wrapper.generateText(providerSetting, listOf(UIMessage.user("fixture")), params)
         assertEquals(2, delegate.requests.size)
+        assertSame(params, delegate.requestParams.last())
         assertNull(PromptDebugCache.diagnose(conversationId.toString()))
     }
 
@@ -132,6 +160,29 @@ class RelayCompatibilityProviderTest {
     }
 
     @Test
+    fun retriesUnfinishedCallWithoutLeakingArgumentsIntoNextAttempt() = runBlocking {
+        val delegate = FakeProvider(finishReason = "STOP") { attempt ->
+            val call = UIMessagePart.Tool(
+                toolCallId = "same",
+                toolName = "read",
+                input = if (attempt == 1) "bad" else "{}",
+                streamingInputChars = if (attempt == 1) 3 else null,
+            )
+            UIMessage.assistant("").copy(parts = listOf(call))
+        }
+        val wrapper = wrapWithEnhancements(delegate, conversationId, disabled.copy(enableAntiEmptyResponse = true))
+        val input = listOf(UIMessage.user("question"))
+        val chunks = wrapper.streamText(providerSetting, input, params).toList()
+        assertEquals(2, delegate.requests.size)
+        assertEquals(1, chunks.count { it is StreamChunk.Finish })
+        assertEquals(1, chunks.count { it is StreamChunk.ResetAttempt })
+        assertTrue(chunks.takeWhile { it !is StreamChunk.ResetAttempt }.any { it is StreamChunk.ToolCallDelta })
+        val merged = chunks.fold(input, StreamChunkHandler()::handle)
+        assertEquals(2, merged.size)
+        assertEquals("{}", merged.last().getTools().single().input)
+    }
+
+    @Test
     fun forwardsOnlyTheLastAttemptWhenRetriesAreExhausted() = runBlocking {
         val delegate = FakeProvider {
             UIMessage.assistant("").copy(parts = listOf(UIMessagePart.Reasoning("thinking")))
@@ -157,6 +208,7 @@ class RelayCompatibilityProviderTest {
         private val reply: (Int) -> UIMessage,
     ) : Provider<ProviderSetting.OpenAI> {
         val requests = mutableListOf<List<UIMessage>>()
+        val requestParams = mutableListOf<TextGenerationParams>()
 
         override suspend fun listModels(providerSetting: ProviderSetting.OpenAI) = emptyList<Model>()
 
@@ -166,6 +218,7 @@ class RelayCompatibilityProviderTest {
             params: TextGenerationParams,
         ): TextGenerationResult {
             requests.add(messages)
+            requestParams.add(params)
             return TextGenerationResult("id", params.model.modelId, reply(requests.size), finishReason = finishReason)
         }
 
@@ -185,6 +238,11 @@ class RelayCompatibilityProviderTest {
                         emit(StreamChunk.TextDelta("text", part.text.drop(5)))
                     }
                     is UIMessagePart.Reasoning -> emit(StreamChunk.ReasoningDelta("reasoning", part.reasoning))
+                    is UIMessagePart.Tool -> {
+                        emit(StreamChunk.ToolCallStart(part.toolCallId, part.toolName))
+                        emit(StreamChunk.ToolCallDelta(part.toolCallId, inputDelta = part.input))
+                        if (part.streamingInputChars == null) emit(StreamChunk.ToolCallEnd(part.toolCallId))
+                    }
                     else -> Unit
                 }
             }

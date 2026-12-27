@@ -61,6 +61,8 @@ object EditFileToolUI : ToolUIRenderer {
 
     override val toolName: String = "workspace_edit_file"
 
+    override val genericTitleRes: Int = R.string.tool_ui_edit_file_default
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileEdit
 
     @Composable
@@ -164,6 +166,8 @@ object EditFileToolUI : ToolUIRenderer {
 object ReadFileToolUI : ToolUIRenderer {
     override val toolName: String = "workspace_read_file"
 
+    override val genericTitleRes: Int = R.string.tool_ui_read_file_default
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileView
 
     @Composable
@@ -204,6 +208,8 @@ object ReadFileToolUI : ToolUIRenderer {
  */
 object WriteFileToolUI : ToolUIRenderer {
     override val toolName: String = "workspace_write_file"
+
+    override val genericTitleRes: Int = R.string.tool_ui_write_file_default
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileAdd
 
@@ -302,6 +308,8 @@ object ShellToolUI : ToolUIRenderer {
         context.arguments.getStringContent("description")?.trim()?.takeIf { it.isNotEmpty() }
 
     override val toolName: String = "workspace_shell"
+
+    override val genericTitleRes: Int = R.string.tool_ui_shell_default
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.ComputerTerminal01
 
@@ -461,6 +469,13 @@ private fun BackgroundTaskPreviewLog(taskId: String) {
     )
 }
 
+/** 后台任务和不可解析的输出还不能确定退出状态。 */
+internal fun shellSucceeded(content: JsonElement?): Boolean? = when {
+    content == null || content.getStringContent("taskId") != null -> null
+    content.boolean("timedOut") == true -> false
+    else -> content.int("exitCode")?.let { it == 0 }
+}
+
 /** Shell 退出状态文本: exit code 为 0 显示绿色, 超时或非零显示错误色 */
 @Composable
 private fun ShellExitStatus(content: JsonElement, style: androidx.compose.ui.text.TextStyle) {
@@ -471,7 +486,7 @@ private fun ShellExitStatus(content: JsonElement, style: androidx.compose.ui.tex
     }
     val exitCode = content.int("exitCode")
     val timedOut = content.boolean("timedOut") ?: false
-    val ok = !timedOut && exitCode == 0
+    val ok = shellSucceeded(content) == true
     Text(
         text = when {
             timedOut -> stringResource(R.string.tool_ui_shell_timeout)

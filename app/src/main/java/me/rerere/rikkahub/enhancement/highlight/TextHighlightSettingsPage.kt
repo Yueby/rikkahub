@@ -14,36 +14,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +57,8 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.MaterialMarkdown
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.pages.setting.SettingVM
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -480,10 +473,6 @@ private fun TextHighlightRuleSheet(
     onSave: (TextHighlightRule) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
     val initialName = initial?.localizedName().orEmpty()
     var name by remember(initial, initialName) { mutableStateOf(initialName) }
     var pairsText by remember(initial) { mutableStateOf(initial?.let { formatSymbolPairs(it.pairs) } ?: "【】") }
@@ -512,28 +501,38 @@ private fun TextHighlightRuleSheet(
     )
     val previewRaw = stringResource(R.string.ex_highlight_rule_preview, samplePair.open, samplePair.close)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = if (initial == null) stringResource(R.string.ex_highlight_add_rule) else stringResource(R.string.ex_highlight_edit_rule),
-                    style = MaterialTheme.typography.titleLargeEmphasized,
-                )
+        EditorPage(
+            title = if (initial == null) {
+                stringResource(R.string.ex_highlight_add_rule)
+            } else {
+                stringResource(R.string.ex_highlight_edit_rule)
+            },
+            onCancel = onDismiss,
+            onConfirm = {
+                if (canSave) {
+                    onSave(
+                        TextHighlightRule(
+                            id = initial?.id ?: Uuid.random().toString(),
+                            name = if (initial != null && name.trim() == initialName) initial.name else name.trim(),
+                            enabled = initial?.enabled ?: true,
+                            pairs = parsedPairs,
+                            lightColorHex = validLight,
+                            darkColorHex = validDark,
+                            bold = bold,
+                            italic = italic,
+                            includeSymbols = includeSymbols,
+                        ),
+                    )
+                }
+            },
+            confirmEnabled = canSave,
+            confirmText = stringResource(R.string.ex_core_save),
+            cancelText = stringResource(R.string.ex_core_cancel),
+            actions = {
                 if (onDelete != null) {
                     IconButton(onClick = onDelete) {
                         Icon(
@@ -543,8 +542,8 @@ private fun TextHighlightRuleSheet(
                         )
                     }
                 }
-            }
-
+            },
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -659,44 +658,6 @@ private fun TextHighlightRuleSheet(
                 onHexChange = { darkHex = it },
                 isError = darkHex.isNotBlank() && validDark == null,
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.filledTonalButtonColors(),
-                ) {
-                    Text(stringResource(R.string.ex_core_cancel))
-                }
-                Button(
-                    onClick = {
-                        if (canSave) {
-                            onSave(
-                                TextHighlightRule(
-                                    id = initial?.id ?: Uuid.random().toString(),
-                                    name = if (initial != null && name.trim() == initialName) initial.name else name.trim(),
-                                    enabled = initial?.enabled ?: true,
-                                    pairs = parsedPairs,
-                                    lightColorHex = validLight,
-                                    darkColorHex = validDark,
-                                    bold = bold,
-                                    italic = italic,
-                                    includeSymbols = includeSymbols,
-                                ),
-                            )
-                        }
-                    },
-                    enabled = canSave,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(R.string.ex_core_save))
-                }
-            }
         }
     }
 }
@@ -792,5 +753,4 @@ private fun ColorPaletteField(
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    Spacer(Modifier.height(2.dp))
 }

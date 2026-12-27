@@ -96,6 +96,14 @@ import java.time.format.DateTimeFormatter
  * 记忆库工具: 标题按读/写/删区分, 摘要显示操作的文件路径, 点路径跳到该文件的详情页
  */
 class MemoryFileToolUI(override val toolName: String) : ToolUIRenderer {
+    override val genericTitleRes: Int? = when (toolName) {
+        MemoryToolNames.READ -> R.string.chat_message_tool_read_memory
+        MemoryToolNames.LIST -> R.string.chat_message_tool_list_memory
+        MemoryToolNames.WRITE, MemoryToolNames.STR_REPLACE, MemoryToolNames.APPEND -> R.string.chat_message_tool_edit_memory
+        MemoryToolNames.DELETE -> R.string.chat_message_tool_delete_memory
+        else -> null
+    }
+
     override fun icon(context: ToolUIContext): ImageVector = when (toolName) {
         MemoryToolNames.READ, MemoryToolNames.LIST -> HugeIcons.Book02
         MemoryToolNames.DELETE -> HugeIcons.Eraser
@@ -201,13 +209,19 @@ internal fun memoryToolTitle(toolName: String, arguments: JsonElement?): String?
 object SearchWebToolUI : ToolUIRenderer {
     override val toolName: String = "search_web"
 
+    override val genericTitleRes: Int = R.string.tool_ui_search_web_default
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Search01
 
     @Composable
-    override fun title(context: ToolUIContext): String = stringResource(
-        R.string.chat_message_tool_search_web,
-        context.arguments.getStringContent("query") ?: ""
-    )
+    override fun title(context: ToolUIContext): String {
+        val query = context.arguments.getStringContent("query")?.takeIf { it.isNotBlank() }
+        return if (query != null) {
+            stringResource(R.string.chat_message_tool_search_web, query)
+        } else {
+            stringResource(R.string.tool_ui_search_web_default)
+        }
+    }
 
     private fun items(context: ToolUIContext): List<JsonElement> =
         context.content?.jsonObjectOrNull?.get("items")?.jsonArray ?: emptyList()
@@ -263,6 +277,8 @@ object SearchWebToolUI : ToolUIRenderer {
 object ScrapeWebToolUI : ToolUIRenderer {
     override val toolName: String = "scrape_web"
 
+    override val genericTitleRes: Int = R.string.chat_message_tool_scrape_web
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.GlobalSearch
 
     @Composable
@@ -298,6 +314,8 @@ object ScrapeWebToolUI : ToolUIRenderer {
 object GetTimeInfoToolUI : ToolUIRenderer {
     override val toolName: String = "get_time_info"
 
+    override val genericTitleRes: Int = R.string.chat_message_tool_get_time
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Time02
 
     @Composable
@@ -313,6 +331,8 @@ object ClipboardToolUI : ToolUIRenderer {
     private const val ACTION_WRITE = "write"
 
     override val toolName: String = "clipboard_tool"
+
+    override val genericTitleRes: Int = R.string.assistant_page_local_tools_clipboard_title
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Clipboard
 
@@ -331,13 +351,15 @@ object ClipboardToolUI : ToolUIRenderer {
 object TextToSpeechToolUI : ToolUIRenderer {
     override val toolName: String = "text_to_speech"
 
+    override val genericTitleRes: Int = R.string.assistant_page_local_tools_tts_title
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.VolumeHigh
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val preview = context.arguments.getStringContent("text")?.let { text ->
-            if (text.length > 24) text.take(24) + "…" else text
-        } ?: ""
+        val text = context.arguments.getStringContent("text")?.takeIf { it.isNotBlank() }
+            ?: return stringResource(R.string.assistant_page_local_tools_tts_title)
+        val preview = if (text.length > 24) text.take(24) + "…" else text
         return stringResource(R.string.tool_ui_speaking, preview)
     }
 
@@ -382,12 +404,15 @@ object TextToSpeechToolUI : ToolUIRenderer {
 object UseSkillToolUI : ToolUIRenderer {
     override val toolName: String = "use_skill"
 
+    override val genericTitleRes: Int = R.string.tool_ui_use_skill_default
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.MagicWand01
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val skillName = context.arguments.getStringContent("name") ?: ""
-        val path = context.arguments.getStringContent("path")
+        val skillName = context.arguments.getStringContent("name")?.takeIf { it.isNotBlank() }
+            ?: return stringResource(R.string.tool_ui_use_skill_default)
+        val path = context.arguments.getStringContent("path")?.takeIf { it.isNotBlank() }
         return if (path != null) "Skill: $skillName / $path" else "Skill: $skillName"
     }
 }
@@ -395,15 +420,25 @@ object UseSkillToolUI : ToolUIRenderer {
 object SaveSkillToolUI : ToolUIRenderer {
     override val toolName: String = "save_skill"
 
+    override val genericTitleRes: Int = R.string.tool_ui_save_skill_default
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.MagicWand01
 
     @Composable
-    override fun title(context: ToolUIContext): String =
-        stringResource(R.string.chat_message_tool_save_skill, context.arguments.getStringContent("name").orEmpty())
+    override fun title(context: ToolUIContext): String {
+        val name = context.arguments.getStringContent("name")?.takeIf { it.isNotBlank() }
+        return if (name != null) {
+            stringResource(R.string.chat_message_tool_save_skill, name)
+        } else {
+            stringResource(R.string.tool_ui_save_skill_default)
+        }
+    }
 }
 
 object PresentWorkspaceFileToolUI : ToolUIRenderer {
     override val toolName: String = WORKSPACE_PRESENT_FILE_TOOL_NAME
+
+    override val genericTitleRes: Int = R.string.chat_message_tool_present_file
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.File02
 
@@ -417,6 +452,8 @@ object PresentWorkspaceFileToolUI : ToolUIRenderer {
  */
 object RecentChatsToolUI : ToolUIRenderer {
     override val toolName: String = "recent_chats"
+
+    override val genericTitleRes: Int = R.string.chat_message_tool_recent_chats
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Message02
 
@@ -450,13 +487,19 @@ object RecentChatsToolUI : ToolUIRenderer {
 object ConversationSearchToolUI : ToolUIRenderer {
     override val toolName: String = "conversation_search"
 
+    override val genericTitleRes: Int = R.string.tool_ui_conversation_search_default
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Search01
 
     @Composable
-    override fun title(context: ToolUIContext): String = stringResource(
-        R.string.chat_message_tool_conversation_search,
-        context.arguments.getStringContent("query") ?: ""
-    )
+    override fun title(context: ToolUIContext): String {
+        val query = context.arguments.getStringContent("query")?.takeIf { it.isNotBlank() }
+        return if (query != null) {
+            stringResource(R.string.chat_message_tool_conversation_search, query)
+        } else {
+            stringResource(R.string.tool_ui_conversation_search_default)
+        }
+    }
 
     private fun results(context: ToolUIContext): List<JsonElement> =
         (context.content as? JsonArray) ?: emptyList()
@@ -483,6 +526,8 @@ object GetScreenTimeToolUI : ToolUIRenderer {
     private const val SUMMARY_MAX_APPS = 3
 
     override val toolName: String = "get_screen_time"
+
+    override val genericTitleRes: Int = R.string.chat_message_tool_screen_time
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.SmartPhone01
 
@@ -571,6 +616,8 @@ object GetScreenTimeToolUI : ToolUIRenderer {
 object CalendarQueryToolUI : ToolUIRenderer {
     override val toolName: String = "calendar_query"
 
+    override val genericTitleRes: Int = R.string.chat_message_tool_calendar_query
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Calendar03
 
     @Composable
@@ -612,17 +659,25 @@ object CalendarQueryToolUI : ToolUIRenderer {
 object CalendarCreateToolUI : ToolUIRenderer {
     override val toolName: String = "calendar_create"
 
+    override val genericTitleRes: Int = R.string.tool_ui_calendar_create_default
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.CalendarAdd01
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val eventTitle = context.arguments.getStringContent("title") ?: ""
-        return stringResource(R.string.chat_message_tool_calendar_create, eventTitle)
+        val eventTitle = context.arguments.getStringContent("title")?.takeIf { it.isNotBlank() }
+        return if (eventTitle != null) {
+            stringResource(R.string.chat_message_tool_calendar_create, eventTitle)
+        } else {
+            stringResource(R.string.tool_ui_calendar_create_default)
+        }
     }
 }
 
 object ChartDisplayToolUI : ToolUIRenderer {
     override val toolName: String = "chart_display"
+
+    override val genericTitleRes: Int = R.string.chat_message_tool_chart_display
 
     override fun icon(context: ToolUIContext): ImageVector =
         when (context.arguments.getStringContent("style")) {

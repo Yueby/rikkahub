@@ -14,6 +14,11 @@ import me.rerere.ai.core.TokenUsage
  */
 @Serializable
 sealed class StreamChunk {
+    /** 丢弃本次空响应中已显示的进度，重试仍属于同一生成步骤。 */
+    @Serializable
+    @SerialName("reset_attempt")
+    data object ResetAttempt : StreamChunk()
+
     @Serializable
     @SerialName("text_start")
     data class TextStart(
@@ -72,6 +77,8 @@ sealed class StreamChunk {
         val toolNameDelta: String = "",
         val inputDelta: String = "",
         val metadata: JsonObject? = null,
+        /** Character count received so far for protocols that stream structured fragments. */
+        val inputChars: Int? = null,
     ) : StreamChunk()
 
     @Serializable

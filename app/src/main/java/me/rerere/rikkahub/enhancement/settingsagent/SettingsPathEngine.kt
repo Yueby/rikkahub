@@ -88,6 +88,71 @@ private fun JsonElement.child(segment: PathSegment): JsonElement? = when (this) 
 private fun JsonElement.at(path: List<PathSegment>): JsonElement? =
     path.fold(this as JsonElement?) { current, segment -> current?.child(segment) }
 
+// A null segment is a UUID selector. Never treat a user-supplied property name as a selector.
+private val editableTextFields = setOf(
+    listOf("titlePrompt"), listOf("translatePrompt"), listOf("ocrPrompt"), listOf("suggestionPrompt"),
+    listOf("assistants", null, "systemPrompt"),
+    listOf("assistants", null, "messageTemplate"),
+    listOf("assistants", null, "compressPrompt"),
+    listOf("assistants", null, "regexes", null, "findRegex"),
+    listOf("assistants", null, "regexes", null, "replaceString"),
+    listOf("quickMessages", null, "content"),
+    listOf("modeInjections", null, "content"),
+    listOf("lorebooks", null, "entries", null, "content"),
+)
+
+private fun List<PathSegment>.editPath(): String? {
+    if (map { (it as? PathSegment.Key)?.name } !in editableTextFields) return null
+    return buildString {
+        for (segment in this@editPath) when (segment) {
+            is PathSegment.Key -> append("/${segment.name}")
+            is PathSegment.Id -> {
+                if (Uuid.parseOrNull(segment.value) == null) return null
+                append("[id=${segment.value}]")
+            }
+        }
+    }
+}
+
+// Reads may use indexes. Return the resolved UUID path so the write survives list reordering.
+private fun JsonElement.resolveEditPath(path: List<PathSegment>): String? {
+    var current = this
+    return path.map { segment ->
+        val parent = current
+        current = parent.child(segment) ?: return null
+        if (parent is JsonArray && segment is PathSegment.Key) {
+            val id = (current as? JsonObject)?.get("id") as? JsonPrimitive ?: return null
+            PathSegment.Id(id.content).also { if (parent.index(it) == null) return null }
+        } else segment
+    }.editPath()
+}
+
+internal fun prepareSettingsEdit(
+    settings: Settings,
+    path: String,
+    revision: String,
+    edits: JsonElement?,
+    allowSensitiveWrites: Boolean,
+): SnapshotUpdate<AgentTextEdit> {
+    val segments = parseSettingsPath(path)
+    val target = requireNotNull(segments.editPath()) { "Use an editable text field with [id=UUID] selectors from settings_get" }
+    val root = encodeSettingsJson(settings)
+    val value = root.at(segments)
+    require(value is JsonPrimitive && value.isString) { "Target missing or ambiguous. Read it again with settings_get." }
+    require(textRevision(target, value.content) == revision) { "Field changed. Read it again with settings_get and retry." }
+    val edit = applyAgentTextEdits(value.content, edits, SettingsAgentToolNames.SETTINGS_GET)
+    if (segments.getOrNull(2) == PathSegment.Key("regexes")) {
+        val pattern = if (segments.last() == PathSegment.Key("findRegex")) edit.text else {
+            root.at(segments.dropLast(1) + PathSegment.Key("findRegex"))!!.jsonPrimitive.content
+        }
+        require(runCatching { Regex(pattern) }.isSuccess) { "Invalid regular expression. Check escaping and grouping." }
+    }
+    val operation = SettingsPatchOperation("replace", target, JsonPrimitive(edit.text))
+    val patch = SettingsPathEngine.applyPatch(settings, listOf(operation), allowSensitiveWrites)
+    require(encodeSettingsJson(patch.settings).at(segments) == operation.value) { "Settings normalization changed the edited field" }
+    return SnapshotUpdate(patch.settings, listOf(target), edit)
+}
+
 private val uuidLists = setOf(
     "assistants", "regexes", "lorebooks", "entries", "modeInjections", "quickMessages",
     "assistantTags", "customThemes", "mcpServers", "providers", "models", "ttsProviders",
@@ -194,28 +259,31 @@ object SettingsPathEngine {
         }
     }
 
-    fun readPath(settings: Settings, path: String, maxDepth: Int = 4, offset: Int = 0, limit: Int? = null): JsonObject {
+    fun readPath(
+        settings: Settings, path: String, maxDepth: Int = 4, offset: Int = 0, limit: Int? = null, query: String? = null,
+    ): JsonObject {
         require(offset >= 0 && (limit == null || limit >= 1)) { "Invalid pagination: offset must be >= 0 and limit >= 1" }
         val effectiveDepth = maxDepth.coerceIn(0, 16)
-        val value = requireNotNull(redactJson(encodeSettingsJson(settings)).at(parseSettingsPath(path))) {
+        val segments = parseSettingsPath(path)
+        val root = redactJson(encodeSettingsJson(settings))
+        val value = requireNotNull(root.at(segments)) {
             "Settings path does not exist"
         }
         val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (text != null) {
-            val effectiveLimit = (limit ?: 4000).coerceIn(1, 8000)
-            val safeOffset = offset.coerceAtMost(text.length)
-            val isPaged = safeOffset > 0 || text.length > effectiveLimit
-            val chunk = if (isPaged) text.drop(safeOffset).take(effectiveLimit) else text
-            val nextOffset = safeOffset + chunk.length
+            val target = root.resolveEditPath(segments)
+            val visible = if (target != null || query != null) redactFreeTextSecrets(text) else text
+            val page = textPage(visible, offset, limit, query)
             return boundedSettingsResult(buildJsonObject {
                 put("path", path)
-                put("length", text.length)
-                put("offset", safeOffset)
-                put("hasMore", nextOffset < text.length)
-                put("nextOffset", nextOffset)
-                put("value", JsonPrimitive(chunk))
+                if (target != null && text.isEditableText(visible)) {
+                    put("editPath", target)
+                    put("revision", textRevision(target, text))
+                }
+                page.forEach { (key, item) -> put(if (key == "text") "value" else key, item) }
             })
         }
+        require(query == null) { "Use query on an individual text field" }
         val arrayLimit = (limit ?: 50).coerceIn(1, 250)
         val page = if (value is JsonArray) {
             val safeOffset = offset.coerceAtMost(value.size)

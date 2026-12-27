@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,13 +9,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -54,6 +52,8 @@ import me.rerere.rikkahub.data.remote.toProxyOrNull
 import me.rerere.rikkahub.di.FORCE_HTTP1_PREFERENCE
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean
@@ -167,97 +167,101 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
     }
 
     if (proxyDialogVisible) {
-        AlertDialog(
-            onDismissRequest = { proxyDialogVisible = false },
-            modifier = Modifier.imePadding(),
-            title = {
-                Text(stringResource(R.string.setting_page_preferences_network_proxy))
-            },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = proxyUrlDraft,
-                        onValueChange = { proxyUrlDraft = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = {
-                            Text(stringResource(R.string.setting_page_preferences_network_proxy))
-                        },
-                        placeholder = { Text("http://127.0.0.1:7890") },
-                        supportingText = {
-                            Text(
-                                stringResource(
-                                    if (proxyUrlInvalid) {
-                                        R.string.setting_page_preferences_network_proxy_invalid
-                                    } else {
-                                        R.string.setting_page_preferences_network_proxy_desc
-                                    }
-                                )
-                            )
-                        },
-                        isError = proxyUrlInvalid,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = proxyUsernameDraft,
-                        onValueChange = { proxyUsernameDraft = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.backup_page_username)) },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = proxyPasswordDraft,
-                        onValueChange = { proxyPasswordDraft = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.backup_page_password)) },
-                        visualTransformation = if (proxyPasswordVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { proxyPasswordVisible = !proxyPasswordVisible },
-                            ) {
-                                Icon(
-                                    imageVector = if (proxyPasswordVisible) {
-                                        HugeIcons.ViewOff
-                                    } else {
-                                        HugeIcons.View
-                                    },
-                                    contentDescription = null,
-                                )
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        singleLine = true,
-                    )
-                    TextButton(
-                        onClick = ::resetProxy,
-                        modifier = Modifier.align(Alignment.End),
-                        enabled = proxyUrlDraft.isNotEmpty() ||
-                            proxyUsernameDraft.isNotEmpty() ||
-                            proxyPasswordDraft.isNotEmpty(),
-                    ) {
-                        Text(stringResource(R.string.setting_model_page_reset_to_default))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
+        val proxyScrollState = rememberScrollState()
+        EditorSheet(
+            page = 0,
+            onDismiss = { proxyDialogVisible = false },
+        ) {
+            EditorPage(
+                title = stringResource(R.string.setting_page_preferences_network_proxy),
+                onCancel = { proxyDialogVisible = false },
+                onConfirm = {
+                    if (!proxyUrlInvalid) {
                         saveProxy()
                         proxyDialogVisible = false
+                    }
+                },
+                confirmEnabled = !proxyUrlInvalid,
+                confirmText = stringResource(R.string.common_confirm),
+                scrollState = proxyScrollState,
+            ) {
+                Text(
+                    text = stringResource(R.string.setting_page_preferences_network_proxy_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = proxyUrlDraft,
+                    onValueChange = { proxyUrlDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(stringResource(R.string.setting_page_preferences_network_proxy))
                     },
-                    enabled = !proxyUrlInvalid,
+                    placeholder = { Text("http://127.0.0.1:7890") },
+                    supportingText = if (proxyUrlInvalid) {
+                        {
+                            Text(
+                                stringResource(
+                                    R.string.setting_page_preferences_network_proxy_invalid,
+                                )
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    isError = proxyUrlInvalid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = proxyUsernameDraft,
+                    onValueChange = { proxyUsernameDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(stringResource(R.string.backup_page_username))
+                    },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = proxyPasswordDraft,
+                    onValueChange = { proxyPasswordDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(stringResource(R.string.backup_page_password))
+                    },
+                    visualTransformation = if (proxyPasswordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { proxyPasswordVisible = !proxyPasswordVisible },
+                        ) {
+                            Icon(
+                                imageVector = if (proxyPasswordVisible) {
+                                    HugeIcons.ViewOff
+                                } else {
+                                    HugeIcons.View
+                                },
+                                contentDescription = null,
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                )
+                TextButton(
+                    onClick = ::resetProxy,
+                    modifier = Modifier.align(Alignment.End),
+                    enabled = proxyUrlDraft.isNotEmpty() ||
+                        proxyUsernameDraft.isNotEmpty() ||
+                        proxyPasswordDraft.isNotEmpty(),
                 ) {
-                    Text(stringResource(R.string.common_confirm))
+                    Text(stringResource(R.string.setting_model_page_reset_to_default))
                 }
-            },
-        )
+            }
+        }
     }
 
     Scaffold(

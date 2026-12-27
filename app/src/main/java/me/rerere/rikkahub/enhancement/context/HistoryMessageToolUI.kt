@@ -20,6 +20,8 @@ import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 object ReadHistoryMessageToolUI : ToolUIRenderer {
     override val toolName: String = READ_HISTORY_MESSAGE_TOOL_NAME
 
+    override val genericTitleRes: Int = R.string.ex_context_history_lookup
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.TransactionHistory
 
     @Composable

@@ -56,20 +56,22 @@ suspend fun createWorkspaceTools(
     val approvalOverrides = workspace.toolApprovalOverrides()
     fun needsApproval(name: String) = resolveWorkspaceToolApproval(name, approvalOverrides)
 
+    val capabilities = workspace.capabilities()
+    val environment = if (capabilities.rootfs) "local Rootfs" else "remote SSH host"
     val shellCwd = cwd?.let(layout::relativeToWorkspace)
     // 后台命令按会话归属, 没有会话时不提供
     val background = backgroundShellManager
-        ?.takeIf { workspace.capabilities().backgroundShell }
+        ?.takeIf { capabilities.backgroundShell }
         ?.let { manager -> conversationId?.let { BackgroundShell(manager, it) } }
 
     return buildList {
-        add(createReadFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
+        add(createReadFileTool(workspaceId, layout, ::needsApproval, workspaceRepository, environment))
         add(createPresentFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
-        if (workspace.capabilities().fileWriteTools) {
+        if (capabilities.fileWriteTools) {
             add(createWriteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
             add(createEditFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
         }
-        add(createShellTool(workspaceId, layout, ::needsApproval, workspaceRepository, shellCwd, background))
+        add(createShellTool(workspaceId, layout, ::needsApproval, workspaceRepository, environment, shellCwd, background))
         if (background != null) {
             add(createShellOutputTool(background))
             add(createShellKillTool(background))
@@ -88,7 +90,7 @@ private fun createPresentFileTool(
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                putPathProperty(layout, required = true)
+                putPathProperty(layout)
                 put("description", buildJsonObject {
                     put("type", "string")
                     put("description", "Optional brief description of the file for the user")
@@ -130,17 +132,20 @@ private fun createReadFileTool(
     layout: WorkspaceLayout,
     needsApproval: (String) -> Boolean,
     workspaceRepository: WorkspaceRepository,
+    environment: String,
 ) = Tool(
     name = "workspace_read_file",
-    description = """
-        Read a file using the assistant's bound workspace Rootfs. Paths must be absolute inside Rootfs.
-        Use ${layout.workspaceDir} for the workspace files area.
-        Supports UTF-8 text files and image files (png, jpg, jpeg, gif, webp, bmp, svg, heic, heif, avif, ico).
-    """.trimIndent().replace("\n", " "),
+    description = "Read UTF-8 text or a whole image on the $environment (max 8 MiB). " +
+        "Use workspace_shell for larger files.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                putPathProperty(layout, required = true)
+                putPathProperty(layout)
+                putTextWindowProperties()
+                put("query", buildJsonObject {
+                    put("type", "string")
+                    put("description", "First case-sensitive literal match (1–256 units) from offset with short context. Repeat with nextOffset.")
+                })
             },
             required = listOf("path"),
         )
@@ -151,18 +156,52 @@ private fun createReadFileTool(
         if (path.isImagePath()) {
             workspaceRepository.readImageInRootfs(workspaceId, path)
         } else {
+            val window = TextWindow.from(it.jsonObject)
+            val query = it.jsonObject.string("query")
             val text = workspaceRepository.readTextInRootfs(workspaceId, path)
-            listOf(
-                UIMessagePart.Text(
-                    buildJsonObject {
-                        put("path", path)
-                        put("text", text)
-                    }.toString()
-                )
-            )
+            listOf(UIMessagePart.Text(workspaceTextPage(path, text, window, query)))
         }
     },
 )
+
+internal fun workspaceTextPage(path: String, text: String, window: TextWindow, query: String?): String {
+    val offset = text.textBoundary(window.offset.coerceAtMost(text.length))
+    val match = if (query == null) -1 else {
+        require(query.length in 1..minOf(window.limit, 256)) { "query must be 1–256 characters and fit within limit" }
+        text.indexOf(query, offset)
+    }
+    return window.render { limit ->
+        buildJsonObject {
+            put("path", path)
+            if (query != null && match == -1) {
+                put("text", "")
+                put("found", false)
+                return@buildJsonObject
+            }
+            val start = if (query == null) offset else {
+                val before = minOf(320, (limit - query.length).coerceAtLeast(0) / 2)
+                text.textBoundary(maxOf(offset, match - before))
+            }
+            val size = if (query == null) limit else minOf(limit, query.length + 640)
+            val end = text.pageEnd(start, size)
+            put("text", text.substring(start, end))
+            if (query != null) {
+                put("found", true)
+                put("matchOffset", match)
+            }
+            if (start > 0 || end < text.length || query != null) {
+                put("offset", start)
+                put("totalLength", text.length)
+                if (query != null) {
+                    val next = text.indexOf(query, match + query.length)
+                    if (next >= 0) put("nextOffset", next)
+                } else if (end < text.length) {
+                    put("nextOffset", end)
+                }
+            }
+        }
+    }
+}
 
 private fun createWriteFileTool(
     workspaceId: String,
@@ -178,7 +217,7 @@ private fun createWriteFileTool(
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                putPathProperty(layout, required = true)
+                putPathProperty(layout)
                 put("text", buildJsonObject {
                     put("type", "string")
                     put("description", "UTF-8 text content to write")
@@ -218,7 +257,7 @@ private fun createEditFileTool(
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                putPathProperty(layout, required = true)
+                putPathProperty(layout)
                 put("old_text", buildJsonObject {
                     put("type", "string")
                     put("description", "Exact text to replace")
@@ -276,25 +315,18 @@ private fun createShellTool(
     layout: WorkspaceLayout,
     needsApproval: (String) -> Boolean,
     workspaceRepository: WorkspaceRepository,
+    environment: String,
     defaultCwd: String? = null,
     background: BackgroundShell? = null,
 ) = Tool(
     name = "workspace_shell",
     description = buildString {
-        append(
-            "Run a shell command in the assistant's bound workspace Rootfs. The workspace files area is mounted at ${layout.workspaceDir}. "
-        )
-        append("Use cwd for a path relative to the workspace files root. ")
-        if (!defaultCwd.isNullOrBlank()) {
-            append("Defaults to '$defaultCwd'. ")
-        }
+        append("Run a shell command on the $environment. Workspace root: ${layout.workspaceDir}.")
         if (background != null) {
             append(
-                "Set run_in_background for long-running commands such as dev servers, watchers or long builds; " +
-                    "processes left running with `&` are killed when the command returns. "
+                " Use run_in_background for long commands. Processes left running with `&` are killed on return."
             )
         }
-        append("Requires Rootfs to be installed and ready.")
     },
     parameters = {
         InputSchema.Obj(
@@ -493,7 +525,7 @@ private suspend fun WorkspaceRepository.readImageInRootfs(
 private fun kotlinx.serialization.json.JsonObject.absolutePath(name: String): String {
     val path = string(name)?.replace('\\', '/')?.trim() ?: error("$name is required")
     require(path.isNotBlank()) { "$name is required" }
-    require(path.startsWith("/")) { "$name must be an absolute path inside Rootfs" }
+    require(path.startsWith("/")) { "$name must be an absolute path in the workspace environment" }
     require(!path.contains('\u0000')) { "$name contains invalid character" }
     return path
 }
@@ -507,17 +539,10 @@ private fun kotlinx.serialization.json.JsonElement.pathOutsideWritableRoots(
         !layout.isWritable(jsonObject.absolutePath(name))
     }.getOrDefault(true)
 
-private fun JsonObjectBuilder.putPathProperty(layout: WorkspaceLayout, required: Boolean) {
+private fun JsonObjectBuilder.putPathProperty(layout: WorkspaceLayout) {
     put("path", buildJsonObject {
         put("type", "string")
-        put(
-            "description",
-            if (required) {
-                "Absolute path inside Rootfs. Use ${layout.workspaceDir} for the workspace files area."
-            } else {
-                "Optional absolute path inside Rootfs. Use ${layout.workspaceDir} for the workspace files area."
-            }
-        )
+        put("description", "Absolute path. Workspace root: ${layout.workspaceDir}.")
     })
 }
 

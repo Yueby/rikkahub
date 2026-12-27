@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -29,12 +28,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +53,7 @@ import me.rerere.rikkahub.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.File02
@@ -61,6 +61,8 @@ import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderOpen
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.context.LocalToaster
@@ -81,9 +83,20 @@ fun SkillDetailPage(skillName: String) {
     val toaster = LocalToaster.current
 
     var editingFile by remember { mutableStateOf<SkillFile?>(null) }
+    var editSessionId by remember { mutableIntStateOf(0) }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var addSessionId by rememberSaveable { mutableIntStateOf(0) }
     var deleteTarget by remember { mutableStateOf<SkillFile?>(null) }
     val deleteFailedMsg = stringResource(R.string.skill_detail_page_delete_failed)
+
+    val dismissEdit = {
+        editSessionId++
+        editingFile = null
+    }
+    val dismissAdd = {
+        addSessionId++
+        showAddDialog = false
+    }
 
     val scrollState = rememberScrollState()
     var previousScrollOffset by remember { mutableIntStateOf(0) }
@@ -110,7 +123,12 @@ fun SkillDetailPage(skillName: String) {
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut(),
             ) {
-                FloatingActionButton(onClick = { showAddDialog = true }) {
+                FloatingActionButton(
+                    onClick = {
+                        addSessionId++
+                        showAddDialog = true
+                    }
+                ) {
                     Icon(HugeIcons.Add01, contentDescription = null)
                 }
             }
@@ -136,7 +154,10 @@ fun SkillDetailPage(skillName: String) {
                             nodes = tree,
                             depth = 0,
                             readOnly = readOnly,
-                            onEdit = { editingFile = it },
+                            onEdit = { file ->
+                                editSessionId++
+                                editingFile = file
+                            },
                             onDelete = { deleteTarget = it },
                         )
                     }
@@ -146,30 +167,48 @@ fun SkillDetailPage(skillName: String) {
     }
 
     editingFile?.let { skillFile ->
-        EditFileDialog(
-            skillFile = skillFile,
-            readOnly = readOnly,
-            initialContent = remember(skillFile.relativePath) { vm.readFile(skillFile) },
-            onDismiss = { editingFile = null },
-            onConfirm = { content ->
-                vm.saveFile(skillFile.relativePath, content) { error ->
-                    if (error == null) editingFile = null
-                    else toaster.show(error)
-                }
-            },
-        )
+        key(editSessionId, skillFile.relativePath) {
+            val activeSessionId = editSessionId
+            EditFileDialog(
+                skillFile = skillFile,
+                readOnly = readOnly,
+                initialContent = remember(skillFile.relativePath, activeSessionId) { vm.readFile(skillFile) },
+                onDismiss = dismissEdit,
+                onConfirm = { content, onFinished ->
+                    vm.saveFile(skillFile.relativePath, content) { error ->
+                        val isCurrentSession =
+                            editingFile?.relativePath == skillFile.relativePath &&
+                                editSessionId == activeSessionId
+                        if (error != null) {
+                            toaster.show(error)
+                        }
+                        if (isCurrentSession) {
+                            onFinished(error)
+                        }
+                    }
+                },
+            )
+        }
     }
 
     if (showAddDialog) {
-        AddFileDialog(
-            onDismiss = { showAddDialog = false },
-            onConfirm = { fileName, content ->
-                vm.saveFile(fileName, content) { error ->
-                    if (error == null) showAddDialog = false
-                    else toaster.show(error)
-                }
-            },
-        )
+        key(addSessionId) {
+            val activeSessionId = addSessionId
+            AddFileDialog(
+                onDismiss = dismissAdd,
+                onConfirm = { fileName, content, onFinished ->
+                    vm.saveFile(fileName, content) { error ->
+                        val isCurrentSession = showAddDialog && addSessionId == activeSessionId
+                        if (error != null) {
+                            toaster.show(error)
+                        }
+                        if (isCurrentSession) {
+                            onFinished(error)
+                        }
+                    }
+                },
+            )
+        }
     }
 
     RikkaConfirmDialog(
@@ -343,92 +382,196 @@ private fun EditFileDialog(
     readOnly: Boolean,
     initialContent: String,
     onDismiss: () -> Unit,
-    onConfirm: (content: String) -> Unit,
+    onConfirm: (content: String, onFinished: (String?) -> Unit) -> Unit,
 ) {
     var content by remember(skillFile.relativePath) { mutableStateOf(initialContent) }
+    var isSaving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var requestToken by remember { mutableIntStateOf(0) }
+    val scrollState = rememberScrollState()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(skillFile.relativePath, fontFamily = FontFamily.Monospace) },
-        text = {
+    val handleDismiss = {
+        requestToken++
+        isSaving = false
+        onDismiss()
+    }
+
+    val handleConfirm = {
+        if (!readOnly && !isSaving) {
+            val token = ++requestToken
+            isSaving = true
+            saveError = null
+            onConfirm(content) { error ->
+                if (token != requestToken) return@onConfirm
+                isSaving = false
+                if (error == null) {
+                    handleDismiss()
+                } else {
+                    saveError = error
+                }
+            }
+        }
+    }
+
+    EditorSheet(
+        page = 0,
+        onDismiss = handleDismiss,
+        swipeToDismiss = readOnly,
+    ) {
+        EditorPage(
+            title = skillFile.relativePath,
+            subtitle = if (readOnly) stringResource(R.string.skill_detail_page_builtin_readonly) else null,
+            onCancel = handleDismiss,
+            onConfirm = if (readOnly) null else handleConfirm,
+            confirmEnabled = !isSaving,
+            confirmText = stringResource(R.string.skill_detail_page_save),
+            cancelText = stringResource(
+                if (readOnly) R.string.skill_detail_page_close else R.string.cancel
+            ),
+            scrollState = scrollState,
+        ) {
             OutlinedTextField(
                 value = content,
-                onValueChange = { content = it },
+                onValueChange = {
+                    content = it
+                    if (saveError != null) saveError = null
+                },
                 readOnly = readOnly,
+                enabled = readOnly || !isSaving,
                 label = { Text(stringResource(R.string.skill_detail_page_content)) },
-                minLines = 10,
-                maxLines = 20,
+                minLines = 12,
+                shape = RoundedCornerShape(14.dp),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 modifier = Modifier.fillMaxWidth(),
             )
-        },
-        confirmButton = {
-            if (readOnly) {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.skill_detail_page_close)) }
-            } else {
-                TextButton(onClick = { onConfirm(content) }) { Text(stringResource(R.string.skill_detail_page_save)) }
+
+            if (saveError != null) {
+                SkillFileErrorBanner(message = saveError.orEmpty())
             }
-        },
-        dismissButton = {
-            if (!readOnly) {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable
 private fun AddFileDialog(
     onDismiss: () -> Unit,
-    onConfirm: (fileName: String, content: String) -> Unit,
+    onConfirm: (fileName: String, content: String, onFinished: (String?) -> Unit) -> Unit,
 ) {
     var fileName by rememberSaveable { mutableStateOf("") }
     var content by rememberSaveable { mutableStateOf("") }
+    var isCreating by remember { mutableStateOf(false) }
+    var createError by remember { mutableStateOf<String?>(null) }
+    var requestToken by remember { mutableIntStateOf(0) }
+    val scrollState = rememberScrollState()
     val fileNameError = fileName.isNotBlank() && (fileName.contains('\\'))
+    val canConfirm = fileName.isNotBlank() && !fileNameError && !isCreating
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.skill_detail_page_new_file)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = fileName,
-                    onValueChange = { fileName = it },
-                    label = { Text(stringResource(R.string.skill_detail_page_file_name)) },
-                    placeholder = { Text("examples/basic.md", fontFamily = FontFamily.Monospace) },
-                    supportingText = {
-                        if (fileNameError) Text(
-                            stringResource(R.string.skill_detail_page_file_name_invalid),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    },
-                    isError = fileNameError,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    label = { Text(stringResource(R.string.skill_detail_page_content)) },
-                    minLines = 6,
-                    maxLines = 14,
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+    val handleDismiss = {
+        requestToken++
+        isCreating = false
+        onDismiss()
+    }
+
+    val handleConfirm = {
+        if (canConfirm) {
+            val token = ++requestToken
+            isCreating = true
+            createError = null
+            onConfirm(fileName.trim(), content) { error ->
+                if (token != requestToken) return@onConfirm
+                isCreating = false
+                if (error == null) {
+                    handleDismiss()
+                } else {
+                    createError = error
+                }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(fileName.trim(), content) },
-                enabled = fileName.isNotBlank() && !fileNameError,
-            ) {
-                Text(stringResource(R.string.skill_detail_page_create))
+        }
+    }
+
+    EditorSheet(
+        page = 0,
+        onDismiss = handleDismiss,
+    ) {
+        EditorPage(
+            title = stringResource(R.string.skill_detail_page_new_file),
+            onCancel = handleDismiss,
+            onConfirm = handleConfirm,
+            confirmEnabled = canConfirm,
+            confirmText = stringResource(R.string.skill_detail_page_create),
+            cancelText = stringResource(R.string.cancel),
+            scrollState = scrollState,
+        ) {
+            OutlinedTextField(
+                value = fileName,
+                onValueChange = {
+                    fileName = it
+                    if (createError != null) createError = null
+                },
+                enabled = !isCreating,
+                label = { Text(stringResource(R.string.skill_detail_page_file_name)) },
+                placeholder = { Text("examples/basic.md", fontFamily = FontFamily.Monospace) },
+                supportingText = {
+                    if (fileNameError) Text(
+                        stringResource(R.string.skill_detail_page_file_name_invalid),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                },
+                isError = fileNameError,
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = content,
+                onValueChange = {
+                    content = it
+                    if (createError != null) createError = null
+                },
+                enabled = !isCreating,
+                label = { Text(stringResource(R.string.skill_detail_page_content)) },
+                minLines = 10,
+                shape = RoundedCornerShape(14.dp),
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (createError != null) {
+                SkillFileErrorBanner(message = createError.orEmpty())
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+        }
+    }
+}
+
+@Composable
+private fun SkillFileErrorBanner(message: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = HugeIcons.Alert01,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(18.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
 }

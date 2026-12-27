@@ -7,6 +7,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
@@ -20,7 +28,9 @@ import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.WorkspaceType
 import me.rerere.workspace.ssh.SshConnectionPool
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -35,6 +45,64 @@ class WorkspacePresentFileTest {
         type = WorkspaceType.SSH.name,
         sshConfig = JsonInstant.encodeToString(SshWorkspaceSettings(host = "new.example", username = "user", remoteDir = "/new")),
     )
+
+    @Test
+    fun `workspace tools describe the actual environment and preserve short reads and approvals`() = runBlocking {
+        withRepository(SwitchingDao(ssh, ssh)) { repository ->
+            val tools = createWorkspaceTools(ssh.id, repository)
+            assertFalse(tools.any { it.name in WorkspaceFileWriteToolNames })
+            for (tool in tools) {
+                assertFalse(tool.description.contains("Rootfs"))
+                val schema = tool.parameters() as InputSchema.Obj
+                assertFalse(schema.properties.toString().contains("Rootfs"))
+                if (tool.name == "workspace_shell") {
+                    assertTrue(tool.description.contains("SSH"))
+                    assertTrue(tool.description.contains("/new"))
+                    assertFalse("run_in_background" in schema.properties)
+                    assertTrue(tool.needsApproval(buildJsonObject {}))
+                }
+            }
+        }
+        withRepository(SwitchingDao(local, local)) { repository ->
+            val read = createWorkspaceTools(local.id, repository).single { it.name == "workspace_read_file" }
+            assertTrue(read.description.contains("Rootfs"))
+            val args = buildJsonObject { put("path", "/workspace/report.txt") }
+            assertFalse(read.needsApproval(args))
+            val part = read.execute(args).single() as UIMessagePart.Text
+            assertEquals("""{"path":"/workspace/report.txt","text":"original"}""", part.text)
+        }
+    }
+
+    @Test
+    fun `text windows bound escaped JSON and continue at Unicode boundaries`() {
+        val window = TextWindow.from(buildJsonObject {})
+        val page = workspaceTextPage("/x", "\u0001".repeat(100_000), window, null)
+        assertTrue(page.length <= MAX_TOOL_OUTPUT_CHARS)
+        val result = Json.parseToJsonElement(page).jsonObject
+        val size = result.getValue("text").jsonPrimitive.content.length
+        assertTrue(size in 1..window.limit)
+        assertEquals(JsonPrimitive(size), result["nextOffset"])
+        val emoji = workspaceTextPage("/x", "a🌍b", TextWindow(1, 1), null)
+        assertEquals(JsonPrimitive(3), Json.parseToJsonElement(emoji).jsonObject["nextOffset"])
+        assertTrue(emoji.contains("🌍"))
+        for (invalid in listOf("""{"offset":-1}""", """{"limit":0}""", """{"limit":1000000}""")) {
+            assertThrows(IllegalArgumentException::class.java) { TextWindow.from(Json.parseToJsonElement(invalid).jsonObject) }
+        }
+    }
+
+    @Test
+    fun `query is literal with short context and explicit continuation or no match`() {
+        val text = "x".repeat(5000) + ".*abc.*" + "y".repeat(5000)
+        fun read(offset: Int) = Json.parseToJsonElement(
+            workspaceTextPage("/x", text, TextWindow(offset, 1000), ".*")
+        ).jsonObject
+        val first = read(0)
+        assertEquals(JsonPrimitive(5000), first["matchOffset"])
+        assertEquals(JsonPrimitive(5005), first["nextOffset"])
+        assertTrue(first.getValue("text").jsonPrimitive.content.length < 1000)
+        assertFalse("nextOffset" in read(5005))
+        assertEquals(JsonPrimitive(false), read(5010)["found"])
+    }
 
     @Test
     fun `converts absolute paths in local and remote workspace roots`() {
