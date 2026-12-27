@@ -48,6 +48,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
@@ -58,6 +59,8 @@ private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 private const val UPDATE_CACHE_DIR = "updates"
 private const val PROGRESS_EMIT_INTERVAL_MS = 80L
 private const val MAX_DOWNLOAD_REDIRECTS = 5
+private val exTagPattern = Regex("""(?:ex-)?v?(\d+)\.(\d+)\.(\d+)-ex\.(\d+)""")
+private val sha256Pattern = Regex("sha256:[0-9a-f]{64}")
 
 sealed interface ManualUpdateCheckResult {
     data class UpdateAvailable(val info: UpdateInfo) : ManualUpdateCheckResult
@@ -101,7 +104,7 @@ sealed interface ApkInstallLaunchResult {
 }
 
 class UpdateChecker(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     private val appScope: AppScope,
 ) {
     private val downloadClient = client.newBuilder()
@@ -138,24 +141,47 @@ class UpdateChecker(
             if (enabled) updateState else flowOf(UiState.Loading)
         }
 
-    private suspend fun fetchRelease(): UpdateInfo? {
-        if (BuildConfig.IS_PLAY_STORE) return null
+    private data class ReleaseCheck(val latestVersion: String, val info: UpdateInfo? = null)
+
+    private suspend fun fetchRelease(): ReleaseCheck? {
+        if (BuildConfig.IS_PLAY_STORE || !ExDistributionConfig.ENABLE_UPDATE_CHECK) return null
+        openAssetResponse(ExDistributionConfig.UPDATE_MANIFEST_URL).use { response ->
+            if (response.code == 200) {
+                val info = parseUpdateManifest(response.body.string())
+                return ReleaseCheck(info.version, info)
+            }
+            if (response.code != 404) throw IOException("HTTP ${response.code}")
+        }
+
+        // Releases predating update.json can only confirm that no upgrade is needed.
         val request = Request.Builder()
-            .url(ExDistributionConfig.UPDATE_API_URL)
-            .header("Accept", "application/vnd.github+json")
+            .url(ExDistributionConfig.LATEST_RELEASE_URL)
+            .head()
             .header("User-Agent", "RikkaHub-Ex/${BuildConfig.VERSION_NAME}")
             .build()
-        return client.newCall(request).await().use { response ->
-            if (response.code == 404) return null
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            parseGitHubRelease(response.body.string())
+        return downloadClient.newCall(request).await().use { response ->
+            if (response.code != 302) throw IOException("HTTP ${response.code}")
+            val location = response.headers("Location").singleOrNull()
+                ?: throw IOException("Invalid latest release redirect")
+            val prefix = "${ExDistributionConfig.REPO_URL}/releases/tag/"
+            val pathPrefix = URI(prefix).path
+            val tag = when {
+                location.startsWith(prefix) -> location.removePrefix(prefix)
+                location.startsWith(pathPrefix) -> location.removePrefix(pathPrefix)
+                else -> throw IOException("Invalid latest release redirect")
+            }
+            val version = requireExVersion(tag)
+            if (Version(version) > Version(requireExVersion(BuildConfig.VERSION_NAME))) {
+                throw IOException("Missing update.json for $tag")
+            }
+            ReleaseCheck(version)
         }
     }
 
     private suspend fun checkUpdate() = withContext(Dispatchers.IO) {
         try {
             if (_updateState.value == UiState.Loading) {
-                fetchRelease()?.let { _updateState.compareAndSet(UiState.Loading, UiState.Success(it)) }
+                fetchRelease()?.info?.let { _updateState.compareAndSet(UiState.Loading, UiState.Success(it)) }
             }
         } catch (e: CancellationException) {
             throw e
@@ -170,10 +196,10 @@ class UpdateChecker(
         try {
             val current = BuildConfig.VERSION_NAME
             val release = fetchRelease()
-            if (release != null && Version(release.version) > Version(current)) {
-                ManualUpdateCheckResult.UpdateAvailable(release)
+            if (release?.info != null && Version(release.latestVersion) > Version(current)) {
+                ManualUpdateCheckResult.UpdateAvailable(release.info)
             } else {
-                ManualUpdateCheckResult.UpToDate(current, release?.version)
+                ManualUpdateCheckResult.UpToDate(current, release?.latestVersion)
             }
         } catch (e: CancellationException) {
             throw e
@@ -299,7 +325,7 @@ class UpdateChecker(
                 )
             }
 
-            if (!forceRedownload && isReusableApk(targetFile, download.sizeBytes, validateArchive)) {
+            if (!forceRedownload && isReusableApk(targetFile, download, validateArchive)) {
                 updateDownloadStateIfCurrent(
                     runId,
                     UpdateDownloadState.ReadyToInstall(download, targetFile.absolutePath, runId, fromCache = true),
@@ -307,7 +333,7 @@ class UpdateChecker(
                 return
             }
 
-            openDownloadResponse(download.url, runId, allowInsecureLoopback, context).use { response ->
+            openAssetResponse(download.url, runId, allowInsecureLoopback, context).use { response ->
                 if (!response.isSuccessful) {
                     throw IOException(
                         context?.getString(R.string.ex_update_http_error, response.code)
@@ -370,7 +396,7 @@ class UpdateChecker(
                             ?: "The installer size doesn’t match the release",
                     )
                 }
-                if (!isReusableApk(partFile, download.sizeBytes, validateArchive)) {
+                if (!isReusableApk(partFile, download, validateArchive)) {
                     throw IOException(
                         context?.getString(R.string.ex_update_invalid_apk)
                             ?: "Couldn’t verify the APK format, package name, or signature",
@@ -419,13 +445,14 @@ class UpdateChecker(
         }
     }
 
-    private suspend fun openDownloadResponse(
+    private suspend fun openAssetResponse(
         url: String,
-        runId: Long,
-        allowInsecureLoopback: Boolean,
-        context: Context?,
+        runId: Long? = null,
+        allowInsecureLoopback: Boolean = false,
+        context: Context? = null,
     ): Response {
         var nextUrl = url
+        val accept = if (runId == null) "application/json, */*" else "application/octet-stream, $APK_MIME_TYPE, */*"
         repeat(MAX_DOWNLOAD_REDIRECTS + 1) { hop ->
             if (!isAllowedDownloadUrl(nextUrl, allowInsecureLoopback)) {
                 throw IOException(
@@ -435,12 +462,15 @@ class UpdateChecker(
             }
             val request = Request.Builder()
                 .url(nextUrl)
-                .header("Accept", "application/octet-stream, $APK_MIME_TYPE, */*")
+                .header("Accept", accept)
                 .header("User-Agent", "RikkaHub-Ex/${BuildConfig.VERSION_NAME}")
                 .build()
-            val call = synchronized(downloadLock) {
-                if (downloadGeneration.get() != runId) throw CancellationException()
-                downloadClient.newCall(request).also { activeCall = it }
+            val call = downloadClient.newCall(request)
+            if (runId != null) {
+                synchronized(downloadLock) {
+                    if (downloadGeneration.get() != runId) throw CancellationException()
+                    activeCall = call
+                }
             }
             val response = call.await()
             if (response.code !in setOf(301, 302, 303, 307, 308)) return response
@@ -517,7 +547,7 @@ internal fun isAllowedDownloadUrl(url: String, allowInsecureLoopback: Boolean = 
     if (uri.rawUserInfo != null) return false
     if (allowInsecureLoopback && scheme == "http" && (host == "127.0.0.1" || host == "localhost")) return true
     return scheme == "https" &&
-        (host == "github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com"))
+        (host == "github.com" || host.endsWith(".githubusercontent.com"))
 }
 
 internal fun hasApkZipHeader(file: File): Boolean {
@@ -529,9 +559,22 @@ internal fun hasApkZipHeader(file: File): Boolean {
     }.getOrDefault(false)
 }
 
-private fun isReusableApk(file: File, expectedSizeBytes: Long, validateArchive: (File) -> Boolean): Boolean {
+private suspend fun isReusableApk(file: File, download: UpdateDownload, validateArchive: (File) -> Boolean): Boolean {
     if (!file.isFile || !hasApkZipHeader(file)) return false
-    if (expectedSizeBytes > 0L && file.length() != expectedSizeBytes) return false
+    if (download.sizeBytes > 0L && file.length() != download.sizeBytes) return false
+    if (download.digest != null) {
+        val hash = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val read = input.read(buffer)
+                if (read < 0) break
+                hash.update(buffer, 0, read)
+            }
+        }
+        if ("sha256:${hash.digest().toHexString()}" != download.digest) return false
+    }
     return validateArchive(file)
 }
 
@@ -574,8 +617,8 @@ private data class GitHubRelease(
     @SerialName("tag_name") val tagName: String,
     @SerialName("published_at") val publishedAt: String? = null,
     val body: String? = null,
-    val draft: Boolean = false,
-    val prerelease: Boolean = false,
+    val draft: Boolean? = null,
+    val prerelease: Boolean? = null,
     val assets: List<GitHubReleaseAsset> = emptyList(),
 )
 
@@ -584,17 +627,48 @@ private data class GitHubReleaseAsset(
     val name: String,
     @SerialName("browser_download_url") val url: String,
     val size: Long,
+    val digest: String? = null,
 )
+
+private fun requireExVersion(tag: String): String {
+    val match = exTagPattern.matchEntire(tag)
+    if (match == null || match.groupValues.drop(1).any { it.toIntOrNull() == null }) {
+        throw IOException("Invalid Ex release tag")
+    }
+    return tag.removePrefix("ex-").removePrefix("v")
+}
+
+private fun parseUpdateManifest(jsonText: String): UpdateInfo {
+    val release = releaseJson.decodeFromString<GitHubRelease>(jsonText)
+    val version = requireExVersion(release.tagName)
+    require(release.draft == false && release.prerelease == false && release.body != null) {
+        "Invalid release metadata in update.json"
+    }
+    Instant.parse(requireNotNull(release.publishedAt) { "Missing published_at in update.json" })
+    val names = setOf("RikkaHub-Ex-$version-arm64-v8a.apk", "RikkaHub-Ex-$version-universal.apk")
+    require(release.assets.size == names.size && release.assets.map { it.name }.toSet() == names) {
+        "Invalid APK list in update.json"
+    }
+    for (asset in release.assets) {
+        val url = "${ExDistributionConfig.REPO_URL}/releases/download/${release.tagName}/${asset.name}"
+        require(asset.size > 0 && sha256Pattern.matches(asset.digest.orEmpty()) && asset.url == url) {
+            "Invalid APK metadata in update.json"
+        }
+    }
+    return release.toUpdateInfo(Build.SUPPORTED_ABIS.orEmpty().toList())
+}
 
 internal fun parseGitHubRelease(
     jsonText: String,
     supportedAbis: List<String> = Build.SUPPORTED_ABIS.orEmpty().toList(),
 ): UpdateInfo? {
     val release = releaseJson.decodeFromString<GitHubRelease>(jsonText)
-    val publishedAt = release.publishedAt ?: return null
-    if (release.draft || release.prerelease) return null
+    if (release.publishedAt == null || release.draft == true || release.prerelease == true) return null
+    return release.toUpdateInfo(supportedAbis)
+}
 
-    val downloads = release.assets
+private fun GitHubRelease.toUpdateInfo(supportedAbis: List<String>): UpdateInfo {
+    val downloads = assets
         .filter { it.name.endsWith(".apk", ignoreCase = true) }
         .sortedBy { asset ->
             val abiIndex = supportedAbis.indexOfFirst { asset.name.contains(it, ignoreCase = true) }
@@ -610,14 +684,15 @@ internal fun parseGitHubRelease(
                 url = asset.url,
                 size = formatAssetSize(asset.size),
                 sizeBytes = asset.size,
-                releaseTag = release.tagName,
+                releaseTag = tagName,
+                digest = asset.digest,
             )
         }
 
     return UpdateInfo(
-        version = release.tagName.removePrefix("ex-").removePrefix("v"),
-        publishedAt = publishedAt,
-        changelog = release.body.orEmpty(),
+        version = tagName.removePrefix("ex-").removePrefix("v"),
+        publishedAt = requireNotNull(publishedAt),
+        changelog = body.orEmpty(),
         downloads = downloads,
     )
 }
@@ -635,6 +710,7 @@ data class UpdateDownload(
     val size: String,
     val sizeBytes: Long = -1L,
     val releaseTag: String = "",
+    val digest: String? = null,
 )
 
 @Serializable
@@ -646,7 +722,7 @@ data class UpdateInfo(
 )
 
 internal fun UpdateInfo.matchesDownload(download: UpdateDownload): Boolean =
-    downloads.any { it.releaseTag == download.releaseTag && it.url == download.url }
+    downloads.any { it.releaseTag == download.releaseTag && it.url == download.url && it.digest == download.digest }
 
 /**
  * 版本号值类，封装版本号字符串并提供比较功能

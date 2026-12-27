@@ -13,7 +13,8 @@ object ExDistributionConfig {
     const val UPDATE_GITHUB_REPO = "Yueby/rikkahub"
     const val REPO_URL = "https://github.com/$UPDATE_GITHUB_REPO"
     const val LICENSE_URL = "$REPO_URL/blob/master/LICENSE"
-    const val UPDATE_API_URL = "https://api.github.com/repos/$UPDATE_GITHUB_REPO/releases/latest"
+    const val LATEST_RELEASE_URL = "$REPO_URL/releases/latest"
+    const val UPDATE_MANIFEST_URL = "$LATEST_RELEASE_URL/download/update.json"
     const val DEFAULT_BACKUP_PREFIX = "rikkahub_ex_backups"
     const val DEFAULT_WEB_SERVER_PORT = 8081
     const val DEFAULT_NSD_SERVICE_NAME = "rikkahub-ex"
