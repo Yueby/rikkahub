@@ -74,6 +74,7 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.event.AppEvent
+import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextSecrets
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
@@ -86,6 +87,7 @@ import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.toLocalString
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.koin.compose.koinInject
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -237,7 +239,7 @@ private fun compactSearchTitle(action: String, count: Int?, query: String? = nul
     listOfNotNull(
         action,
         count?.let { stringResource(R.string.chat_message_tool_search_results_count, it) },
-        query?.takeIf { it.isNotBlank() },
+        query?.takeIf { it.isNotBlank() }?.let(::redactFreeTextSecrets),
     ).joinToString(" · ")
 
 /**
@@ -328,6 +330,15 @@ object ScrapeWebToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String =
         stringResource(R.string.chat_message_tool_scrape_web)
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val pages = context.content?.jsonObjectOrNull?.get("urls") as? JsonArray
+        // 仅展示域名，避免把网址中的凭据、查询参数或路径带入单行摘要。
+        val url = pages?.firstOrNull().getStringContent("url") ?: context.arguments.getStringContent("url")
+        val host = url?.toHttpUrlOrNull()?.host
+        return compactSearchTitle(title(context), pages?.size?.takeUnless { it == 1 && host != null }, host)
+    }
 
     override fun hasSummary(context: ToolUIContext): Boolean =
         context.arguments.getStringContent("url") != null
@@ -489,6 +500,10 @@ object PresentWorkspaceFileToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String =
         stringResource(R.string.chat_message_tool_present_file)
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String =
+        compactFileTitle(title(context), context)
 }
 
 /**
@@ -504,6 +519,10 @@ object RecentChatsToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String =
         stringResource(R.string.chat_message_tool_recent_chats)
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String =
+        compactSearchTitle(title(context), (context.content as? JsonArray)?.size)
 
     private fun chats(context: ToolUIContext): List<JsonElement> =
         (context.content as? JsonArray) ?: emptyList()
@@ -585,6 +604,13 @@ object GetScreenTimeToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String =
         stringResource(R.string.chat_message_tool_screen_time)
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val minutes = context.content?.jsonObjectOrNull?.get("total_minutes")?.jsonPrimitiveOrNull
+            ?.longOrNull?.takeIf { it >= 0 } ?: return title(context)
+        return "${title(context)} · ${formatMinutes(minutes)}"
+    }
 
     private fun apps(context: ToolUIContext): List<JsonElement> =
         context.content?.jsonObjectOrNull?.get("apps")?.let { it as? JsonArray } ?: emptyList()

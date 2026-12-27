@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -80,17 +81,22 @@ internal data class MemoryReadResult(val found: List<String>, val missing: List<
     val allMissing: Boolean get() = found.isEmpty() && missing.isNotEmpty()
 }
 
-/**
- * 卡片样式下成功完成编辑工具的紧凑预览：
- * 可选目标名称，以及首处修改的最多一行旧内容（红减）和一行新内容（绿加）。
- */
+data class ToolCompactChangeGroup(
+    val name: String?,
+    val trailing: AnnotatedString?,
+    val lines: List<AnnotatedString>,
+)
+
+/** 卡片样式下成功完成编辑工具的紧凑预览，支持文本差异或按目标分组的字段变化。 */
 data class ToolCompactEditPreview(
     val target: String? = null,
     val removedLine: String? = null,
     val addedLine: String? = null,
+    val changes: List<ToolCompactChangeGroup> = emptyList(),
+    val overflow: String? = null,
 ) {
     val hasDiff: Boolean get() = removedLine != null || addedLine != null
-    val isEmpty: Boolean get() = target == null && !hasDiff
+    val isEmpty: Boolean get() = target == null && !hasDiff && changes.isEmpty()
 }
 
 /**
@@ -148,6 +154,13 @@ interface ToolUIRenderer {
 /** 未注册工具使用的默认渲染器, 全部行为来自 [ToolUIRenderer] 的默认实现 */
 private object DefaultToolUIRenderer : ToolUIRenderer {
     override val toolName: String get() = ""
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val name = context.tool.toolName
+        return ToolUIRegistry.genericTitleRes(name)?.let { stringResource(it) }
+            ?: stringResource(R.string.chat_message_tool_call_generic, ToolUIRegistry.displayToolName(name))
+    }
 }
 
 /**

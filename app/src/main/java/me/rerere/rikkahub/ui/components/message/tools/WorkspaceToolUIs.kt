@@ -198,6 +198,12 @@ object EditFileToolUI : ToolUIRenderer {
     }
 }
 
+internal fun compactFileTitle(action: String, context: ToolUIContext): String {
+    val path = context.content.getStringContent("path") ?: context.arguments.getStringContent("path")
+    val file = extractCompactFileName(path) ?: return action
+    return "$action · $file"
+}
+
 /**
  * 工作空间读取文件: 摘要显示内容首部预览, 详情为带语法高亮的完整内容
  */
@@ -213,6 +219,10 @@ object ReadFileToolUI : ToolUIRenderer {
         val path = context.arguments.getStringContent("path")
         return if (path != null) stringResource(R.string.tool_ui_read_file, path) else stringResource(R.string.tool_ui_read_file_default)
     }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String =
+        compactFileTitle(stringResource(genericTitleRes), context)
 
     /** 已执行时从输出 JSON 读取文件内容 */
     private fun textOf(context: ToolUIContext): String? =
@@ -256,6 +266,10 @@ object WriteFileToolUI : ToolUIRenderer {
         val path = context.arguments.getStringContent("path")
         return if (path != null) stringResource(R.string.tool_ui_write_file, path) else stringResource(R.string.tool_ui_write_file_default)
     }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String =
+        compactFileTitle(stringResource(genericTitleRes), context)
 
     private fun textOf(context: ToolUIContext): String? =
         context.arguments.getStringContent("text")

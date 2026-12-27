@@ -1,14 +1,17 @@
 package me.rerere.rikkahub.ui.components.message
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -23,9 +27,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.Json
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.DiffMetadata
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.StreamChunkHandler
@@ -39,9 +47,14 @@ import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.AssistantRegex
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.PromptInjection
+import me.rerere.rikkahub.data.model.QuickMessage
+import me.rerere.rikkahub.enhancement.settingsagent.encodeSettingsJson
+import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
+import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
@@ -356,7 +369,7 @@ class ToolStreamingProgressTest {
             completedTool("workspace_edit_file", """{"replacements":7}""", """{"path":"doc.md"}"""),
             completedTool("lorebook_upsert_entry", """{"action":"created"}"""),
             completedTool("lorebook_upsert_entry", """{"action":"updated"}"""),
-            completedTool("settings_get", """{"path":"/private","value":{"token":"hidden-value"}}"""),
+            completedTool("settings_get", """{"path":"/private","value":{"name":"hidden-name","token":"hidden-value"}}"""),
             completedTool("settings_get", """{"path":"/private","value":123456}"""),
             completedTool("settings_get", """{"path":"/assistants[id=private]/temperature","value":0.8123}"""),
         )
@@ -368,11 +381,370 @@ class ToolStreamingProgressTest {
         assertSingleLineToolRow("$book · ${activity.getString(R.string.prompt_page_add_entry)}")
         assertSingleLineToolRow("$book · ${activity.getString(R.string.prompt_page_edit_entry)}")
         val settings = activity.getString(R.string.ex_agent_read_settings)
-        assertSingleLineToolRow("$settings · object")
-        assertSingleLineToolRow("$settings · number")
+        composeRule.onAllNodesWithText(settings).assertCountEquals(2)
         assertSingleLineToolRow("$settings · ${activity.getString(R.string.ex_agent_path_temperature)}")
-        for (privateText in listOf("private", "hidden-value", "123456", "0.8123")) {
+        for (privateText in listOf("private", "hidden-name", "hidden-value", "123456", "0.8123", "· object", "· number")) {
             composeRule.onNodeWithText(privateText, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun everySettingsSectionAndEditableTextHasAnIdentifiablePreview() {
+        val regex = AssistantRegex(Uuid.random(), name = "修正标点")
+        val assistant = Assistant(name = "写作助手", regexes = listOf(regex))
+        val quick = QuickMessage(title = "开场白", content = "旧词")
+        val mode = PromptInjection.ModeInjection(name = "人称规则")
+        val entry = PromptInjection.RegexInjection(name = "山谷气候")
+        val book = Lorebook(name = "北境档案", entries = listOf(entry))
+        val settings = Settings(
+            assistants = listOf(assistant), modeInjections = listOf(mode),
+            quickMessages = listOf(quick), lorebooks = listOf(book),
+        )
+        val prefix = "/assistants/[id=${assistant.id}]"
+        val edits = listOf(
+            "/titlePrompt", "/ocrPrompt", "/suggestionPrompt", "/translatePrompt",
+            "$prefix/systemPrompt", "$prefix/compressPrompt", "$prefix/messageTemplate",
+            "$prefix/regexes/[id=${regex.id}]/findRegex", "$prefix/regexes/[id=${regex.id}]/replaceString",
+            "/quickMessages/[id=${quick.id}]/content", "/modeInjections/[id=${mode.id}]/content",
+            "/lorebooks/[id=${book.id}]/entries/[id=${entry.id}]/content",
+        )
+        val paths = encodeSettingsJson(settings).keys.map { "/$it" } + edits + listOf(
+            "/providers/0/apiKey", "/displaySetting/fontSizeRatio", "/networkSetting/proxyPassword",
+        )
+        fun context(name: String, result: String, input: String = "{}") = ToolUIContext(
+            completedTool(name, result, input), Json.parseToJsonElement(input), Json.parseToJsonElement(result), false,
+        )
+        val reads = paths.map { context("settings_get", """{"path":"$it","value":{"token":"secret-marker"}}""") }
+        val patches = paths.map {
+            context("settings_patch", """{"diff":[{"path":"$it","op":"replace","afterSummary":"\"secret-marker\""}]}""")
+        }
+        val replacements = edits.map {
+            context("settings_edit", """{"path":"$it","editCount":1}""",
+                """{"path":"$it","edits":[{"oldText":"旧词","newText":"新词"}]}""")
+        }
+        val read = ToolUIRegistry.resolve("settings_get")
+        val patch = ToolUIRegistry.resolve("settings_patch")
+        val edit = ToolUIRegistry.resolve("settings_edit")
+        val batch = context("settings_patch", paths.take(6).joinToString(",", """{"diff":[""", "]}") {
+            """{"path":"$it","op":"replace","afterSummary":"true"}"""
+        })
+        val more = composeRule.activity.getString(R.string.ex_agent_more_changes, 2)
+        val generic = composeRule.activity.getString(R.string.ex_agent_read_settings)
+        composeRule.setContent {
+            MaterialExpressiveTheme {
+                CompositionLocalProvider(LocalSettings provides settings) {
+                    for (i in paths.indices) {
+                        val title = read.compactTitle(reads[i])
+                        val group = requireNotNull(patch.compactEditPreview(patches[i])).changes.single()
+                        val row = listOfNotNull(group.name, group.trailing, *group.lines.toTypedArray()).joinToString()
+                        check(title != generic && "secret-marker" !in title && "secret-marker" !in row) { paths[i] }
+                        check("[id=" !in title && "[id=" !in row && "· object" !in title) { paths[i] }
+                    }
+                    for (i in edits.indices) {
+                        val preview = requireNotNull(edit.compactEditPreview(replacements[i]))
+                        check(!preview.target.isNullOrBlank() && "[id=" !in preview.target.orEmpty()) { edits[i] }
+                        check(preview.removedLine == "旧词" && preview.addedLine == "新词") { edits[i] }
+                    }
+                    val preview = requireNotNull(patch.compactEditPreview(batch))
+                    check(preview.changes.size == 4 && preview.overflow == more)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun globalPromptAndScriptShowSeparateNamesAndChanges() {
+        val edit = """{"oldText":"旧标题","newText":"新标题"}"""
+        showCompletedTools(
+            completedTool("settings_edit", """{"path":"/titlePrompt","editCount":1}""",
+                """{"path":"/titlePrompt","edits":[$edit]}"""),
+            completedTool("extension_edit", """{"id":"status-hud","name":"状态面板","editCount":1}""",
+                """{"id":"status-hud","edits":[{"oldText":"const n = 1;","newText":"const n = 2;"}]}"""),
+        )
+        val title = composeRule.activity.getString(R.string.setting_model_page_prompt_title)
+        val prompt = composeRule.activity.getString(R.string.setting_model_page_prompt)
+        for (line in listOf("$title · $prompt", "-旧标题", "+新标题", "状态面板", "-const n = 1;", "+const n = 2;")) {
+            composeRule.onNodeWithText(line).assertIsDisplayed().assertHasClickAction()
+        }
+    }
+
+    @Test
+    fun pendingPatchDistinguishesProvidersAndIdentifiesScriptBinding() {
+        val tool = UIMessagePart.Tool(
+            toolCallId = "pending-settings",
+            toolName = "settings_patch",
+            input = """{"operations":[
+                {"op":"replace","path":"/providers/0/baseUrl","value":"https://user:private-pass@first.example/v1?token=secret-value"},
+                {"op":"replace","path":"/providers/1/baseUrl","value":"https://second.example:8443/private-path?extra=private-query"},
+                {"op":"add","path":"/assistants/0/enabledExtensionIds/-","value":"status-hud"}
+            ]}""",
+            approvalState = ToolApprovalState.Pending,
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+        showMessage(ChainOfThoughtStyle.CARD) { MessageNode(messages = listOf(message)) }
+        val field = composeRule.activity.getString(R.string.ex_agent_path_base_url)
+        val labels = composeRule.onAllNodesWithText(field, substring = true, useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].single().text }
+        for (index in 1..2) {
+            check(labels.any { "#$index" in it }) { "Missing provider #$index in $labels" }
+        }
+        composeRule.onNodeWithText("status-hud", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        for (origin in listOf("https://first.example", "https://second.example:8443")) {
+            composeRule.onNodeWithText(origin, useUnmergedTree = true).assertIsDisplayed()
+        }
+        for (hidden in listOf("private-pass", "secret-value", "private-path", "private-query")) {
+            composeRule.onNodeWithText(hidden, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        }
+        composeRule.onNodeWithContentDescription(composeRule.activity.getString(R.string.chat_message_tool_approve))
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun truncatedPatchShowsTargetsAndCountWithoutClaimingValues() {
+        val operations = (0 until 6).joinToString(",") {
+            """{"op":"replace","path":"/modeInjections/$it/priority","value":123456}"""
+        }
+        showCompletedTools(
+            completedTool("settings_patch", """{"snapshotId":"abc12345","truncated":true}""", """{"operations":[$operations]}"""),
+        )
+        val activity = composeRule.activity
+        composeRule.onNodeWithText(activity.getString(R.string.ex_agent_change_settings_count, 6)).assertIsDisplayed()
+        composeRule.onNodeWithText(activity.getString(R.string.ex_agent_more_changes, 2)).assertIsDisplayed()
+        val field = activity.getString(R.string.prompt_page_priority_label)
+        composeRule.onAllNodesWithText(field, substring = true, useUnmergedTree = true).assertCountEquals(4)
+        for (value in listOf("123456", "→", activity.getString(R.string.ex_agent_patch_unchanged))) {
+            composeRule.onNodeWithText(value, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun shiftedPatchIndexDoesNotClaimUnchanged() {
+        showCompletedTools(
+            completedTool("settings_patch", """{"diff":[
+                {"op":"remove","path":"/modeInjections/0","beforeSummary":"Object (3 fields)","afterSummary":"Object (3 fields)"},
+                {"op":"replace","path":"/modeInjections/0/priority","beforeSummary":"10","afterSummary":"10"}
+            ]}"""),
+        )
+        val unchanged = composeRule.activity.getString(R.string.ex_agent_patch_unchanged)
+        composeRule.onNodeWithText(unchanged, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.ex_agent_change_settings_count, 2)).performClick()
+        composeRule.onNodeWithText(unchanged, substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun batchPatchShowsFourModeContentAndPriorityChanges() {
+        val rain = PromptInjection.ModeInjection(name = "夜雨试写")
+        val mist = PromptInjection.ModeInjection(name = "晨雾试写")
+        val settings = Settings(
+            modeInjections = listOf(rain, mist),
+            displaySetting = DisplaySetting(chainOfThoughtStyle = ChainOfThoughtStyle.CARD),
+        )
+        fun changes(mode: PromptInjection.ModeInjection, before: String, after: String, priority: Int): String {
+            val path = "/modeInjections/[id=${mode.id}]"
+            return """{"op":"replace","path":"$path/content","beforeSummary":"\"$before\"","afterSummary":"\"$after\""},
+                {"op":"replace","path":"$path/priority","beforeSummary":"10","afterSummary":"$priority"}"""
+        }
+        val rainChanges = changes(rain, "窗外小雨", "雨打窗棂", 20)
+        val mistChanges = changes(mist, "林间薄雾", "薄雾漫过松林", 30)
+        val patch = completedTool("settings_patch", """{"diff":[$rainChanges,$mistChanges]}""")
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(patch))
+        showMessage(ChainOfThoughtStyle.CARD, settings = settings) { MessageNode(messages = listOf(message)) }
+
+        val content = composeRule.activity.getString(R.string.ex_agent_path_content)
+        val priority = composeRule.activity.getString(R.string.prompt_page_priority_label)
+        for (name in listOf(rain.name, mist.name)) {
+            composeRule.onAllNodesWithText(name, substring = true, useUnmergedTree = true).assertCountEquals(1)
+            composeRule.onNodeWithText(name, useUnmergedTree = true).assertIsDisplayed()
+        }
+        composeRule.onNodeWithText(content, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        for (line in listOf(
+            "窗外小雨 → 雨打窗棂",
+            "$priority 10 → 20",
+            "林间薄雾 → 薄雾漫过松林",
+            "$priority 10 → 30",
+        )) {
+            composeRule.onNodeWithText(line, useUnmergedTree = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun sameNamePatchTargetsKeepBothGroupsAndArrowsInsideValues() {
+        val modes = List(2) { PromptInjection.ModeInjection(name = "同名 · 试写") }
+        val settings = Settings(
+            modeInjections = modes,
+            displaySetting = DisplaySetting(chainOfThoughtStyle = ChainOfThoughtStyle.CARD),
+        )
+        val diffs = modes.mapIndexed { index, mode ->
+            val path = "/modeInjections/[id=${mode.id}]"
+            """{"op":"replace","path":"$path/content","beforeSummary":"\"甲 → $index\"","afterSummary":"\"乙 → $index\""},
+                {"op":"replace","path":"$path/priority","beforeSummary":"10","afterSummary":"2$index"}"""
+        }
+        val patch = completedTool("settings_patch", """{"diff":[${diffs.joinToString(",")}]}""")
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(patch))
+        showMessage(ChainOfThoughtStyle.CARD, settings = settings) { MessageNode(messages = listOf(message)) }
+        composeRule.onAllNodesWithText(modes.first().name, useUnmergedTree = true).assertCountEquals(2)
+        val priority = composeRule.activity.getString(R.string.prompt_page_priority_label)
+        for (index in modes.indices) {
+            composeRule.onNodeWithText("$priority 10 → 2$index", useUnmergedTree = true).assertIsDisplayed()
+            val line = "甲 → $index → 乙 → $index"
+            composeRule.onNodeWithText(line, useUnmergedTree = true).assertIsDisplayed()
+            val span = textLayout(line).layoutInput.text.spanStyles.single()
+            assertEquals("乙 → $index", line.substring(span.start, span.end))
+        }
+    }
+
+    @Test
+    fun patchHidesValuesForEmptyBeforeAndSensitivePaths() {
+        showCompletedTools(
+            completedTool("settings_patch", """{"diff":[
+                {"op":"replace","path":"/titlePrompt","beforeSummary":"","afterSummary":"\"hidden-prompt\""},
+                {"op":"replace","path":"/providers/0/apiKey","beforeSummary":"\"hidden-old\"","afterSummary":"\"hidden-new\""}
+            ]}"""),
+        )
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.ex_agent_change_settings_count, 2))
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("hidden-", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("→", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun batchPatchShowsAllFourTargetsAndReadableModelChangesInDetails() {
+        val assistants = listOf(Assistant(name = "小说"), Assistant(name = "异世界奶牛娘"))
+        val old = Model(modelId = "gemini-4-neon-preview")
+        val new = Model(modelId = "gemini-4-carbon-preview")
+        val settings = Settings(
+            assistants = assistants,
+            providers = listOf(ProviderSetting.OpenAI(models = listOf(old, new))),
+            displaySetting = DisplaySetting(chainOfThoughtStyle = ChainOfThoughtStyle.CARD),
+        )
+        val diffs = assistants.joinToString(",") {
+            val path = "/assistants/[id=${it.id}]"
+            """{"op":"replace","path":"$path/chatModelId","beforeSummary":"\"${old.id}\"","afterSummary":"\"${new.id}\""},
+                {"op":"replace","path":"$path/reasoningLevel","beforeSummary":"\"medium\"","afterSummary":"\"medium\""}"""
+        }
+        val read = completedTool(
+            "settings_get",
+            """{"path":"/assistants/[id=${assistants.first().id}]/chatModelId","value":"${old.id}","length":36}""",
+        )
+        val patch = completedTool("settings_patch", """{"diff":[$diffs]}""")
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(read, patch))
+        showMessage(ChainOfThoughtStyle.CARD, settings = settings, modifier = Modifier.widthIn(max = 360.dp)) {
+            MessageNode(messages = listOf(message))
+        }
+        val activity = composeRule.activity
+        val model = activity.getString(R.string.ex_agent_path_chat_model_id)
+        val reasoning = activity.getString(R.string.ex_agent_path_reasoning_level)
+        val unchanged = activity.getString(R.string.ex_agent_patch_unchanged)
+        assertSingleLineToolRow("${activity.getString(R.string.ex_agent_read_settings)} · 小说 · $model")
+        val modelLine = "$model ${old.modelId} → ${new.modelId}"
+        val models = composeRule.onAllNodesWithText(modelLine, useUnmergedTree = true).assertCountEquals(2)
+        val levels = composeRule.onAllNodesWithText("$reasoning · $unchanged", useUnmergedTree = true).assertCountEquals(2)
+        for (assistant in assistants) {
+            composeRule.onAllNodesWithText(assistant.name, useUnmergedTree = true).assertCountEquals(1)
+        }
+        for (index in assistants.indices) {
+            levels[index].assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            models[index].assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            val lastLine = layout.lineCount - 1
+            check(layout.lineCount <= 2 && !layout.isLineEllipsized(lastLine) &&
+                layout.getLineEnd(lastLine, visibleEnd = true) == modelLine.length
+            ) {
+                "$modelLine: ${layout.size}, ${layout.lineCount} lines, max=${layout.layoutInput.maxLines}, " +
+                    "end=${layout.getLineEnd(lastLine, visibleEnd = true)}, ellipsis=${layout.isLineEllipsized(lastLine)}"
+            }
+        }
+        for (id in listOf(old.id, new.id)) {
+            composeRule.onNodeWithText(id.toString(), substring = true).assertDoesNotExist()
+        }
+        composeRule.onNodeWithText(activity.getString(R.string.ex_agent_change_settings_count, 4)).performClick()
+        for (target in assistants.flatMap { listOf("${it.name} · $model", "${it.name} · $reasoning") }) {
+            composeRule.onNode(hasText(target) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed()
+        }
+        for (value in listOf("${old.modelId} → ${new.modelId}", activity.getString(R.string.reasoning_medium), unchanged)) {
+            composeRule.onAllNodes(hasText(value) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+                .assertCountEquals(2)
+        }
+    }
+
+    @Test
+    fun consecutiveReadsUseHistoricalLorebookNamesInsteadOfTypesOrIds() {
+        val id = "a180e100-2222-4b00-8b00-000000000000"
+        fun book(path: String, name: String) = completedTool(
+            "settings_get",
+            """{"path":"$path","value":{"id":"$id","name":"$name","entries":[],"description":"hidden-description"}}""",
+            """{"path":"$path"}""",
+        )
+        showCompletedTools(
+            book("/lorebooks/[id=$id]", "生态｜真实活人感"),
+            book("/lorebooks[id=$id]", "第二版"),
+        )
+        val action = composeRule.activity.getString(R.string.ex_agent_read_lorebook)
+        assertSingleLineToolRow("$action · 生态｜真实活人感")
+        assertSingleLineToolRow("$action · 第二版")
+        for (text in listOf(id, "hidden-description", "· object")) {
+            composeRule.onNodeWithText(text, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun pagedScriptAndSkillReadsKeepNamesAlongsideResults() {
+        val activity = composeRule.activity
+        showCompletedTools(
+            completedTool("extension_get", """{"id":"script-id","manifest":{"name":"状态面板"},"source":{"length":128}}"""),
+            completedTool("extension_get", """{"id":"script-id","name":"状态面板","source":{"hits":[{"matchOffsets":[2]}]}}""", """{"query":"render"}"""),
+            completedTool("skill_get", """{"name":"travel","relativePath":"notes.md","content":{"hits":[{"matchOffsets":[3]}]}}""", """{"query":"山"}"""),
+        )
+        val script = activity.getString(R.string.ex_agent_view_extension)
+        val skill = activity.getString(R.string.ex_agent_view_skill)
+        assertSingleLineToolRow("$script · 状态面板 · ${activity.getString(R.string.ex_agent_character_count, 128)}")
+        val matches = activity.getString(R.string.ex_agent_match_count, 1)
+        assertSingleLineToolRow("$script · $matches · 状态面板 · render")
+        assertSingleLineToolRow("$skill · $matches · travel/notes.md · 山")
+    }
+
+    @Test
+    fun longScriptQueryKeepsMatchCountVisibleBeforeEllipsis() {
+        val name = "通用小说积木面板 (Universal HUD)"
+        val query = "渲染角色状态与场景信息面板"
+        val read = completedTool(
+            "extension_get",
+            """{"id":"universal-hud","name":"$name","source":{"hits":[{"matchOffsets":[2,18,40]}]}}""",
+            """{"query":"$query"}""",
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(read))
+        showMessage(ChainOfThoughtStyle.CARD, modifier = Modifier.widthIn(max = 360.dp)) {
+            MessageNode(messages = listOf(message))
+        }
+        val action = composeRule.activity.getString(R.string.ex_agent_view_extension)
+        val matches = composeRule.activity.getString(R.string.ex_agent_match_count, 3)
+        val prefix = "$action · $matches"
+        val layout = assertSingleLineToolRow("$prefix · $name · $query")
+        check(layout.isLineEllipsized(0))
+        check(layout.getLineEnd(0, visibleEnd = true) >= prefix.length) { prefix }
+    }
+
+    @Test
+    fun otherReadToolsShowSafeTargetsOrCountsWithoutLeakingPayloads() {
+        val activity = composeRule.activity
+        showCompletedTools(
+            completedTool("workspace_read_file", """{"text":"hidden-body"}""", """{"path":"/private/docs/report.md"}"""),
+            completedTool("scrape_web", """{"urls":[{"url":"https://user:secret@example.org/private?token=secret"}]}"""),
+            completedTool("recent_chats", """[{"title":"hidden-title"}]"""),
+            completedTool("get_screen_time", """{"total_minutes":90}"""),
+            completedTool("server__lookup", """{"name":"hidden-name"}"""),
+        )
+        assertSingleLineToolRow("${activity.getString(R.string.tool_ui_read_file_default)} · report.md")
+        assertSingleLineToolRow("${activity.getString(R.string.chat_message_tool_scrape_web)} · example.org")
+        val count = activity.getString(R.string.chat_message_tool_search_results_count, 1)
+        assertSingleLineToolRow("${activity.getString(R.string.chat_message_tool_recent_chats)} · $count")
+        assertSingleLineToolRow("${activity.getString(R.string.chat_message_tool_screen_time)} · 1h 30m")
+        assertSingleLineToolRow(activity.getString(R.string.chat_message_tool_call_generic, "lookup"))
+        for (text in listOf("private", "secret", "hidden-", "server__")) {
+            composeRule.onNodeWithText(text, substring = true, useUnmergedTree = true).assertDoesNotExist()
         }
     }
 
@@ -449,12 +821,16 @@ class ToolStreamingProgressTest {
         }
     }
 
-    private fun assertSingleLineToolRow(title: String) {
+    private fun assertSingleLineToolRow(title: String): TextLayoutResult {
         composeRule.onNodeWithText(title).assertIsDisplayed().assertHasClickAction()
+        return textLayout(title).also { assertEquals(1, it.lineCount) }
+    }
+
+    private fun textLayout(title: String): TextLayoutResult {
         val layouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithText(title, useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertEquals(1, layouts.single().lineCount)
+        return layouts.single()
     }
 
     private fun checkTextEdit(name: String, target: String, style: ChainOfThoughtStyle) {
@@ -476,6 +852,7 @@ class ToolStreamingProgressTest {
         style: ChainOfThoughtStyle,
         assistant: Assistant? = null,
         settings: Settings = Settings(displaySetting = DisplaySetting(chainOfThoughtStyle = style)),
+        modifier: Modifier = Modifier,
         current: () -> MessageNode,
     ) {
         composeRule.setContent {
@@ -487,6 +864,7 @@ class ToolStreamingProgressTest {
                 ) {
                     ChatMessage(
                         node = current(),
+                        modifier = modifier,
                         assistant = assistant,
                         loading = true,
                         lastMessage = true,

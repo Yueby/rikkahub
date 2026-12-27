@@ -2687,4 +2687,7 @@
   <string name="assistant_page_create_title">Assistent erstellen</string>
   <string name="imggen_page_image_size">Bildgröße</string>
   <string name="imggen_page_custom_size">Benutzerdefinierte Größe</string>
+  <string name="ex_agent_read_lorebook">Lorebook lesen</string>
+  <string name="ex_agent_patch_unchanged">Unverändert</string>
+  <string name="ex_agent_patch_merge">Zusammenführen</string>
 </resources>

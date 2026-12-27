@@ -68,6 +68,43 @@ internal fun hasNumericArrayIndex(operations: List<SettingsPatchOperation>): Boo
         parseSettingsPath(operation.path).any { it is PathSegment.Key && it.name.toIntOrNull() != null }
     }
 
+// Diffs compare the endpoints of the entire batch. An index can refer to different
+// items at those endpoints, including when a later operation moves the edited item.
+internal fun List<SettingDiffItem>.withoutShiftedComparisons(): List<SettingDiffItem> {
+    if (size < 2) return this
+    val paths = map { runCatching { parseSettingsPath(it.path) }.getOrDefault(emptyList()) }
+    fun PathSegment.index() = (this as? PathSegment.Key)?.name?.toIntOrNull()
+    fun sameItem(a: PathSegment, b: PathSegment) = a == b ||
+        a is PathSegment.Id && b.index() != null || b is PathSegment.Id && a.index() != null
+
+    return mapIndexed { i, diff ->
+        val path = paths[i]
+        val lastIndex = path.indexOfLast { it.index() != null || it == PathSegment.Key("-") }
+        val unstable = lastIndex >= 0 && indices.any { j ->
+            // An ID edit can remove an item during normalization (distinctBy). Older records
+            // only have paths, so handle it like a structural edit to the containing list.
+            val changesId = paths[j].lastOrNull() == PathSegment.Key("id")
+            val other = if (changesId) paths[j].dropLast(1) else paths[j]
+            if (i == j || other.lastIndex > lastIndex) return@any false
+            if (other.isEmpty()) return@any true
+            val end = other.lastIndex
+            if (!(0 until end).all { sameItem(path[it], other[it]) }) return@any false
+            val target = path[end]
+            val edit = other.last()
+            // Historical whole-item edits don't record whether they changed the ID.
+            val replacesItem = (this[j].op == "replace" || this[j].op == "merge") &&
+                (edit is PathSegment.Id || edit.index() != null)
+            val shiftsItems = changesId || replacesItem || this[j].op == "add" || this[j].op == "remove"
+            if (shiftsItems && (target.index() != null || target == PathSegment.Key("-"))) {
+                edit is PathSegment.Id || (edit.index() ?: return@any false) <= (target.index() ?: Int.MAX_VALUE)
+            } else {
+                sameItem(target, edit)
+            }
+        }
+        if (unstable) diff.copy(beforeSummary = "", afterSummary = "") else diff
+    }
+}
+
 private fun JsonArray.index(segment: PathSegment, allowEnd: Boolean = false): Int? = when (segment) {
     is PathSegment.Key -> when {
         segment.name == "-" && allowEnd -> size
@@ -383,14 +420,25 @@ object SettingsPathEngine {
         val redactedBefore = redactJson(original)
         val redactedAfter = redactJson(final)
         val differences = operations.zip(resultPaths) { operation, afterPath ->
+            val path = parseSettingsPath(operation.path)
+            // Normalization can also reorder/deduplicate a list after a whole-item replacement.
+            if (operation.op == "replace" && path.indices.any { index ->
+                    val key = path[index] as? PathSegment.Key
+                    if (key?.name?.toIntOrNull() == null) return@any false
+                    val prefix = path.take(index + 1)
+                    (original.at(prefix) as? JsonObject)?.get("id") != (final.at(prefix) as? JsonObject)?.get("id")
+                }
+            ) return@zip SettingDiffItem(operation.path, operation.op, "", "")
             SettingDiffItem(
                 operation.path,
                 operation.op,
-                redactedBefore.at(parseSettingsPath(operation.path)).summary(),
+                redactedBefore.at(path).summary(),
                 redactedAfter.at(afterPath).summary(),
             )
         }
-        return SettingsPatchResult(decoded, differences, conversationDefaults(original) != conversationDefaults(final))
+        return SettingsPatchResult(
+            decoded, differences.withoutShiftedComparisons(), conversationDefaults(original) != conversationDefaults(final)
+        )
     }
 }
 
@@ -530,6 +578,29 @@ internal fun boundedSettingsResult(result: JsonObject): JsonObject =
         put("truncated", true)
         put("message", "Result exceeds 24 KB. Request a narrower path, fewer items, or a smaller text range.")
     }
+
+// Only use names declared in the schema. Map keys, selectors and custom JSON may be user data.
+@OptIn(ExperimentalSerializationApi::class)
+internal fun settingsSchemaFields(
+    path: String,
+    onSelector: (fieldIndex: Int, selector: PathSegment) -> Unit = { _, _ -> },
+): List<String> {
+    val segments = runCatching { parseSettingsPath(path) }.getOrNull() ?: return emptyList()
+    var descriptors = listOf(Settings.serializer().descriptor)
+    val fields = mutableListOf<String>()
+    for (segment in segments) {
+        if (descriptors.any { it.kind == StructureKind.MAP }) break
+        val next = descriptors.flatMap { it.descend(segment) }.distinct()
+        if (next.isEmpty()) break
+        if (descriptors.any { it.kind == StructureKind.LIST }) {
+            onSelector(fields.lastIndex, segment)
+        } else if (segment is PathSegment.Key) {
+            fields.add(segment.name)
+        }
+        descriptors = next
+    }
+    return fields
+}
 
 @OptIn(ExperimentalSerializationApi::class)
 private fun SerialDescriptor.variants(): List<Pair<String, SerialDescriptor>> {

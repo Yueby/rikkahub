@@ -85,6 +85,7 @@ class ScriptExtensionWorkflowTest {
             assertTrue(edit.needsApproval(request))
             val response = edit.call(request)
             assertFalse(response.toString(), "error" in response)
+            assertEquals(manifest.name, response.getValue("name").jsonPrimitive.content)
             val edited = repo.listInstalled().single()
             assertEquals("function renderMessage({text}) { return '【' + text + '】'; }", edited.scriptSource)
             assertEquals(manifest, edited.manifest)
@@ -108,6 +109,18 @@ class ScriptExtensionWorkflowTest {
                 assertEquals(manifest, restored.manifest)
                 assertEquals(edited.scriptSource, restored.scriptSource)
             }
+            val replacement = "function renderMessage({text}) { return text.trim(); }"
+            val replace = tools.getValue("extension_upsert")
+            val fullRequest = buildJsonObject {
+                put("id", manifest.id)
+                put("manifest", Json.encodeToJsonElement(manifest))
+                put("source", replacement)
+            }
+            assertTrue(replace.needsApproval(fullRequest))
+            assertEquals(manifest.name, replace.call(fullRequest).getValue("name").jsonPrimitive.content)
+            val reread = tools.getValue("extension_get").call(buildJsonObject { put("id", manifest.id) })
+            assertEquals(replacement, reread.getValue("source").jsonObject.getValue("text").jsonPrimitive.content)
+            assertEquals(manifest, repo.listInstalled().single().manifest)
         } finally {
             root.deleteRecursively()
         }

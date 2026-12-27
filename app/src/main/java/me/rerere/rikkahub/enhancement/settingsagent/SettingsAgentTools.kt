@@ -706,6 +706,7 @@ internal fun createExtensionGetTool(extensions: ExtensionRepository) = tool(
                 manifest
             }
             put("id", extension.manifest.id)
+            if (searching) put("name", redactFreeTextSecrets(extension.manifest.name).take(120))
             put("manifest", redactJson(visible))
             put("revision", extension.revision())
             put("enabled", extension.enabled)
@@ -749,7 +750,10 @@ internal fun createExtensionEditTool(
         edit = applyAgentTextEdits(existing.scriptSource, input["edits"], SettingsAgentToolNames.EXTENSION_GET)
         manifest to edit.text
     }
-    edit.result(SettingsAgentToolNames.EXTENSION_EDIT, updated.revision(), buildJsonObject { put("id", id) })
+    edit.result(SettingsAgentToolNames.EXTENSION_EDIT, updated.revision(), buildJsonObject {
+        put("id", id)
+        put("name", redactFreeTextSecrets(updated.manifest.name).take(120))
+    })
 }
 
 internal suspend fun upsertAgentExtension(

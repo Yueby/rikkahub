@@ -129,6 +129,8 @@ internal data class CompactDiffLines(
 )
 
 internal data class SettingsEditFieldLabels(
+    val prompts: Map<String, String> = emptyMap(),
+    val regexFields: Map<String, String> = emptyMap(),
     val systemPrompt: String = "systemPrompt",
     val messageTemplate: String = "messageTemplate",
     val compressPrompt: String = "compressPrompt",
@@ -143,6 +145,13 @@ internal data class SettingsEditFieldLabels(
 
 @Composable
 internal fun rememberSettingsEditFieldLabels(): SettingsEditFieldLabels = SettingsEditFieldLabels(
+    prompts = promptLabels.mapValues { (_, label) ->
+        "${stringResource(label)} · ${stringResource(R.string.setting_model_page_prompt)}"
+    },
+    regexFields = mapOf(
+        "findRegex" to stringResource(R.string.assistant_page_regex_find_regex),
+        "replaceString" to stringResource(R.string.assistant_page_regex_replace_string),
+    ),
     systemPrompt = stringResource(R.string.ex_agent_path_system_prompt),
     messageTemplate = stringResource(R.string.assistant_page_message_template),
     compressPrompt = stringResource(R.string.assistant_page_compress_prompt),
@@ -223,6 +232,7 @@ internal fun resolveSettingsEditTarget(
         isFriendly = false,
     )
     if (stablePath.isEmpty()) return fallback
+    labels.prompts[stablePath.removePrefix("/")]?.let { return ResolvedSettingsEditTarget(it, stablePath, true) }
     val segments = runCatching { parseSettingsPath(rawPath.trim()) }.getOrNull() ?: return fallback
     if (segments.isEmpty()) return fallback
 
@@ -277,7 +287,7 @@ internal fun resolveSettingsEditTarget(
                 val assistantName = assistant.name.cleanTargetName() ?: labels.unnamed
                 val regexName = regex.name.cleanTargetName() ?: labels.regexes
                 ResolvedSettingsEditTarget(
-                    displayLabel = "$assistantName / $regexName · $fieldName",
+                    displayLabel = "$assistantName / $regexName · ${labels.regexFields[fieldName] ?: fieldName}",
                     stablePath = stablePath,
                     isFriendly = true,
                 )
@@ -531,7 +541,9 @@ internal fun resolveCompactSettingsEditTarget(
             val regexId = (segments[3] as PathSegment.Id).value
             val assistant = settings?.assistants?.firstOrNull { it.id.toString() == assistantId }
             val regex = assistant?.regexes?.firstOrNull { it.id.toString() == regexId }
-            cleanCompactTargetName(regex?.name) ?: cleanCompactTargetName(assistant?.name)
+            val name = cleanCompactTargetName(regex?.name) ?: cleanCompactTargetName(assistant?.name)
+            val field = labels.regexFields[(segments[4] as PathSegment.Key).name]
+            listOfNotNull(name, field).joinToString(" · ").ifBlank { null }
         }
 
         // /assistants[id=<assistantId>]/(systemPrompt|messageTemplate|compressPrompt)
@@ -825,8 +837,8 @@ internal object SettingsEditToolUI : ToolUIRenderer {
         if (isSensitiveSettingsPath(rawPath)) return null
         val settings = LocalSettings.current
         val labels = rememberSettingsEditFieldLabels()
-        val knownFieldLabel = remember(rawPath) { knownSettingsReadLabel(rawPath) }
-            ?.let { stringResource(it) }
+        val knownFieldLabel = labels.prompts[rawPath.removePrefix("/")]
+            ?: remember(rawPath) { knownSettingsReadLabel(rawPath) }?.let { stringResource(it) }
         return remember(rawPath, context.arguments, context.content, settings, labels, knownFieldLabel) {
             val target = resolveCompactSettingsEditTarget(
                 rawPath = rawPath,

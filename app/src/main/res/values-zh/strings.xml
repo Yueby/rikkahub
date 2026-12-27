@@ -2350,7 +2350,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_ext_command_missing">扩展未提供此命令</string>
   <string name="ex_agent_allow_sensitive_changes">允许修改敏感凭证与网络</string>
   <string name="ex_agent_allow_sensitive_changes_description">放行服务商、密钥、代理与云端配置修改</string>
-  <string name="ex_agent_array_preview">Array (%1$d 项)</string>
+  <string name="ex_agent_array_preview">共 %1$d 项</string>
   <string name="ex_agent_backup_before_restore">还原前会自动备份当前配置。</string>
   <string name="ex_agent_before_ai_change">AI 修改前</string>
   <string name="ex_agent_before_restore">还原前备份</string>
@@ -2408,7 +2408,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_agent_network_access">网络访问</string>
   <string name="ex_agent_no_change_history">暂无 AI 修改记录</string>
   <string name="ex_agent_no_change_history_description">AI 修改设置前会自动备份，可随时一键还原</string>
-  <string name="ex_agent_object_preview">Object (%1$d 个字段)</string>
+  <string name="ex_agent_object_preview">共 %1$d 个字段</string>
   <string name="ex_agent_open_restore">前往还原</string>
   <string name="ex_agent_override_builtin_skill">覆盖内置同名技能</string>
   <string name="ex_agent_overview_snapshot_count">快照 %1$d</string>
@@ -2691,4 +2691,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="assistant_page_create_title">创建助手</string>
   <string name="imggen_page_image_size">图片尺寸</string>
   <string name="imggen_page_custom_size">自定义尺寸</string>
+  <string name="ex_agent_read_lorebook">读取世界书</string>
+  <string name="ex_agent_patch_unchanged">未变化</string>
+  <string name="ex_agent_patch_merge">合并</string>
 </resources>

@@ -1,0 +1,272 @@
+package me.rerere.rikkahub.enhancement.settingsagent
+
+import androidx.annotation.StringRes
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.Settings
+import kotlin.uuid.Uuid
+
+internal data class SettingsReadTarget(
+    @StringRes val action: Int,
+    @StringRes val label: Int?,
+    val name: String?,
+    val position: String?,
+    val query: String?,
+    val matches: Int?,
+    val total: Int?,
+    val length: Int?,
+)
+
+private val settingsReadUuid = Regex("""(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32}""")
+
+internal val promptLabels = mapOf(
+    "titlePrompt" to R.string.setting_model_page_prompt_title,
+    "translatePrompt" to R.string.setting_model_page_prompt_translation,
+    "suggestionPrompt" to R.string.setting_model_page_prompt_suggestion,
+    "ocrPrompt" to R.string.setting_model_page_prompt_ocr,
+)
+
+private val settingsLabels = mapOf(
+    "dynamicColor" to R.string.setting_page_dynamic_color,
+    "themeId" to R.string.setting_page_theme_setting,
+    "networkSetting" to R.string.setting_page_preferences_network,
+    "favoriteModels" to R.string.model_list_favorite,
+    "chatModelId" to R.string.ex_agent_path_chat_model_id,
+    "fastModelId" to R.string.setting_model_page_fast_model,
+    "fastModelReasoningLevel" to R.string.setting_model_page_fast_model,
+    "memoryModelId" to R.string.setting_model_page_memory_model,
+    "memoryModelReasoningLevel" to R.string.setting_model_page_memory_model,
+    "autoMemoryFollowChatModel" to R.string.setting_model_page_memory_model_auto_follow_chat,
+    "autoMemoryModelId" to R.string.setting_model_page_memory_model_auto,
+    "autoMemoryModelReasoningLevel" to R.string.setting_model_page_memory_model_auto,
+    "imageGenerationModelId" to R.string.imggen_page_title,
+    "enableAutoTitle" to R.string.setting_model_page_enable_auto_title,
+    "translateModeId" to R.string.setting_model_page_translate_model,
+    "translateTargetLanguage" to R.string.translation_language_selection_title,
+    "translateThinkingBudget" to R.string.assistant_page_thinking_budget,
+    "enableSuggestion" to R.string.setting_model_page_enable_suggestion,
+    "enableAutoCompress" to R.string.setting_display_page_auto_compress_title,
+    "autoCompressThreshold" to R.string.setting_display_page_auto_compress_threshold_title,
+    "ocrModelId" to R.string.setting_model_page_ocr_model,
+    "assistantId" to R.string.assistant_page_current_assistant,
+    "assistantTags" to R.string.assistant_page_tags,
+    "searchCommonOptions" to R.string.search_picker_title,
+    "searchServiceSelected" to R.string.setting_page_search_service,
+    "uploadS3Config" to R.string.setting_files_page_folder_upload,
+    "selectedTTSProviderId" to R.string.ex_agent_path_tts_providers,
+    "selectedASRProviderId" to R.string.ex_agent_path_asr_providers,
+    "defaultTTSPlaybackSpeed" to R.string.setting_tts_page_speed,
+    "webServerEnabled" to R.string.setting_page_web_server,
+    "webServerPort" to R.string.setting_page_web_server_port,
+    "webServerJwtEnabled" to R.string.setting_page_web_server_jwt_enable,
+    "webServerLocalhostOnly" to R.string.setting_page_web_server_localhost_only,
+    "webServerAccessPassword" to R.string.setting_page_web_server_password,
+    "backupReminderConfig" to R.string.backup_page_reminder_title,
+    "sponsorAlertDismissedAt" to R.string.setting_page_donate,
+    "priority" to R.string.prompt_page_priority_label,
+    "position" to R.string.prompt_page_injection_position,
+    "keywords" to R.string.ex_agent_path_keys,
+    "messageTemplate" to R.string.assistant_page_message_template,
+    "compressPrompt" to R.string.assistant_page_compress_prompt,
+    "findRegex" to R.string.assistant_page_regex_find_regex,
+    "replaceString" to R.string.assistant_page_regex_replace_string,
+    "userNickname" to R.string.placeholder_nickname,
+    "fontSizeRatio" to R.string.setting_display_page_font_size_title,
+    "chainOfThoughtStyle" to R.string.setting_display_page_chain_of_thought_style_title,
+    "bubbleOpacity" to R.string.setting_display_page_bubble_opacity_title,
+    "showAssistantBubble" to R.string.setting_display_page_show_assistant_bubble_title,
+    "showUserAvatar" to R.string.setting_display_page_show_user_avatar_title,
+    "showModelName" to R.string.setting_display_page_show_model_name_title,
+    "showTokenUsage" to R.string.setting_display_page_show_token_usage_title,
+    "showThinkingContent" to R.string.setting_display_page_show_thinking_content_title,
+    "enableHtmlCards" to R.string.ex_card_render_in_chat,
+    "enableHtmlCardInteraction" to R.string.ex_card_interaction,
+    "enableMessageGenerationHapticEffect" to R.string.setting_display_page_enable_message_generation_haptic_effect_title,
+    "showDateTimeInMessage" to R.string.setting_display_page_show_datetime_in_message_title,
+    "codeBlockAutoWrap" to R.string.setting_display_page_code_block_auto_wrap_title,
+    "codeBlockAutoCollapse" to R.string.setting_display_page_code_block_auto_collapse_title,
+    "showLineNumbers" to R.string.setting_display_page_show_line_numbers_title,
+    "enableLatexRendering" to R.string.setting_display_page_enable_latex_rendering_title,
+    "enableBlurEffect" to R.string.setting_display_page_enable_blur_effect_title,
+    "enableQuoteHighlight" to R.string.setting_display_page_enable_quote_highlight_title,
+    "autoCloseThinking" to R.string.setting_display_page_auto_collapse_thinking_title,
+    "chatFontFamily" to R.string.setting_display_page_chat_font_family_title,
+    "sendOnEnter" to R.string.setting_display_page_send_on_enter_title,
+    "enableAutoRetry" to R.string.setting_page_preferences_network_auto_retry,
+    "proxyUrl" to R.string.setting_page_preferences_network_proxy,
+    "password" to R.string.backup_page_password,
+    "username" to R.string.backup_page_username,
+)
+
+private val wordBoundary = Regex("(?<=[a-z])(?=[A-Z])")
+
+internal fun settingsSchemaTitle(path: String, includeIds: Boolean = false, string: (Int) -> String): String? {
+    val selectors = mutableMapOf<Int, String>()
+    val fields = settingsSchemaFields(path) { index, segment ->
+        // Only a schema-confirmed list position is safe to show. Map keys and arbitrary IDs are private.
+        val suffix = when (segment) {
+            is PathSegment.Key -> if (segment.name == "-") string(R.string.ex_agent_path_new_item) else segment.ordinal()
+            is PathSegment.Id -> if (includeIds) Uuid.parseOrNull(segment.value)?.let { "#${it.toString().take(8)}" } else null
+        }
+        if (suffix != null) selectors[index] = suffix
+    }
+    val root = fields.firstOrNull() ?: return null
+    val key = fields.last()
+    fun label(key: String, rootField: Boolean): String {
+        val id = settingsLabels[key] ?: promptLabels[key] ?: knownSettingsReadLabel(if (rootField) "/$key" else "/$root/$key")
+        return id?.let(string) ?: key.replace(wordBoundary, " ").replaceFirstChar { it.uppercase() }
+    }
+    return when {
+        key in promptLabels -> "${label(key, true)} · ${string(R.string.setting_model_page_prompt)}"
+        key.endsWith("ModelReasoningLevel") -> "${label(key, true)} · ${string(R.string.ex_agent_path_reasoning_level)}"
+        selectors.isNotEmpty() -> fields.indices.filter { it == 0 || it in selectors || it == fields.lastIndex }
+            .joinToString(" · ") { index ->
+                listOfNotNull(label(fields[index], index == 0), selectors[index]).joinToString(" ")
+            }
+        fields.size == 1 -> label(root, true)
+        else -> "${label(root, true)} · ${label(key, false)}"
+    }
+}
+
+internal fun JsonObject?.stringValue(key: String) =
+    (this?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+private fun PathSegment.Key.ordinal() = name.toIntOrNull()?.let { "#${it.toLong() + 1}" }
+
+internal fun resolveSettingsReadTarget(
+    path: String,
+    result: JsonObject?,
+    query: String?,
+    settings: Settings? = null,
+): SettingsReadTarget? {
+    if (isSensitiveSettingsPath(path)) return null
+    val segments = runCatching { parseSettingsPath(path) }.getOrNull() ?: return null
+    val root = (segments.firstOrNull() as? PathSegment.Key)?.name ?: return null
+    fun isSelector(segment: PathSegment) = when (segment) {
+        is PathSegment.Id -> segment.value.isNotBlank()
+        is PathSegment.Key -> segment.name.toIntOrNull()?.let { it >= 0 && it.toString() == segment.name } == true
+    }
+    val rootLabel = when (root) {
+        "lorebooks" -> R.string.ex_agent_path_lorebooks
+        "assistants" -> R.string.ex_agent_path_assistants
+        "modeInjections" -> R.string.ex_agent_path_mode_injections
+        "quickMessages" -> R.string.ex_agent_path_quick_messages
+        "assistantTags" -> R.string.assistant_page_tags
+        "customThemes" -> R.string.ex_agent_path_custom_themes
+        else -> {
+            if (segments.size != 1) return null
+            promptLabels[root] ?: when (root) {
+                "chatModelId", "dynamicColor" -> settingsLabels[root]
+                else -> knownSettingsReadLabel(path)
+            }
+        }
+    } ?: return null
+    if (segments.size > 5 || segments.size >= 2 && !isSelector(segments[1])) return null
+    val nested = segments.size >= 4
+    val collection = if (nested) {
+        if (!isSelector(segments[3])) return null
+        when {
+            root == "lorebooks" && segments[2] == PathSegment.Key("entries") -> "entries"
+            root == "assistants" && segments[2] == PathSegment.Key("regexes") -> "regexes"
+            else -> return null
+        }
+    } else {
+        root
+    }
+    val item = segments.size == 2 || segments.size == 4
+    val label = when {
+        segments.size == 3 || segments.size == 5 -> {
+            val field = (segments.last() as? PathSegment.Key)?.name ?: return null
+            readFieldLabel(collection, field, path) ?: return null
+        }
+        collection == "entries" -> R.string.ex_agent_path_entries
+        collection == "regexes" -> R.string.ex_agent_path_regexes
+        else -> rootLabel
+    }
+
+    val value = result?.get("value")
+    val obj = (value as? JsonObject)?.takeIf { item }
+    fun safeText(raw: String?): String? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if ("[id=" in text || settingsReadUuid.containsMatchIn(text) || text == obj.stringValue("id") ||
+            segments.any { it is PathSegment.Id && it.value == text }
+        ) return null
+        return compactRedactedQuery(text)
+    }
+
+    // 历史记录只按稳定 ID 回查。列表可能已重排，不能用旧索引取当前名称。
+    val stable = result.stringValue("editPath")?.let { runCatching { parseSettingsPath(it) }.getOrNull() }
+        ?.takeIf { edit ->
+            edit.size == segments.size && segments.indices.all { index ->
+                segments[index] == edit[index] ||
+                    (index == 1 || index == 3) && segments[index] is PathSegment.Key && edit[index] is PathSegment.Id
+            }
+        } ?: segments
+    val id = (stable.getOrNull(1) as? PathSegment.Id)?.value
+    val childId = (stable.getOrNull(3) as? PathSegment.Id)?.value
+    fun localName(): String? {
+        if (settings == null || id == null || nested && childId == null) return null
+        return when (collection) {
+            "lorebooks" -> settings.lorebooks.singleOrNull { it.id.toString() == id }?.name
+            "entries" -> settings.lorebooks.singleOrNull { it.id.toString() == id }
+                ?.entries?.singleOrNull { it.id.toString() == childId }?.name
+            "assistants" -> settings.assistants.singleOrNull { it.id.toString() == id }?.name
+            "regexes" -> settings.assistants.singleOrNull { it.id.toString() == id }
+                ?.regexes?.singleOrNull { it.id.toString() == childId }?.name
+            "modeInjections" -> settings.modeInjections.singleOrNull { it.id.toString() == id }?.name
+            "quickMessages" -> settings.quickMessages.singleOrNull { it.id.toString() == id }?.title
+            "assistantTags" -> settings.assistantTags.singleOrNull { it.id.toString() == id }?.name
+            "customThemes" -> settings.customThemes.singleOrNull { it.id == id }?.name
+            else -> null
+        }
+    }
+    fun count(key: String) = (result?.get(key) as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+    val nameKey = if (collection == "quickMessages") "title" else "name"
+    return SettingsReadTarget(
+        action = if (root == "lorebooks") R.string.ex_agent_read_lorebook else R.string.ex_agent_read_settings,
+        label = label.takeUnless { it == R.string.ex_agent_path_lorebooks },
+        name = safeText(obj.stringValue(nameKey)) ?: safeText(localName()),
+        position = segments.filterIsInstance<PathSegment.Key>().mapNotNull { it.ordinal() }
+            .joinToString(" / ").ifEmpty { null },
+        query = safeText(query),
+        matches = countTextPageMatches(result),
+        total = count("total") ?: (value as? JsonArray)?.size,
+        length = count("length"),
+    )
+}
+
+private fun readFieldLabel(collection: String, field: String, path: String): Int? = when {
+    field == "priority" && collection in setOf("modeInjections", "entries") -> R.string.prompt_page_priority_label
+    field == "role" && collection in setOf("modeInjections", "entries") -> R.string.prompt_page_injection_role
+    field == "position" && collection in setOf("modeInjections", "entries") -> R.string.prompt_page_injection_position
+    field == "name" && collection != "quickMessages" -> R.string.ex_agent_path_name
+    field == "enabled" && collection in setOf("lorebooks", "entries", "regexes", "modeInjections") ->
+        R.string.ex_agent_path_enabled
+    field == "content" && collection in setOf("entries", "modeInjections", "quickMessages") ->
+        R.string.ex_agent_path_content
+    collection == "lorebooks" && field == "entries" -> R.string.ex_agent_path_entries
+    collection == "lorebooks" && field == "description" -> R.string.prompt_page_description
+    collection == "entries" && field in setOf("keywords", "keys") -> R.string.ex_agent_path_keys
+    collection == "quickMessages" && field == "title" -> R.string.assistant_page_quick_message_title
+    collection == "regexes" && field == "findRegex" -> R.string.assistant_page_regex_find_regex
+    collection == "regexes" && field == "replaceString" -> R.string.assistant_page_regex_replace_string
+    collection == "assistants" -> when (field) {
+        "systemPrompt" -> R.string.ex_agent_path_system_prompt
+        "messageTemplate" -> R.string.assistant_page_message_template
+        "compressPrompt" -> R.string.assistant_page_compress_prompt
+        "contextMessageLimit", "contextMessageSize" -> R.string.ex_agent_path_context_message_size
+        "maxTokens" -> R.string.assistant_page_max_tokens
+        "quickMessageIds" -> R.string.ex_agent_path_quick_messages
+        "streamOutput" -> R.string.assistant_page_stream_output
+        "enableMemory" -> R.string.assistant_page_memory
+        "useGlobalMemory" -> R.string.assistant_page_global_memory
+        "enableWebSearch" -> R.string.quick_start_page_search_title
+        "temperature", "topP", "reasoningLevel", "chatModelId", "regexes", "localTools",
+        "enabledExtensionIds", "lorebookIds", "modeInjectionIds" -> knownSettingsReadLabel(path)
+        else -> null
+    }
+    else -> null
+}
