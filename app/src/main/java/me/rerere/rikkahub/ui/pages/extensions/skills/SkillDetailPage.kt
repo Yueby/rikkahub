@@ -225,6 +225,7 @@ fun SkillDetailPage(skillName: String) {
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.skill_detail_page_delete_confirm, deleteTarget?.relativePath ?: ""))
     }
@@ -416,12 +417,14 @@ private fun EditFileDialog(
     EditorSheet(
         page = 0,
         onDismiss = handleDismiss,
-        swipeToDismiss = readOnly,
+        dismissEnabled = !isSaving,
+        hasUnsavedChanges = !readOnly && content != initialContent,
     ) {
         EditorPage(
             title = skillFile.relativePath,
             subtitle = if (readOnly) stringResource(R.string.skill_detail_page_builtin_readonly) else null,
             onCancel = handleDismiss,
+            cancelEnabled = !isSaving,
             onConfirm = if (readOnly) null else handleConfirm,
             confirmEnabled = !isSaving,
             confirmText = stringResource(R.string.skill_detail_page_save),
@@ -492,10 +495,13 @@ private fun AddFileDialog(
     EditorSheet(
         page = 0,
         onDismiss = handleDismiss,
+        dismissEnabled = !isCreating,
+        hasUnsavedChanges = fileName.isNotEmpty() || content.isNotEmpty(),
     ) {
         EditorPage(
             title = stringResource(R.string.skill_detail_page_new_file),
             onCancel = handleDismiss,
+            cancelEnabled = !isCreating,
             onConfirm = handleConfirm,
             confirmEnabled = canConfirm,
             confirmText = stringResource(R.string.skill_detail_page_create),
@@ -519,7 +525,7 @@ private fun AddFileDialog(
                 },
                 isError = fileNameError,
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 modifier = Modifier.fillMaxWidth(),

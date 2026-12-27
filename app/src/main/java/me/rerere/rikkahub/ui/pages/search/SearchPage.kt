@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.search
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Sorting01
+import me.rerere.hugeicons.stroke.Tick01
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,29 +11,26 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.SelectableDropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,11 +53,14 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
+import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -76,27 +77,18 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
         focusRequester.requestFocus()
     }
 
-    if (showRebuildDialog) {
-        AlertDialog(
-            onDismissRequest = { showRebuildDialog = false },
-            title = { Text(stringResource(R.string.search_page_rebuild_index)) },
-            text = { Text(stringResource(R.string.search_page_rebuild_index_desc)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showRebuildDialog = false
-                        vm.rebuildIndex()
-                    }
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRebuildDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
+    RikkaConfirmDialog(
+        show = showRebuildDialog,
+        title = stringResource(R.string.search_page_rebuild_index),
+        confirmText = stringResource(R.string.confirm),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = {
+            showRebuildDialog = false
+            vm.rebuildIndex()
+        },
+        onDismiss = { showRebuildDialog = false },
+    ) {
+        Text(stringResource(R.string.search_page_rebuild_index_desc))
     }
 
     Scaffold(
@@ -147,36 +139,41 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                 ),
             )
 
-            SingleChoiceSegmentedButtonRow(
+            ConnectedChoiceButtons(
+                options = MessageSearchScope.entries,
+                selected = vm.searchScope,
+                onSelect = vm::onScopeChange,
                 modifier = Modifier
-                    .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 8.dp),
-            ) {
-                MessageSearchScope.entries.forEachIndexed { index, scope ->
-                    SegmentedButton(
-                        selected = vm.searchScope == scope,
-                        onClick = { vm.onScopeChange(scope) },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = MessageSearchScope.entries.size,
-                        ),
-                    ) {
-                        Text(
-                            stringResource(
-                                when (scope) {
-                                    MessageSearchScope.CURRENT_ASSISTANT -> R.string.search_page_scope_current_assistant
-                                    MessageSearchScope.ALL_ASSISTANTS -> R.string.search_page_scope_all_assistants
-                                }
-                            )
-                        )
-                    }
-                }
+                // 直接放在页面背景上，用更深一档的底色才分得开
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            ) { scope, selected ->
+                ConnectedChoiceLabel(
+                    text = stringResource(
+                        when (scope) {
+                            MessageSearchScope.CURRENT_ASSISTANT -> R.string.search_page_scope_current_assistant
+                            MessageSearchScope.ALL_ASSISTANTS -> R.string.search_page_scope_all_assistants
+                        }
+                    ),
+                    selected = selected,
+                )
             }
 
             Box(modifier = Modifier.weight(1f)) {
                 if (vm.isLoading || vm.isRebuilding) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    val (current, total) = vm.rebuildProgress
+                    val progressModifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                    if (vm.isRebuilding && total > 0) {
+                        LinearWavyProgressIndicator(
+                            progress = { (current.toFloat() / total).coerceIn(0f, 1f) },
+                            modifier = progressModifier,
+                        )
+                    } else {
+                        LinearWavyProgressIndicator(modifier = progressModifier)
+                    }
                 }
 
                 when {
@@ -262,34 +259,37 @@ private fun SortMenuButton(
                 contentDescription = stringResource(R.string.search_page_sort)
             )
         }
-        DropdownMenu(
+        DropdownMenuPopup(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            MessageSearchSort.entries.forEach { sort ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(
-                                when (sort) {
-                                    MessageSearchSort.RELEVANCE -> R.string.search_page_sort_relevance
-                                    MessageSearchSort.NEWEST_FIRST -> R.string.search_page_sort_newest
-                                    MessageSearchSort.OLDEST_FIRST -> R.string.search_page_sort_oldest
-                                }
+            val entries = MessageSearchSort.entries
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 1)) {
+                entries.forEachIndexed { index, sort ->
+                    val selected = sort == current
+                    SelectableDropdownMenuItem(
+                        selected = selected,
+                        shapes = MenuDefaults.itemShape(index = index, count = entries.size),
+                        text = {
+                            Text(
+                                stringResource(
+                                    when (sort) {
+                                        MessageSearchSort.RELEVANCE -> R.string.search_page_sort_relevance
+                                        MessageSearchSort.NEWEST_FIRST -> R.string.search_page_sort_newest
+                                        MessageSearchSort.OLDEST_FIRST -> R.string.search_page_sort_oldest
+                                    }
+                                )
                             )
-                        )
-                    },
-                    leadingIcon = {
-                        RadioButton(
-                            selected = sort == current,
-                            onClick = null,
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onSortChange(sort)
-                    },
-                )
+                        },
+                        trailingContent = if (selected) {
+                            { Icon(HugeIcons.Tick01, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                        } else null,
+                        onClick = {
+                            expanded = false
+                            onSortChange(sort)
+                        },
+                    )
+                }
             }
         }
     }

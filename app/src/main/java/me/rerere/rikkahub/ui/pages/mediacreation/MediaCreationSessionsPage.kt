@@ -148,6 +148,7 @@ fun MediaCreationSessionsPage(vm: MediaCreationSessionsVM = koinViewModel()) {
             deleting = null
         },
         onDismiss = { deleting = null },
+        destructive = true,
     ) {
         val session = deleting
         Text(

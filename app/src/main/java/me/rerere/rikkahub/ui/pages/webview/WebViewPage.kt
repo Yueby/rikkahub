@@ -6,6 +6,7 @@ import me.rerere.hugeicons.stroke.Bug01
 import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.Refresh01
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.ActionMenuPopup
+import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.ui.webview.WEB_VIEW_BASE_URL
 import me.rerere.ui.webview.WebView
@@ -110,36 +111,35 @@ fun WebViewPage(url: String, contentId: String) {
                     }
 
                     val urlHandler = LocalUriHandler.current
-                    IconButton(
-                        onClick = { showDropdown = true }
-                    ) {
-                        Icon(HugeIcons.MoreVertical, contentDescription = stringResource(R.string.more_options))
-
-                        DropdownMenu(
-                            expanded = showDropdown,
-                            onDismissRequest = { showDropdown = false }
+                    Box {
+                        IconButton(
+                            onClick = { showDropdown = true },
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Open in Browser") },
-                                leadingIcon = { Icon(HugeIcons.Earth, contentDescription = null) },
-                                onClick = {
-                                    showDropdown = false
-                                    state.currentUrl?.let { url ->
-                                        if (url.isNotBlank()) {
-                                            urlHandler.openUri(url)
-                                        }
-                                    }
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Console Logs") },
-                                leadingIcon = { Icon(HugeIcons.Bug01, contentDescription = null) },
-                                onClick = {
-                                    showDropdown = false
-                                    showConsoleSheet = true
-                                }
-                            )
+                            Icon(HugeIcons.MoreVertical, contentDescription = stringResource(R.string.more_options))
                         }
+
+                        ActionMenuPopup(
+                            expanded = showDropdown,
+                            onDismissRequest = { showDropdown = false },
+                            actions = listOf(
+                                ItemAction(
+                                    text = "Open in Browser",
+                                    icon = HugeIcons.Earth,
+                                    onClick = {
+                                        state.currentUrl?.let { url ->
+                                            if (url.isNotBlank()) {
+                                                urlHandler.openUri(url)
+                                            }
+                                        }
+                                    },
+                                ),
+                                ItemAction(
+                                    text = "Console Logs",
+                                    icon = HugeIcons.Bug01,
+                                    onClick = { showConsoleSheet = true },
+                                ),
+                            ),
+                        )
                     }
                 }
             )

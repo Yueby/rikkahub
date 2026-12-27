@@ -307,10 +307,7 @@
   <string name="copied">Kopiert</string>
   <string name="copy">Kopieren</string>
   <string name="export_share">Teilen</string>
-  <string name="export_share_desc">Über andere Apps teilen</string>
   <string name="export_title">Export</string>
-  <string name="export_to_file">In Datei exportieren</string>
-  <string name="export_to_file_desc">Als JSON-Datei speichern</string>
   <string name="extension_content_manage">Verwalten</string>
   <string name="extension_content_unnamed">Unbenannt</string>
   <string name="extension_content_unnamed_lorebook">Unbenanntes Lorebook</string>
@@ -431,7 +428,6 @@
   <string name="error_mcp_invalid_server_name">Ungültiger MCP-Servername (nur alphanumerische Zeichen erlaubt): %1$s</string>
   <string name="error_title_translate_message">Nachricht konnte nicht übersetzt werden</string>
   <string name="expand_translation">Übersetzung ausklappen</string>
-  <string name="export_cancel">Abbrechen</string>
   <string name="export_image_warning">\"Der obige Inhalt wurde durch künstliche Intelligenz erzeugt und kann Ungenauigkeiten enthalten. \"</string>
   <string name="export_import_failed">Import fehlgeschlagen: %s</string>
   <string name="export_import_success">Erfolgreich importiert</string>
@@ -2653,8 +2649,6 @@
   <string name="ex_ext_export_scope_desc">Exportiert nur das gespeicherte Manifest und Skript. Lokale KV-Speicherdaten sind nicht enthalten.</string>
   <string name="ex_ext_export_unsaved_title">Ungespeicherte Änderungen</string>
   <string name="ex_ext_export_unsaved_desc">Du hast ungespeicherte Änderungen in %1$s. Exportiert wird die zuletzt gespeicherte Version. Speichere zuerst, um deine Änderungen einzubeziehen.</string>
-  <string name="ex_ext_export_save_file">Datei speichern</string>
-  <string name="ex_ext_export_share">Teilen</string>
   <string name="ex_ext_share_chooser_title">Erweiterung teilen</string>
   <string name="ex_ext_export_saved">%1$s gespeichert</string>
   <string name="ex_ext_export_failed">Export fehlgeschlagen: %1$s</string>
@@ -2684,4 +2678,13 @@
   <string name="ex_agent_read_group">%1$s · %2$d Lesevorgänge</string>
   <string name="ex_agent_match_count">Angezeigte Treffer: %1$d</string>
   <string name="ex_reliability_tool_declaration_stats">Tools: %1$d · %2$d Byte · ca. %3$d Token · Doppelte Beschreibungen: %4$d</string>
+  <string name="sheet_discard_title">Nicht gespeicherte Änderungen verwerfen?</string>
+  <string name="sheet_discard_confirm">Verwerfen</string>
+  <string name="sheet_keep_editing">Weiter bearbeiten</string>
+  <string name="export_save_json">JSON-Datei speichern</string>
+  <string name="export_share_json">JSON-Datei teilen</string>
+  <string name="export_save_file">In Datei speichern</string>
+  <string name="assistant_page_create_title">Assistent erstellen</string>
+  <string name="imggen_page_image_size">Bildgröße</string>
+  <string name="imggen_page_custom_size">Benutzerdefinierte Größe</string>
 </resources>

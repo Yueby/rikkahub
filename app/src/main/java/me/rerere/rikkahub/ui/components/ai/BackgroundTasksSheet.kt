@@ -1,14 +1,9 @@
 package me.rerere.rikkahub.ui.components.ai
 
 import android.util.Log
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -21,10 +16,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,7 +26,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
@@ -45,7 +37,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert01
-import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.StopCircle
@@ -58,12 +49,16 @@ import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
+import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import org.koin.compose.koinInject
 import java.io.IOException
 
 private const val TAG = "BackgroundTasksSheet"
 
 private const val LOG_POLL_INTERVAL_MS = 1_000L
+private const val TASK_LIST = ""
 
 /** 会话的后台命令：列表里看状态、终止，点进去看日志 */
 @Composable
@@ -73,7 +68,8 @@ fun BackgroundTasksSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var selectedId by remember { mutableStateOf<String?>(null) }
+    val listScroll = rememberScrollState()
+    var page by remember { mutableStateOf(TASK_LIST) }
     // 终止要等宽限期，等待期间按钮显示进行中
     var stopping by remember { mutableStateOf(emptySet<String>()) }
     val now by produceState(System.currentTimeMillis()) {
@@ -89,38 +85,38 @@ fun BackgroundTasksSheet(
             stopping = stopping - id
         }
     }
-    val selected = tasks.find { it.id == selectedId }
+    if (page != TASK_LIST && tasks.none { it.id == page }) {
+        LaunchedEffect(page) { page = TASK_LIST }
+    }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.8f)
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (selected != null) {
-                BackHandler { selectedId = null }
-                TaskDetail(
-                    task = selected,
-                    now = now,
-                    stopping = selected.id in stopping,
-                    onBack = { selectedId = null },
-                    onStop = { stop(selected.id) },
-                )
-            } else {
+    EditorSheet(
+        page = page,
+        onDismiss = onDismiss,
+        onBack = if (page != TASK_LIST) ({ page = TASK_LIST }) else null,
+    ) { target ->
+        if (target == TASK_LIST) {
+            EditorPage(
+                title = stringResource(R.string.background_tasks_title),
+                onCancel = onDismiss,
+                scrollState = listScroll,
+            ) {
                 TaskList(
                     tasks = tasks,
                     now = now,
                     stopping = stopping,
-                    onSelect = { selectedId = it },
+                    onSelect = { page = it },
                     onStop = stop,
                 )
             }
+        } else {
+            val task = tasks.find { it.id == target } ?: return@EditorSheet
+            TaskDetail(
+                task = task,
+                now = now,
+                stopping = task.id in stopping,
+                onBack = { page = TASK_LIST },
+                onStop = { stop(task.id) },
+            )
         }
     }
 }
@@ -133,7 +129,6 @@ private fun TaskList(
     onSelect: (String) -> Unit,
     onStop: (String) -> Unit,
 ) {
-    Text(text = stringResource(R.string.background_tasks_title), style = MaterialTheme.typography.titleMedium)
     if (tasks.isEmpty()) {
         Text(
             text = stringResource(R.string.background_tasks_empty),
@@ -142,94 +137,75 @@ private fun TaskList(
         )
         return
     }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        CardGroup {
-            // 最新启动的排在最前
-            tasks.asReversed().forEach { task ->
-                item(
-                    onClick = { onSelect(task.id) },
-                    leadingContent = { TaskStatusIcon(task) },
-                    supportingContent = { Text(task.statusText(now)) },
-                    trailingContent = if (task.status == BackgroundShellStatus.RUNNING) {
-                        { StopButton(stopping = task.id in stopping, onClick = { onStop(task.id) }) }
-                    } else {
-                        null
-                    },
-                    headlineContent = {
-                        Text(
-                            text = task.command.replace("\n", " ").trim(),
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
-            }
+    CardGroup {
+        // 最新启动的排在最前
+        tasks.asReversed().forEach { task ->
+            item(
+                onClick = { onSelect(task.id) },
+                leadingContent = { TaskStatusIcon(task) },
+                supportingContent = { Text(task.statusText(now)) },
+                trailingContent = if (task.status == BackgroundShellStatus.RUNNING) {
+                    { StopButton(stopping = task.id in stopping, onClick = { onStop(task.id) }) }
+                } else {
+                    null
+                },
+                headlineContent = {
+                    Text(
+                        text = task.command.replace("\n", " ").trim(),
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
         }
     }
 }
 
 @Composable
-private fun ColumnScope.TaskDetail(
+private fun TaskDetail(
     task: BackgroundShellTask,
     now: Long,
     stopping: Boolean,
     onBack: () -> Unit,
     onStop: () -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    EditorPage(
+        title = task.id,
+        subtitle = task.statusText(now),
+        isChild = true,
+        onCancel = onBack,
+        scrollState = null,
+        actions = {
+            if (task.status == BackgroundShellStatus.RUNNING) {
+                FilledTonalButton(onClick = onStop, enabled = !stopping) {
+                    Text(stringResource(if (stopping) R.string.background_tasks_stopping else R.string.stop))
+                }
+            }
+        },
     ) {
-        IconButton(onClick = onBack) {
-            Icon(HugeIcons.ArrowLeft01, contentDescription = stringResource(R.string.back))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = task.id, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
-            Text(
-                text = task.statusText(now),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // 小屏最多占剩余高度一半，长屏也限制命令预览，短日志不必为它撑高面板。
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .maxHeightFraction(0.5f)
+                .heightIn(max = 192.dp)
+                .clip(MaterialTheme.shapes.large)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            HighlightCodeBlock(
+                code = task.command,
+                language = "bash",
+                modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (task.status == BackgroundShellStatus.RUNNING) {
-            FilledTonalButton(onClick = onStop, enabled = !stopping) {
-                Text(stringResource(if (stopping) R.string.background_tasks_stopping else R.string.stop))
-            }
-        }
-    }
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f),
-    ) {
-        // 长命令展开后限制高度并在内部滚动，避免把日志区挤没
-        val commandMaxHeight = maxHeight * 0.5f
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = commandMaxHeight)
-                    .clip(MaterialTheme.shapes.large)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                HighlightCodeBlock(
-                    code = task.command,
-                    language = "bash",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            BackgroundTaskLog(
-                task = task,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            )
-        }
+        BackgroundTaskLog(
+            task = task,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .heightIn(min = 96.dp),
+        )
     }
 }
 

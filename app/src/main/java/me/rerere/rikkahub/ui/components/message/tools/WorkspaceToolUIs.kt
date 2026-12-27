@@ -40,6 +40,9 @@ import me.rerere.hugeicons.stroke.FileAdd
 import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.FileView
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffFromUnifiedDiff
+import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffLines
+import me.rerere.rikkahub.enhancement.settingsagent.extractCompactFileName
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.ui.components.ai.BackgroundTaskLog
@@ -47,10 +50,9 @@ import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.generateUnifiedDiff
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
-import me.rerere.ui.richtext.DiffAddedColor
-import me.rerere.ui.richtext.DiffRemovedColor
 import me.rerere.ui.richtext.DiffView
 import me.rerere.ui.richtext.parseDiffStats
+import me.rerere.ui.theme.semanticColors
 import org.koin.compose.koinInject
 
 /**
@@ -70,6 +72,40 @@ object EditFileToolUI : ToolUIRenderer {
         val path = context.arguments.getStringContent("path")
         return if (path != null) stringResource(R.string.tool_ui_edit_file, path) else stringResource(R.string.tool_ui_edit_file_default)
     }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val action = stringResource(genericTitleRes)
+        val count = context.content?.jsonObjectOrNull?.get("replacements")?.jsonPrimitiveOrNull
+            ?.intOrNull?.takeIf { it >= 0 }
+        return if (count != null) {
+            "$action · ${stringResource(R.string.ex_agent_edit_hunk_count, count)}"
+        } else {
+            action
+        }
+    }
+
+    @Composable
+    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
+        remember(context.arguments, context.content, context.tool.output) {
+            val rawPath = context.arguments.getStringContent("path") ?: context.content.getStringContent("path")
+            val target = extractCompactFileName(rawPath)
+            val oldText = context.arguments.getStringContent("old_text")
+            val newText = context.arguments.getStringContent("new_text")
+            val actualDiff = context.tool.output.firstOrNull()?.metadataAs<DiffMetadata>()?.diff
+            val diff = when {
+                actualDiff != null -> extractCompactDiffFromUnifiedDiff(actualDiff)
+                // 非精确匹配时请求中的旧文本不一定是文件里实际删除的内容。
+                context.content.getStringContent("matchStrategy") != null -> null
+                oldText != null && newText != null -> extractCompactDiffLines(oldText, newText)
+                else -> null
+            }
+            ToolCompactEditPreview(
+                target = target,
+                removedLine = diff?.removedLine,
+                addedLine = diff?.addedLine,
+            ).takeUnless { it.isEmpty }
+        }
 
     /**
      * 执行后读取输出部件 metadata 中的全文件 diff;
@@ -91,6 +127,7 @@ object EditFileToolUI : ToolUIRenderer {
     override fun Summary(context: ToolUIContext) {
         val diff = remember(context) { diffOf(context) } ?: return
         val stats = remember(diff) { parseDiffStats(diff) }
+        val colors = MaterialTheme.semanticColors
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -98,12 +135,12 @@ object EditFileToolUI : ToolUIRenderer {
             Text(
                 text = "+${stats.additions}",
                 style = MaterialTheme.typography.labelSmall,
-                color = DiffAddedColor,
+                color = colors.success.foreground,
             )
             Text(
                 text = "-${stats.deletions}",
                 style = MaterialTheme.typography.labelSmall,
-                color = DiffRemovedColor,
+                color = colors.error.foreground,
             )
         }
         DiffView(
@@ -122,6 +159,7 @@ object EditFileToolUI : ToolUIRenderer {
             return
         }
         val stats = remember(diff) { parseDiffStats(diff) }
+        val colors = MaterialTheme.semanticColors
         Column(
             modifier = Modifier
                 .fillMaxHeight(0.8f)
@@ -144,12 +182,12 @@ object EditFileToolUI : ToolUIRenderer {
                 Text(
                     text = "+${stats.additions}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = DiffAddedColor,
+                    color = colors.success.foreground,
                 )
                 Text(
                     text = "-${stats.deletions}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = DiffRemovedColor,
+                    color = colors.error.foreground,
                 )
             }
             DiffView(
@@ -438,7 +476,7 @@ private fun BackgroundTaskStatus(taskId: String, style: androidx.compose.ui.text
     val manager = koinInject<BackgroundShellManager>()
     val tasks by manager.tasks.collectAsStateWithLifecycle()
     val task = tasks[taskId]
-    val colors = MaterialTheme.colorScheme
+    val colors = MaterialTheme.semanticColors
     Text(
         text = when (task?.status) {
             BackgroundShellStatus.RUNNING -> stringResource(R.string.tool_ui_shell_background_running, taskId)
@@ -448,9 +486,10 @@ private fun BackgroundTaskStatus(taskId: String, style: androidx.compose.ui.text
         },
         style = style,
         color = when {
-            task?.status == BackgroundShellStatus.RUNNING -> colors.primary
-            task?.status == BackgroundShellStatus.EXITED -> if (task.exitCode == 0) DiffAddedColor else colors.error
-            else -> colors.onSurfaceVariant
+            task?.status == BackgroundShellStatus.RUNNING -> colors.info.foreground
+            task?.status == BackgroundShellStatus.EXITED ->
+                if (task.exitCode == 0) colors.success.foreground else colors.error.foreground
+            else -> colors.muted
         },
     )
 }
@@ -487,13 +526,14 @@ private fun ShellExitStatus(content: JsonElement, style: androidx.compose.ui.tex
     val exitCode = content.int("exitCode")
     val timedOut = content.boolean("timedOut") ?: false
     val ok = shellSucceeded(content) == true
+    val colors = MaterialTheme.semanticColors
     Text(
         text = when {
             timedOut -> stringResource(R.string.tool_ui_shell_timeout)
             else -> stringResource(R.string.tool_ui_shell_exit, exitCode?.toString() ?: "?")
         },
         style = style,
-        color = if (ok) DiffAddedColor else MaterialTheme.colorScheme.error,
+        color = if (ok) colors.success.foreground else colors.error.foreground,
     )
 }
 

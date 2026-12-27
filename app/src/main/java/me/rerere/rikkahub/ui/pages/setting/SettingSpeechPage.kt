@@ -37,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -81,6 +82,8 @@ import me.rerere.rikkahub.ui.pages.setting.components.TTSProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.typeName
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.tts.provider.TTSProviderSetting
+import me.rerere.ui.components.LocalNumberInputDrafts
+import me.rerere.ui.components.NumberInputDrafts
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
 import sh.calvin.reorderable.ReorderableItem
@@ -283,6 +286,7 @@ private fun TTSProviderList(
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, deleteTarget?.name.orEmpty()))
     }
@@ -360,6 +364,7 @@ private fun ASRProviderList(
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, deleteTarget?.name.orEmpty()))
     }
@@ -429,6 +434,8 @@ private fun AddASRProviderSheet(
     var activePage by remember { mutableIntStateOf(ASR_ADD_ROOT_PAGE) }
     var draft by remember { mutableStateOf<ASRProviderSetting?>(null) }
     var configSessionKey by remember { mutableIntStateOf(0) }
+    val initialConfig = remember(configSessionKey) { draft }
+    val numberDrafts = remember(configSessionKey) { NumberInputDrafts() }
     val typeScrollState = rememberScrollState()
     val configScrollState = remember(configSessionKey) { ScrollState(0) }
 
@@ -446,7 +453,7 @@ private fun AddASRProviderSheet(
         }
     }
     val confirmAdd: () -> Unit = {
-        if (activePage == ASR_ADD_CONFIG_PAGE) {
+        if (activePage == ASR_ADD_CONFIG_PAGE && !numberDrafts.hasErrors) {
             draft?.let { current ->
                 onAdd(current)
                 onDismiss()
@@ -458,7 +465,7 @@ private fun AddASRProviderSheet(
         page = activePage,
         onDismiss = onDismiss,
         onBack = if (activePage == ASR_ADD_CONFIG_PAGE) backToTypeList else null,
-        swipeToDismiss = activePage == ASR_ADD_ROOT_PAGE,
+        hasUnsavedChanges = activePage == ASR_ADD_CONFIG_PAGE && (draft != initialConfig || numberDrafts.hasErrors),
     ) { targetPage ->
         when (targetPage) {
             ASR_ADD_ROOT_PAGE -> EditorPage(
@@ -486,21 +493,23 @@ private fun AddASRProviderSheet(
                     isChild = true,
                     onCancel = backToTypeList,
                     onConfirm = confirmAdd,
-                    confirmEnabled = currentDraft != null,
+                    confirmEnabled = currentDraft != null && !numberDrafts.hasErrors,
                     confirmText = stringResource(R.string.setting_tts_page_add),
                     scrollState = configScrollState,
                 ) {
                     key(configSessionKey) {
-                        currentDraft?.let { setting ->
-                            ASRProviderConfigure(
-                                setting = setting,
-                                onValueChange = { updated ->
-                                    if (activePage == ASR_ADD_CONFIG_PAGE) {
-                                        draft = updated
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                        if (currentDraft != null) {
+                            CompositionLocalProvider(LocalNumberInputDrafts provides numberDrafts) {
+                                ASRProviderConfigure(
+                                    setting = currentDraft,
+                                    onValueChange = { updated ->
+                                        if (activePage == ASR_ADD_CONFIG_PAGE) {
+                                            draft = updated
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }

@@ -250,6 +250,7 @@ private fun MainPage(vm: DebugVM) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = launchCountInput,
                 onValueChange = { launchCountInput = it },
                 label = { Text("launchCount (current: $launchCount)") },
@@ -271,6 +272,7 @@ private fun MainPage(vm: DebugVM) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = dismissedAtInput,
                 onValueChange = { dismissedAtInput = it },
                 label = { Text("sponsorAlertDismissedAt (current: ${settings.sponsorAlertDismissedAt})") },
@@ -290,6 +292,7 @@ private fun MainPage(vm: DebugVM) {
         MarkdownBlock(markdown, modifier = Modifier.fillMaxWidth())
         MathBlock(markdown)
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = markdown,
             onValueChange = { markdown = it },
             modifier = Modifier.fillMaxWidth()

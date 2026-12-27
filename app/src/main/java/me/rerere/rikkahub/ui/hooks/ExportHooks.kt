@@ -12,95 +12,122 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.export.ExportSerializer
-import java.io.File
+import me.rerere.rikkahub.data.export.JsonExport
+import me.rerere.rikkahub.data.export.copyExportToUri
+import me.rerere.rikkahub.data.export.createExportShareIntent
+import me.rerere.rikkahub.data.export.prepareJsonExport
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.utils.getActivity
+import me.rerere.ui.toast.ToastType
+
+private const val JSON_MIME_TYPE = "application/json"
 
 @Stable
-class ExporterState<T>(
-    private val data: T,
-    private val serializer: ExportSerializer<T>,
-    private val context: Context,
-    private val scope: CoroutineScope,
-    private val createDocumentLauncher: ManagedActivityResultLauncher<String, Uri?>,
+class ExporterState<T> internal constructor(
+    private val busy: () -> Boolean,
+    private val export: (data: T, share: Boolean) -> Unit,
 ) {
-    val value: String
-        get() = serializer.exportToJson(data)
+    val isBusy: Boolean
+        get() = busy()
 
-    val fileName: String
-        get() = serializer.getExportFileName(data)
+    fun exportToFile(data: T) = export(data, false)
 
-    fun exportToFile(fileName: String = this.fileName) {
-        createDocumentLauncher.launch(fileName)
-    }
-
-    fun exportAndShare(fileName: String = this.fileName) {
-        scope.launch {
-            val file = withContext(Dispatchers.IO) {
-                val cacheDir = File(context.cacheDir, "export")
-                cacheDir.mkdirs()
-                val file = File(cacheDir, fileName)
-                file.writeText(value)
-                file
-            }
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/json"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, null))
-        }
-    }
-
-    internal fun writeToUri(uri: Uri) {
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { output ->
-                    output.write(value.toByteArray())
-                }
-            }.onFailure { it.printStackTrace() }
-        }
-    }
+    fun exportAndShare(data: T) = export(data, true)
 }
 
 @Composable
-fun <T> rememberExporter(
-    data: T,
-    serializer: ExportSerializer<T>,
-): ExporterState<T> {
+fun <T> rememberExporter(serializer: ExportSerializer<T>): ExporterState<T> {
     val context = LocalContext.current
+    val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
+    var pending by rememberSaveable { mutableStateOf<JsonExport?>(null) }
+    var working by remember { mutableStateOf(false) }
 
-    var pendingState by remember { mutableStateOf<ExporterState<T>?>(null) }
+    fun isBusy() = working || pending != null
+
+    fun runExport(share: Boolean, block: suspend () -> Unit) {
+        working = true
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                block()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val reason = error.message?.takeIf { it.isNotBlank() }
+                    ?: context.getString(R.string.ex_ext_unknown_error)
+                val message = if (share) R.string.ex_ext_share_failed else R.string.ex_ext_export_failed
+                toaster.show(context.getString(message, reason), type = ToastType.Error)
+            } finally {
+                working = false
+            }
+        }
+    }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
+        contract = ActivityResultContracts.CreateDocument(JSON_MIME_TYPE),
     ) { uri ->
-        uri?.let { pendingState?.writeToUri(it) }
+        val snapshot = pending ?: return@rememberLauncherForActivityResult
+        pending = null
+        runExport(share = false) {
+            try {
+                if (uri != null) {
+                    val name = copyExportToUri(context, snapshot.file, uri) ?: snapshot.displayName
+                    toaster.show(
+                        context.getString(R.string.ex_ext_export_saved, name),
+                        type = ToastType.Success,
+                    )
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) { snapshot.file.delete() }
+            }
+        }
     }
 
-    val state = remember(data, serializer) {
-        ExporterState(
-            data = data,
-            serializer = serializer,
-            context = context,
-            scope = scope,
-            createDocumentLauncher = createDocumentLauncher,
-        ).also { pendingState = it }
+    fun requestExport(data: T, share: Boolean) {
+        if (isBusy()) return
+        runExport(share) {
+            var temporary: JsonExport? = null
+            try {
+                val snapshot = withContext(Dispatchers.IO) {
+                    prepareJsonExport(context.cacheDir, serializer, data).also { temporary = it }
+                }
+                if (share) {
+                    val send = withContext(Dispatchers.IO) {
+                        createExportShareIntent(context, snapshot.file, JSON_MIME_TYPE, snapshot.displayName)
+                    }
+                    val chooser = Intent.createChooser(send, null)
+                    if (context.getActivity() == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(chooser)
+                } else {
+                    pending = snapshot
+                    createDocumentLauncher.launch(snapshot.displayName)
+                }
+                // The picker callback or the next cache sweep now owns the snapshot.
+                temporary = null
+            } finally {
+                temporary?.let { snapshot ->
+                    pending = null
+                    withContext(NonCancellable + Dispatchers.IO) { snapshot.file.delete() }
+                }
+            }
+        }
     }
 
-    return state
+    return remember(serializer, context, toaster, scope) {
+        ExporterState(::isBusy, ::requestExport)
+    }
 }
 
 @Stable

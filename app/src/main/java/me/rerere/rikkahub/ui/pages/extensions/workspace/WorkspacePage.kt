@@ -52,6 +52,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.EditorPage
 import me.rerere.rikkahub.ui.components.ui.EditorSheet
+import me.rerere.rikkahub.ui.components.ui.LocalEditorPageConfirm
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -149,6 +150,7 @@ fun WorkspacePage(vm: WorkspaceVM = koinViewModel()) {
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.workspace_page_delete_confirm))
     }
@@ -236,7 +238,7 @@ private fun CreateWorkspaceSheet(
         } else {
             null
         },
-        swipeToDismiss = page == 0,
+        hasUnsavedChanges = page == 1 && name.isNotEmpty(),
     ) { targetPage ->
         when (targetPage) {
             0 -> EditorPage(
@@ -289,9 +291,6 @@ private fun CreateWorkspaceSheet(
                     name = name,
                     onNameChange = { name = it },
                     isDuplicate = isDuplicate,
-                    onDone = {
-                        if (page == 1 && canConfirm) onCreateLocal(trimmedName)
-                    },
                 )
             }
         }
@@ -314,6 +313,7 @@ private fun EditWorkspaceSheet(
     EditorSheet(
         page = 0,
         onDismiss = onDismiss,
+        hasUnsavedChanges = name != workspace.name,
     ) {
         EditorPage(
             title = stringResource(R.string.workspace_page_rename),
@@ -328,7 +328,6 @@ private fun EditWorkspaceSheet(
                 name = name,
                 onNameChange = { name = it },
                 isDuplicate = isDuplicate,
-                onDone = { if (canConfirm) onConfirm(trimmedName) },
             )
         }
     }
@@ -339,9 +338,10 @@ private fun WorkspaceNameForm(
     name: String,
     onNameChange: (String) -> Unit,
     isDuplicate: Boolean,
-    onDone: () -> Unit,
 ) {
+    val confirm = LocalEditorPageConfirm.current
     OutlinedTextField(
+        shape = MaterialTheme.shapes.medium,
         value = name,
         onValueChange = onNameChange,
         label = { Text(stringResource(R.string.workspace_page_name)) },
@@ -354,6 +354,6 @@ private fun WorkspaceNameForm(
             null
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        keyboardActions = KeyboardActions(onDone = { confirm() }),
     )
 }

@@ -142,6 +142,7 @@ fun QuickMessagesPage(vm: QuickMessagesVM = koinViewModel()) {
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.quick_messages_page_delete_message, deleteTarget?.title ?: ""))
     }
@@ -218,6 +219,8 @@ private fun EditQuickMessageSheet(
     EditorSheet(
         page = 0,
         onDismiss = onDismiss,
+        hasUnsavedChanges = quickMessageTitle != initialQuickMessage?.title.orEmpty() ||
+            quickMessageContent != initialQuickMessage?.content.orEmpty(),
     ) {
         EditorPage(
             title = title,
@@ -229,6 +232,7 @@ private fun EditQuickMessageSheet(
             scrollState = scrollState,
         ) {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = quickMessageTitle,
                 onValueChange = { quickMessageTitle = it },
                 label = { Text(stringResource(R.string.assistant_page_quick_message_title)) },
@@ -237,6 +241,7 @@ private fun EditQuickMessageSheet(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = quickMessageContent,
                 onValueChange = { quickMessageContent = it },
                 label = { Text(stringResource(R.string.assistant_page_quick_message_content)) },

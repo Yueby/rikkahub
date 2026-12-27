@@ -14,9 +14,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +35,8 @@ import me.rerere.common.http.isJsonExprValid
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -79,18 +78,18 @@ fun SettingProviderQuotaQuery(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        QuotaQueryMethod.entries.forEachIndexed { index, method ->
-                            SegmentedButton(
-                                selected = query.method == method,
-                                onClick = { onEdit(query.copy(method = method)) },
-                                shape = SegmentedButtonDefaults.itemShape(index, QuotaQueryMethod.entries.size),
-                            ) {
-                                Text(method.name)
-                            }
-                        }
+                    ConnectedChoiceButtons(
+                        options = QuotaQueryMethod.entries,
+                        selected = query.method,
+                        onSelect = { onEdit(query.copy(method = it)) },
+                    ) { method, selected ->
+                        ConnectedChoiceLabel(
+                            text = method.name,
+                            selected = selected,
+                        )
                     }
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = query.url,
                         onValueChange = { onEdit(query.copy(url = it)) },
                         label = { Text("URL") },
@@ -104,6 +103,7 @@ fun SettingProviderQuotaQuery(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             OutlinedTextField(
+                                shape = MaterialTheme.shapes.medium,
                                 value = header.name,
                                 onValueChange = { name ->
                                     onEdit(query.copy(headers = query.headers.replaced(index, header.copy(name = name))))
@@ -114,6 +114,7 @@ fun SettingProviderQuotaQuery(
                                 textStyle = codeStyle,
                             )
                             OutlinedTextField(
+                                shape = MaterialTheme.shapes.medium,
                                 value = header.value,
                                 onValueChange = { value ->
                                     onEdit(query.copy(headers = query.headers.replaced(index, header.copy(value = value))))
@@ -137,6 +138,7 @@ fun SettingProviderQuotaQuery(
                     }
                     if (query.method == QuotaQueryMethod.POST) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             value = query.body,
                             onValueChange = { onEdit(query.copy(body = it)) },
                             label = { Text("Body (JSON)") },
@@ -146,6 +148,7 @@ fun SettingProviderQuotaQuery(
                         )
                     }
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = query.resultPath,
                         onValueChange = { onEdit(query.copy(resultPath = it)) },
                         label = { Text(stringResource(R.string.setting_provider_page_balance_json_key)) },

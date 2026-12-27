@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -35,6 +34,7 @@ import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
+import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.ui.components.Tooltip
 import kotlin.uuid.Uuid
 
@@ -150,9 +150,16 @@ internal fun DeleteSelectedMessagesDialog(
     onDismiss: () -> Unit,
 ) {
     var deleteWholeNode by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = { if (!deleting) onDismiss() },
-        title = { Text(stringResource(R.string.chat_page_delete_selected_messages, count)) },
+    RikkaConfirmDialog(
+        show = true,
+        title = stringResource(R.string.chat_page_delete_selected_messages, count),
+        confirmText = stringResource(R.string.delete),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = { onConfirm(deleteWholeNode) },
+        onDismiss = onDismiss,
+        destructive = true,
+        confirmEnabled = !loading && !deleting,
+        dismissEnabled = !deleting,
         text = if (hasBranches) {
             {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -175,15 +182,5 @@ internal fun DeleteSelectedMessagesDialog(
                 }
             }
         } else null,
-        confirmButton = {
-            TextButton(onClick = { onConfirm(deleteWholeNode) }, enabled = !loading && !deleting) {
-                Text(stringResource(R.string.delete))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !deleting) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
     )
 }

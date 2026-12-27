@@ -1,14 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
-import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -47,8 +41,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
@@ -82,6 +74,10 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
+import me.rerere.rikkahub.ui.components.ui.GuardedModalBottomSheet
+import me.rerere.rikkahub.ui.components.ui.LocalSheetDismissRequest
+import me.rerere.rikkahub.ui.components.ui.animateSheetContentHeight
+import me.rerere.rikkahub.ui.components.ui.sheetPageTransitionSpec
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.hooks.ChatInputState
@@ -145,6 +141,7 @@ internal fun FilesPicker(
     val mainScrollState = rememberScrollState()
 
     var page by remember { mutableStateOf(FilesPickerPage.MAIN) }
+    var compressDraft by remember(assistant.id) { mutableStateOf(CompressContextDraft(assistant.compressPrompt)) }
     LaunchedEffect(page, boundWorkspace, showCwd, showCompress) {
         if (page == FilesPickerPage.WORKSPACE_CWD && (!showCwd || boundWorkspace == null)) {
             page = FilesPickerPage.MAIN
@@ -152,30 +149,9 @@ internal fun FilesPicker(
             page = FilesPickerPage.MAIN
         }
     }
-    // 在子页面时，返回键回到上一级而不是关闭 sheet
-    BackHandler(enabled = page != FilesPickerPage.MAIN) {
-        page = page.parent
-    }
-    val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
-    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    val sizeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<IntSize>()
-    AnimatedContent(
-        targetState = page,
-        transitionSpec = {
-            val transition = if (targetState > initialState) {
-                (slideInHorizontally(spatialSpec) { it } + fadeIn(effectsSpec)) togetherWith
-                    (slideOutHorizontally(spatialSpec) { -it } + fadeOut(effectsSpec))
-            } else {
-                (slideInHorizontally(spatialSpec) { -it } + fadeIn(effectsSpec)) togetherWith
-                    (slideOutHorizontally(spatialSpec) { it } + fadeOut(effectsSpec))
-            }
-            transition using SizeTransform(
-                clip = true,
-                sizeAnimationSpec = { _, _ -> sizeSpec },
-            )
-        },
-        label = "FilesPickerPage"
-    ) { currentPage ->
+    val pageContent: @Composable (FilesPickerPage) -> Unit = { currentPage ->
+        val dismiss = LocalSheetDismissRequest.current
+        val requestBack = { if (page == currentPage) dismiss() }
         when (currentPage) {
             FilesPickerPage.WORKSPACE -> WorkspaceSelectPage(
                 assistant = assistant,
@@ -192,7 +168,7 @@ internal fun FilesPicker(
                     onDismiss()
                     navController.navigate(Screen.Workspaces)
                 },
-                onBack = { page = FilesPickerPage.MAIN },
+                onBack = requestBack,
             )
 
             FilesPickerPage.WORKSPACE_CWD -> {
@@ -205,7 +181,7 @@ internal fun FilesPicker(
                             onUpdateWorkspaceCwd(newCwd)
                             page = FilesPickerPage.MAIN
                         },
-                        onBack = { page = FilesPickerPage.MAIN },
+                        onBack = requestBack,
                     )
                 } else {
                     Spacer(
@@ -219,14 +195,14 @@ internal fun FilesPicker(
                 servers = settings.mcpServers,
                 mcpManager = mcpManager,
                 onUpdateAssistant = onUpdateAssistant,
-                onBack = { page = FilesPickerPage.MAIN },
+                onBack = requestBack,
             )
 
             FilesPickerPage.EXTENSIONS -> ExtensionPickerPage(
                 assistant = assistant,
                 settings = settings,
                 onUpdateAssistant = onUpdateAssistant,
-                onBack = { page = FilesPickerPage.MAIN },
+                onBack = requestBack,
                 onDismissAll = onDismiss,
             )
 
@@ -236,7 +212,7 @@ internal fun FilesPicker(
                 model = chatModel,
                 onUpdateSearchMode = onUpdateSearchMode,
                 onSelectProvider = { page = FilesPickerPage.SEARCH_PROVIDER },
-                onBack = { page = FilesPickerPage.MAIN },
+                onBack = requestBack,
                 onDismissAll = onDismiss,
             )
 
@@ -246,13 +222,15 @@ internal fun FilesPicker(
                     onUpdateSearchService(index)
                     page = FilesPickerPage.SEARCH
                 },
-                onBack = { page = FilesPickerPage.SEARCH },
+                onBack = requestBack,
             )
 
             FilesPickerPage.COMPRESS_CONTEXT -> key(assistant.id) {
+                val draft = compressDraft
                 CompressContextPage(
-                    initialPrompt = assistant.compressPrompt,
-                    onBack = { page = FilesPickerPage.MAIN },
+                    draft = draft,
+                    isCurrent = { page == FilesPickerPage.COMPRESS_CONTEXT && compressDraft === draft },
+                    onBack = requestBack,
                     onConfirm = { additionalPrompt, keepRecentMessages ->
                         onCompressContext(additionalPrompt, keepRecentMessages)
                         onDismiss()
@@ -264,6 +242,7 @@ internal fun FilesPicker(
             FilesPickerPage.MAIN -> Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateSheetContentHeight()
                     .verticalScroll(mainScrollState)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp),
@@ -379,7 +358,10 @@ internal fun FilesPicker(
                     // Compress History Button
                     if (showCompress) {
                         SegmentedListItem(
-                            onClick = { page = FilesPickerPage.COMPRESS_CONTEXT },
+                            onClick = {
+                                compressDraft = CompressContextDraft(assistant.compressPrompt)
+                                page = FilesPickerPage.COMPRESS_CONTEXT
+                            },
                             shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
                             leadingContent = {
                                 Icon(
@@ -423,6 +405,27 @@ internal fun FilesPicker(
                     }
                 }
             }
+        }
+    }
+
+    GuardedModalBottomSheet(
+        onDismiss = onDismiss,
+        onBack = if (page == FilesPickerPage.MAIN) null else ({ page = page.parent }),
+        hasUnsavedChanges = page == FilesPickerPage.COMPRESS_CONTEXT && compressDraft.hasUnsavedChanges,
+    ) {
+        BottomSheetDefaults.DragHandle()
+        AnimatedContent(
+            targetState = page,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+            transitionSpec = sheetPageTransitionSpec { initialState, targetState ->
+                targetState > initialState
+            },
+            label = "FilesPickerPage",
+        ) { currentPage ->
+            pageContent(currentPage)
         }
     }
 }

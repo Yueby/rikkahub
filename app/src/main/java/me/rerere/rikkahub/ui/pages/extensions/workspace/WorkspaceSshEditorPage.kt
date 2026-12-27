@@ -28,9 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -65,6 +62,8 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -125,6 +124,7 @@ fun WorkspaceSshEditorPage(id: String?) {
                 CardGroup(title = { Text(stringResource(R.string.workspace_ssh_editor_basic)) }) {
                     formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_name)) }) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             enabled = editable,
                             value = state.name,
                             onValueChange = { value -> vm.update { it.copy(name = value) } },
@@ -140,6 +140,7 @@ fun WorkspaceSshEditorPage(id: String?) {
                 CardGroup(title = { Text(stringResource(R.string.workspace_ssh_editor_connection)) }) {
                     formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_host)) }) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             enabled = editable,
                             value = state.host,
                             onValueChange = { value -> vm.update { it.copy(host = value.trim()) } },
@@ -151,6 +152,7 @@ fun WorkspaceSshEditorPage(id: String?) {
                     }
                     formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_port)) }) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             enabled = editable,
                             value = state.port,
                             onValueChange = { value ->
@@ -163,6 +165,7 @@ fun WorkspaceSshEditorPage(id: String?) {
                     }
                     formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_username)) }) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             enabled = editable,
                             value = state.username,
                             onValueChange = { value -> vm.update { it.copy(username = value.trim()) } },
@@ -209,6 +212,7 @@ fun WorkspaceSshEditorPage(id: String?) {
                         supportingContent = { Text(stringResource(R.string.workspace_ssh_editor_remote_dir_desc)) },
                     ) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             enabled = editable,
                             value = state.remoteDir,
                             onValueChange = { value -> vm.update { it.copy(remoteDir = value.trim()) } },
@@ -319,6 +323,7 @@ private fun JumpHostSection(
         if (!jump.enabled) return@CardGroup
         formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_host)) }) {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 enabled = enabled,
                 value = jump.host,
                 onValueChange = { value -> onUpdate { it.copy(host = value.trim()) } },
@@ -330,6 +335,7 @@ private fun JumpHostSection(
         }
         formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_port)) }) {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 enabled = enabled,
                 value = jump.port,
                 onValueChange = { value -> onUpdate { it.copy(port = value.filter(Char::isDigit).take(5)) } },
@@ -340,6 +346,7 @@ private fun JumpHostSection(
         }
         formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_username)) }) {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 enabled = enabled,
                 value = jump.username,
                 onValueChange = { value -> onUpdate { it.copy(username = value.trim()) } },
@@ -381,20 +388,22 @@ private fun CardGroupScope.authItems(
 ) {
     formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_auth_method)) }) {
         val options = listOf(
-            SshAuthType.PASSWORD to stringResource(R.string.workspace_ssh_editor_password),
-            SshAuthType.PRIVATE_KEY to stringResource(R.string.workspace_ssh_editor_private_key),
+            SshAuthType.PASSWORD,
+            SshAuthType.PRIVATE_KEY,
         )
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            options.forEachIndexed { index, (type, label) ->
-                SegmentedButton(
-                    enabled = enabled,
-                    selected = authType == type,
-                    onClick = { onAuthTypeChange(type) },
-                    shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                ) {
-                    Text(label)
-                }
-            }
+        ConnectedChoiceButtons(
+            options = options,
+            selected = authType,
+            onSelect = onAuthTypeChange,
+            enabled = enabled,
+        ) { type, selected ->
+            ConnectedChoiceLabel(
+                text = when (type) {
+                    SshAuthType.PASSWORD -> stringResource(R.string.workspace_ssh_editor_password)
+                    SshAuthType.PRIVATE_KEY -> stringResource(R.string.workspace_ssh_editor_private_key)
+                },
+                selected = selected,
+            )
         }
     }
     when (authType) {
@@ -413,6 +422,7 @@ private fun CardGroupScope.authItems(
                 supportingContent = { Text(stringResource(R.string.workspace_ssh_editor_private_key_desc)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     enabled = enabled,
                     value = privateKey,
                     onValueChange = onPrivateKeyChange,
@@ -472,6 +482,7 @@ private fun SecretTextField(
 ) {
     var visible by remember { mutableStateOf(false) }
     OutlinedTextField(
+        shape = MaterialTheme.shapes.medium,
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),

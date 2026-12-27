@@ -24,8 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,7 +55,8 @@ import androidx.paging.compose.itemKey
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
 import me.rerere.rikkahub.data.model.Conversation
-import me.rerere.rikkahub.ui.theme.extendColors
+import me.rerere.rikkahub.ui.components.ui.ActionMenuPopup
+import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.utils.mirrorForRtl
 import me.rerere.rikkahub.utils.toLocalString
 import java.time.LocalDate
@@ -353,87 +352,50 @@ private fun ConversationItem(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(MaterialTheme.extendColors.green6)
+                        .background(MaterialTheme.colorScheme.primary)
                         .size(4.dp)
                         .semantics {
                             contentDescription = generatingLabel
                         }
                 )
             }
-            DropdownMenu(
+            ActionMenuPopup(
                 expanded = showDropdownMenu,
                 onDismissRequest = { showDropdownMenu = false },
-            ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            if (conversation.isPinned) stringResource(R.string.unpin_chat) else stringResource(R.string.pin_chat)
-                        )
-                    },
-                    onClick = {
-                        onPin(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(
-                            if (conversation.isPinned) HugeIcons.PinOff else HugeIcons.Pin,
-                            null
-                        )
-                    }
-                )
-
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(id = R.string.chat_page_regenerate_title))
-                    },
-                    onClick = {
-                        onRegenerateTitle(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(HugeIcons.Refresh01, null)
-                    }
-                )
-
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(R.string.chat_page_move_to_assistant))
-                    },
-                    onClick = {
-                        onMoveToAssistant(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(HugeIcons.Forward02, null, modifier = Modifier.mirrorForRtl())
-                    }
-                )
-
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(R.string.chat_page_move_to_folder))
-                    },
-                    onClick = {
-                        onMoveToFolder(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(HugeIcons.Folder01, null)
-                    }
-                )
-
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(id = R.string.chat_page_delete))
-                    },
-                    onClick = {
-                        onDelete(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(HugeIcons.Delete01, null)
-                    }
-                )
-            }
+                actions = listOf(
+                    ItemAction(
+                        text = if (conversation.isPinned) {
+                            stringResource(R.string.unpin_chat)
+                        } else {
+                            stringResource(R.string.pin_chat)
+                        },
+                        icon = if (conversation.isPinned) HugeIcons.PinOff else HugeIcons.Pin,
+                        onClick = { onPin(conversation) },
+                    ),
+                    ItemAction(
+                        text = stringResource(id = R.string.chat_page_regenerate_title),
+                        icon = HugeIcons.Refresh01,
+                        onClick = { onRegenerateTitle(conversation) },
+                    ),
+                    ItemAction(
+                        text = stringResource(R.string.chat_page_move_to_assistant),
+                        icon = HugeIcons.Forward02,
+                        iconModifier = Modifier.mirrorForRtl(),
+                        onClick = { onMoveToAssistant(conversation) },
+                    ),
+                    ItemAction(
+                        text = stringResource(R.string.chat_page_move_to_folder),
+                        icon = HugeIcons.Folder01,
+                        onClick = { onMoveToFolder(conversation) },
+                    ),
+                    ItemAction(
+                        text = stringResource(id = R.string.chat_page_delete),
+                        icon = HugeIcons.Delete01,
+                        destructive = true,
+                        onClick = { onDelete(conversation) },
+                    ),
+                ),
+            )
         }
     }
 }

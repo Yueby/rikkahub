@@ -1,9 +1,12 @@
 package me.rerere.rikkahub.ui.pages.history
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,10 +18,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -27,11 +31,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +45,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -137,13 +144,12 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
         },
         bottomBar = {
             val selected = selectedIds
-            if (selected != null) {
-                HistorySelectionBar(
-                    selectedCount = selected.size,
-                    onExit = { selectedIds = null },
-                    onDelete = { showDeleteSelectedDialog = true },
-                )
-            }
+            HistorySelectionBar(
+                visible = selected != null,
+                selectedCount = selected?.size ?: 0,
+                onExit = { selectedIds = null },
+                onDelete = { showDeleteSelectedDialog = true },
+            )
         }
     ) { contentPadding ->
         LazyColumn(
@@ -189,78 +195,95 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
             selectedIds = null
         },
         onDismiss = { showDeleteSelectedDialog = false },
+        destructive = true,
     ) {
         Text(stringResource(R.string.history_page_delete_selected_text, selectedIds?.size ?: 0))
     }
 
-    if (showDeleteAllDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteAllDialog = false },
-            title = { Text(stringResource(R.string.history_page_delete_all_conversations)) },
-            text = { Text(stringResource(R.string.history_page_delete_all_confirmation)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        vm.deleteAllConversations()
-                        showDeleteAllDialog = false
-                    }
-                ) {
-                    Text(stringResource(R.string.history_page_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showDeleteAllDialog = false }
-                ) {
-                    Text(stringResource(R.string.history_page_cancel))
-                }
-            }
-        )
+    RikkaConfirmDialog(
+        show = showDeleteAllDialog,
+        title = stringResource(R.string.history_page_delete_all_conversations),
+        confirmText = stringResource(R.string.history_page_delete),
+        dismissText = stringResource(R.string.history_page_cancel),
+        onConfirm = {
+            vm.deleteAllConversations()
+            showDeleteAllDialog = false
+        },
+        onDismiss = { showDeleteAllDialog = false },
+        destructive = true,
+    ) {
+        Text(stringResource(R.string.history_page_delete_all_confirmation))
     }
 }
 
-/** 多选时的底部操作栏：退出多选，删除选中的对话。 */
+/** 多选时的底部悬浮操作栏：退出多选、显示已选数量、删除选中的对话。 */
 @Composable
 private fun HistorySelectionBar(
+    visible: Boolean,
     selectedCount: Int,
     onExit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier
-            .navigationBarsPadding()
-            .padding(horizontal = 8.dp)
-            .padding(bottom = 8.dp)
-            .fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.largeIncreased,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    var lastVisibleCount by remember { mutableIntStateOf(selectedCount) }
+    if (visible) {
+        SideEffect { lastVisibleCount = selectedCount }
+    }
+    val displayCount = if (visible) selectedCount else lastVisibleCount
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(
+            initialOffsetY = { it * 2 },
+        ),
+        exit = slideOutVertically(
+            targetOffsetY = { it * 2 },
+        ),
     ) {
-        Row(
-            modifier = Modifier.padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = FloatingToolbarDefaults.ScreenOffset),
+            contentAlignment = Alignment.Center,
         ) {
-            val exitLabel = stringResource(R.string.history_page_exit_selection)
-            Tooltip(tooltip = { Text(exitLabel) }) {
-                IconButton(onClick = onExit) {
-                    Icon(HugeIcons.Cancel01, contentDescription = exitLabel)
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            Button(
-                onClick = onDelete,
-                enabled = selectedCount > 0,
-                shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            // 进入多选只是底部多出一条工具栏，读屏用户察觉不到；标成窗格让 TalkBack 出现时播报
+            val paneName = stringResource(R.string.history_page_select)
+            HorizontalFloatingToolbar(
+                expanded = true,
+                modifier = Modifier.semantics { paneTitle = paneName },
             ) {
-                Icon(HugeIcons.Delete01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text(stringResource(R.string.delete))
+                val exitLabel = stringResource(R.string.history_page_exit_selection)
+                Tooltip(tooltip = { Text(exitLabel) }) {
+                    IconButton(onClick = onExit) {
+                        Icon(HugeIcons.Cancel01, contentDescription = exitLabel)
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.history_page_selected_count, displayCount),
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 4.dp, end = 12.dp),
+                )
+                Button(
+                    onClick = onDelete,
+                    enabled = visible && selectedCount > 0,
+                    shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Delete01,
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonDefaults.IconSize),
+                    )
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text(stringResource(R.string.delete))
+                }
             }
         }
     }

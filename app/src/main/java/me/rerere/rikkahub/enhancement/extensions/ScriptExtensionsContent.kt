@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -27,7 +26,6 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,8 +48,10 @@ import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.WebDesign01
 import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.theme.extendColors
+import me.rerere.ui.theme.semanticColors
 
 private val orderedCapabilities = listOf(
     ExtensionCapability.RENDER,
@@ -162,20 +162,20 @@ fun ScriptExtensionsContent(
 
 @Composable
 private fun ExtensionUrlImportButton() {
-    var showDialog by remember { mutableStateOf(false) }
+    var showSheet by remember { mutableStateOf(false) }
 
-    FilledTonalButton(onClick = { showDialog = true }) {
+    FilledTonalButton(onClick = { showSheet = true }) {
         Text(stringResource(R.string.ex_ext_import_link))
     }
 
-    ExtensionUrlImportDialog(
-        show = showDialog,
-        onDismiss = { showDialog = false },
+    ExtensionUrlImportSheet(
+        show = showSheet,
+        onDismiss = { showSheet = false },
     )
 }
 
 @Composable
-internal fun ExtensionUrlImportDialog(
+internal fun ExtensionUrlImportSheet(
     show: Boolean,
     onDismiss: () -> Unit,
 ) {
@@ -196,11 +196,46 @@ internal fun ExtensionUrlImportDialog(
     }
 
     if (show) {
-        AlertDialog(
-            onDismissRequest = handleDismiss,
-            title = { Text(stringResource(R.string.ex_ext_import_link_title)) },
-            text = {
+        EditorSheet(
+            page = 0,
+            onDismiss = handleDismiss,
+            hasUnsavedChanges = url.isNotEmpty(),
+            dismissEnabled = !importing,
+        ) {
+            EditorPage(
+                title = stringResource(R.string.ex_ext_import_link_title),
+                onCancel = handleDismiss,
+                cancelEnabled = !importing,
+                onConfirm = {
+                    if (importing || url.isBlank()) return@EditorPage
+                    importing = true
+                    error = null
+                    scope.launch {
+                        try {
+                            val extension = repository.installFromUrl(url)
+                            url = ""
+                            onDismiss()
+                            toaster.show(
+                                if (extension.enabled) {
+                                    context.getString(R.string.ex_ext_imported, extension.manifest.name)
+                                } else {
+                                    context.getString(R.string.ex_ext_imported_disabled, extension.manifest.name)
+                                },
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: context.getString(R.string.ex_ext_import_link_failed)
+                        } finally {
+                            importing = false
+                        }
+                    }
+                },
+                confirmEnabled = !importing && url.isNotBlank(),
+                confirmText = stringResource(if (importing) R.string.ex_ext_importing else R.string.ex_ext_import),
+            ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = url,
                     onValueChange = {
                         url = it
@@ -213,44 +248,8 @@ internal fun ExtensionUrlImportDialog(
                     isError = error != null,
                     supportingText = error?.let { message -> { Text(message) } },
                 )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !importing && url.isNotBlank(),
-                    onClick = {
-                        importing = true
-                        error = null
-                        scope.launch {
-                            try {
-                                val extension = repository.installFromUrl(url)
-                                url = ""
-                                onDismiss()
-                                toaster.show(
-                                    if (extension.enabled) {
-                                        context.getString(R.string.ex_ext_imported, extension.manifest.name)
-                                    } else {
-                                        context.getString(R.string.ex_ext_imported_disabled, extension.manifest.name)
-                                    },
-                                )
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                error = e.message ?: context.getString(R.string.ex_ext_import_link_failed)
-                            } finally {
-                                importing = false
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(if (importing) R.string.ex_ext_importing else R.string.ex_ext_import))
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !importing, onClick = handleDismiss) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
+            }
+        }
     }
 }
 
@@ -331,11 +330,12 @@ internal fun ExtensionCapabilityBadge(
 internal fun ExtensionDisabledBadge(
     modifier: Modifier = Modifier,
 ) {
+    val warning = MaterialTheme.semanticColors.warning
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = MaterialTheme.extendColors.orange2,
-        contentColor = MaterialTheme.extendColors.orange8,
+        color = warning.container,
+        contentColor = warning.foreground,
     ) {
         Text(
             text = stringResource(R.string.ex_ext_globally_disabled),

@@ -154,6 +154,7 @@ internal fun MessageQueuePanel(
                 setContents(message.parts)
             }
         }
+        val initialDraft = remember(input) { input.toDraft() }
         val finishEdit by rememberUpdatedState(onFinishEdit)
         var submitted by remember(message.id) { mutableStateOf(false) }
         // Leaving the page or dismissing the sheet must release the queue item.
@@ -163,6 +164,8 @@ internal fun MessageQueuePanel(
         EditorSheet(
             page = 0,
             onDismiss = { editing = null },
+            dismissEnabled = !submitted,
+            hasUnsavedChanges = input.toDraft() != initialDraft,
         ) {
             EditorPage(
                 title = stringResource(R.string.chat_page_queue_edit_title),

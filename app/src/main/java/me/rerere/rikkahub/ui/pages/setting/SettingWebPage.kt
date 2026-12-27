@@ -15,11 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -152,9 +153,9 @@ fun SettingWebPage() {
                 },
                 icon = {
                     if (serverState.isLoading) {
-                        CircularProgressIndicator(
+                        LoadingIndicator(
                             modifier = Modifier.size(24.dp),
-                            strokeWidth = 3.dp,
+                            color = LocalContentColor.current,
                         )
                     } else {
                         Icon(
@@ -194,6 +195,7 @@ fun SettingWebPage() {
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_port_desc)) },
                     ) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             value = portText,
                             onValueChange = { value ->
                                 portText = value.filter { it.isDigit() }
@@ -243,6 +245,7 @@ fun SettingWebPage() {
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_password_desc)) },
                     ) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             value = accessPasswordText,
                             onValueChange = { value ->
                                 accessPasswordText = value

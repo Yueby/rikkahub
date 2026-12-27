@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -52,6 +50,7 @@ import me.rerere.hugeicons.stroke.Redo
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.hugeicons.stroke.Undo
 import me.rerere.ui.R
+import me.rerere.ui.components.RikkaConfirmDialog
 
 /**
  * 全屏的画板：用手指或触控笔画一张草图，确认后得到一张图片。
@@ -160,27 +159,19 @@ fun SketchDialog(
         SketchTextInput(onConfirm = state::write, onDismiss = state::cancelText)
     }
 
-    if (confirmDiscard) {
-        AlertDialog(
-            onDismissRequest = { confirmDiscard = false },
-            title = { Text(stringResource(R.string.sketch_dialog_discard_title)) },
-            text = { Text(stringResource(R.string.sketch_dialog_discard_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDiscard = false
-                        onDismiss()
-                    },
-                ) {
-                    Text(stringResource(android.R.string.ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDiscard = false }) {
-                    Text(stringResource(android.R.string.cancel))
-                }
-            },
-        )
+    RikkaConfirmDialog(
+        show = confirmDiscard,
+        title = stringResource(R.string.sketch_dialog_discard_title),
+        confirmText = stringResource(android.R.string.ok),
+        dismissText = stringResource(android.R.string.cancel),
+        onConfirm = {
+            confirmDiscard = false
+            onDismiss()
+        },
+        onDismiss = { confirmDiscard = false },
+        destructive = true,
+    ) {
+        Text(stringResource(R.string.sketch_dialog_discard_message))
     }
 }
 

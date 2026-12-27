@@ -2,7 +2,6 @@ package me.rerere.rikkahub.ui.components.message
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -19,7 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +52,7 @@ import me.rerere.hugeicons.stroke.FileVideo
 import me.rerere.hugeicons.stroke.FileZip
 import me.rerere.hugeicons.stroke.Image01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.export.createExportShareIntent
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.isWorkspaceLinkPath
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -263,7 +263,7 @@ internal fun WorkspaceFileCard(
             file.description?.takeIf { it.isNotBlank() }?.let {
                 Text(text = it, style = MaterialTheme.typography.bodyMedium)
             }
-            if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (busy) LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilledTonalButton(onClick = open, enabled = !busy) {
                     Text(stringResource(R.string.chat_message_workspace_file_open))
@@ -293,8 +293,8 @@ internal fun WorkspaceFileCard(
 }
 
 private fun Context.openWorkspaceExport(file: File, mimeType: String, share: Boolean) {
-    val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
     if (!share) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
         try {
             startActivity(Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mimeType)
@@ -305,11 +305,6 @@ private fun Context.openWorkspaceExport(file: File, mimeType: String, share: Boo
             // Offer the system share sheet when there is no installed viewer.
         }
     }
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = mimeType
-        putExtra(Intent.EXTRA_STREAM, uri)
-        clipData = ClipData.newRawUri(file.name, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
+    val send = createExportShareIntent(this, file, mimeType)
     startActivity(Intent.createChooser(send, null))
 }

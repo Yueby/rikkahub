@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
@@ -312,7 +313,8 @@ fun ChatMessage(
             }
         }
 
-        if (!loading) {
+        // 卡片模式下每次调用的详情都有对应的还原入口。
+        if (!loading && settings.chainOfThoughtStyle == ChainOfThoughtStyle.TEXT) {
             SettingsAgentSnapshotBar(message = message)
         }
 
@@ -441,6 +443,16 @@ private fun MessagePartsBlock(
     val hapticFeedback = LocalHapticFeedback.current
     val settings = LocalSettings.current
     val bubbleColors = LocalChatBubbleColors.current
+    val pageColor = MaterialTheme.colorScheme.background
+    fun highlightBackground(bubble: Color): Color? {
+        if (bubble.alpha == 1f) return bubble
+        // 图片和渐变在每一行下方的亮度都不同，无法由主题色推断，保留原高亮色。
+        if (assistant != null && (assistant.useGradientBackground ||
+                (assistant.background != null && assistant.backgroundOpacity > 0f))
+        ) return null
+        return bubble.compositeOver(pageColor)
+    }
+
     val cardConfig = settings.displaySetting.resolveHtmlCards(assistant?.htmlCardMode ?: AssistantHtmlCardMode.FOLLOW_GLOBAL)
         .takeIf { cardMessageKey.isNotEmpty() }
     val enableTextHighlight = settings.displaySetting.textHighlightConfig.isActiveInChat(
@@ -503,7 +515,10 @@ private fun MessagePartsBlock(
         when (block) {
             is MessagePartBlock.ThinkingBlock -> {
                 if (block.steps.isNotEmpty()) {
-                    val displayItems = remember(block.steps) { groupThinkingDisplayItems(block.steps) }
+                    val chainOfThoughtStyle = settings.displaySetting.chainOfThoughtStyle
+                    val displayItems = remember(block.steps, chainOfThoughtStyle) {
+                        groupThinkingDisplayItems(block.steps, chainOfThoughtStyle)
+                    }
                     val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
                     // 等待审批的工具不能折叠起来，否则用户看不到审批按钮，这一轮会一直卡在等待审批
                     val firstPendingIndex = displayItems.indexOfFirst { item ->
@@ -512,7 +527,6 @@ private fun MessagePartsBlock(
                             item.step.tool.isPending
                     }
                     val pendingStepCount = if (firstPendingIndex == -1) 0 else displayItems.size - firstPendingIndex
-                    val chainOfThoughtStyle = settings.displaySetting.chainOfThoughtStyle
                     // 只有一个可见步骤时摘要和步骤本身说的是同一件事，直接显示步骤，省得点两次
                     val isSingleStep = displayItems.size == 1
                     // 文本样式默认整组收成一行摘要，只露出等待审批的步骤
@@ -607,6 +621,7 @@ private fun MessagePartsBlock(
                                 val customContainer = bubbleColors.userContainer
                                 val container = customContainer ?: MaterialTheme.colorScheme.primaryContainer
                                 val opacity = settings.displaySetting.bubbleOpacity
+                                val bubbleColor = effectiveBubbleContainerColor(container, opacity)
                                 val contentColor = if (customContainer != null) {
                                     readableBubbleContentColor(
                                         container = customContainer,
@@ -618,7 +633,7 @@ private fun MessagePartsBlock(
                                 }
                                 ChatMessageBubble(
                                     role = role,
-                                    color = effectiveBubbleContainerColor(container, opacity),
+                                    color = bubbleColor,
                                     contentColor = contentColor,
                                     onClick = { onUserMessageClick?.invoke() },
                                     // 用户气泡不占满整行，和助手的回复错开；启用 HTML 卡片时避免 animateContentSize 与 AndroidView 布局冲突
@@ -653,6 +668,7 @@ private fun MessagePartsBlock(
                                                 cardRenderConfig = renderConfig,
                                                 cardMessageDepth = messageDepth,
                                                 enableTextHighlight = enableTextHighlight,
+                                                bubbleBackground = highlightBackground(bubbleColor),
                                             )
                                         }
                                     }
@@ -732,6 +748,12 @@ private fun MessagePartsBlock(
                                     val container = customContainer
                                         ?: MaterialTheme.colorScheme.surfaceContainerHigh
                                     val opacity = settings.displaySetting.bubbleOpacity
+                                    val bubbleColor = effectiveBubbleContainerColor(container, opacity)
+                                    val bubbleBackground = if (role == MessageRole.ASSISTANT) {
+                                        highlightBackground(bubbleColor)
+                                    } else {
+                                        null
+                                    }
                                     val assistantContentColor = if (customContainer != null) {
                                         readableBubbleContentColor(
                                             container = customContainer,
@@ -755,7 +777,7 @@ private fun MessagePartsBlock(
                                             key(index) {
                                                 ChatMessageBubble(
                                                     role = role,
-                                                    color = effectiveBubbleContainerColor(container, opacity),
+                                                    color = bubbleColor,
                                                     contentColor = assistantContentColor,
                                                     modifier = if (assistantRenderConfig?.enabled == true || hasHtmlCards) {
                                                         Modifier
@@ -775,6 +797,7 @@ private fun MessagePartsBlock(
                                                             cardPieces = cardPieces.takeIf { hasHtmlCards },
                                                             cardMessageDepth = messageDepth,
                                                             enableTextHighlight = enableTextHighlight,
+                                                            bubbleBackground = bubbleBackground,
                                                         )
                                                         if (canQuote) {
                                                             IconButton(onClick = { onQuoteText(paragraph) }) {

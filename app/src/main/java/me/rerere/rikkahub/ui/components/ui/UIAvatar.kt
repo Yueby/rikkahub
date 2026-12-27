@@ -270,7 +270,7 @@ internal fun ImageSourcePickerSheet(
         page = page,
         onDismiss = onDismiss,
         onBack = if (page != IMAGE_PICKER_PAGE_SOURCE) backToSource else null,
-        swipeToDismiss = page == IMAGE_PICKER_PAGE_SOURCE,
+        hasUnsavedChanges = page == IMAGE_PICKER_PAGE_URL && urlInput.isNotEmpty(),
     ) { targetPage ->
         when {
             targetPage == IMAGE_PICKER_PAGE_URL -> {
@@ -292,7 +292,9 @@ internal fun ImageSourcePickerSheet(
                     isChild = true,
                     scrollState = urlScrollState,
                 ) {
+                    val confirm = LocalEditorPageConfirm.current
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = urlInput,
                         onValueChange = { urlInput = it },
                         label = { Text(urlFieldLabel) },
@@ -304,7 +306,7 @@ internal fun ImageSourcePickerSheet(
                             imeAction = ImeAction.Done,
                         ),
                         keyboardActions = KeyboardActions(
-                            onDone = { confirmUrl() },
+                            onDone = { confirm() },
                         ),
                     )
                 }

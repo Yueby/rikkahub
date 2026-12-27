@@ -240,6 +240,7 @@ private fun AssistantPromptContent(
                 supportingContent = { Text(stringResource(R.string.assistant_page_compress_prompt_hint)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = assistant.compressPrompt,
                     onValueChange = { onUpdate(assistant.copy(compressPrompt = it)) },
                     placeholder = { Text(stringResource(R.string.assistant_page_compress_prompt_hint)) },
@@ -299,6 +300,7 @@ private fun AssistantPromptContent(
             ) {
                 val missingMessage = "{{ message }}" !in assistant.messageTemplate
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = assistant.messageTemplate,
                     onValueChange = {
                         onUpdate(
@@ -449,6 +451,7 @@ private fun AssistantPromptContent(
                         }
                     }
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = presetMessage.toText(),
                         onValueChange = { text ->
                             onUpdate(
@@ -607,6 +610,7 @@ private fun AssistantRegexCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = regex.name,
                         onValueChange = { name ->
                             onUpdate(
@@ -626,6 +630,7 @@ private fun AssistantRegexCard(
                     )
 
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = regex.findRegex,
                         onValueChange = { findRegex ->
                             onUpdate(
@@ -646,6 +651,7 @@ private fun AssistantRegexCard(
                     )
 
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = regex.replaceString,
                         onValueChange = { replaceString ->
                             onUpdate(
@@ -748,6 +754,7 @@ private fun AssistantRegexCard(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 OutlinedTextField(
+                                    shape = MaterialTheme.shapes.medium,
                                     value = regex.minDepth?.toString() ?: "",
                                     onValueChange = { text ->
                                         when {
@@ -777,6 +784,7 @@ private fun AssistantRegexCard(
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 )
                                 OutlinedTextField(
+                                    shape = MaterialTheme.shapes.medium,
                                     value = regex.maxDepth?.toString() ?: "",
                                     onValueChange = { text ->
                                         when {
@@ -842,6 +850,7 @@ private fun AssistantRegexCard(
             onUpdate(assistant.copy(regexes = assistant.regexes.filter { it.id != regex.id }))
         },
         onDismiss = { showDeleteDialog = false },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, regex.name))
     }

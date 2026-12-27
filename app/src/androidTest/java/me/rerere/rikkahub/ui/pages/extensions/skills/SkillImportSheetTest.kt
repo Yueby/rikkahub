@@ -14,7 +14,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -77,20 +79,33 @@ class SkillImportSheetTest {
     }
 
     @Test
-    fun cancelDiscardsOnlyTheOpenFormAndReturnsToTheSourceList() {
+    fun cancelAllowsKeepingOrDiscardingOnlyTheOpenForm() {
         submission()
         mountSheet(onDismiss = { error("The source list should stay open") })
         val cancel = compose.activity.getString(R.string.cancel)
+        val discardTitle = compose.activity.getString(R.string.sheet_discard_title)
+        val draft = "discard-this-draft"
         for (source in listOf(R.string.skills_page_import_from_github, R.string.skills_page_add_manually)) {
             val label = compose.activity.getString(source)
             compose.onAllNodesWithText(cancel).assertCountEquals(0)
             compose.onNodeWithText(label).performScrollTo().performClick()
-            compose.onNode(hasSetTextAction()).performTextInput("discard-this-draft")
+            compose.onNode(hasSetTextAction()).performTextInput(draft)
             compose.onNodeWithText(cancel).performClick()
+            compose.onNodeWithText(discardTitle).assertIsDisplayed()
+            compose.onNodeWithText(compose.activity.getString(R.string.sheet_keep_editing)).performClick()
+            compose.onNodeWithText(draft).assertIsDisplayed()
+
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.back)).performClick()
+            compose.onNodeWithText(discardTitle).assertIsDisplayed()
+            compose.onNodeWithText(compose.activity.getString(R.string.sheet_discard_confirm)).performClick()
             compose.onNodeWithText(label).performScrollTo().performClick()
             compose.onNode(hasSetTextAction()).assertIsDisplayed()
-            compose.onAllNodesWithText("discard-this-draft", substring = true).assertCountEquals(0)
+            compose.onAllNodesWithText(draft, substring = true).assertCountEquals(0)
+
+            compose.onNode(hasSetTextAction()).performTextInput(draft)
+            compose.onNode(hasSetTextAction()).performTextClearance()
             compose.onNodeWithContentDescription(compose.activity.getString(R.string.back)).performClick()
+            compose.onAllNodesWithText(discardTitle).assertCountEquals(0)
         }
         compose.onNodeWithText(compose.activity.getString(R.string.skills_page_add_title)).assertIsDisplayed()
     }
@@ -115,7 +130,7 @@ class SkillImportSheetTest {
         fun text(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
         text(R.string.skills_page_import_from_github).performScrollTo().performClick()
         compose.onNode(hasSetTextAction()).performTextInput(url)
-        text(R.string.skills_page_import_confirm).performClick()
+        compose.onNode(hasSetTextAction()).performImeAction()
         compose.waitUntil(5_000) { requests.get() == 1 }
         compose.activityRule.scenario.recreate()
         mountSheet({ dismissals++ }, { messages.add(it) })

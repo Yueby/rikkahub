@@ -40,7 +40,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -151,13 +150,13 @@ import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomBodies
+import me.rerere.rikkahub.ui.pages.assistant.detail.CustomBodyDrafts
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
 import me.rerere.rikkahub.ui.pages.assistant.detail.SectionHeader
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConnectionTestDialog
 import me.rerere.rikkahub.ui.pages.setting.components.SettingProviderQuotaQuery
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.rikkahub.utils.plus
@@ -421,31 +420,19 @@ private fun SettingProviderConfigPage(
     }
 
     // Delete confirmation dialog
-    if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = {
-                Text(stringResource(R.string.confirm_delete))
-            },
-            text = {
-                Text(stringResource(R.string.setting_provider_page_delete_dialog_text))
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteDialog = false
-                        onDelete()
-                    }
-                ) {
-                    Text(stringResource(R.string.delete))
-                }
-            }
-        )
+    RikkaConfirmDialog(
+        show = showDeleteDialog,
+        title = stringResource(R.string.confirm_delete),
+        confirmText = stringResource(R.string.delete),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = {
+            showDeleteDialog = false
+            onDelete()
+        },
+        onDismiss = { showDeleteDialog = false },
+        destructive = true,
+    ) {
+        Text(stringResource(R.string.setting_provider_page_delete_dialog_text))
     }
 }
 
@@ -610,10 +597,12 @@ private fun ModelEditorSheet(
 ) {
     // 父草稿、当前分页、上下文自定义输入及滚动位置全部 hoist 在面板上层，避免切子页退出动画时丢输入或重置
     var modelDraft by remember(initialModel.id) { mutableStateOf(initialModel) }
+    val bodyDrafts = remember(initialModel.id) { CustomBodyDrafts() }
     var activePage by remember(initialModel.id) { mutableIntStateOf(MODEL_EDITOR_ROOT_PAGE) }
     var selectedTab by remember(initialModel.id) { mutableStateOf(ModelFormTab.BASIC) }
     var overrideDraft by remember(initialModel.id) { mutableStateOf<ProviderSetting?>(null) }
     var overrideSessionKey by remember(initialModel.id) { mutableIntStateOf(0) }
+    val initialOverride = remember(initialModel.id, overrideSessionKey) { overrideDraft }
     var isCustomContextLength by remember(initialModel.id) {
         mutableStateOf(initialModel.contextLength !in ContextLengthPresets)
     }
@@ -628,11 +617,8 @@ private fun ModelEditorSheet(
         ScrollState(0)
     }
 
-    val canConfirm = if (isEdit) {
-        modelDraft.displayName.isNotBlank()
-    } else {
-        modelDraft.modelId.isNotBlank() && modelDraft.displayName.isNotBlank()
-    }
+    val canConfirm = !bodyDrafts.hasErrors && modelDraft.displayName.isNotBlank() &&
+        (isEdit || modelDraft.modelId.isNotBlank())
 
     val openOverride: (ProviderSetting) -> Unit = { initial ->
         if (activePage == MODEL_EDITOR_ROOT_PAGE) {
@@ -665,6 +651,12 @@ private fun ModelEditorSheet(
         page = activePage,
         onDismiss = onDismiss,
         onBack = if (activePage == MODEL_EDITOR_OVERRIDE_PAGE) closeOverride else null,
+        hasUnsavedChanges = if (activePage == MODEL_EDITOR_OVERRIDE_PAGE) {
+            overrideDraft != initialOverride
+        } else {
+            bodyDrafts.hasErrors || modelDraft != initialModel ||
+                customContextLengthText != initialModel.contextLength.toString()
+        },
     ) { targetPage ->
         when (targetPage) {
             MODEL_EDITOR_ROOT_PAGE -> {
@@ -696,6 +688,7 @@ private fun ModelEditorSheet(
                 ) {
                     ModelSettingsForm(
                         model = modelDraft,
+                        bodyDrafts = bodyDrafts,
                         onModelChange = { updated ->
                             if (activePage == MODEL_EDITOR_ROOT_PAGE) {
                                 modelDraft = updated
@@ -810,6 +803,7 @@ private fun ModelFormTabBar(
 @Composable
 private fun ModelSettingsForm(
     model: Model,
+    bodyDrafts: CustomBodyDrafts,
     onModelChange: (Model) -> Unit,
     isEdit: Boolean,
     parentProvider: ProviderSetting?,
@@ -853,6 +847,7 @@ private fun ModelSettingsForm(
                 CardGroup {
                     formItem {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             value = model.modelId,
                             onValueChange = {
                                 if (!isEdit) {
@@ -872,6 +867,7 @@ private fun ModelSettingsForm(
 
                     formItem {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             value = model.displayName,
                             onValueChange = {
                                 onModelChange(model.copy(displayName = it))
@@ -984,6 +980,7 @@ private fun ModelSettingsForm(
 
                 CustomBodies(
                     customBodies = model.customBodies,
+                    drafts = bodyDrafts,
                     onUpdate = { bodies ->
                         onModelChange(model.copy(customBodies = bodies))
                     },
@@ -1435,6 +1432,7 @@ private fun ModelContextLengthSelector(
         }
         AnimatedVisibility(visible = isCustom) {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = customText,
                 onValueChange = { value ->
                     val filtered = value.filter { it.isDigit() }
@@ -1557,6 +1555,7 @@ private fun ModelCard(
             onDelete()
         },
         onDismiss = { showDeleteDialog = false },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, model.displayName))
     }

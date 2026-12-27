@@ -45,8 +45,6 @@ fun ChatMessageCopySheet(
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
-        sheetGesturesEnabled = false,
-        dragHandle = null,
     ) {
         Column(
             modifier = Modifier

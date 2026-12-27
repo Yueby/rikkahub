@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.backup.tabs
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -109,6 +110,7 @@ fun WebDavTab(
                 headlineContent = { Text(stringResource(R.string.backup_page_webdav_server_address)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                     value = webDavConfig.url,
                     onValueChange = { updateWebDavConfig(webDavConfig.copy(url = it.trim())) },
@@ -120,6 +122,7 @@ fun WebDavTab(
                 headlineContent = { Text(stringResource(R.string.backup_page_username)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                     value = webDavConfig.username,
                     onValueChange = { updateWebDavConfig(webDavConfig.copy(username = it.trim())) },
@@ -131,6 +134,7 @@ fun WebDavTab(
             ) {
                 var passwordVisible by remember { mutableStateOf(false) }
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                     value = webDavConfig.password,
                     onValueChange = { updateWebDavConfig(webDavConfig.copy(password = it.trim())) },
@@ -152,6 +156,7 @@ fun WebDavTab(
                 headlineContent = { Text(stringResource(R.string.backup_page_path)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                     value = webDavConfig.path,
                     onValueChange = { updateWebDavConfig(webDavConfig.copy(path = it.trim())) },

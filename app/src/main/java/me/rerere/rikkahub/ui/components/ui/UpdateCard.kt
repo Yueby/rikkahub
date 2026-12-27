@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
@@ -63,6 +62,7 @@ import me.rerere.rikkahub.utils.Version
 import me.rerere.rikkahub.utils.formatAssetSize
 import me.rerere.rikkahub.utils.matchesDownload
 import me.rerere.rikkahub.utils.onError
+import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.rikkahub.utils.onSuccess
 import me.rerere.rikkahub.utils.toLocalDateTime
 import me.rerere.ui.toast.ToastType
@@ -200,51 +200,40 @@ fun AppUpdatePromptHost(
     }
 
     pendingPrompt?.let { candidate ->
-        AlertDialog(
-            onDismissRequest = { if (!refreshing) pendingPrompt = null },
-            title = { Text(stringResource(R.string.ex_update_new_version, candidate.version)) },
-            text = {
-                Text(stringResource(R.string.ex_update_new_version_description, BuildConfig.VERSION_NAME))
-            },
-            confirmButton = {
-                Button(
-                    enabled = !refreshing,
-                    onClick = {
-                        refreshing = true
-                        scope.launch {
-                            try {
-                                when (val result = updateChecker.checkNow(context)) {
-                                    is ManualUpdateCheckResult.UpdateAvailable -> {
-                                        pendingPrompt = null
-                                        activeRelease = result.info
-                                    }
-                                    is ManualUpdateCheckResult.UpToDate -> {
-                                        pendingPrompt = null
-                                        toaster.show(context.getString(R.string.ex_update_up_to_date), type = ToastType.Info)
-                                    }
-                                    is ManualUpdateCheckResult.Failed -> {
-                                        pendingPrompt = null
-                                        activeRelease = candidate
-                                    }
-                                }
-                            } finally {
-                                refreshing = false
+        RikkaConfirmDialog(
+            show = true,
+            title = stringResource(R.string.ex_update_new_version, candidate.version),
+            confirmText = if (refreshing) stringResource(R.string.ex_update_fetching) else stringResource(R.string.ex_update_view),
+            dismissText = stringResource(R.string.ex_update_later),
+            onConfirm = {
+                refreshing = true
+                scope.launch {
+                    try {
+                        when (val result = updateChecker.checkNow(context)) {
+                            is ManualUpdateCheckResult.UpdateAvailable -> {
+                                pendingPrompt = null
+                                activeRelease = result.info
+                            }
+                            is ManualUpdateCheckResult.UpToDate -> {
+                                pendingPrompt = null
+                                toaster.show(context.getString(R.string.ex_update_up_to_date), type = ToastType.Info)
+                            }
+                            is ManualUpdateCheckResult.Failed -> {
+                                pendingPrompt = null
+                                activeRelease = candidate
                             }
                         }
-                    },
-                ) {
-                    Text(if (refreshing) stringResource(R.string.ex_update_fetching) else stringResource(R.string.ex_update_view))
+                    } finally {
+                        refreshing = false
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(
-                    enabled = !refreshing,
-                    onClick = { pendingPrompt = null },
-                ) {
-                    Text(stringResource(R.string.ex_update_later))
-                }
-            },
-        )
+            onDismiss = { pendingPrompt = null },
+            confirmEnabled = !refreshing,
+            dismissEnabled = !refreshing,
+        ) {
+            Text(stringResource(R.string.ex_update_new_version_description, BuildConfig.VERSION_NAME))
+        }
     }
 
     activeRelease?.let { info ->

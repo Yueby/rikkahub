@@ -80,6 +80,8 @@ import me.rerere.rikkahub.enhancement.cards.HtmlCardSplitter
 import me.rerere.rikkahub.enhancement.cards.LocalCardRuntime
 import me.rerere.rikkahub.enhancement.cards.MessagePiece
 import me.rerere.rikkahub.enhancement.highlight.MarkdownTextHighlighter
+import me.rerere.rikkahub.enhancement.highlight.forBubble
+import me.rerere.rikkahub.enhancement.highlight.readableHighlightColor
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
@@ -175,6 +177,7 @@ fun MarkdownBlock(
     cardMessageDepth: Int = 0,
     enableTextHighlight: Boolean = false,
     cardPieces: List<MessagePiece>? = null,
+    bubbleBackground: Color? = null,
 ) {
     val displaySetting = LocalSettings.current.displaySetting
     val toaster = if (LocalInspectionMode.current) null else LocalToaster.current
@@ -182,13 +185,19 @@ fun MarkdownBlock(
         toaster?.show(message, type = ToastType.Error)
     }
     val enableLatexRendering = displaySetting.enableLatexRendering
-    val textHighlightConfig = displaySetting.textHighlightConfig
+    val config = displaySetting.textHighlightConfig
     val isDark = LocalDarkMode.current
-    val useSemanticHighlight = enableTextHighlight && textHighlightConfig.enabled
+    val useSemanticHighlight = enableTextHighlight && config.enabled
+    val textHighlightConfig = remember(config, useSemanticHighlight, bubbleBackground, isDark) {
+        if (useSemanticHighlight && bubbleBackground != null) config.forBubble(bubbleBackground, isDark) else config
+    }
     val enableQuoteHighlight = displaySetting.enableQuoteHighlight && !useSemanticHighlight
     val fontSize = LocalTextStyle.current.merge(style).fontSize
     val density = LocalDensity.current
-    val quoteColor = MaterialTheme.colorScheme.tertiary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val quoteColor = remember(tertiary, enableQuoteHighlight, bubbleBackground) {
+        if (enableQuoteHighlight && bubbleBackground != null) readableHighlightColor(tertiary, bubbleBackground) else tertiary
+    }
     val defaultTheme = MaterialMarkdownDefaults.theme(style)
     val theme = remember(defaultTheme, fontSize, density, enableQuoteHighlight, quoteColor) {
         defaultTheme.copy(

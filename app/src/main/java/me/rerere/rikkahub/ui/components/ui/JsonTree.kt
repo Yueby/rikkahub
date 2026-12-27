@@ -27,7 +27,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonArray
@@ -43,6 +42,8 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
+import me.rerere.ui.theme.SemanticColors
+import me.rerere.ui.theme.semanticColors
 
 @Composable
 fun JsonTree(
@@ -53,7 +54,7 @@ fun JsonTree(
     var selectedString by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = modifier.horizontalScroll(rememberScrollState())) {
-        JsonNode(
+        MaterialTheme.semanticColors.JsonNode(
             element = json,
             key = null,
             depth = 0,
@@ -84,7 +85,7 @@ fun JsonTree(
 }
 
 @Composable
-private fun JsonNode(
+private fun SemanticColors.JsonNode(
     element: JsonElement,
     key: String?,
     depth: Int,
@@ -100,7 +101,7 @@ private fun JsonNode(
 }
 
 @Composable
-private fun JsonObjectNode(
+private fun SemanticColors.JsonObjectNode(
     obj: JsonObject,
     key: String?,
     depth: Int,
@@ -164,7 +165,7 @@ private fun JsonObjectNode(
 }
 
 @Composable
-private fun JsonArrayNode(
+private fun SemanticColors.JsonArrayNode(
     array: JsonArray,
     key: String?,
     depth: Int,
@@ -227,7 +228,7 @@ private fun JsonArrayNode(
 }
 
 @Composable
-private fun JsonPrimitiveNode(
+private fun SemanticColors.JsonPrimitiveNode(
     primitive: JsonPrimitive,
     key: String?,
     depth: Int,
@@ -251,7 +252,7 @@ private fun JsonPrimitiveNode(
 }
 
 @Composable
-private fun JsonNullNode(
+private fun SemanticColors.JsonNullNode(
     key: String?,
     depth: Int
 ) {
@@ -266,7 +267,7 @@ private fun JsonNullNode(
         Text(
             text = "null",
             fontFamily = JetbrainsMono,
-            color = MaterialTheme.colorScheme.outline
+            color = muted
         )
     }
 }
@@ -276,12 +277,12 @@ private fun KeyText(key: String) {
     Text(
         text = "\"$key\"",
         fontFamily = JetbrainsMono,
-        color = MaterialTheme.colorScheme.primary
+        color = MaterialTheme.colorScheme.onSurface
     )
 }
 
 @Composable
-private fun ValueText(primitive: JsonPrimitive, onClick: (() -> Unit)? = null) {
+private fun SemanticColors.ValueText(primitive: JsonPrimitive, onClick: (() -> Unit)? = null) {
     val (text, color) = when {
         primitive.isString -> {
             val content = (primitive.contentOrNull ?: "")
@@ -289,19 +290,19 @@ private fun ValueText(primitive: JsonPrimitive, onClick: (() -> Unit)? = null) {
                 .replace("\n", "\\n")
                 .replace("\r", "\\r")
                 .replace("\t", "\\t")
-            "\"$content\"" to Color(0xFF6A8759)
+            "\"$content\"" to success.foreground
         }
 
         primitive.booleanOrNull != null -> {
-            primitive.content to Color(0xFFCC7832)
+            primitive.content to warning.foreground
         }
 
         primitive.longOrNull != null || primitive.doubleOrNull != null -> {
-            primitive.content to Color(0xFF6897BB)
+            primitive.content to info.foreground
         }
 
         else -> {
-            primitive.content to MaterialTheme.colorScheme.onSurface
+            primitive.content to muted
         }
     }
 

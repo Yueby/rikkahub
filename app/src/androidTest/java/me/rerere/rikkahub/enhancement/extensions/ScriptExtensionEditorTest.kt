@@ -8,13 +8,18 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.components.ui.ExportAction
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.ui.toast.rememberToasterState
 import org.junit.Assert.assertEquals
@@ -97,6 +102,35 @@ class ScriptExtensionEditorTest {
         }
         assertTrue(conflict.exceptionOrNull() is IllegalArgumentException)
         assertEquals(updated, runBlocking { repository.listInstalled().single() })
+    }
+
+    @Test
+    fun exportSheetOffersCancelDuringPreparationOnly() {
+        val action = mutableStateOf<ExportAction?>(ExportAction.SAVE)
+        var cancellations = 0
+        val controller = ScriptExtensionExportController(
+            onRequestSave = { _, _, _ -> error("Unexpected save") },
+            onRequestShare = { _, _, _ -> error("Unexpected share") },
+            onCancelPreparation = {
+                cancellations++
+                action.value = null
+            },
+            isBusyProvider = { true },
+            activeActionProvider = { action.value },
+        )
+        compose.setContent {
+            ScriptExtensionExportSheet(
+                extension = InstalledExtension(manifest, true, "source", 1L),
+                hasUnsavedBasicInfo = false,
+                hasUnsavedCode = false,
+                controller = controller,
+                onDismiss = { error("The format selection should stay open") },
+            )
+        }
+        val cancel = compose.onNodeWithText(compose.activity.getString(R.string.cancel))
+        cancel.performClick()
+        cancel.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, cancellations) }
     }
 
     @Test

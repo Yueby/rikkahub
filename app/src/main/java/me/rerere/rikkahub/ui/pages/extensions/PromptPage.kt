@@ -90,7 +90,6 @@ import me.rerere.hugeicons.stroke.Pin
 import me.rerere.hugeicons.stroke.PinOff
 import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Search01
-import me.rerere.hugeicons.stroke.Share03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.transformers.collectInjections
 import me.rerere.rikkahub.data.export.LorebookSerializer
@@ -109,7 +108,6 @@ import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.EditorPage
 import me.rerere.rikkahub.ui.components.ui.EditorSheet
-import me.rerere.rikkahub.ui.components.ui.ExportDialog
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.PagerTab
@@ -117,9 +115,11 @@ import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
+import me.rerere.rikkahub.ui.components.ui.jsonExportItemActions
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.hooks.ExporterState
 import me.rerere.rikkahub.ui.hooks.rememberExporter
 import me.rerere.rikkahub.ui.hooks.rememberImporter
 import me.rerere.rikkahub.ui.hooks.useEditState
@@ -147,6 +147,8 @@ fun PromptPage(vm: PromptVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val pagerState = rememberPagerState { PromptTab.entries.size }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val modeInjectionExporter = rememberExporter(ModeInjectionSerializer)
+    val lorebookExporter = rememberExporter(LorebookSerializer)
 
     Scaffold(
         topBar = {
@@ -181,11 +183,13 @@ fun PromptPage(vm: PromptVM = koinViewModel()) {
                 when (PromptTab.entries[page]) {
                     PromptTab.MODE_INJECTIONS -> ModeInjectionTab(
                         modeInjections = settings.modeInjections,
+                        exporter = modeInjectionExporter,
                         onUpdate = { vm.updateSettings { latest -> latest.copy(modeInjections = it) } }
                     )
 
                     PromptTab.LOREBOOKS -> LorebookTab(
                         lorebooks = settings.lorebooks,
+                        exporter = lorebookExporter,
                         onUpdate = { vm.updateSettings { latest -> latest.copy(lorebooks = it) } }
                     )
                 }
@@ -195,8 +199,24 @@ fun PromptPage(vm: PromptVM = koinViewModel()) {
 }
 
 @Composable
+private fun <T> promptItemActions(
+    data: T,
+    exporter: ExporterState<T>,
+    onDelete: () -> Unit,
+): List<ItemAction> = jsonExportItemActions(
+    data = data,
+    exporter = exporter,
+) + ItemAction(
+    text = stringResource(R.string.prompt_page_delete),
+    icon = HugeIcons.Delete01,
+    destructive = true,
+    onClick = onDelete,
+)
+
+@Composable
 private fun ModeInjectionTab(
     modeInjections: List<PromptInjection.ModeInjection>,
+    exporter: ExporterState<PromptInjection.ModeInjection>,
     onUpdate: (List<PromptInjection.ModeInjection>) -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
@@ -255,6 +275,7 @@ private fun ModeInjectionTab(
                     ) { isDragging ->
                         ModeInjectionCard(
                             injection = injection,
+                            exporter = exporter,
                             modifier = longPressReorder(isDragging),
                             onEdit = { editState.open(injection) },
                             onDelete = { onUpdate(modeInjections - injection) }
@@ -308,13 +329,12 @@ private fun ModeInjectionTab(
 @Composable
 private fun ModeInjectionCard(
     injection: PromptInjection.ModeInjection,
+    exporter: ExporterState<PromptInjection.ModeInjection>,
     modifier: Modifier = Modifier,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    var showExportDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
-    val exporter = rememberExporter(injection, ModeInjectionSerializer)
 
     Card(
         onClick = onEdit,
@@ -372,18 +392,10 @@ private fun ModeInjectionCard(
                 }
             }
             ItemActionMenu(
-                actions = listOf(
-                    ItemAction(
-                        text = stringResource(R.string.export_title),
-                        icon = HugeIcons.Share03,
-                        onClick = { showExportDialog = true },
-                    ),
-                    ItemAction(
-                        text = stringResource(R.string.prompt_page_delete),
-                        icon = HugeIcons.Delete01,
-                        destructive = true,
-                        onClick = { showDeleteDialog = true },
-                    ),
+                actions = promptItemActions(
+                    data = injection,
+                    exporter = exporter,
+                    onDelete = { showDeleteDialog = true },
                 )
             )
         }
@@ -399,15 +411,9 @@ private fun ModeInjectionCard(
             onDelete()
         },
         onDismiss = { showDeleteDialog = false },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, injection.name))
-    }
-
-    if (showExportDialog) {
-        ExportDialog(
-            exporter = exporter,
-            onDismiss = { showExportDialog = false }
-        )
     }
 }
 
@@ -419,12 +425,16 @@ private fun ModeInjectionEditSheet(
     onEdit: (PromptInjection.ModeInjection) -> Unit
 ) {
     val scrollState = rememberScrollState()
+    val initialInjection = remember(injection.id) { injection }
     var priorityText by remember(injection.id) { mutableStateOf(injection.priority.toString()) }
     var injectDepthText by remember(injection.id) { mutableStateOf(injection.injectDepth.toString()) }
 
     EditorSheet(
         page = 0,
         onDismiss = onDismiss,
+        hasUnsavedChanges = injection != initialInjection ||
+            priorityText != initialInjection.priority.toString() ||
+            injectDepthText != initialInjection.injectDepth.toString(),
     ) {
         EditorPage(
             title = stringResource(R.string.prompt_page_edit_mode_injection),
@@ -435,6 +445,7 @@ private fun ModeInjectionEditSheet(
             scrollState = scrollState,
         ) {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = injection.name,
                 onValueChange = { onEdit(injection.copy(name = it)) },
                 label = { Text(stringResource(R.string.prompt_page_name)) },
@@ -461,6 +472,7 @@ private fun ModeInjectionEditSheet(
 
                     AnimatedVisibility(visible = injection.position == InjectionPosition.AT_DEPTH) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             value = injectDepthText,
                             onValueChange = { text ->
                                 val parsed = text.toIntOrNull()
@@ -492,6 +504,7 @@ private fun ModeInjectionEditSheet(
 
                 formItem {
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = priorityText,
                         onValueChange = { text ->
                             val parsed = text.toIntOrNull()
@@ -509,6 +522,7 @@ private fun ModeInjectionEditSheet(
             }
 
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = injection.content,
                 onValueChange = { onEdit(injection.copy(content = it)) },
                 label = { Text(stringResource(R.string.prompt_page_injection_content)) },
@@ -582,6 +596,7 @@ private fun getRoleLabel(role: MessageRole): String = when (role) {
 @Composable
 private fun LorebookTab(
     lorebooks: List<Lorebook>,
+    exporter: ExporterState<Lorebook>,
     onUpdate: (List<Lorebook>) -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
@@ -640,6 +655,7 @@ private fun LorebookTab(
                     ) { isDragging ->
                         LorebookCard(
                             book = book,
+                            exporter = exporter,
                             modifier = longPressReorder(isDragging),
                             onEdit = { editState.open(book) },
                             onDelete = { onUpdate(lorebooks - book) }
@@ -693,13 +709,12 @@ private fun LorebookTab(
 @Composable
 private fun LorebookCard(
     book: Lorebook,
+    exporter: ExporterState<Lorebook>,
     modifier: Modifier = Modifier,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    var showExportDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
-    val exporter = rememberExporter(book, LorebookSerializer)
 
     Card(
         onClick = onEdit,
@@ -768,18 +783,10 @@ private fun LorebookCard(
                 }
             }
             ItemActionMenu(
-                actions = listOf(
-                    ItemAction(
-                        text = stringResource(R.string.export_title),
-                        icon = HugeIcons.Share03,
-                        onClick = { showExportDialog = true },
-                    ),
-                    ItemAction(
-                        text = stringResource(R.string.prompt_page_delete),
-                        icon = HugeIcons.Delete01,
-                        destructive = true,
-                        onClick = { showDeleteDialog = true },
-                    ),
+                actions = promptItemActions(
+                    data = book,
+                    exporter = exporter,
+                    onDelete = { showDeleteDialog = true },
                 )
             )
         }
@@ -795,15 +802,9 @@ private fun LorebookCard(
             onDelete()
         },
         onDismiss = { showDeleteDialog = false },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, book.name))
-    }
-
-    if (showExportDialog) {
-        ExportDialog(
-            exporter = exporter,
-            onDismiss = { showExportDialog = false }
-        )
     }
 }
 
@@ -898,6 +899,7 @@ private fun LorebookSimulatorPane(
         scrollState = scrollState,
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = sample,
             onValueChange = onSampleChange,
             label = { Text(stringResource(R.string.prompt_page_lorebook_sample)) },
@@ -992,20 +994,33 @@ private enum class LorebookSheetDestination {
     SIMULATOR,
 }
 
-private data class LorebookEntrySession(
+private class LorebookEntrySession(
     val sessionKey: Int,
-    val entry: PromptInjection.RegexInjection,
+    private val initialEntry: PromptInjection.RegexInjection,
     val isNew: Boolean,
-)
+) {
+    var entry by mutableStateOf(initialEntry)
+    var newKeyword by mutableStateOf("")
+    var priorityText by mutableStateOf(initialEntry.priority.toString())
+    var injectDepthText by mutableStateOf(initialEntry.injectDepth.toString())
+    var scanDepthText by mutableStateOf(initialEntry.scanDepth.toString())
+
+    val hasUnsavedChanges: Boolean
+        get() = entry != initialEntry || newKeyword.isNotEmpty() ||
+            priorityText != initialEntry.priority.toString() ||
+            injectDepthText != initialEntry.injectDepth.toString() ||
+            scanDepthText != initialEntry.scanDepth.toString()
+}
 
 @Composable
-private fun LorebookEditSheet(
+internal fun LorebookEditSheet(
     book: Lorebook,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
     onEdit: (Lorebook) -> Unit
 ) {
     val copyNameFormat = stringResource(R.string.prompt_page_entry_copy_name_format)
+    val initialBook = remember(book.id) { book }
     val latestBook by rememberUpdatedState(book)
 
     // 滚动、搜索、筛选和模拟输入状态提升在 EditorSheet 之外，切到子页再返回时完整保留
@@ -1030,7 +1045,7 @@ private fun LorebookEditSheet(
         nextSessionKey += 1
         entrySession = LorebookEntrySession(
             sessionKey = nextSessionKey,
-            entry = entry,
+            initialEntry = entry,
             isNew = isNew,
         )
         currentPage = LorebookSheetDestination.ENTRY
@@ -1126,6 +1141,11 @@ private fun LorebookEditSheet(
     EditorSheet(
         page = currentPage,
         onDismiss = onDismiss,
+        hasUnsavedChanges = when (currentPage) {
+            LorebookSheetDestination.BOOK -> book != initialBook
+            LorebookSheetDestination.ENTRY -> entrySession?.hasUnsavedChanges == true
+            LorebookSheetDestination.SIMULATOR -> false
+        },
         onBack = if (currentPage != LorebookSheetDestination.BOOK) {
             { closeChildPage() }
         } else {
@@ -1150,6 +1170,7 @@ private fun LorebookEditSheet(
                 scrollState = bookScrollState,
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = book.name,
                     onValueChange = { onEdit(book.copy(name = it)) },
                     label = { Text(stringResource(R.string.prompt_page_name)) },
@@ -1158,6 +1179,7 @@ private fun LorebookEditSheet(
                 )
 
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = book.description,
                     onValueChange = { onEdit(book.copy(description = it)) },
                     label = { Text(stringResource(R.string.prompt_page_description)) },
@@ -1297,10 +1319,8 @@ private fun LorebookEditSheet(
                             session = session,
                             bookName = book.name,
                             onEdit = { updated ->
-                                if (currentPage == LorebookSheetDestination.ENTRY) {
-                                    entrySession?.takeIf { it.sessionKey == session.sessionKey }?.let { current ->
-                                        entrySession = current.copy(entry = updated)
-                                    }
+                                if (currentPage == LorebookSheetDestination.ENTRY && entrySession === session) {
+                                    session.entry = updated
                                 }
                             },
                             onBack = { closeChildPage() },
@@ -1428,19 +1448,15 @@ private fun LorebookEntryEditorPane(
 ) {
     val entry = session.entry
     val scrollState = rememberScrollState()
-    var newKeyword by remember(session.sessionKey) { mutableStateOf("") }
-    var priorityText by remember(session.sessionKey) { mutableStateOf(entry.priority.toString()) }
-    var injectDepthText by remember(session.sessionKey) { mutableStateOf(entry.injectDepth.toString()) }
-    var scanDepthText by remember(session.sessionKey) { mutableStateOf(entry.scanDepth.toString()) }
     val canSave = entry.keywords.isNotEmpty() || entry.constantActive
 
     fun addKeyword() {
-        val trimmed = newKeyword.trim()
+        val trimmed = session.newKeyword.trim()
         if (trimmed.isNotEmpty()) {
             if (trimmed !in entry.keywords) {
                 onEdit(entry.copy(keywords = entry.keywords + trimmed))
             }
-            newKeyword = ""
+            session.newKeyword = ""
         }
     }
 
@@ -1458,6 +1474,7 @@ private fun LorebookEntryEditorPane(
         scrollState = scrollState,
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = entry.name,
             onValueChange = { onEdit(entry.copy(name = it)) },
             label = { Text(stringResource(R.string.prompt_page_name)) },
@@ -1507,8 +1524,9 @@ private fun LorebookEntryEditorPane(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedTextField(
-                        value = newKeyword,
-                        onValueChange = { newKeyword = it },
+                        shape = MaterialTheme.shapes.medium,
+                        value = session.newKeyword,
+                        onValueChange = { session.newKeyword = it },
                         label = { Text(stringResource(R.string.prompt_page_new_keyword)) },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
@@ -1517,7 +1535,7 @@ private fun LorebookEntryEditorPane(
                     )
                     FilledTonalIconButton(
                         onClick = { addKeyword() },
-                        enabled = newKeyword.isNotBlank(),
+                        enabled = session.newKeyword.isNotBlank(),
                         shapes = IconButtonDefaults.shapes(),
                     ) {
                         Icon(HugeIcons.Add01, stringResource(R.string.prompt_page_add))
@@ -1546,11 +1564,12 @@ private fun LorebookEntryEditorPane(
 
             formItem {
                 OutlinedTextField(
-                    value = scanDepthText,
+                    shape = MaterialTheme.shapes.medium,
+                    value = session.scanDepthText,
                     onValueChange = { text ->
                         val parsed = text.toIntOrNull()
                         if (text.isEmpty() || (parsed != null && parsed >= 0)) {
-                            scanDepthText = text
+                            session.scanDepthText = text
                             parsed?.let { onEdit(entry.copy(scanDepth = it.coerceAtLeast(0))) }
                         }
                     },
@@ -1573,11 +1592,12 @@ private fun LorebookEntryEditorPane(
 
                 AnimatedVisibility(visible = entry.position == InjectionPosition.AT_DEPTH) {
                     OutlinedTextField(
-                        value = injectDepthText,
+                        shape = MaterialTheme.shapes.medium,
+                        value = session.injectDepthText,
                         onValueChange = { text ->
                             val parsed = text.toIntOrNull()
                             if (text.isEmpty() || (parsed != null && parsed >= 0)) {
-                                injectDepthText = text
+                                session.injectDepthText = text
                                 parsed?.let { onEdit(entry.copy(injectDepth = it)) }
                             }
                         },
@@ -1604,11 +1624,12 @@ private fun LorebookEntryEditorPane(
 
             formItem {
                 OutlinedTextField(
-                    value = priorityText,
+                    shape = MaterialTheme.shapes.medium,
+                    value = session.priorityText,
                     onValueChange = { text ->
                         val parsed = text.toIntOrNull()
                         if (text.isEmpty() || text == "-" || parsed != null) {
-                            priorityText = text
+                            session.priorityText = text
                             parsed?.let { onEdit(entry.copy(priority = it)) }
                         }
                     },
@@ -1621,6 +1642,7 @@ private fun LorebookEntryEditorPane(
         }
 
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = entry.content,
             onValueChange = { onEdit(entry.copy(content = it)) },
             label = { Text(stringResource(R.string.prompt_page_injection_content)) },

@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -31,7 +30,6 @@ import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +58,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.theme.ColorMode
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
+import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
@@ -102,35 +101,23 @@ fun WorkspaceTerminalPage(id: String) {
 
         val pendingCloseTab = terminalState.tabs.firstOrNull { it.id == pendingCloseTabId }
         if (pendingCloseTab != null) {
-            AlertDialog(
-                onDismissRequest = { pendingCloseTabId = null },
-                title = {
-                    Text(
-                        stringResource(
-                            R.string.workspace_terminal_close_confirm_title,
-                            pendingCloseTab.number,
-                        ),
-                    )
+            RikkaConfirmDialog(
+                show = true,
+                title = stringResource(
+                    R.string.workspace_terminal_close_confirm_title,
+                    pendingCloseTab.number,
+                ),
+                confirmText = stringResource(R.string.workspace_terminal_close),
+                dismissText = stringResource(R.string.common_cancel),
+                onConfirm = {
+                    root?.let { sessionManager.closeTab(it, pendingCloseTab.id) }
+                    pendingCloseTabId = null
                 },
-                text = {
-                    Text(stringResource(R.string.workspace_terminal_close_confirm_message))
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            root?.let { sessionManager.closeTab(it, pendingCloseTab.id) }
-                            pendingCloseTabId = null
-                        },
-                    ) {
-                        Text(stringResource(R.string.workspace_terminal_close))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { pendingCloseTabId = null }) {
-                        Text(stringResource(R.string.common_cancel))
-                    }
-                },
-            )
+                onDismiss = { pendingCloseTabId = null },
+                destructive = true,
+            ) {
+                Text(stringResource(R.string.workspace_terminal_close_confirm_message))
+            }
         }
     }
 }

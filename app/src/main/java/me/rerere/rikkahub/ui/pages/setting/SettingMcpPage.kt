@@ -9,11 +9,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,10 +27,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -40,7 +36,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +72,8 @@ import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpStatus
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.Tag
@@ -111,7 +108,7 @@ fun SettingMcpPage(vm: SettingVM = koinViewModel()) {
                             showImportDialog = true
                         }
                     ) {
-                        Icon(HugeIcons.FileImport, null)
+                        Icon(HugeIcons.FileImport, stringResource(R.string.setting_mcp_page_import_title))
                     }
                     IconButton(
                         onClick = {
@@ -123,7 +120,7 @@ fun SettingMcpPage(vm: SettingVM = koinViewModel()) {
                             navController.navigate(Screen.SettingMcpDetail(serverId = config.id.toString()))
                         }
                     ) {
-                        Icon(HugeIcons.Add01, null)
+                        Icon(HugeIcons.Add01, stringResource(R.string.add))
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -420,6 +417,7 @@ private fun McpServerItem(
             onDelete()
         },
         onDismiss = { showDeleteDialog = false },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, item.commonOptions.name))
     }
@@ -444,7 +442,7 @@ private fun parseMcpServersFromJson(json: String): List<McpServerConfig> {
 }
 
 @Composable
-private fun McpImportModal(
+internal fun McpImportModal(
     onDismiss: () -> Unit,
     onImport: (List<McpServerConfig>) -> Unit,
 ) {
@@ -453,61 +451,49 @@ private fun McpImportModal(
     val noValidConfigMsg = stringResource(R.string.setting_mcp_page_import_no_valid_config)
     val parseErrorMsg = stringResource(R.string.setting_mcp_page_import_parse_error)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
+        hasUnsavedChanges = jsonText.isNotEmpty(),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.7f)
-                .padding(16.dp)
-                .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        EditorPage(
+            title = stringResource(R.string.setting_mcp_page_import_title),
+            onCancel = onDismiss,
+            onConfirm = {
+                try {
+                    val configs = parseMcpServersFromJson(jsonText.trim())
+                    if (configs.isEmpty()) {
+                        errorMessage = noValidConfigMsg
+                    } else {
+                        onImport(configs)
+                    }
+                } catch (e: Exception) {
+                    errorMessage = parseErrorMsg.format(e.message ?: "")
+                }
+            },
+            confirmEnabled = jsonText.isNotBlank(),
+            confirmText = stringResource(R.string.setting_mcp_page_import_confirm),
+            cancelText = stringResource(R.string.cancel),
         ) {
-            Text(stringResource(R.string.setting_mcp_page_import_title), style = MaterialTheme.typography.titleLarge)
             Text(
-                stringResource(R.string.setting_mcp_page_import_desc),
+                text = stringResource(R.string.setting_mcp_page_import_desc),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = jsonText,
                 onValueChange = {
                     jsonText = it
                     errorMessage = null
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 6,
+                maxLines = 12,
                 placeholder = { Text("{ \"mcpServers\": { ... } }") },
                 isError = errorMessage != null,
-                supportingText = errorMessage?.let { msg -> { Text(msg, color = MaterialTheme.colorScheme.error) } }
+                supportingText = errorMessage?.let { msg -> { Text(msg, color = MaterialTheme.colorScheme.error) } },
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-            ) {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.cancel))
-                }
-                Button(
-                    onClick = {
-                        try {
-                            val configs = parseMcpServersFromJson(jsonText.trim())
-                            if (configs.isEmpty()) {
-                                errorMessage = noValidConfigMsg
-                            } else {
-                                onImport(configs)
-                            }
-                        } catch (e: Exception) {
-                            errorMessage = parseErrorMsg.format(e.message ?: "")
-                        }
-                    }
-                ) {
-                    Text(stringResource(R.string.setting_mcp_page_import_confirm))
-                }
-            }
         }
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,15 +22,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -43,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
@@ -68,71 +72,72 @@ fun LanguageSelectionDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 标题
             Text(
                 text = stringResource(R.string.translation_language_selection_title),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.fillMaxWidth()
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
             )
 
             // 语言列表
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                contentPadding = PaddingValues(bottom = 16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                items(TranslationLanguages) { language ->
-                    Card(
+                itemsIndexed(
+                    items = TranslationLanguages,
+                    key = { _, language -> language.toLanguageTag() },
+                ) { index, language ->
+                    SegmentedListItem(
                         onClick = {
                             onLanguageSelected(language)
                         },
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier
-                                .padding(16.dp)
-                                .fillMaxWidth()
-                        ) {
+                        shapes = ListItemDefaults.segmentedShapes(
+                            index = index,
+                            count = TranslationLanguages.size,
+                        ),
+                        leadingContent = {
                             Icon(
                                 imageVector = HugeIcons.LanguageCircle,
                                 contentDescription = null,
                                 modifier = Modifier.size(24.dp)
                             )
-                            Text(
-                                text = translationLanguageName(language),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
+                        },
+                    ) {
+                        Text(
+                            text = translationLanguageName(language),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 
-                item {
-                    Card(
+                item(key = "clear_translation") {
+                    SegmentedListItem(
                         onClick = {
                             onClearTranslation()
                         },
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier
-                                .padding(16.dp)
-                                .fillMaxWidth()
-                        ) {
+                        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+                        modifier = Modifier.padding(top = 10.dp),
+                        leadingContent = {
                             Icon(
                                 imageVector = HugeIcons.Cancel01,
                                 contentDescription = null,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Text(
-                                text = stringResource(R.string.translation_clear),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.translation_clear),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }

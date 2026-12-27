@@ -132,7 +132,7 @@ fun ScriptExtensionsPage() {
     var isBusy by remember { mutableStateOf(false) }
     var addMenuExpanded by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
-    var showUrlImportDialog by remember { mutableStateOf(false) }
+    var showUrlImportSheet by remember { mutableStateOf(false) }
     var createSessionId by remember { mutableIntStateOf(0) }
     var showUpgradeDialog by remember { mutableStateOf(false) }
 
@@ -207,7 +207,7 @@ fun ScriptExtensionsPage() {
 
     val openUrlImport = {
         if (!isBusy) {
-            showUrlImportDialog = true
+            showUrlImportSheet = true
         }
     }
 
@@ -441,9 +441,9 @@ fun ScriptExtensionsPage() {
         }
     }
 
-    ExtensionUrlImportDialog(
-        show = showUrlImportDialog,
-        onDismiss = { showUrlImportDialog = false },
+    ExtensionUrlImportSheet(
+        show = showUrlImportSheet,
+        onDismiss = { showUrlImportSheet = false },
     )
 
     ConfirmSampleExtensionUpgrade(
@@ -513,6 +513,7 @@ internal fun ConfirmSampleExtensionUpgrade(show: Boolean, onConfirm: () -> Unit,
         dismissText = stringResource(R.string.ex_ext_cancel),
         onConfirm = onConfirm,
         onDismiss = onDismiss,
+        destructive = true,
     ) {
         Text(stringResource(R.string.ex_ext_update_sample_confirm, SampleRpgExtension.manifest.version))
     }
@@ -742,9 +743,8 @@ private fun CreateExtensionDialog(
     var rawId by remember { mutableStateOf("") }
     var rawName by remember { mutableStateOf("") }
     var rawDescription by remember { mutableStateOf("") }
-    var selectedCapabilities by remember {
-        mutableStateOf(setOf(ExtensionCapability.COMMANDS))
-    }
+    val initialCapabilities = remember { setOf(ExtensionCapability.COMMANDS) }
+    var selectedCapabilities by remember { mutableStateOf(initialCapabilities) }
     var enableKv by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
     var requestToken by remember { mutableIntStateOf(0) }
@@ -786,6 +786,8 @@ private fun CreateExtensionDialog(
         page = 0,
         onDismiss = handleDismiss,
         dismissEnabled = !busy,
+        hasUnsavedChanges = rawId.isNotEmpty() || rawName.isNotEmpty() || rawDescription.isNotEmpty() ||
+            selectedCapabilities != initialCapabilities || enableKv,
     ) {
         EditorPage(
             title = stringResource(R.string.ex_ext_new_title),
@@ -824,7 +826,7 @@ private fun CreateExtensionDialog(
                             }
                             Text(hint)
                         },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                     )
 
                     OutlinedTextField(
@@ -839,7 +841,7 @@ private fun CreateExtensionDialog(
                         placeholder = { Text(stringResource(R.string.ex_ext_name_example)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                     )
 
                     OutlinedTextField(
@@ -853,7 +855,7 @@ private fun CreateExtensionDialog(
                         label = { Text(stringResource(R.string.ex_ext_description_optional)) },
                         placeholder = { Text(stringResource(R.string.ex_ext_description_hint)) },
                         minLines = 2,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                     )
                 }
             }

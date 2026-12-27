@@ -104,7 +104,8 @@ fun ExtensionSelector(
             state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false),
+                .weight(1f, fill = false)
+                .animateSheetContentHeight(),
             verticalAlignment = Alignment.Top,
         ) { page ->
             val tab = ExtensionTab.entries[page]

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -26,16 +25,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -96,17 +91,19 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextSecrets
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.ActionMenuPopup
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.theme.semanticColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -438,65 +435,52 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                                 contentDescription = stringResource(R.string.more_options),
                             )
                         }
-                        DropdownMenuPopup(
+                        ActionMenuPopup(
                             expanded = moreMenuExpanded,
                             onDismissRequest = { moreMenuExpanded = false },
-                        ) {
-                            val hasUpdateUrl = manifest.updateUrl.isNotBlank()
-                            val primaryCount = if (hasUpdateUrl) 3 else 2
-                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 2)) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.ex_ext_export)) },
-                                    leadingIcon = { Icon(HugeIcons.FileExport, contentDescription = null) },
-                                    shape = MenuDefaults.itemShape(index = 0, count = primaryCount).shape,
-                                    enabled = !effectiveBusy,
-                                    onClick = {
-                                        moreMenuExpanded = false
-                                        showExportSheet = true
-                                    },
-                                )
-                                if (hasUpdateUrl) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.ex_ext_check_update)) },
-                                        leadingIcon = { Icon(HugeIcons.Refresh, contentDescription = null) },
-                                        shape = MenuDefaults.itemShape(index = 1, count = primaryCount).shape,
+                            actions = buildList {
+                                add(
+                                    ItemAction(
+                                        text = stringResource(R.string.ex_ext_export),
+                                        icon = HugeIcons.FileExport,
                                         enabled = !effectiveBusy,
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            checkUpdateFromUrl()
-                                        },
+                                        onClick = { showExportSheet = true },
+                                    ),
+                                )
+                                if (manifest.updateUrl.isNotBlank()) {
+                                    add(
+                                        ItemAction(
+                                            text = stringResource(R.string.ex_ext_check_update),
+                                            icon = HugeIcons.Refresh,
+                                            enabled = !effectiveBusy,
+                                            onClick = { checkUpdateFromUrl() },
+                                        ),
                                     )
                                 }
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.ex_ext_copy_debug_package)) },
-                                    leadingIcon = { Icon(HugeIcons.Copy01, contentDescription = null) },
-                                    shape = MenuDefaults.itemShape(index = primaryCount - 1, count = primaryCount).shape,
-                                    enabled = !effectiveBusy,
-                                    onClick = {
-                                        moreMenuExpanded = false
-                                        debugPrompt = buildExtensionDebugPrompt(extension, ExtensionLogStore.logsFor(extensionId))
-                                    },
-                                )
-                            }
-                            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 1, count = 2)) {
-                                val errorColor = MaterialTheme.colorScheme.error
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.ex_ext_delete_this)) },
-                                    leadingIcon = { Icon(HugeIcons.Delete01, contentDescription = null) },
-                                    shape = MenuDefaults.itemShape(index = 0, count = 1).shape,
-                                    colors = MenuDefaults.itemColors(
-                                        textColor = errorColor,
-                                        leadingIconColor = errorColor,
+                                add(
+                                    ItemAction(
+                                        text = stringResource(R.string.ex_ext_copy_debug_package),
+                                        icon = HugeIcons.Copy01,
+                                        enabled = !effectiveBusy,
+                                        onClick = {
+                                            debugPrompt = buildExtensionDebugPrompt(
+                                                extension,
+                                                ExtensionLogStore.logsFor(extensionId),
+                                            )
+                                        },
                                     ),
-                                    enabled = !effectiveBusy,
-                                    onClick = {
-                                        moreMenuExpanded = false
-                                        showDeleteDialog = true
-                                    },
                                 )
-                            }
-                        }
+                                add(
+                                    ItemAction(
+                                        text = stringResource(R.string.ex_ext_delete_this),
+                                        icon = HugeIcons.Delete01,
+                                        destructive = true,
+                                        enabled = !effectiveBusy,
+                                        onClick = { showDeleteDialog = true },
+                                    ),
+                                )
+                            },
+                        )
                     }
                 },
                 colors = CustomColors.topBarColors,
@@ -726,6 +710,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
             }
         },
         onDismiss = { showDeleteDialog = false },
+        destructive = true,
     ) {
         Text(
             text = stringResource(R.string.ex_ext_delete_detail_confirm, manifest.name),
@@ -766,6 +751,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
             }
         },
         onDismiss = { clearKvTarget = null },
+        destructive = true,
     ) {
         Text(
             text = if (kvTarget == "sessionKv") {
@@ -917,7 +903,7 @@ private fun ExtensionBasicInfoTab(
                         placeholder = { Text(stringResource(R.string.ex_ext_name_hint)) },
                         maxLines = 2,
                         isError = draft.name.isBlank(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                     )
 
                     OutlinedTextField(
@@ -929,7 +915,7 @@ private fun ExtensionBasicInfoTab(
                         placeholder = { Text(stringResource(R.string.ex_ext_detail_description_hint)) },
                         minLines = 2,
                         maxLines = 4,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                     )
 
                     Row(
@@ -948,7 +934,7 @@ private fun ExtensionBasicInfoTab(
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontFeatureSettings = "tnum",
                             ),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                         )
 
                         OutlinedTextField(
@@ -959,7 +945,7 @@ private fun ExtensionBasicInfoTab(
                             label = { Text(stringResource(R.string.ex_ext_author)) },
                             placeholder = { Text(stringResource(R.string.ex_ext_optional)) },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                         )
                     }
                 }
@@ -1058,7 +1044,7 @@ private fun ExtensionBasicInfoTab(
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             fontFamily = FontFamily.Monospace,
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                     )
                 }
             }
@@ -1119,7 +1105,7 @@ private fun ExtensionBasicInfoTab(
                                 .size(8.dp)
                                 .background(
                                     color = if (isDirty) {
-                                        MaterialTheme.extendColors.orange8
+                                        MaterialTheme.semanticColors.warning.foreground
                                     } else {
                                         MaterialTheme.colorScheme.primary
                                     },
@@ -1130,7 +1116,7 @@ private fun ExtensionBasicInfoTab(
                             text = if (isDirty) stringResource(R.string.ex_ext_unsaved) else stringResource(R.string.ex_ext_saved),
                             style = MaterialTheme.typography.labelLarge,
                             color = if (isDirty) {
-                                MaterialTheme.extendColors.orange8
+                                MaterialTheme.semanticColors.warning.foreground
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -1276,7 +1262,7 @@ private fun ExtensionCodeTab(
                             .size(8.dp)
                             .background(
                                 color = if (isModified) {
-                                    MaterialTheme.extendColors.orange8
+                                    MaterialTheme.semanticColors.warning.foreground
                                 } else {
                                     MaterialTheme.colorScheme.primary
                                 },
@@ -1287,7 +1273,7 @@ private fun ExtensionCodeTab(
                         text = if (isModified) stringResource(R.string.ex_ext_modified_unsaved) else stringResource(R.string.ex_ext_saved),
                         style = MaterialTheme.typography.labelLarge,
                         color = if (isModified) {
-                            MaterialTheme.extendColors.orange8
+                            MaterialTheme.semanticColors.warning.foreground
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },

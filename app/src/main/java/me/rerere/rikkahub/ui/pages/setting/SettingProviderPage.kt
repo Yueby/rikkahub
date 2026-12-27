@@ -260,6 +260,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.setting_provider_page_delete_dialog_text))
     }

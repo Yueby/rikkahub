@@ -17,18 +17,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,7 +42,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -60,6 +62,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -67,9 +71,11 @@ import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.ui.pages.backup.components.BackupDialog
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
+import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.utils.CrashHandler
+import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.android.ext.android.inject
 import java.io.File
 import java.time.LocalDateTime
@@ -319,27 +325,19 @@ class SafeModeActivity : ComponentActivity() {
                     }
                 }
 
-                if (showImportConfirm) {
-                    AlertDialog(
-                        onDismissRequest = { showImportConfirm = false },
-                        title = { Text(stringResource(R.string.backup_page_local_backup_import)) },
-                        text = { Text(stringResource(R.string.backup_page_import_overwrite_confirm)) },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    showImportConfirm = false
-                                    importLauncher.launch(arrayOf("application/zip"))
-                                }
-                            ) {
-                                Text(stringResource(R.string.confirm))
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showImportConfirm = false }) {
-                                Text(stringResource(R.string.cancel))
-                            }
-                        },
-                    )
+                RikkaConfirmDialog(
+                    show = showImportConfirm,
+                    title = stringResource(R.string.backup_page_local_backup_import),
+                    confirmText = stringResource(R.string.confirm),
+                    dismissText = stringResource(R.string.cancel),
+                    onConfirm = {
+                        showImportConfirm = false
+                        importLauncher.launch(arrayOf("application/zip"))
+                    },
+                    onDismiss = { showImportConfirm = false },
+                    destructive = true,
+                ) {
+                    Text(stringResource(R.string.backup_page_import_overwrite_confirm))
                 }
 
                 if (restoreStaged) {
@@ -347,36 +345,30 @@ class SafeModeActivity : ComponentActivity() {
                 }
 
                 pendingClearKey?.let { key ->
-                    AlertDialog(
-                        onDismissRequest = { pendingClearKey = null },
-                        title = { Text("Clear ${storedFieldLabel(key)}?") },
-                        text = {
-                            Text(
-                                "This data is large enough to make the app run out of memory. " +
-                                    "Clearing resets it to the default and cannot be undone."
-                            )
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    pendingClearKey = null
-                                    clearing = true
-                                    scope.launch {
-                                        try {
-                                            settingsStore.resetStoredField(key)
-                                        } finally {
-                                            clearing = false
-                                        }
-                                    }
+                    RikkaConfirmDialog(
+                        show = true,
+                        title = "Clear ${storedFieldLabel(key)}?",
+                        confirmText = "Clear",
+                        dismissText = "Cancel",
+                        onConfirm = {
+                            pendingClearKey = null
+                            clearing = true
+                            scope.launch {
+                                try {
+                                    settingsStore.resetStoredField(key)
+                                } finally {
+                                    clearing = false
                                 }
-                            ) {
-                                Text("Clear", color = MaterialTheme.colorScheme.error)
                             }
                         },
-                        dismissButton = {
-                            TextButton(onClick = { pendingClearKey = null }) { Text("Cancel") }
-                        },
-                    )
+                        onDismiss = { pendingClearKey = null },
+                        destructive = true,
+                    ) {
+                        Text(
+                            "This data is large enough to make the app run out of memory. " +
+                                "Clearing resets it to the default and cannot be undone."
+                        )
+                    }
                 }
 
                 if (showAssistantPicker) {
@@ -425,20 +417,19 @@ private fun AssistantPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.8f)
-                .padding(16.dp),
+                .maxHeightFraction(0.8f),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = stringResource(R.string.safe_mode_assistants),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 8.dp)
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 4.dp)
             )
 
             if (settings.assistantTags.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 8.dp)
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp)
                 ) {
                     items(settings.assistantTags, key = { it.id }) { tag ->
                         FilterChip(
@@ -457,35 +448,40 @@ private fun AssistantPickerSheet(
                 }
             }
 
+            val defaultAssistantName = stringResource(R.string.safe_mode_default_assistant)
             LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .selectableGroup(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
-                items(filteredAssistants, key = { it.id }) { assistant ->
+                itemsIndexed(filteredAssistants, key = { _, it -> it.id }) { index, assistant ->
                     val checked = assistant.id == settings.assistantId
-                    Card(
+                    SegmentedListItem(
+                        selected = checked,
                         onClick = {
                             scope.launch {
                                 sheetState.hide()
                                 onAssistantSelected(assistant.id)
                             }
                         },
-                        modifier = Modifier.animateItem(),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (checked) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surface,
-                            contentColor = if (checked) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurface,
+                        shapes = ListItemDefaults.segmentedShapes(
+                            index = index,
+                            count = filteredAssistants.size,
                         ),
+                        modifier = Modifier.animateItem(),
+                        trailingContent = if (checked) {
+                            {
+                                Icon(
+                                    imageVector = HugeIcons.Tick02,
+                                    contentDescription = null,
+                                )
+                            }
+                        } else null,
                     ) {
-                        Text(
-                            text = assistant.name.ifEmpty { stringResource(R.string.safe_mode_default_assistant) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
+                        Text(text = assistant.name.ifEmpty { defaultAssistantName })
                     }
                 }
             }

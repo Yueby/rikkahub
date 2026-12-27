@@ -77,6 +77,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.EditorPage
 import me.rerere.rikkahub.ui.components.ui.EditorSheet
+import me.rerere.rikkahub.ui.components.ui.LocalEditorPageConfirm
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.Tag
@@ -267,6 +268,7 @@ fun SkillsPage() {
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.skills_page_delete_message, deleteTarget?.name ?: ""))
     }
@@ -281,6 +283,7 @@ fun SkillsPage() {
             invalidDeleteTarget = null
         },
         onDismiss = { invalidDeleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.skills_page_delete_dir_message, invalidDeleteTarget?.dirName.orEmpty()))
     }
@@ -464,7 +467,11 @@ internal fun SkillImportSheet(
         onDismiss = handleDismiss,
         dismissEnabled = !submitting,
         onBack = if (currentPage != SKILL_SHEET_PAGE_SOURCE) handleBackToSource else null,
-        swipeToDismiss = currentPage == SKILL_SHEET_PAGE_SOURCE,
+        hasUnsavedChanges = when (currentPage) {
+            SKILL_SHEET_PAGE_MANUAL -> manualContent.isNotEmpty()
+            SKILL_SHEET_PAGE_GITHUB -> githubUrl.isNotEmpty()
+            else -> false
+        },
     ) { targetPage ->
         when (targetPage) {
             SKILL_SHEET_PAGE_SOURCE -> {
@@ -658,7 +665,7 @@ private fun AddSkillPage(
             },
             isError = nameError,
             minLines = 10,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -690,6 +697,7 @@ private fun ImportSkillPage(
         isChild = true,
         scrollState = scrollState,
     ) {
+        val confirm = LocalEditorPageConfirm.current
         Text(
             text = stringResource(R.string.skills_page_import_description),
             style = MaterialTheme.typography.bodyMedium,
@@ -704,16 +712,10 @@ private fun ImportSkillPage(
             singleLine = true,
             enabled = !submitting,
             isError = submitError != null,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(
-                onDone = {
-                    if (url.isNotBlank() && !submitting) {
-                        onConfirm()
-                    }
-                }
-            ),
+            keyboardActions = KeyboardActions(onDone = { confirm() }),
             modifier = Modifier.fillMaxWidth(),
         )
         if (submitting) {

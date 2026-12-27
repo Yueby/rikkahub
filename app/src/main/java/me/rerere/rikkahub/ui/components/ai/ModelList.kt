@@ -91,9 +91,9 @@ import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceString
-import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.toDp
 import me.rerere.ui.icons.HeartIcon
+import me.rerere.ui.theme.semanticColors
 import org.koin.compose.koinInject
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -541,7 +541,7 @@ private fun ColumnScope.ModelList(
                 Text(
                     text = stringResource(R.string.model_list_no_providers),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.extendColors.gray6,
+                    color = MaterialTheme.semanticColors.muted,
                     modifier = Modifier.padding(8.dp)
                 )
             }

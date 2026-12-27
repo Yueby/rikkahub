@@ -46,9 +46,9 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -56,6 +56,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -126,6 +127,8 @@ import me.rerere.ui.components.FormItem
 import me.rerere.ui.components.Tooltip
 import me.rerere.ui.sketch.SketchDialog
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.pages.setting.components.label
 import me.rerere.rikkahub.ui.pages.setting.components.typeName
@@ -610,34 +613,41 @@ private fun AssetTile(
                 modifier = Modifier.size(12.dp),
             )
         }
-        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-            roleOptions.forEach { role ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(
-                                when (role) {
-                                    ImageRole.FIRST_FRAME -> R.string.media_creation_page_set_as_first_frame
-                                    ImageRole.LAST_FRAME -> R.string.media_creation_page_set_as_last_frame
-                                    ImageRole.REFERENCE -> R.string.media_creation_page_set_as_reference
-                                }
-                            )
+        DropdownMenuPopup(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            val itemCount = roleOptions.size + if (onDraw != null) 1 else 0
+            if (itemCount > 0) {
+                DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 1)) {
+                    roleOptions.forEachIndexed { index, role ->
+                        DropdownMenuItem(
+                            shape = MenuDefaults.itemShape(index = index, count = itemCount).shape,
+                            text = {
+                                Text(
+                                    stringResource(
+                                        when (role) {
+                                            ImageRole.FIRST_FRAME -> R.string.media_creation_page_set_as_first_frame
+                                            ImageRole.LAST_FRAME -> R.string.media_creation_page_set_as_last_frame
+                                            ImageRole.REFERENCE -> R.string.media_creation_page_set_as_reference
+                                        }
+                                    )
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onSetRole(role)
+                            },
                         )
-                    },
-                    onClick = {
-                        showMenu = false
-                        onSetRole(role)
-                    },
-                )
-            }
-            if (onDraw != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.sketch_draw_on_image)) },
-                    onClick = {
-                        showMenu = false
-                        onDraw()
-                    },
-                )
+                    }
+                    if (onDraw != null) {
+                        DropdownMenuItem(
+                            shape = MenuDefaults.itemShape(index = roleOptions.size, count = itemCount).shape,
+                            text = { Text(stringResource(R.string.sketch_draw_on_image)) },
+                            onClick = {
+                                showMenu = false
+                                onDraw()
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -678,18 +688,16 @@ private fun AssetPickerSheet(
     onSelect: (MediaCreationOutput) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ComposerSheet(onDismiss = onDismiss) {
-        Text(
-            text = stringResource(
-                when (role) {
-                    ImageRole.FIRST_FRAME -> R.string.media_creation_page_add_first_frame_asset
-                    ImageRole.LAST_FRAME -> R.string.media_creation_page_add_last_frame_asset
-                    ImageRole.REFERENCE -> R.string.media_creation_page_add_reference_asset
-                }
-            ),
-            style = MaterialTheme.typography.titleMedium,
-        )
-
+    ComposerSheet(
+        title = stringResource(
+            when (role) {
+                ImageRole.FIRST_FRAME -> R.string.media_creation_page_add_first_frame_asset
+                ImageRole.LAST_FRAME -> R.string.media_creation_page_add_last_frame_asset
+                ImageRole.REFERENCE -> R.string.media_creation_page_add_reference_asset
+            }
+        ),
+        onDismiss = onDismiss,
+    ) {
         // 一行两个，放不下的换到下一行
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -765,12 +773,10 @@ private fun ModelSheet(
         .map { provider -> provider to provider.models.filter { provider.capabilities(it.kind) != null } }
         .filter { it.second.isNotEmpty() }
 
-    ComposerSheet(onDismiss = onDismiss) {
-        Text(
-            text = stringResource(R.string.media_creation_page_select_model),
-            style = MaterialTheme.typography.titleMedium,
-        )
-
+    ComposerSheet(
+        title = stringResource(R.string.media_creation_page_select_model),
+        onDismiss = onDismiss,
+    ) {
         if (groups.isEmpty()) {
             Text(
                 text = stringResource(R.string.media_creation_page_no_models),
@@ -1106,7 +1112,7 @@ private fun TextParam(
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text(default ?: placeholder) },
             singleLine = true,
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.medium,
             textStyle = MaterialTheme.typography.bodyMedium,
         )
     }
@@ -1151,7 +1157,7 @@ private fun NumberParam(
             placeholder = { Text(default?.toString() ?: stringResource(R.string.media_creation_page_param_default)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            shape = MaterialTheme.shapes.large,
+            shape = MaterialTheme.shapes.medium,
             textStyle = MaterialTheme.typography.bodyMedium,
         )
     }
@@ -1163,38 +1169,24 @@ private fun ToggleParam(
     value: Boolean?,
     onValueChange: (Boolean?) -> Unit,
 ) {
-    val options = listOf<Pair<Boolean?, String>>(
-        null to stringResource(R.string.media_creation_page_param_default),
-        true to stringResource(R.string.media_creation_page_param_on),
-        false to stringResource(R.string.media_creation_page_param_off),
-    )
+    val options: List<Boolean?> = remember { listOf(null, true, false) }
     FormItem(label = { Text(label) }) {
-        // 连接式按钮组
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-        ) {
-            options.forEachIndexed { index, (option, text) ->
-                ToggleButton(
-                    checked = value == option,
-                    onCheckedChange = { onValueChange(option) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { role = Role.RadioButton },
-                    shapes = when (index) {
-                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                        options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                    },
-                    colors = ToggleButtonDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    ),
-                ) {
-                    Text(text = text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+        ConnectedChoiceButtons(
+            options = options,
+            selected = value,
+            onSelect = onValueChange,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        ) { option, selected ->
+            ConnectedChoiceLabel(
+                text = stringResource(
+                    when (option) {
+                        null -> R.string.media_creation_page_param_default
+                        true -> R.string.media_creation_page_param_on
+                        false -> R.string.media_creation_page_param_off
+                    }
+                ),
+                selected = selected,
+            )
         }
     }
 }
@@ -1202,6 +1194,7 @@ private fun ToggleParam(
 @Composable
 private fun ComposerSheet(
     onDismiss: () -> Unit,
+    title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
@@ -1220,7 +1213,15 @@ private fun ComposerSheet(
                 .padding(bottom = 16.dp)
                 .imePadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content,
-        )
+        ) {
+            if (title != null) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+            content()
+        }
     }
 }

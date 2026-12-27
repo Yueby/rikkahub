@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -34,17 +33,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +61,8 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.Tag
@@ -262,6 +259,7 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.assistant_page_delete_dialog_text))
     }
@@ -357,27 +355,34 @@ private fun AssistantTagsFilterRow(
 }
 
 @Composable
-private fun AssistantCreationSheet(
+internal fun AssistantCreationSheet(
     state: EditState<Assistant>,
     onImport: (TavernImportResult) -> Unit,
 ) {
     state.EditStateContent { assistant, update ->
-        ModalBottomSheet(
-            onDismissRequest = {
-                state.dismiss()
-            },
-            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
-            dragHandle = {},
-            sheetGesturesEnabled = false
+        val initialName = remember(assistant.id) { assistant.name }
+        var isImporting by remember(assistant.id) { mutableStateOf(false) }
+        EditorSheet(
+            page = 0,
+            onDismiss = state::dismiss,
+            dismissEnabled = !isImporting,
+            hasUnsavedChanges = assistant.name != initialName,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+            EditorPage(
+                title = stringResource(R.string.assistant_page_create_title),
+                onCancel = state::dismiss,
+                cancelEnabled = !isImporting,
+                cancelText = stringResource(R.string.assistant_page_cancel),
+                onConfirm = {
+                    if (!isImporting) state.confirm()
+                },
+                confirmEnabled = !isImporting,
+                confirmText = stringResource(R.string.assistant_page_save),
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = assistant.name,
+                    enabled = !isImporting,
                     onValueChange = {
                         update(
                             assistant.copy(
@@ -391,30 +396,14 @@ private fun AssistantCreationSheet(
                 )
 
                 AssistantImporter(
+                    isLoading = isImporting,
+                    onLoadingChange = { isImporting = it },
                     onImport = {
                         onImport(it)
                         state.dismiss()
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-                ) {
-                    TextButton(
-                        onClick = {
-                            state.dismiss()
-                        }) {
-                        Text(stringResource(R.string.assistant_page_cancel))
-                    }
-                    Button(
-                        onClick = {
-                            state.confirm()
-                        }) {
-                        Text(stringResource(R.string.assistant_page_save))
-                    }
-                }
             }
         }
     }

@@ -9,28 +9,32 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -83,19 +87,24 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.ui.components.ai.AssistantPicker
+import me.rerere.rikkahub.ui.components.ui.ActionMenuPopup
 import me.rerere.rikkahub.ui.components.ui.BackupReminderCard
 import me.rerere.rikkahub.ui.components.ui.Greeting
+import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import androidx.compose.ui.draw.clip
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
+import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.ui.toast.ToastType
 import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.readBooleanPreference
 import me.rerere.rikkahub.ui.hooks.useEditState
+import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.rikkahub.ui.modifier.onClick
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.toDp
+import me.rerere.ui.components.SimpleInputDialog
 import me.rerere.ui.components.Tooltip
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -405,19 +414,17 @@ fun ChatDrawerContent(
                             showMenuPopup = true
                         },
                     )
-                    DropdownMenu(
+                    ActionMenuPopup(
                         expanded = showMenuPopup,
-                        onDismissRequest = { showMenuPopup = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.chat_page_menu_image_generation)) },
-                            leadingIcon = { Icon(HugeIcons.Image02, null) },
-                            onClick = {
-                                showMenuPopup = false
-                                navController.navigate(Screen.ImageGen)
-                            }
-                        )
-                    }
+                        onDismissRequest = { showMenuPopup = false },
+                        actions = listOf(
+                            ItemAction(
+                                text = stringResource(R.string.chat_page_menu_image_generation),
+                                icon = HugeIcons.Image02,
+                                onClick = { navController.navigate(Screen.ImageGen) },
+                            ),
+                        ),
+                    )
                 }
 
                 DrawerAction(
@@ -461,40 +468,15 @@ fun ChatDrawerContent(
 
     // 昵称编辑对话框
     nicknameEditState.EditStateContent { nickname, onUpdate ->
-        AlertDialog(
-            onDismissRequest = {
-                nicknameEditState.dismiss()
-            },
-            title = {
-                Text(stringResource(R.string.chat_page_edit_nickname))
-            },
-            text = {
-                OutlinedTextField(
-                    value = nickname,
-                    onValueChange = onUpdate,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.chat_page_nickname_placeholder)) }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        nicknameEditState.confirm()
-                    }
-                ) {
-                    Text(stringResource(R.string.chat_page_save))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        nicknameEditState.dismiss()
-                    }
-                ) {
-                    Text(stringResource(R.string.chat_page_cancel))
-                }
-            }
+        SimpleInputDialog(
+            title = stringResource(R.string.chat_page_edit_nickname),
+            value = nickname,
+            onValueChange = onUpdate,
+            onDismiss = nicknameEditState::dismiss,
+            onConfirm = nicknameEditState::confirm,
+            confirmText = stringResource(R.string.chat_page_save),
+            cancelText = stringResource(R.string.chat_page_cancel),
+            placeholder = stringResource(R.string.chat_page_nickname_placeholder),
         )
     }
 
@@ -521,74 +503,42 @@ fun ChatDrawerContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-                    .padding(16.dp),
+                    .maxHeightFraction(0.8f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = stringResource(R.string.chat_page_move_to_folder),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 4.dp)
                 )
 
-                // 移出文件夹（未归类）
-                Surface(
-                    onClick = { doMove(null) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                    color = if (conversationToMoveFolder?.folderId == null) {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
+                val totalItems = folders.size + 1
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .selectableGroup(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(HugeIcons.Folder01, null)
-                        Text(
-                            text = stringResource(R.string.chat_page_remove_from_folder),
-                            style = MaterialTheme.typography.titleMedium,
+                    // 移出文件夹（未归类）
+                    item(key = "__remove_from_folder__") {
+                        MoveToFolderItem(
+                            title = stringResource(R.string.chat_page_remove_from_folder),
+                            selected = conversationToMoveFolder?.folderId == null,
+                            shapes = ListItemDefaults.segmentedShapes(index = 0, count = totalItems),
+                            onClick = { doMove(null) },
+                            modifier = Modifier.animateItem(),
                         )
                     }
-                }
-
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(folders) { folder ->
-                        val isCurrent = folder.id == conversationToMoveFolder?.folderId
-                        Surface(
+                    itemsIndexed(folders, key = { _, folder -> folder.id.toString() }) { index, folder ->
+                        MoveToFolderItem(
+                            title = folder.name,
+                            selected = folder.id == conversationToMoveFolder?.folderId,
+                            shapes = ListItemDefaults.segmentedShapes(index = index + 1, count = totalItems),
                             onClick = { doMove(folder.id) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (isCurrent) {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            },
-                            tonalElevation = if (isCurrent) 2.dp else 0.dp
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(HugeIcons.Folder01, null)
-                                Text(
-                                    text = folder.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                            modifier = Modifier.animateItem(),
+                        )
                     }
                 }
             }
@@ -598,90 +548,60 @@ fun ChatDrawerContent(
     // 新建文件夹对话框
     if (showCreateFolderDialog) {
         var name by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showCreateFolderDialog = false },
-            title = { Text(stringResource(R.string.chat_page_create_folder)) },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.chat_page_folder_name)) }
-                )
+        SimpleInputDialog(
+            title = stringResource(R.string.chat_page_create_folder),
+            value = name,
+            onValueChange = { name = it },
+            onDismiss = { showCreateFolderDialog = false },
+            onConfirm = {
+                drawerVm.createFolder(name)
+                showCreateFolderDialog = false
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        drawerVm.createFolder(name)
-                        showCreateFolderDialog = false
-                    },
-                    enabled = name.isNotBlank()
-                ) { Text(stringResource(R.string.chat_page_save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreateFolderDialog = false }) {
-                    Text(stringResource(R.string.chat_page_cancel))
-                }
-            }
+            confirmText = stringResource(R.string.chat_page_save),
+            cancelText = stringResource(R.string.chat_page_cancel),
+            confirmEnabled = name.isNotBlank(),
+            placeholder = stringResource(R.string.chat_page_folder_name),
         )
     }
 
     // 重命名文件夹对话框
     folderToRename?.let { folder ->
         var name by remember(folder.id) { mutableStateOf(folder.name) }
-        AlertDialog(
-            onDismissRequest = { folderToRename = null },
-            title = { Text(stringResource(R.string.chat_page_rename_folder)) },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
+        SimpleInputDialog(
+            title = stringResource(R.string.chat_page_rename_folder),
+            value = name,
+            onValueChange = { name = it },
+            onDismiss = { folderToRename = null },
+            onConfirm = {
+                drawerVm.renameFolder(folder.id, name)
+                folderToRename = null
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        drawerVm.renameFolder(folder.id, name)
-                        folderToRename = null
-                    },
-                    enabled = name.isNotBlank()
-                ) { Text(stringResource(R.string.chat_page_save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { folderToRename = null }) {
-                    Text(stringResource(R.string.chat_page_cancel))
-                }
-            }
+            confirmText = stringResource(R.string.chat_page_save),
+            cancelText = stringResource(R.string.chat_page_cancel),
+            confirmEnabled = name.isNotBlank(),
         )
     }
 
     // 删除文件夹确认
     folderToDelete?.let { folder ->
-        AlertDialog(
-            onDismissRequest = { folderToDelete = null },
-            title = { Text(stringResource(R.string.chat_page_delete_folder)) },
-            text = { Text(stringResource(R.string.chat_page_delete_folder_confirm, folder.name)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (drawerVm.deleteFolder(folder.id)) {
-                            folderToDelete = null
-                            conversations.refresh()
-                        } else {
-                            toaster.show(context.getString(R.string.chat_page_delete_folder_generating), type = ToastType.Warning)
-                        }
-                    }
-                ) { Text(stringResource(R.string.chat_page_delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { folderToDelete = null }) {
-                    Text(stringResource(R.string.chat_page_cancel))
+        RikkaConfirmDialog(
+            show = true,
+            title = stringResource(R.string.chat_page_delete_folder),
+            confirmText = stringResource(R.string.chat_page_delete),
+            dismissText = stringResource(R.string.chat_page_cancel),
+            onConfirm = {
+                if (drawerVm.deleteFolder(folder.id)) {
+                    folderToDelete = null
+                    conversations.refresh()
+                } else {
+                    toaster.show(context.getString(R.string.chat_page_delete_folder_generating), type = ToastType.Warning)
                 }
-            }
-        )
+            },
+            onDismiss = { folderToDelete = null },
+            destructive = true,
+        ) {
+            Text(stringResource(R.string.chat_page_delete_folder_confirm, folder.name))
+        }
     }
 
     // 移动到助手 Bottom Sheet
@@ -696,23 +616,31 @@ fun ChatDrawerContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-                    .padding(16.dp),
+                    .maxHeightFraction(0.8f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = stringResource(R.string.chat_page_move_to_assistant),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 4.dp)
                 )
 
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .selectableGroup(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                 ) {
-                    items(settings.assistants) { assistant ->
+                    itemsIndexed(settings.assistants, key = { _, assistant -> assistant.id.toString() }) { index, assistant ->
                         AssistantItem(
                             assistant = assistant,
                             isCurrentAssistant = assistant.id == conversationToMove?.assistantId,
+                            shapes = ListItemDefaults.segmentedShapes(
+                                index = index,
+                                count = settings.assistants.size,
+                            ),
                             onClick = {
                                 conversationToMove?.let { conversation ->
                                     vm.moveConversationToAssistant(conversation, assistant.id)
@@ -722,7 +650,8 @@ fun ChatDrawerContent(
                                         conversationToMove = null
                                     }
                                 }
-                            }
+                            },
+                            modifier = Modifier.animateItem(),
                         )
                     }
                 }
@@ -910,27 +839,23 @@ private fun FolderBar(
                     onClick = { onSelect(folder.id) },
                     onLongClick = { menuExpanded = true },
                 )
-                DropdownMenu(
+                ActionMenuPopup(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.chat_page_rename)) },
-                        leadingIcon = { Icon(HugeIcons.PencilEdit01, null) },
-                        onClick = {
-                            onRename(folder)
-                            menuExpanded = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.chat_page_delete)) },
-                        leadingIcon = { Icon(HugeIcons.Delete01, null) },
-                        onClick = {
-                            onDelete(folder)
-                            menuExpanded = false
-                        }
-                    )
-                }
+                    actions = listOf(
+                        ItemAction(
+                            text = stringResource(R.string.chat_page_rename),
+                            icon = HugeIcons.PencilEdit01,
+                            onClick = { onRename(folder) },
+                        ),
+                        ItemAction(
+                            text = stringResource(R.string.chat_page_delete),
+                            icon = HugeIcons.Delete01,
+                            destructive = true,
+                            onClick = { onDelete(folder) },
+                        ),
+                    ),
+                )
             }
         }
         item {
@@ -969,32 +894,38 @@ private fun ConversationSortButton(
                 )
             }
         }
-        DropdownMenu(
+        DropdownMenuPopup(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
         ) {
-            ConversationSortOrder.entries.forEach { option ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(
-                                when (option) {
-                                    ConversationSortOrder.UPDATE_TIME -> R.string.chat_page_sort_by_update_time
-                                    ConversationSortOrder.CREATE_TIME -> R.string.chat_page_sort_by_create_time
-                                }
+            val options = ConversationSortOrder.entries
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 1)) {
+                options.forEachIndexed { index, option ->
+                    val selected = option == sortOrder
+                    SelectableDropdownMenuItem(
+                        selected = selected,
+                        shapes = MenuDefaults.itemShape(index = index, count = options.size),
+                        text = {
+                            Text(
+                                stringResource(
+                                    when (option) {
+                                        ConversationSortOrder.UPDATE_TIME -> R.string.chat_page_sort_by_update_time
+                                        ConversationSortOrder.CREATE_TIME -> R.string.chat_page_sort_by_create_time
+                                    }
+                                )
                             )
-                        )
-                    },
-                    trailingIcon = {
-                        if (option == sortOrder) {
-                            Icon(HugeIcons.Tick01, null, modifier = Modifier.size(18.dp))
-                        }
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        if (option != sortOrder) onSortOrderChange(option)
-                    }
-                )
+                        },
+                        trailingContent = if (selected) {
+                            { Icon(HugeIcons.Tick01, null, modifier = Modifier.size(18.dp)) }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            if (option != sortOrder) onSortOrderChange(option)
+                        },
+                    )
+                }
             }
         }
     }
@@ -1041,52 +972,85 @@ private fun FolderChip(
 }
 
 @Composable
+private fun MoveToFolderItem(
+    title: String,
+    selected: Boolean,
+    shapes: ListItemShapes,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SegmentedListItem(
+        selected = selected,
+        onClick = onClick,
+        shapes = shapes,
+        modifier = modifier,
+        leadingContent = {
+            Icon(HugeIcons.Folder01, contentDescription = null)
+        },
+        trailingContent = if (selected) {
+            {
+                Icon(
+                    imageVector = HugeIcons.Tick01,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else null,
+    ) {
+        Text(
+            text = title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun AssistantItem(
     assistant: Assistant,
     isCurrentAssistant: Boolean,
-    onClick: () -> Unit
+    shapes: ListItemShapes,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Surface(
+    val name = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }
+    SegmentedListItem(
+        selected = isCurrentAssistant,
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = if (isCurrentAssistant) {
-            MaterialTheme.colorScheme.surfaceVariant
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        tonalElevation = if (isCurrentAssistant) 2.dp else 0.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        shapes = shapes,
+        modifier = modifier,
+        leadingContent = {
             UIAvatar(
-                name = assistant.name,
+                name = name,
                 value = assistant.avatar,
-                onUpdate = {},
+                // 头像自己会吃掉点击，转发给整行
+                onClick = onClick,
                 modifier = Modifier.size(40.dp),
             )
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
+        },
+        supportingContent = if (isCurrentAssistant) {
+            {
                 Text(
-                    text = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
-                    style = MaterialTheme.typography.titleMedium,
+                    text = stringResource(R.string.assistant_page_current_assistant),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (isCurrentAssistant) {
-                    Text(
-                        text = stringResource(R.string.assistant_page_current_assistant),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
-        }
+        } else null,
+        trailingContent = if (isCurrentAssistant) {
+            {
+                Icon(
+                    imageVector = HugeIcons.Tick01,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else null,
+    ) {
+        Text(
+            text = name,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

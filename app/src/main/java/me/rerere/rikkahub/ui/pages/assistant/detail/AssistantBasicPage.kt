@@ -165,6 +165,7 @@ internal fun AssistantBasicContent(
                 headlineContent = { Text(stringResource(R.string.assistant_page_name)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = assistant.name,
                     onValueChange = {
                         onUpdate(
@@ -184,7 +185,7 @@ internal fun AssistantBasicContent(
                     value = assistant.tags,
                     tags = tags,
                     onValueChange = { tagIds, tagList ->
-                        vm.updateTags(tagIds, tagList)
+                        vm.updateTags(tagIds, tagList, previousIds = assistant.tags, previousTags = tags)
                     },
                 )
             }
@@ -281,6 +282,7 @@ internal fun AssistantBasicContent(
                     }
                     val temperatureValue = temperatureInput.toFloatOrNull()
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = temperatureInput,
                         onValueChange = { value ->
                             temperatureInput = value
@@ -324,6 +326,7 @@ internal fun AssistantBasicContent(
                     }
                     val topPValue = topPInput.toFloatOrNull()
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = topPInput,
                         onValueChange = { value ->
                             topPInput = value
@@ -374,6 +377,7 @@ internal fun AssistantBasicContent(
                 }
 
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = contextMessageLimitInput,
                     onValueChange = { input ->
                         if (input.all(Char::isDigit) &&
@@ -421,6 +425,7 @@ internal fun AssistantBasicContent(
                 supportingContent = { Text(stringResource(R.string.assistant_page_max_tokens_desc)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = assistant.maxTokens?.toString() ?: "",
                     onValueChange = { text ->
                         val tokens = if (text.isBlank()) {

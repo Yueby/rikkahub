@@ -27,6 +27,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.Internet
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
@@ -47,6 +48,24 @@ internal object ExtensionEditToolUI : ToolUIRenderer {
             stringResource(R.string.ex_agent_edit_extension)
         }
     }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String = formatCompactAgentTextEditTitle(
+        action = stringResource(R.string.ex_agent_edit_extension),
+        context = context,
+    )
+
+    @Composable
+    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
+        remember(context.arguments, context.content) {
+            val target = cleanCompactTargetName(extractCompleteExtensionId(context))
+            val diff = extractFirstCompactAgentEditDiff(context.arguments)
+            ToolCompactEditPreview(
+                target = target,
+                removedLine = diff?.removedLine,
+                addedLine = diff?.addedLine,
+            ).takeUnless { it.isEmpty }
+        }
 
     override fun hasSummary(context: ToolUIContext): Boolean {
         if (context.content.editErrorText() != null) return true

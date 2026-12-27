@@ -341,15 +341,11 @@
   <string name="error_title_tool_unavailable">工具不可用</string>
   <string name="error_title_translate_message">消息翻译失败</string>
   <string name="expand_translation">展开翻译</string>
-  <string name="export_cancel">取消</string>
   <string name="export_image_warning">以上内容由人工智能生成，可能包含不准确信息。</string>
   <string name="export_import_failed">导入失败：%s</string>
   <string name="export_import_success">导入成功</string>
   <string name="export_share">分享</string>
-  <string name="export_share_desc">通过其他应用分享</string>
   <string name="export_title">导出</string>
-  <string name="export_to_file">导出到文件</string>
-  <string name="export_to_file_desc">保存为JSON文件</string>
   <string name="extension_content_manage">管理</string>
   <string name="extension_content_unnamed">未命名</string>
   <string name="extension_content_unnamed_lorebook">未命名Lorebook</string>
@@ -2657,8 +2653,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_ext_export_scope_desc">仅包含最近一次保存的扩展清单与脚本源码，不包含本地 KV 存储数据。</string>
   <string name="ex_ext_export_unsaved_title">存在未保存的修改</string>
   <string name="ex_ext_export_unsaved_desc">「%1$s」有未保存的更改。当前导出仅包含上次保存的版本，如需包含最新修改，请先保存。</string>
-  <string name="ex_ext_export_save_file">保存文件</string>
-  <string name="ex_ext_export_share">系统分享</string>
   <string name="ex_ext_share_chooser_title">分享扩展脚本</string>
   <string name="ex_ext_export_saved">已保存 %1$s</string>
   <string name="ex_ext_export_failed">导出失败：%1$s</string>
@@ -2688,4 +2682,13 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_agent_read_group">%1$s · 读取 %2$d 次</string>
   <string name="ex_agent_match_count">已显示 %1$d 处匹配</string>
   <string name="ex_reliability_tool_declaration_stats">%1$d 个工具 · %2$d 字节 · 约 %3$d 个 Token · 重复描述 %4$d 条</string>
+  <string name="sheet_discard_title">要放弃未保存的修改吗？</string>
+  <string name="sheet_discard_confirm">放弃修改</string>
+  <string name="sheet_keep_editing">继续编辑</string>
+  <string name="export_save_json">保存 JSON 文件</string>
+  <string name="export_share_json">分享 JSON 文件</string>
+  <string name="export_save_file">保存到文件</string>
+  <string name="assistant_page_create_title">创建助手</string>
+  <string name="imggen_page_image_size">图片尺寸</string>
+  <string name="imggen_page_custom_size">自定义尺寸</string>
 </resources>

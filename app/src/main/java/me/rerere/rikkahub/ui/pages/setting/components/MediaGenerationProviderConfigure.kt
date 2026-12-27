@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -104,6 +105,7 @@ fun MediaGenerationProviderBasicConfigure(
                 headlineContent = { Text(stringResource(R.string.setting_media_page_provider_name)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = setting.name,
                     onValueChange = { onValueChange(setting.copyProvider(name = it)) },
                     modifier = Modifier.fillMaxWidth(),
@@ -113,6 +115,7 @@ fun MediaGenerationProviderBasicConfigure(
 
             formItem(headlineContent = { Text("API Key") }) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = setting.apiKey,
                     onValueChange = { onValueChange(setting.copyProvider(apiKey = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
@@ -122,6 +125,7 @@ fun MediaGenerationProviderBasicConfigure(
 
             formItem(headlineContent = { Text("Base URL") }) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = setting.baseUrl,
                     onValueChange = { onValueChange(setting.copyProvider(baseUrl = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
@@ -142,6 +146,7 @@ fun MediaGenerationProviderBasicConfigure(
                     }
                 ) {
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = setting.workspaceId,
                         onValueChange = { onValueChange(setting.copy(workspaceId = it.trim())) },
                         modifier = Modifier.fillMaxWidth(),
@@ -176,6 +181,7 @@ fun MediaGenerationProviderModelsConfigure(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             value = model.modelId,
                             onValueChange = { value ->
                                 updateModels(models.map { if (it.id == model.id) model.copy(modelId = value.trim()) else it })

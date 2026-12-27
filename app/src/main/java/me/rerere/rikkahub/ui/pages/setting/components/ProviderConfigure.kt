@@ -262,6 +262,7 @@ private fun CardGroupScope.textFieldItem(
 ) {
     var visible by remember { mutableStateOf(false) }
     OutlinedTextField(
+        shape = MaterialTheme.shapes.medium,
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),

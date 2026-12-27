@@ -166,8 +166,10 @@ private fun StorageMountEditorSheet(
     onConfirm: (WorkspaceStorageMount) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    var path by rememberSaveable(initial?.path) { mutableStateOf(initial?.path ?: "${sharedStorageRoot()}/") }
-    var writable by rememberSaveable(initial?.path) { mutableStateOf(initial?.writable ?: false) }
+    val initialPath = remember(initial?.path) { initial?.path ?: "${sharedStorageRoot()}/" }
+    val initialWritable = initial?.writable ?: false
+    var path by rememberSaveable(initial?.path) { mutableStateOf(initialPath) }
+    var writable by rememberSaveable(initial?.path) { mutableStateOf(initialWritable) }
     // 选择器返回的目录无法换算成路径 / 保存时目录不可访问; 改动路径后清除
     var pickFailed by rememberSaveable(initial?.path) { mutableStateOf(false) }
     var unavailable by rememberSaveable(initial?.path) { mutableStateOf(false) }
@@ -198,6 +200,7 @@ private fun StorageMountEditorSheet(
     EditorSheet(
         page = 0,
         onDismiss = onDismiss,
+        hasUnsavedChanges = path != initialPath || writable != initialWritable,
     ) {
         EditorPage(
             title = stringResource(
@@ -244,6 +247,7 @@ private fun StorageMountEditorSheet(
                 }
             }
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = path,
                 onValueChange = {
                     path = it

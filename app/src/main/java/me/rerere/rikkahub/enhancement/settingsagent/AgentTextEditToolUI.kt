@@ -54,6 +54,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.isStreamingArguments
+import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
@@ -65,14 +66,20 @@ import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.generateUnifiedDiff
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.components.FormItem
-import me.rerere.ui.richtext.DiffAddedColor
-import me.rerere.ui.richtext.DiffRemovedColor
 import me.rerere.ui.richtext.DiffView
 import me.rerere.ui.richtext.parseDiffStats
+import me.rerere.ui.theme.semanticColors
+import kotlin.uuid.Uuid
 
 private const val MAX_INLINE_EDIT_HUNKS = 3
 private const val INLINE_EDIT_DIFF_MAX_LINES = 8
 private const val DEFAULT_EXPANDED_PREVIEW_HUNKS = 3
+private const val COMPACT_TARGET_MAX_CHARS = 48
+private const val COMPACT_DIFF_LINE_MAX_CHARS = 48
+private const val COMPACT_DIFF_CONTEXT_CHARS = 8
+private const val COMPACT_DIFF_LONG_PREFIX_THRESHOLD = 18
+private const val COMPACT_DIFF_FOCUS_MIN_LENGTH = 28
+private const val COMPACT_DIFF_MAX_SCAN_LINES = 64
 
 internal enum class EditHunkKind {
     REPLACE,
@@ -114,6 +121,11 @@ internal data class ComputedEditHunkDiff(
     val diff: String?,
     val additions: Int,
     val deletions: Int,
+)
+
+internal data class CompactDiffLines(
+    val removedLine: String? = null,
+    val addedLine: String? = null,
 )
 
 internal data class SettingsEditFieldLabels(
@@ -408,6 +420,373 @@ private fun String.cleanTargetName(): String? =
         .take(64)
         .takeIf { it.isNotEmpty() }
 
+internal fun isLorebookEntryContentPath(rawPath: String?): Boolean {
+    val trimmed = rawPath?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+    val segments = runCatching { parseSettingsPath(trimmed) }.getOrNull() ?: return false
+    return segments.size == 5 &&
+        segments[0] == PathSegment.Key("lorebooks") &&
+        segments[1] is PathSegment.Id &&
+        segments[2] == PathSegment.Key("entries") &&
+        segments[3] is PathSegment.Id &&
+        segments[4] == PathSegment.Key("content")
+}
+
+internal fun JsonElement?.actualOutputEditCount(): Int? =
+    this?.jsonObjectOrNull?.get("editCount")?.jsonPrimitiveOrNull?.intOrNull?.takeIf { it >= 0 }
+
+@Composable
+internal fun formatCompactAgentTextEditTitle(
+    action: String,
+    context: ToolUIContext,
+): String {
+    val editCount = context.content.actualOutputEditCount()
+    return if (editCount != null) {
+        "$action · ${stringResource(R.string.ex_agent_edit_hunk_count, editCount)}"
+    } else {
+        action
+    }
+}
+
+internal fun cleanCompactTargetName(raw: String?): String? {
+    val cleaned = raw
+        ?.let(::redactFreeTextSecrets)
+        ?.replace(Regex("\\s+"), " ")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: return null
+    if (cleaned.startsWith("/") || "[id=" in cleaned) return null
+    if (Uuid.parseOrNull(cleaned) != null) return null
+    if (cleaned.length <= COMPACT_TARGET_MAX_CHARS) return cleaned
+    val cut = cleaned.previewBoundary(COMPACT_TARGET_MAX_CHARS - 1)
+    return cleaned.substring(0, cut) + "…"
+}
+
+internal fun extractCompactFileName(rawPath: String?): String? {
+    val cleaned = rawPath
+        ?.let(::redactFreeTextSecrets)
+        ?.trim()
+        ?.trimEnd('/', '\\')
+        ?.takeIf { it.isNotEmpty() }
+        ?: return null
+    val base = cleaned.substringAfterLast('/').substringAfterLast('\\').trim()
+    if (base.isEmpty() || base == "." || base == "..") return null
+    return cleanCompactTargetName(base)
+}
+
+internal fun formatCompactSkillTarget(name: String?, relativePath: String?): String? {
+    val safeName = cleanCompactTargetName(name) ?: return null
+    val rawRel = relativePath
+        ?.let(::redactFreeTextSecrets)
+        ?.trim()
+        ?.trim('/', '\\')
+        ?.takeIf { it.isNotEmpty() }
+        ?: return safeName
+    if (rawRel == "SKILL.md") return safeName
+    val fileName = extractCompactFileName(rawRel) ?: return safeName
+    if (fileName == "SKILL.md") return safeName
+    val combined = "$safeName/$fileName"
+    if (combined.length <= COMPACT_TARGET_MAX_CHARS) return combined
+    val cut = combined.previewBoundary(COMPACT_TARGET_MAX_CHARS - 1)
+    return combined.substring(0, cut) + "…"
+}
+
+internal fun resolveCompactSettingsEditTarget(
+    rawPath: String,
+    content: JsonObject?,
+    settings: Settings?,
+    labels: SettingsEditFieldLabels = SettingsEditFieldLabels(),
+    knownFieldLabel: String? = null,
+): String? {
+    if (isSensitiveSettingsPath(rawPath)) return null
+    val segments = runCatching { parseSettingsPath(rawPath.trim()) }.getOrNull() ?: return null
+    if (segments.isEmpty()) return null
+
+    val rootKey = (segments[0] as? PathSegment.Key)?.name ?: return null
+    return when {
+        // /lorebooks[id=<bookId>]/entries[id=<entryId>]/<field>：优先条目名，缺失时退回世界书名，绝不暴露原始路径/UUID
+        rootKey == "lorebooks" &&
+            segments.size == 5 &&
+            segments[1] is PathSegment.Id &&
+            segments[2] == PathSegment.Key("entries") &&
+            segments[3] is PathSegment.Id &&
+            segments[4] is PathSegment.Key -> {
+            val bookId = (segments[1] as PathSegment.Id).value
+            val entryId = (segments[3] as PathSegment.Id).value
+            val book = settings?.lorebooks?.firstOrNull { it.id.toString() == bookId }
+            val entry = book?.entries?.firstOrNull { it.id.toString() == entryId }
+            cleanCompactTargetName(entry?.name)
+                ?: cleanCompactTargetName(content?.editStrField("entryName"))
+                ?: cleanCompactTargetName(book?.name)
+                ?: cleanCompactTargetName(content?.editStrField("lorebookName"))
+        }
+
+        // /assistants[id=<assistantId>]/regexes[id=<regexId>]/<field>
+        rootKey == "assistants" &&
+            segments.size == 5 &&
+            segments[1] is PathSegment.Id &&
+            segments[2] == PathSegment.Key("regexes") &&
+            segments[3] is PathSegment.Id &&
+            segments[4] is PathSegment.Key -> {
+            val assistantId = (segments[1] as PathSegment.Id).value
+            val regexId = (segments[3] as PathSegment.Id).value
+            val assistant = settings?.assistants?.firstOrNull { it.id.toString() == assistantId }
+            val regex = assistant?.regexes?.firstOrNull { it.id.toString() == regexId }
+            cleanCompactTargetName(regex?.name) ?: cleanCompactTargetName(assistant?.name)
+        }
+
+        // /assistants[id=<assistantId>]/(systemPrompt|messageTemplate|compressPrompt)
+        rootKey == "assistants" &&
+            segments.size == 3 &&
+            segments[1] is PathSegment.Id &&
+            segments[2] is PathSegment.Key -> {
+            val assistantId = (segments[1] as PathSegment.Id).value
+            val fieldName = (segments[2] as PathSegment.Key).name
+            val fieldLabel = when (fieldName) {
+                "systemPrompt" -> labels.systemPrompt
+                "messageTemplate" -> labels.messageTemplate
+                "compressPrompt" -> labels.compressPrompt
+                else -> null
+            }
+            val assistant = settings?.assistants?.firstOrNull { it.id.toString() == assistantId }
+            val assistantName = cleanCompactTargetName(assistant?.name)
+            listOfNotNull(assistantName, fieldLabel)
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString(" · ")
+        }
+
+        // /modeInjections[id=<modeId>]/<field>
+        rootKey == "modeInjections" &&
+            segments.size == 3 &&
+            segments[1] is PathSegment.Id &&
+            segments[2] is PathSegment.Key -> {
+            val modeId = (segments[1] as PathSegment.Id).value
+            val mode = settings?.modeInjections?.firstOrNull { it.id.toString() == modeId }
+            cleanCompactTargetName(mode?.name)
+        }
+
+        // /quickMessages[id=<qmId>]/<field>
+        rootKey == "quickMessages" &&
+            segments.size == 3 &&
+            segments[1] is PathSegment.Id &&
+            segments[2] is PathSegment.Key -> {
+            val qmId = (segments[1] as PathSegment.Id).value
+            val qm = settings?.quickMessages?.firstOrNull { it.id.toString() == qmId }
+            cleanCompactTargetName(qm?.title)
+        }
+
+        else -> cleanCompactTargetName(knownFieldLabel)
+    }
+}
+
+internal fun extractFirstCompactAgentEditDiff(arguments: JsonElement): CompactDiffLines? {
+    val edits = arguments.jsonObjectOrNull?.get("edits") as? JsonArray ?: return null
+    val limit = minOf(edits.size, MAX_EXTENSION_EDITS)
+    for (i in 0 until limit) {
+        val obj = edits[i].jsonObjectOrNull ?: continue
+        val rawOld = obj.editStrictString("oldText") ?: continue
+        val rawNew = obj.editStrictString("newText") ?: continue
+        val snippet = extractCompactDiffLines(rawOld, rawNew)
+        if (snippet != null) return snippet
+    }
+    return null
+}
+
+/**
+ * 提取聊天行紧凑对比的首处变化（最多一行旧、一行新）：
+ * 先对完整候选行脱敏再定位与截断，去除共同上下文并跳过全量 diff 计算。
+ */
+internal fun extractCompactDiffLines(
+    rawOldText: String,
+    rawNewText: String,
+): CompactDiffLines? {
+    if (rawOldText == rawNewText) return null
+    val oldLines = splitComparableLines(rawOldText)
+    val newLines = splitComparableLines(rawNewText)
+
+    var prefix = 0
+    while (prefix < oldLines.size && prefix < newLines.size && oldLines[prefix] == newLines[prefix]) {
+        prefix++
+    }
+    var oldEnd = oldLines.size
+    var newEnd = newLines.size
+    while (oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] == newLines[newEnd - 1]) {
+        oldEnd--
+        newEnd--
+    }
+    if (prefix == oldEnd && prefix == newEnd) return null
+
+    if (prefix == newEnd) {
+        val removed = firstNonBlankRedactedLine(oldLines, prefix, oldEnd) ?: return null
+        return CompactDiffLines(removedLine = truncateCompactDiffLine(removed))
+    }
+
+    if (prefix == oldEnd) {
+        val added = firstNonBlankRedactedLine(newLines, prefix, newEnd) ?: return null
+        return CompactDiffLines(addedLine = truncateCompactDiffLine(added))
+    }
+
+    val pairCount = minOf(oldEnd - prefix, newEnd - prefix, COMPACT_DIFF_MAX_SCAN_LINES)
+    for (offset in 0 until pairCount) {
+        val redactedOld = redactFreeTextSecrets(oldLines[prefix + offset])
+        val redactedNew = redactFreeTextSecrets(newLines[prefix + offset])
+        if (redactedOld == redactedNew) continue
+        focusCompactDiffPair(redactedOld, redactedNew)?.let { return it }
+    }
+
+    // 扫描上限以外的配对行并不代表单侧新增或删除。
+    if (pairCount == COMPACT_DIFF_MAX_SCAN_LINES) return null
+    if (oldEnd - prefix > pairCount) {
+        firstNonBlankRedactedLine(oldLines, prefix + pairCount, oldEnd)?.let {
+            return CompactDiffLines(removedLine = truncateCompactDiffLine(it))
+        }
+    }
+    if (newEnd - prefix > pairCount) {
+        firstNonBlankRedactedLine(newLines, prefix + pairCount, newEnd)?.let {
+            return CompactDiffLines(addedLine = truncateCompactDiffLine(it))
+        }
+    }
+    return null
+}
+
+internal fun extractCompactDiffFromUnifiedDiff(diff: String): CompactDiffLines? {
+    val removed = mutableListOf<String>()
+    val added = mutableListOf<String>()
+    var inChange = false
+    // 文件头只在首个区块之前。区块内的 --- 或 +++ 可能来自 SQL 注释或自增表达式。
+    for (line in diff.lineSequence().dropWhile { !it.startsWith("@@") }) {
+        when {
+            line.startsWith("@@") -> {
+                if (inChange) break
+            }
+
+            line.startsWith("-") -> {
+                inChange = true
+                if (removed.size < COMPACT_DIFF_MAX_SCAN_LINES) removed += line.drop(1)
+            }
+
+            line.startsWith("+") -> {
+                inChange = true
+                if (added.size < COMPACT_DIFF_MAX_SCAN_LINES) added += line.drop(1)
+            }
+
+            else -> {
+                if (inChange) break
+            }
+        }
+    }
+    if (removed.isEmpty() && added.isEmpty()) return null
+    return extractCompactDiffLines(
+        rawOldText = removed.joinToString("\n"),
+        rawNewText = added.joinToString("\n"),
+    )
+}
+
+private fun splitComparableLines(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+    val trimmedEnd = if (normalized.endsWith('\n')) normalized.dropLast(1) else normalized
+    return if (trimmedEnd.isEmpty()) emptyList() else trimmedEnd.split('\n')
+}
+
+private fun firstNonBlankRedactedLine(lines: List<String>, start: Int, end: Int): String? {
+    val limit = minOf(end, start + COMPACT_DIFF_MAX_SCAN_LINES)
+    for (i in start until limit) {
+        val cleaned = redactFreeTextSecrets(lines[i]).normalizeCompactWhitespace()
+        if (cleaned.isNotEmpty()) return cleaned
+    }
+    return null
+}
+
+private fun String.normalizeCompactWhitespace(): String = replace('\t', ' ').trim()
+
+// 上下文窗口可以向外扩至完整的脱敏标记，硬上限则退回到标记之前。
+private fun String.previewBoundary(index: Int, forward: Boolean = false): Int {
+    val boundary = safeTextBoundary(index, forward)
+    for (marker in listOf("[REDACTED]", "__REDACTED__")) {
+        val start = lastIndexOf(marker, startIndex = boundary - 1)
+        if (start >= 0 && boundary < start + marker.length) {
+            return if (forward) start + marker.length else start
+        }
+    }
+    return boundary
+}
+
+private fun truncateCompactDiffLine(line: String, maxChars: Int = COMPACT_DIFF_LINE_MAX_CHARS): String {
+    if (line.length <= maxChars) return line
+    val end = line.previewBoundary(maxChars - 1)
+    return line.substring(0, end) + "…"
+}
+
+private fun focusCompactDiffPair(redactedOld: String, redactedNew: String): CompactDiffLines? {
+    val trimmedOld = redactedOld.normalizeCompactWhitespace()
+    val trimmedNew = redactedNew.normalizeCompactWhitespace()
+    if (trimmedOld.isEmpty() && trimmedNew.isEmpty()) return null
+    if (trimmedOld.isEmpty()) {
+        return CompactDiffLines(addedLine = truncateCompactDiffLine(trimmedNew))
+    }
+    if (trimmedNew.isEmpty()) {
+        return CompactDiffLines(removedLine = truncateCompactDiffLine(trimmedOld))
+    }
+
+    val oldLine = if (trimmedOld != trimmedNew) trimmedOld else redactedOld.replace('\t', ' ')
+    val newLine = if (trimmedOld != trimmedNew) trimmedNew else redactedNew.replace('\t', ' ')
+
+    var commonPrefix = 0
+    val minLen = minOf(oldLine.length, newLine.length)
+    while (commonPrefix < minLen && oldLine[commonPrefix] == newLine[commonPrefix]) {
+        commonPrefix++
+    }
+    commonPrefix = oldLine.safeTextBoundary(commonPrefix)
+
+    val maxLineLen = maxOf(oldLine.length, newLine.length)
+    val needsFocus = maxLineLen > COMPACT_DIFF_LINE_MAX_CHARS ||
+        (commonPrefix > COMPACT_DIFF_LONG_PREFIX_THRESHOLD && maxLineLen > COMPACT_DIFF_FOCUS_MIN_LENGTH)
+    if (!needsFocus) {
+        return CompactDiffLines(removedLine = oldLine, addedLine = newLine)
+    }
+
+    var commonSuffix = 0
+    val maxSuffix = minLen - commonPrefix
+    while (
+        commonSuffix < maxSuffix &&
+        oldLine[oldLine.length - 1 - commonSuffix] == newLine[newLine.length - 1 - commonSuffix]
+    ) {
+        commonSuffix++
+    }
+    if (commonSuffix > 0) {
+        val oldSuffixStart = oldLine.length - commonSuffix
+        val safeOldSuffixStart = oldLine.safeTextBoundary(oldSuffixStart, forward = true)
+        commonSuffix = (oldLine.length - safeOldSuffixStart).coerceAtLeast(0)
+    }
+
+    val leadStart = oldLine.previewBoundary((commonPrefix - COMPACT_DIFF_CONTEXT_CHARS).coerceAtLeast(0))
+    val hasLeadingEllipsis = leadStart > 0
+
+    fun sliceFocused(source: String): String {
+        val diffEnd = source.length - commonSuffix
+        val trailEnd = source.previewBoundary(
+            (diffEnd + COMPACT_DIFF_CONTEXT_CHARS).coerceAtMost(source.length),
+            forward = true,
+        )
+        val hasTrailingEllipsis = trailEnd < source.length
+        val prefixEllipsis = if (hasLeadingEllipsis) "…" else ""
+        val suffixEllipsis = if (hasTrailingEllipsis) "…" else ""
+        val coreBudget = (COMPACT_DIFF_LINE_MAX_CHARS - prefixEllipsis.length).coerceAtLeast(8)
+        val rawSlice = source.substring(leadStart, trailEnd)
+        return if (rawSlice.length + suffixEllipsis.length <= coreBudget) {
+            prefixEllipsis + rawSlice + suffixEllipsis
+        } else {
+            val cut = rawSlice.previewBoundary(coreBudget - 1)
+            prefixEllipsis + rawSlice.substring(0, cut) + "…"
+        }
+    }
+
+    val focusedOld = sliceFocused(oldLine)
+    val focusedNew = sliceFocused(newLine)
+    if (focusedOld == focusedNew) return null
+    return CompactDiffLines(removedLine = focusedOld, addedLine = focusedNew)
+}
+
 // ---------- Settings Edit & Skill Edit Tool UIs ----------
 
 internal object SettingsEditToolUI : ToolUIRenderer {
@@ -427,6 +806,42 @@ internal object SettingsEditToolUI : ToolUIRenderer {
             resolveSettingsEditTarget(rawPath, settings, labels)
         }
         return "$baseTitle · ${resolved.displayLabel}"
+    }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val rawPath = extractSettingsEditPath(context)
+        val action = if (isLorebookEntryContentPath(rawPath)) {
+            stringResource(R.string.prompt_page_edit_lorebook)
+        } else {
+            stringResource(R.string.ex_agent_edit_settings_text)
+        }
+        return formatCompactAgentTextEditTitle(action = action, context = context)
+    }
+
+    @Composable
+    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? {
+        val rawPath = extractSettingsEditPath(context) ?: return null
+        if (isSensitiveSettingsPath(rawPath)) return null
+        val settings = LocalSettings.current
+        val labels = rememberSettingsEditFieldLabels()
+        val knownFieldLabel = remember(rawPath) { knownSettingsReadLabel(rawPath) }
+            ?.let { stringResource(it) }
+        return remember(rawPath, context.arguments, context.content, settings, labels, knownFieldLabel) {
+            val target = resolveCompactSettingsEditTarget(
+                rawPath = rawPath,
+                content = context.content?.jsonObjectOrNull,
+                settings = settings,
+                labels = labels,
+                knownFieldLabel = knownFieldLabel,
+            )
+            val diff = extractFirstCompactAgentEditDiff(context.arguments)
+            ToolCompactEditPreview(
+                target = target,
+                removedLine = diff?.removedLine,
+                addedLine = diff?.addedLine,
+            ).takeUnless { it.isEmpty }
+        }
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean {
@@ -581,6 +996,30 @@ internal object SkillEditToolUI : ToolUIRenderer {
         val fileTarget = extractSkillEditFileTarget(context) ?: return baseTitle
         return "$baseTitle · $fileTarget"
     }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String = formatCompactAgentTextEditTitle(
+        action = stringResource(R.string.ex_agent_edit_skill_text),
+        context = context,
+    )
+
+    @Composable
+    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
+        remember(context.arguments, context.content) {
+            val content = context.content?.jsonObjectOrNull
+            val args = context.arguments.jsonObjectOrNull
+            val name = content?.editStrField("name")?.takeIf { it.isNotBlank() }
+                ?: args?.editStrField("name")?.takeIf { it.isNotBlank() }
+            val relPath = content?.editStrField("relativePath")?.takeIf { it.isNotBlank() }
+                ?: args?.editStrField("relativePath")?.takeIf { it.isNotBlank() }
+            val target = formatCompactSkillTarget(name, relPath)
+            val diff = extractFirstCompactAgentEditDiff(context.arguments)
+            ToolCompactEditPreview(
+                target = target,
+                removedLine = diff?.removedLine,
+                addedLine = diff?.addedLine,
+            ).takeUnless { it.isEmpty }
+        }
 
     override fun hasSummary(context: ToolUIContext): Boolean {
         if (context.content.editErrorText() != null) return true
@@ -1013,6 +1452,7 @@ private fun InlineEditHunkCard(
     showIndex: Boolean,
 ) {
     val computed = remember(hunk, diffPath) { computeEditHunkDiff(hunk, diffPath) }
+    val colors = MaterialTheme.semanticColors
 
     Column(
         modifier = Modifier
@@ -1056,14 +1496,14 @@ private fun InlineEditHunkCard(
                     Text(
                         text = "+${computed.additions}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = DiffAddedColor,
+                        color = colors.success.foreground,
                     )
                 }
                 if (computed.deletions > 0) {
                     Text(
                         text = "-${computed.deletions}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = DiffRemovedColor,
+                        color = colors.error.foreground,
                     )
                 }
             }
@@ -1151,18 +1591,19 @@ private fun PreviewEditHunkCard(
                 }
 
                 if (computed != null) {
+                    val colors = MaterialTheme.semanticColors
                     if (computed.additions > 0 || hunk.kind != EditHunkKind.DELETE) {
                         Text(
                             text = "+${computed.additions}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = DiffAddedColor,
+                            color = colors.success.foreground,
                         )
                     }
                     if (computed.deletions > 0) {
                         Text(
                             text = "-${computed.deletions}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = DiffRemovedColor,
+                            color = colors.error.foreground,
                         )
                     }
                 } else {
@@ -1197,7 +1638,6 @@ private fun PreviewEditHunkCard(
                         DiffView(
                             diff = diff,
                             modifier = Modifier.fillMaxWidth(),
-                            maxLines = 400,
                             showFileHeader = false,
                         )
                     } else {

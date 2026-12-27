@@ -26,6 +26,16 @@ import kotlin.uuid.Uuid
 
 class AgentTextEditToolUITest {
     @Test
+    fun `compact diff keeps leading pairs of minus and plus signs inside a hunk`() {
+        val diff = "--- a/file\n+++ b/file\n@@ -1 +1 @@\n--- old\n+++count"
+        assertEquals(CompactDiffLines("-- old", "++count"), extractCompactDiffFromUnifiedDiff(diff))
+        assertEquals(
+            CompactDiffLines("-- old", "-- new"),
+            extractCompactDiffFromUnifiedDiff(diff.replace("+++count", "+-- new")),
+        )
+    }
+
+    @Test
     fun `ToolUIRegistry registers settings_edit, skill_edit, and extension_edit with generic titles`() {
         assertEquals(
             R.string.ex_agent_edit_settings_text,
@@ -287,5 +297,141 @@ class AgentTextEditToolUITest {
             ]""",
         ) as kotlinx.serialization.json.JsonArray
         assertEquals(3, countLorebookSearchMatches(entries))
+    }
+
+    @Test
+    fun `extractCompactDiffLines handles replace, pure add or delete, long focus, and redacts before truncating`() {
+        val simple = extractCompactDiffLines("ctx\n山中深秋\ntail", "ctx\n山中初冬\ntail")
+        assertEquals(CompactDiffLines(removedLine = "山中深秋", addedLine = "山中初冬"), simple)
+
+        val pureDelete = extractCompactDiffLines("line1\ndebug();\nline3", "line1\nline3")
+        assertEquals(CompactDiffLines(removedLine = "debug();", addedLine = null), pureDelete)
+
+        val pureAdd = extractCompactDiffLines("line1\nline3", "line1\nline2\nline3")
+        assertEquals(CompactDiffLines(removedLine = null, addedLine = "line2"), pureAdd)
+
+        val longPrefix = "在遥远的北方群山深处有一座终年被薄雾笼罩的古老石城，"
+        val longSuffix = "，旅人们会在城门旁的酒馆里围炉取暖听老人讲星辰传说。"
+        val focused = extractCompactDiffLines(
+            "${longPrefix}到了深秋时节山谷寒风凛冽$longSuffix",
+            "${longPrefix}到了初冬时节山谷飘落初雪$longSuffix",
+        )
+        assertNotNull(focused)
+        assertTrue(focused!!.removedLine!!.startsWith("…"))
+        assertTrue(focused.removedLine!!.contains("深秋时节"))
+        assertFalse(focused.removedLine!!.contains("在遥远的北方"))
+        assertFalse(focused.removedLine!!.contains("星辰传说"))
+        assertTrue(focused.addedLine!!.startsWith("…"))
+        assertTrue(focused.addedLine!!.contains("初冬时节"))
+
+        // 先脱敏再截断，绝不泄露敏感值片段；仅密钥变更时脱敏后无可见差异
+        val secretOnly = extractCompactDiffLines(
+            "prefix ".repeat(15) + "Bearer old_secret_value_123456",
+            "prefix ".repeat(15) + "Bearer new_secret_value_654321",
+        )
+        assertNull(secretOnly)
+
+        val secretWithText = extractCompactDiffLines(
+            "prefix ".repeat(10) + "use alpha with sk-oldsecret123456",
+            "prefix ".repeat(10) + "use beta with sk-newsecret654321",
+        )
+        assertNotNull(secretWithText)
+        assertFalse(secretWithText!!.removedLine!!.contains("oldsecret"))
+        assertFalse(secretWithText.addedLine!!.contains("newsecret"))
+        assertTrue(secretWithText.removedLine!!.contains("[REDACTED]"))
+        assertTrue(secretWithText.addedLine!!.contains("[REDACTED]"))
+
+        val atLimit = extractCompactDiffLines("", "a".repeat(42) + " sk-private123456")
+        assertEquals("a".repeat(42) + " …", atLimit?.addedLine)
+
+        val hiddenChanges = extractCompactDiffLines(
+            "Bearer old_secret_value_123456\n".repeat(70),
+            "Bearer new_secret_value_654321\n".repeat(70),
+        )
+        assertNull(hiddenChanges)
+
+        // 多处编辑只提取首处差异，隐藏后续修改
+        val multiArgs = Json.parseToJsonElement(
+            """{"edits":[
+                {"oldText":"第一处旧","newText":"第一处新"},
+                {"oldText":"第二处旧","newText":"第二处新"}
+            ]}""",
+        )
+        assertEquals(
+            CompactDiffLines(removedLine = "第一处旧", addedLine = "第一处新"),
+            extractFirstCompactAgentEditDiff(multiArgs),
+        )
+    }
+
+    @Test
+    fun `compact edit target resolvers prioritize entry name and reject raw paths, UUIDs, and sensitive paths`() {
+        val bookId = Uuid.random()
+        val entryId = Uuid.random()
+        val unnamedEntryId = Uuid.random()
+        val settings = Settings(
+            lorebooks = listOf(
+                Lorebook(
+                    id = bookId,
+                    name = "北境档案",
+                    entries = listOf(
+                        PromptInjection.RegexInjection(id = entryId, name = "山谷气候"),
+                        PromptInjection.RegexInjection(id = unnamedEntryId, name = "  "),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(
+            "山谷气候",
+            resolveCompactSettingsEditTarget(
+                "/lorebooks[id=$bookId]/entries[id=$entryId]/content",
+                content = null,
+                settings = settings,
+            ),
+        )
+        assertEquals(
+            "北境档案",
+            resolveCompactSettingsEditTarget(
+                "/lorebooks[id=$bookId]/entries[id=$unnamedEntryId]/content",
+                content = null,
+                settings = settings,
+            ),
+        )
+        assertNull(
+            resolveCompactSettingsEditTarget(
+                "/lorebooks[id=${Uuid.random()}]/entries[id=${Uuid.random()}]/content",
+                content = null,
+                settings = settings,
+            ),
+        )
+        assertNull(
+            resolveCompactSettingsEditTarget(
+                "/providers[id=p1]/apiKey",
+                content = null,
+                settings = settings,
+                knownFieldLabel = "密钥",
+            ),
+        )
+        assertNull(cleanCompactTargetName(bookId.toString()))
+        assertNull(cleanCompactTargetName("/lorebooks[id=$bookId]/entries[id=$entryId]/content"))
+        assertEquals("App.kt", extractCompactFileName("/workspace/src/main/App.kt"))
+        assertEquals("travel", formatCompactSkillTarget("travel", null))
+        assertEquals("travel", formatCompactSkillTarget("travel", "SKILL.md"))
+        assertEquals("travel/notes.md", formatCompactSkillTarget("travel", "references/notes.md"))
+        assertEquals(
+            "山谷气候",
+            resolveCompactLorebookUpsertTarget(
+                arguments = Json.parseToJsonElement("""{"lorebook_id":"$bookId","entry_id":"$entryId"}""") as JsonObject,
+                content = null,
+                settings = settings,
+            ),
+        )
+        assertNull(
+            resolveCompactLorebookUpsertTarget(
+                arguments = Json.parseToJsonElement("""{"lorebook_id":"${Uuid.random()}"}""") as JsonObject,
+                content = Json.parseToJsonElement("""{"action":"updated"}""") as JsonObject,
+                settings = settings,
+            ),
+        )
     }
 }

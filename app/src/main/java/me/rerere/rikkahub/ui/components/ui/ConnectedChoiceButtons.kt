@@ -46,6 +46,7 @@ fun <T> ConnectedChoiceButtons(
     // 未选中按钮的底色，要和所在容器的底色拉开
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     minHeight: Dp = 48.dp,
+    enabled: Boolean = true,
     content: @Composable (option: T, selected: Boolean) -> Unit,
 ) {
     ConnectedButtons(
@@ -57,6 +58,7 @@ fun <T> ConnectedChoiceButtons(
         modifier = modifier.selectableGroup(),
         containerColor = containerColor,
         minHeight = minHeight,
+        enabled = enabled,
         content = content,
     )
 }
@@ -96,6 +98,7 @@ private fun <T> ConnectedButtons(
     modifier: Modifier,
     containerColor: Color,
     minHeight: Dp,
+    enabled: Boolean = true,
     content: @Composable (option: T, selected: Boolean) -> Unit,
 ) {
     Row(
@@ -115,6 +118,7 @@ private fun <T> ConnectedButtons(
                     .weight(weight)
                     .heightIn(min = minHeight)
                     .semantics { this.role = role },
+                enabled = enabled,
                 shapes = when (index) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()

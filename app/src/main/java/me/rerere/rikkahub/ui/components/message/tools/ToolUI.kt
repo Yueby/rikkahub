@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.contentOrNull
 import me.rerere.ai.ui.UIMessagePart
@@ -29,6 +30,7 @@ import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.stripMcpToolPrefix
@@ -56,7 +58,40 @@ data class ToolUIContext(
     val loading: Boolean,
     /** 发起该工具调用的助手, 拿不到时为 null */
     val assistant: Assistant? = null,
-)
+) {
+    internal val memoryRead = if (tool.toolName == MemoryToolNames.READ && tool.isExecuted) {
+        val result = content?.jsonObjectOrNull
+        val files = result?.get("files") as? JsonArray
+        val missing = result?.get("not_found") as? JsonArray
+        if (files != null || !missing.isNullOrEmpty()) {
+            MemoryReadResult(
+                found = files.orEmpty().mapNotNull { it.getStringContent("path") },
+                missing = missing.orEmpty().mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull },
+            )
+        } else {
+            null
+        }
+    } else {
+        null
+    }
+}
+
+internal data class MemoryReadResult(val found: List<String>, val missing: List<String>) {
+    val allMissing: Boolean get() = found.isEmpty() && missing.isNotEmpty()
+}
+
+/**
+ * 卡片样式下成功完成编辑工具的紧凑预览：
+ * 可选目标名称，以及首处修改的最多一行旧内容（红减）和一行新内容（绿加）。
+ */
+data class ToolCompactEditPreview(
+    val target: String? = null,
+    val removedLine: String? = null,
+    val addedLine: String? = null,
+) {
+    val hasDiff: Boolean get() = removedLine != null || addedLine != null
+    val isEmpty: Boolean get() = target == null && !hasDiff
+}
 
 /**
  * 单个工具的 UI 渲染器
@@ -83,6 +118,17 @@ interface ToolUIRenderer {
     @Composable
     fun title(context: ToolUIContext): String =
         stringResource(R.string.chat_message_tool_call_generic, context.tool.toolName)
+
+    /** 卡片样式下成功完成单行展示的精简标题；完整详情页标题仍使用 [title] */
+    @Composable
+    fun compactTitle(context: ToolUIContext): String = title(context)
+
+    /**
+     * 卡片样式下成功完成编辑工具的可选紧凑预览（目标名称 + 首处变更对比）。
+     * 默认返回 null，保持原单行卡片展示。
+     */
+    @Composable
+    fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? = null
 
     /** 步骤展开时是否显示内联摘要 */
     fun hasSummary(context: ToolUIContext): Boolean = false
@@ -229,6 +275,14 @@ fun DefaultToolPreview(
                 textAlign = TextAlign.Center
             )
             headerActions?.invoke()
+        }
+        // 这两类工具的文件跳转和语音重播操作原来只在行内摘要中提供。
+        val renderer = ToolUIRegistry.resolve(context.tool.toolName)
+        if (context.tool.isExecuted) {
+            when (renderer) {
+                is MemoryFileToolUI -> renderer.FileLinks(context, showAll = true)
+                TextToSpeechToolUI -> if (renderer.hasSummary(context)) renderer.Summary(context)
+            }
         }
         FormItem(
             label = {

@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -33,7 +31,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -64,6 +61,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingVM
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.utils.plus
+import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
 import kotlin.uuid.Uuid
 
@@ -405,27 +403,19 @@ fun TextHighlightSettingsPage(vm: SettingVM = koinViewModel()) {
         )
     }
 
-    if (showResetConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
-            title = { Text(stringResource(R.string.ex_highlight_reset_confirmation)) },
-            text = { Text(stringResource(R.string.ex_highlight_reset_description)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        updateConfig(config.copy(rules = defaultTextHighlightRules()))
-                        showResetConfirm = false
-                    },
-                ) {
-                    Text(stringResource(R.string.ex_highlight_reset))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) {
-                    Text(stringResource(R.string.ex_core_cancel))
-                }
-            },
-        )
+    RikkaConfirmDialog(
+        show = showResetConfirm,
+        title = stringResource(R.string.ex_highlight_reset_confirmation),
+        confirmText = stringResource(R.string.ex_highlight_reset),
+        dismissText = stringResource(R.string.ex_core_cancel),
+        onConfirm = {
+            updateConfig(config.copy(rules = defaultTextHighlightRules()))
+            showResetConfirm = false
+        },
+        onDismiss = { showResetConfirm = false },
+        destructive = true,
+    ) {
+        Text(stringResource(R.string.ex_highlight_reset_description))
     }
 }
 
@@ -474,13 +464,19 @@ private fun TextHighlightRuleSheet(
     onDelete: (() -> Unit)?,
 ) {
     val initialName = initial?.localizedName().orEmpty()
+    val initialPairsText = remember(initial) { initial?.let { formatSymbolPairs(it.pairs) } ?: "【】" }
+    val initialLightHex = initial?.lightColorHex ?: LIGHT_SWATCHES.first()
+    val initialDarkHex = initial?.darkColorHex ?: DARK_SWATCHES.first()
+    val initialBold = initial?.bold ?: false
+    val initialItalic = initial?.italic ?: false
+    val initialIncludeSymbols = initial?.includeSymbols ?: true
     var name by remember(initial, initialName) { mutableStateOf(initialName) }
-    var pairsText by remember(initial) { mutableStateOf(initial?.let { formatSymbolPairs(it.pairs) } ?: "【】") }
-    var lightHex by remember(initial) { mutableStateOf(initial?.lightColorHex ?: LIGHT_SWATCHES.first()) }
-    var darkHex by remember(initial) { mutableStateOf(initial?.darkColorHex ?: DARK_SWATCHES.first()) }
-    var bold by remember(initial) { mutableStateOf(initial?.bold ?: false) }
-    var italic by remember(initial) { mutableStateOf(initial?.italic ?: false) }
-    var includeSymbols by remember(initial) { mutableStateOf(initial?.includeSymbols ?: true) }
+    var pairsText by remember(initial) { mutableStateOf(initialPairsText) }
+    var lightHex by remember(initial) { mutableStateOf(initialLightHex) }
+    var darkHex by remember(initial) { mutableStateOf(initialDarkHex) }
+    var bold by remember(initial) { mutableStateOf(initialBold) }
+    var italic by remember(initial) { mutableStateOf(initialItalic) }
+    var includeSymbols by remember(initial) { mutableStateOf(initialIncludeSymbols) }
 
     val parsedPairs = remember(pairsText) { parseSymbolPairsInput(pairsText) }
     val validLight = remember(lightHex) { normalizeHexColor(lightHex) }
@@ -504,6 +500,9 @@ private fun TextHighlightRuleSheet(
     EditorSheet(
         page = 0,
         onDismiss = onDismiss,
+        hasUnsavedChanges = name != initialName || pairsText != initialPairsText ||
+            lightHex != initialLightHex || darkHex != initialDarkHex ||
+            bold != initialBold || italic != initialItalic || includeSymbols != initialIncludeSymbols,
     ) {
         EditorPage(
             title = if (initial == null) {
@@ -573,6 +572,7 @@ private fun TextHighlightRuleSheet(
             }
 
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = name,
                 onValueChange = { name = it },
                 label = { Text(stringResource(R.string.ex_highlight_rule_name)) },
@@ -582,6 +582,7 @@ private fun TextHighlightRuleSheet(
             )
 
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = pairsText,
                 onValueChange = { pairsText = it },
                 label = { Text(stringResource(R.string.ex_highlight_punctuation_pairs)) },
@@ -737,6 +738,7 @@ private fun ColorPaletteField(
             }
         }
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = hex,
             onValueChange = { if (it.length <= 7) onHexChange(it) },
             placeholder = { Text("#RRGGBB") },
