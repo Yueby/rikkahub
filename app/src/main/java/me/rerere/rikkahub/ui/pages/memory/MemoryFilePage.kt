@@ -257,13 +257,14 @@ fun MemoryFilePage(memoryId: String, path: String?) {
     RikkaConfirmDialog(
         show = showDeleteDialog,
         title = stringResource(R.string.confirm_delete),
-        confirmText = stringResource(R.string.confirm),
+        confirmText = stringResource(R.string.delete),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
             showDeleteDialog = false
             vm.delete { navController.popBackStack() }
         },
         onDismiss = { showDeleteDialog = false },
+        destructive = true,
         text = {
             Text(text = file?.path.orEmpty())
         }
@@ -372,6 +373,7 @@ private fun MemoryFileEditor(
                     headlineContent = { Text(stringResource(R.string.memory_file_page_path)) },
                 ) {
                     OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
                         value = path,
                         onValueChange = onPathChange,
                         placeholder = { Text("/topics/food.md") },
@@ -385,6 +387,7 @@ private fun MemoryFileEditor(
                 headlineContent = { Text(stringResource(R.string.memory_file_page_title)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = title,
                     onValueChange = onTitleChange,
                     placeholder = { Text(titlePlaceholder) },
@@ -396,6 +399,7 @@ private fun MemoryFileEditor(
                 headlineContent = { Text(stringResource(R.string.memory_file_page_summary)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = description,
                     onValueChange = onDescriptionChange,
                     modifier = Modifier.fillMaxWidth(),
@@ -427,6 +431,7 @@ private fun MemoryFileEditor(
                     }
                 }
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = aliasInput,
                     onValueChange = onAliasInputChange,
                     singleLine = true,

@@ -71,6 +71,7 @@ fun ConversationSystemPromptButton(
                 OutlinedTextField(
                     value = editText,
                     onValueChange = { editText = it },
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.chat_page_conversation_system_prompt_hint)) },
                     minLines = 3,

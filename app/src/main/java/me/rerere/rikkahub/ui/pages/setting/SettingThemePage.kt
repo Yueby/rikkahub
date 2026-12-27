@@ -21,8 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -107,7 +105,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
 
     var showEditSheet by remember { mutableStateOf(false) }
     var editingTheme by remember { mutableStateOf<CustomTheme?>(null) }
-    var showImportDialog by remember { mutableStateOf(false) }
+    var showImportSheet by remember { mutableStateOf(false) }
     var deletingTheme by remember { mutableStateOf<CustomTheme?>(null) }
 
     Scaffold(
@@ -187,7 +185,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilledTonalButton(
-                                onClick = { showImportDialog = true }
+                                onClick = { showImportSheet = true }
                             ) {
                                 Icon(HugeIcons.FileImport, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -274,9 +272,9 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
         )
     }
 
-    if (showImportDialog) {
-        ImportThemeDialog(
-            onDismiss = { showImportDialog = false },
+    if (showImportSheet) {
+        ImportThemeSheet(
+            onDismiss = { showImportSheet = false },
             onImport = { theme ->
                 val importedTheme = theme.copy(id = Uuid.random().toString())
                 vm.updateSettings {
@@ -285,7 +283,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                         themeId = importedTheme.id
                     )
                 }
-                showImportDialog = false
+                showImportSheet = false
                 toaster.show(importSuccessMsg, type = ToastType.Success)
             }
         )
@@ -294,8 +292,8 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
     RikkaConfirmDialog(
         show = deletingTheme != null,
         title = stringResource(R.string.setting_theme_page_delete_theme_title),
-        confirmText = stringResource(android.R.string.ok),
-        dismissText = stringResource(android.R.string.cancel),
+        confirmText = stringResource(R.string.delete),
+        dismissText = stringResource(R.string.cancel),
         onConfirm = {
             deletingTheme?.let { theme ->
                 val newThemes = settings.customThemes.filter { it.id != theme.id }
@@ -305,6 +303,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
             deletingTheme = null
         },
         onDismiss = { deletingTheme = null },
+        destructive = true,
         text = {
             Text(stringResource(R.string.setting_theme_page_delete_theme_message))
         }
@@ -357,7 +356,7 @@ private fun CustomThemeItem(
                     Icon(
                         HugeIcons.Tick01,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = scheme.onPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -395,16 +394,31 @@ private fun CustomThemeEditSheet(
     onDismiss: () -> Unit,
     onSave: (CustomTheme) -> Unit,
 ) {
-    var currentTheme by remember(theme?.id) {
-        mutableStateOf(theme ?: CustomTheme())
-    }
+    val initialTheme = remember(theme?.id) { theme ?: CustomTheme() }
+    var currentTheme by remember(initialTheme) { mutableStateOf(initialTheme) }
     val scrollState = rememberScrollState()
     val darkMode = LocalDarkMode.current
     val scheme = remember(currentTheme, darkMode) { currentTheme.generateColorScheme(darkMode) }
+    val lightScheme = if (darkMode) remember(currentTheme) { currentTheme.generateColorScheme(false) } else scheme
+    val primary = rememberColorDraft(Color(currentTheme.primaryColorArgb.toInt()))
+    val secondary = rememberColorDraft(
+        currentTheme.secondaryColorArgb?.let { Color(it.toInt()) } ?: lightScheme.secondary
+    )
+    val tertiary = rememberColorDraft(
+        currentTheme.tertiaryColorArgb?.let { Color(it.toInt()) } ?: lightScheme.tertiary
+    )
+    val userBubble = rememberColorDraft(
+        currentTheme.userBubbleColorArgb?.let { Color(it.toInt()) } ?: scheme.primaryContainer
+    )
+    val assistantBubble = rememberColorDraft(
+        currentTheme.assistantBubbleColorArgb?.let { Color(it.toInt()) } ?: scheme.surfaceContainerHigh
+    )
 
     EditorSheet(
         page = 0,
         onDismiss = onDismiss,
+        hasUnsavedChanges = currentTheme != initialTheme ||
+            listOf(primary, secondary, tertiary, userBubble, assistantBubble).any { it.code != it.initialCode },
     ) {
         EditorPage(
             title = if (theme == null) {
@@ -423,6 +437,7 @@ private fun CustomThemeEditSheet(
             scrollState = scrollState,
         ) {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = currentTheme.name,
                 onValueChange = { currentTheme = currentTheme.copy(name = it) },
                 label = { Text(stringResource(R.string.setting_theme_page_theme_name)) },
@@ -435,7 +450,7 @@ private fun CustomThemeEditSheet(
                     headlineContent = { Text(stringResource(R.string.setting_theme_page_primary_color)) },
                 ) {
                     ColorPickerRow(
-                        color = Color(currentTheme.primaryColorArgb.toInt()),
+                        draft = primary,
                         onColorChange = {
                             currentTheme = currentTheme.copy(
                                 primaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL
@@ -448,11 +463,7 @@ private fun CustomThemeEditSheet(
                     headlineContent = { Text(stringResource(R.string.setting_theme_page_secondary_color)) },
                 ) {
                     ColorPickerRow(
-                        color = if (currentTheme.secondaryColorArgb != null) {
-                            Color(currentTheme.secondaryColorArgb!!.toInt())
-                        } else {
-                            Color(currentTheme.generateColorScheme(false).secondary.toArgb())
-                        },
+                        draft = secondary,
                         onColorChange = {
                             currentTheme = currentTheme.copy(
                                 secondaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL
@@ -465,11 +476,7 @@ private fun CustomThemeEditSheet(
                     headlineContent = { Text(stringResource(R.string.setting_theme_page_tertiary_color)) },
                 ) {
                     ColorPickerRow(
-                        color = if (currentTheme.tertiaryColorArgb != null) {
-                            Color(currentTheme.tertiaryColorArgb!!.toInt())
-                        } else {
-                            Color(currentTheme.generateColorScheme(false).tertiary.toArgb())
-                        },
+                        draft = tertiary,
                         onColorChange = {
                             currentTheme = currentTheme.copy(
                                 tertiaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL
@@ -483,13 +490,13 @@ private fun CustomThemeEditSheet(
                 optionalBubbleColorFormItem(
                     labelRes = R.string.setting_theme_page_user_bubble_color,
                     argb = currentTheme.userBubbleColorArgb,
-                    defaultColor = scheme.primaryContainer,
+                    draft = userBubble,
                     onColorChange = { currentTheme = currentTheme.copy(userBubbleColorArgb = it) },
                 )
                 optionalBubbleColorFormItem(
                     labelRes = R.string.setting_theme_page_assistant_bubble_color,
                     argb = currentTheme.assistantBubbleColorArgb,
-                    defaultColor = scheme.surfaceContainerHigh,
+                    draft = assistantBubble,
                     onColorChange = { currentTheme = currentTheme.copy(assistantBubbleColorArgb = it) },
                 )
             }
@@ -506,60 +513,55 @@ private fun CustomThemeEditSheet(
 }
 
 @Composable
-private fun ImportThemeDialog(
+private fun ImportThemeSheet(
     onDismiss: () -> Unit,
     onImport: (CustomTheme) -> Unit,
 ) {
     var jsonText by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.setting_theme_page_import_theme)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = jsonText,
-                    onValueChange = {
-                        jsonText = it
-                        errorMessage = null
-                    },
-                    label = { Text("JSON") },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 4,
-                    maxLines = 8,
-                    isError = errorMessage != null,
-                    supportingText = errorMessage?.let { msg -> { Text(msg) } },
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    try {
-                        val theme = themeJson.decodeFromString<CustomTheme>(jsonText)
-                        onImport(theme)
-                    } catch (e: Exception) {
-                        errorMessage = e.message
-                    }
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
+        hasUnsavedChanges = jsonText.isNotEmpty(),
+    ) {
+        EditorPage(
+            title = stringResource(R.string.setting_theme_page_import_theme),
+            onCancel = onDismiss,
+            onConfirm = {
+                try {
+                    val theme = themeJson.decodeFromString<CustomTheme>(jsonText)
+                    onImport(theme)
+                } catch (e: Exception) {
+                    errorMessage = e.message
+                }
+            },
+            confirmEnabled = jsonText.isNotBlank(),
+            confirmText = stringResource(R.string.setting_theme_page_import_theme),
+            cancelText = stringResource(android.R.string.cancel),
+        ) {
+            OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
+                value = jsonText,
+                onValueChange = {
+                    jsonText = it
+                    errorMessage = null
                 },
-                enabled = jsonText.isNotBlank()
-            ) {
-                Text(stringResource(R.string.setting_theme_page_import_theme))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(android.R.string.cancel))
-            }
+                label = { Text("JSON") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 4,
+                maxLines = 8,
+                isError = errorMessage != null,
+                supportingText = errorMessage?.let { msg -> { Text(msg) } },
+            )
         }
-    )
+    }
 }
 
 private fun CardGroupScope.optionalBubbleColorFormItem(
     @StringRes labelRes: Int,
     argb: Long?,
-    defaultColor: Color,
+    draft: ThemeColorDraft,
     onColorChange: (Long?) -> Unit,
 ) {
     formItem(
@@ -575,31 +577,38 @@ private fun CardGroupScope.optionalBubbleColorFormItem(
         },
     ) {
         ColorPickerRow(
-            color = argb?.let { Color(it.toInt()) } ?: defaultColor,
+            draft = draft,
             onColorChange = { onColorChange(it.toArgb().toLong() and 0xFFFFFFFFL) },
         )
     }
 }
 
+private class ThemeColorDraft(val color: Color) {
+    val hsl = FloatArray(3).also { ColorUtils.colorToHSL(color.toArgb(), it) }
+    val initialCode = formatHslCode(hsl[0], hsl[1], hsl[2])
+    var code by mutableStateOf(initialCode)
+}
+
+@Composable
+private fun rememberColorDraft(color: Color) = remember(color) { ThemeColorDraft(color) }
+
 @Composable
 private fun ColorPickerRow(
-    color: Color,
+    draft: ThemeColorDraft,
     onColorChange: (Color) -> Unit,
 ) {
-    val hsl = remember(color) {
-        FloatArray(3).also { ColorUtils.colorToHSL(color.toArgb(), it) }
-    }
+    val color = draft.color
+    val hsl = draft.hsl
     var hue by remember(color) { mutableFloatStateOf(hsl[0]) }
     var saturation by remember(color) { mutableFloatStateOf(hsl[1]) }
     var lightness by remember(color) { mutableFloatStateOf(hsl[2]) }
-    var hslCode by remember(color) { mutableStateOf(formatHslCode(hsl[0], hsl[1], hsl[2])) }
     var hslCodeError by remember(color) { mutableStateOf(false) }
 
     fun updateColor(newHue: Float, newSaturation: Float, newLightness: Float) {
         hue = newHue
         saturation = newSaturation
         lightness = newLightness
-        hslCode = formatHslCode(newHue, newSaturation, newLightness)
+        draft.code = formatHslCode(newHue, newSaturation, newLightness)
         hslCodeError = false
         onColorChange(Color(ColorUtils.HSLToColor(floatArrayOf(newHue, newSaturation, newLightness))))
     }
@@ -654,16 +663,20 @@ private fun ColorPickerRow(
         }
 
         OutlinedTextField(
-            value = hslCode,
+            shape = MaterialTheme.shapes.medium,
+            value = draft.code,
             onValueChange = { value ->
-                hslCode = value
-                val parsedHsl = parseHslCode(value)
+                draft.code = value
+                // 显示的 HSL 已取整，恢复原文时保留精确颜色和自动配色状态。
+                val parsedHsl = if (value == draft.initialCode) hsl else parseHslCode(value)
                 hslCodeError = parsedHsl == null
                 if (parsedHsl != null) {
                     hue = parsedHsl[0]
                     saturation = parsedHsl[1]
                     lightness = parsedHsl[2]
-                    onColorChange(Color(ColorUtils.HSLToColor(parsedHsl)))
+                    if (value != draft.initialCode) {
+                        onColorChange(Color(ColorUtils.HSLToColor(parsedHsl)))
+                    }
                 }
             },
             label = { Text("HSL") },

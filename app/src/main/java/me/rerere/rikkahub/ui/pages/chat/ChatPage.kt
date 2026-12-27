@@ -3,39 +3,25 @@ package me.rerere.rikkahub.ui.pages.chat
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.currentWindowDpSize
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,13 +39,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.components.SimpleInputDialog
 import me.rerere.ui.toast.ToastType
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -82,7 +68,6 @@ import me.rerere.hugeicons.stroke.GitFork
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
-import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Share04
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ChatScrollMode
@@ -117,6 +102,8 @@ import me.rerere.rikkahub.ui.components.ai.FilesPicker
 import me.rerere.rikkahub.ui.components.ai.SearchMode
 import me.rerere.rikkahub.ui.components.ai.completion.WorkspaceCompletionProvider
 import me.rerere.rikkahub.ui.components.ai.rememberChatAttachmentPickerActions
+import me.rerere.rikkahub.ui.components.ui.ItemAction
+import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
@@ -747,6 +734,7 @@ private fun ChatPageContent(
                 }
             },
             onDismiss = { showDeleteConfirm = false },
+            destructive = true,
             text = { Text(stringResource(R.string.chat_page_delete_conversation_confirm)) },
         )
 
@@ -828,52 +816,43 @@ private fun ChatFilesPickerSheet(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val filesSheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    FilesPicker(
+        conversation = conversation,
+        state = inputState,
+        assistant = assistant,
+        chatModel = chatModel,
+        mcpManager = vm.mcpManager,
+        onCompressContext = vm::handleCompressContext,
+        onUpdateAssistant = vm::updateAssistant,
+        onUpdateWorkspaceCwd = vm::updateWorkspaceCwd,
+        onUpdateSearchMode = { mode ->
+            vm.updateSearch(
+                enableWebSearch = mode == SearchMode.LOCAL,
+                builtInSearch = mode == SearchMode.BUILT_IN,
+            )
+        },
+        onUpdateSearchService = { index ->
+            vm.updateSettings { it.copy(searchServiceSelected = index) }
+        },
+        onDismiss = onDismiss,
+        onTakePic = attachmentPickerActions.onTakePicture,
+        onPickImage = attachmentPickerActions.onPickImage,
+        onPickVideo = attachmentPickerActions.onPickVideo,
+        onPickAudio = attachmentPickerActions.onPickAudio,
+        onPickFile = attachmentPickerActions.onPickFile,
+        onSketch = attachmentPickerActions.onSketch,
+        onStartVoiceMode = if (
+            setting.getSelectedASRProvider()?.supportsServerVadVoiceMode == true &&
+            voiceState.phase == VoicePhase.Off
+        ) {
+            {
+                onDismiss()
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                onStartVoiceMode()
+            }
+        } else null,
     )
-    ModalBottomSheet(
-        sheetState = filesSheetState,
-        onDismissRequest = onDismiss,
-    ) {
-        FilesPicker(
-            conversation = conversation,
-            state = inputState,
-            assistant = assistant,
-            chatModel = chatModel,
-            mcpManager = vm.mcpManager,
-            onCompressContext = vm::handleCompressContext,
-            onUpdateAssistant = vm::updateAssistant,
-            onUpdateWorkspaceCwd = vm::updateWorkspaceCwd,
-            onUpdateSearchMode = { mode ->
-                vm.updateSearch(
-                    enableWebSearch = mode == SearchMode.LOCAL,
-                    builtInSearch = mode == SearchMode.BUILT_IN,
-                )
-            },
-            onUpdateSearchService = { index ->
-                vm.updateSettings { it.copy(searchServiceSelected = index) }
-            },
-            onDismiss = onDismiss,
-            onTakePic = attachmentPickerActions.onTakePicture,
-            onPickImage = attachmentPickerActions.onPickImage,
-            onPickVideo = attachmentPickerActions.onPickVideo,
-            onPickAudio = attachmentPickerActions.onPickAudio,
-            onPickFile = attachmentPickerActions.onPickFile,
-            onSketch = attachmentPickerActions.onSketch,
-            onStartVoiceMode = if (
-                setting.getSelectedASRProvider()?.supportsServerVadVoiceMode == true &&
-                voiceState.phase == VoicePhase.Off
-            ) {
-                {
-                    onDismiss()
-                    focusManager.clearFocus(force = true)
-                    keyboardController?.hide()
-                    onStartVoiceMode()
-                }
-            } else null,
-        )
-    }
 }
 
 @Composable
@@ -995,44 +974,19 @@ private fun TopBar(
         },
     )
     titleState.EditStateContent { title, onUpdate ->
-        AlertDialog(
-            onDismissRequest = {
-                titleState.dismiss()
-            },
-            title = {
-                Text(stringResource(R.string.chat_page_edit_title))
-            },
-            text = {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = onUpdate,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        titleState.confirm()
-                    }
-                ) {
-                    Text(stringResource(R.string.chat_page_save))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        titleState.dismiss()
-                    }
-                ) {
-                    Text(stringResource(R.string.chat_page_cancel))
-                }
-            }
+        SimpleInputDialog(
+            title = stringResource(R.string.chat_page_edit_title),
+            value = title,
+            onValueChange = onUpdate,
+            onDismiss = titleState::dismiss,
+            onConfirm = titleState::confirm,
+            confirmText = stringResource(R.string.chat_page_save),
+            cancelText = stringResource(R.string.chat_page_cancel),
         )
     }
 }
 
-// 顶栏右侧的会话菜单；空对话没有内容可概览、导出或删除，菜单项全部置灰
+// 空对话禁用概览、多选、导出和删除，仍可查看分支树和诊断信息。
 @Composable
 private fun ChatPageMenu(
     enabled: Boolean,
@@ -1044,101 +998,63 @@ private fun ChatPageMenu(
     onShowBranchTree: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-
-    @Composable
-    fun MenuItem(
-        text: String,
-        icon: ImageVector,
-        index: Int,
-        count: Int,
-        destructive: Boolean = false,
-        itemEnabled: Boolean = enabled,
-        onClick: () -> Unit,
-    ) {
-        DropdownMenuItem(
-            text = { Text(text) },
-            onClick = {
-                expanded = false
-                onClick()
-            },
-            shape = MenuDefaults.itemShape(index = index, count = count).shape,
-            leadingIcon = { Icon(icon, contentDescription = null) },
-            enabled = itemEnabled,
-            colors = if (destructive) {
-                val errorColor = MaterialTheme.colorScheme.error
-                MenuDefaults.itemColors(textColor = errorColor, leadingIconColor = errorColor)
-            } else {
-                MenuDefaults.itemColors()
-            },
-        )
-    }
-
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(HugeIcons.MoreVertical, stringResource(R.string.more_options))
-        }
-        DropdownMenuPopup(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            val primaryCount = if (onShowPromptDebug != null) 5 else 4
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 2)) {
-                MenuItem(
+    ItemActionMenu(
+        actions = buildList {
+            add(
+                ItemAction(
                     text = stringResource(R.string.chat_page_conversation_map),
                     icon = HugeIcons.LeftToRightListBullet,
-                    index = 0,
-                    count = primaryCount,
+                    enabled = enabled,
                     onClick = onShowOverview,
-                )
-                MenuItem(
+                ),
+            )
+            add(
+                ItemAction(
                     text = stringResource(R.string.chat_page_select_messages),
                     icon = HugeIcons.CheckList,
-                    index = 1,
-                    count = primaryCount,
+                    enabled = enabled,
                     onClick = onSelectMessages,
-                )
-                MenuItem(
+                ),
+            )
+            add(
+                ItemAction(
                     text = stringResource(R.string.export_title),
                     icon = HugeIcons.Share04,
-                    index = 2,
-                    count = primaryCount,
+                    enabled = enabled,
                     onClick = onExport,
-                )
-                if (onShowPromptDebug != null) {
-                    MenuItem(
+                ),
+            )
+            if (onShowPromptDebug != null) {
+                add(
+                    ItemAction(
                         text = stringResource(R.string.ex_core_cache_diagnostics),
                         icon = HugeIcons.DashboardSpeed02,
-                        index = 3,
-                        count = primaryCount,
-                        itemEnabled = true,
+                        enabled = true,
                         onClick = onShowPromptDebug,
-                    )
-                }
-                MenuItem(
+                    ),
+                )
+            }
+            add(
+                ItemAction(
                     text = if (branchCount > 0) {
                         stringResource(R.string.chat_page_branch_tree_count, branchCount)
                     } else {
                         stringResource(R.string.chat_page_branch_tree_title)
                     },
                     icon = HugeIcons.GitFork,
-                    index = primaryCount - 1,
-                    count = primaryCount,
-                    itemEnabled = true,
+                    enabled = true,
                     onClick = onShowBranchTree,
-                )
-            }
-            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 1, count = 2)) {
-                MenuItem(
+                ),
+            )
+            add(
+                ItemAction(
                     text = stringResource(R.string.delete),
                     icon = HugeIcons.Delete01,
-                    index = 0,
-                    count = 1,
                     destructive = true,
+                    enabled = enabled,
                     onClick = onDelete,
-                )
-            }
-        }
-    }
+                ),
+            )
+        },
+    )
 }

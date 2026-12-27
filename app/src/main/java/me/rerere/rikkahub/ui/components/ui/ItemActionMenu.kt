@@ -1,8 +1,13 @@
 package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +38,7 @@ data class ItemAction(
     val icon: ImageVector,
     val destructive: Boolean = false,
     val enabled: Boolean = true,
+    val iconModifier: Modifier = Modifier,
     val onClick: () -> Unit,
 )
 
@@ -49,26 +55,56 @@ fun ItemActionMenu(
                 contentDescription = stringResource(R.string.more_options),
             )
         }
-        DropdownMenu(
+        ActionMenuPopup(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-        ) {
-            actions.forEach { action ->
-                DropdownMenuItem(
-                    text = { Text(action.text) },
-                    leadingIcon = { Icon(action.icon, contentDescription = null) },
-                    enabled = action.enabled,
-                    colors = if (action.destructive) {
-                        val errorColor = MaterialTheme.colorScheme.error
-                        MenuDefaults.itemColors(textColor = errorColor, leadingIconColor = errorColor)
-                    } else {
-                        MenuDefaults.itemColors()
-                    },
-                    onClick = {
-                        expanded = false
-                        action.onClick()
-                    },
-                )
+            actions = actions,
+        )
+    }
+}
+
+@Composable
+fun ActionMenuPopup(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    actions: List<ItemAction>,
+    modifier: Modifier = Modifier,
+) {
+    DropdownMenuPopup(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier.verticalScroll(rememberScrollState()),
+    ) {
+        val (destructiveActions, normalActions) = actions.partition { it.destructive }
+        val groups = buildList {
+            if (normalActions.isNotEmpty()) add(normalActions)
+            if (destructiveActions.isNotEmpty()) add(destructiveActions)
+        }
+        groups.forEachIndexed { groupIndex, groupActions ->
+            if (groupIndex > 0) {
+                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+            }
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShape(index = groupIndex, count = groups.size),
+            ) {
+                groupActions.forEachIndexed { itemIndex, action ->
+                    DropdownMenuItem(
+                        text = { Text(action.text) },
+                        leadingIcon = { Icon(action.icon, contentDescription = null, modifier = action.iconModifier) },
+                        shape = MenuDefaults.itemShape(index = itemIndex, count = groupActions.size).shape,
+                        enabled = action.enabled,
+                        colors = if (action.destructive) {
+                            val errorColor = MaterialTheme.colorScheme.error
+                            MenuDefaults.itemColors(textColor = errorColor, leadingIconColor = errorColor)
+                        } else {
+                            MenuDefaults.itemColors()
+                        },
+                        onClick = {
+                            onDismissRequest()
+                            action.onClick()
+                        },
+                    )
+                }
             }
         }
     }

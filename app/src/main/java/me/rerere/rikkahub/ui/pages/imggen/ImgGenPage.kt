@@ -3,6 +3,10 @@ package me.rerere.rikkahub.ui.pages.imggen
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -34,7 +38,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
@@ -52,7 +55,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -60,7 +67,9 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,9 +81,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -110,8 +121,10 @@ import me.rerere.rikkahub.ui.components.ui.ImagePreviewDialog
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.utils.ImageUtils
-import me.rerere.ui.components.FormItem
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.ui.components.Tooltip
 import me.rerere.ui.components.OutlinedNumberInput
+import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import java.io.File
@@ -202,21 +215,17 @@ private fun CancelDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.imggen_page_cancel_generation_title)) },
-        text = { Text(stringResource(R.string.imggen_page_cancel_generation_message)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.imggen_page_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.imggen_page_cancel))
-            }
-        }
-    )
+    RikkaConfirmDialog(
+        show = true,
+        title = stringResource(R.string.imggen_page_cancel_generation_title),
+        confirmText = stringResource(R.string.imggen_page_confirm),
+        dismissText = stringResource(R.string.imggen_page_cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        destructive = true,
+    ) {
+        Text(stringResource(R.string.imggen_page_cancel_generation_message))
+    }
 }
 
 @Composable
@@ -577,67 +586,51 @@ private fun ImageGalleryScreen(
         if (!isActive && !isDeleting) clearSelection()
     }
 
-    if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text(stringResource(R.string.imggen_page_delete_images_title)) },
-            text = { Text(stringResource(R.string.imggen_page_delete_images_message, selectedImages.size)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDeleteDialog = false
-                    isDeleting = true
-                    val images = selectedImages.values.toList()
-                    scope.launch {
-                        try {
-                            val failed = vm.deleteImages(images)
-                            selectedImages = failed.associateBy { it.id }
-                            selectionMode = failed.isNotEmpty()
-                            toaster.show(
-                                message = if (failed.isEmpty()) context.getString(R.string.imggen_page_delete_images_success, images.size)
-                                else context.getString(
-                                    R.string.imggen_page_delete_images_failed,
-                                    images.size - failed.size,
-                                    failed.size
-                                ),
-                                type = if (failed.isEmpty()) ToastType.Success else ToastType.Error
-                            )
-                        } finally {
-                            isDeleting = false
-                        }
-                    }
-                }) { Text(stringResource(R.string.imggen_page_delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text(stringResource(R.string.imggen_page_cancel)) }
+    RikkaConfirmDialog(
+        show = showDeleteDialog,
+        title = stringResource(R.string.imggen_page_delete_images_title),
+        confirmText = stringResource(R.string.imggen_page_delete),
+        dismissText = stringResource(R.string.imggen_page_cancel),
+        onConfirm = {
+            showDeleteDialog = false
+            isDeleting = true
+            val images = selectedImages.values.toList()
+            scope.launch {
+                try {
+                    val failed = vm.deleteImages(images)
+                    selectedImages = failed.associateBy { it.id }
+                    selectionMode = failed.isNotEmpty()
+                    toaster.show(
+                        message = if (failed.isEmpty()) context.getString(R.string.imggen_page_delete_images_success, images.size)
+                        else context.getString(
+                            R.string.imggen_page_delete_images_failed,
+                            images.size - failed.size,
+                            failed.size
+                        ),
+                        type = if (failed.isEmpty()) ToastType.Success else ToastType.Error
+                    )
+                } finally {
+                    isDeleting = false
+                }
             }
-        )
+        },
+        onDismiss = { showDeleteDialog = false },
+        destructive = true,
+    ) {
+        Text(stringResource(R.string.imggen_page_delete_images_message, selectedImages.size))
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (selectionMode) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                TextButton(onClick = { clearSelection() }, enabled = !isDeleting) {
-                    Text(stringResource(R.string.imggen_page_cancel))
-                }
-                Text(
-                    if (isDeleting) stringResource(R.string.imggen_page_deleting)
-                    else stringResource(R.string.imggen_page_selected_count, selectedImages.size)
-                )
-                TextButton(
-                    onClick = { showDeleteDialog = true },
-                    enabled = selectedImages.isNotEmpty() && !isDeleting
-                ) { Text(stringResource(R.string.imggen_page_delete)) }
-            }
-        }
+    val bottomContentPadding by animateDpAsState(
+        targetValue = if (selectionMode) 104.dp else 16.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+    )
 
+    Box(modifier = Modifier.fillMaxSize()) {
         PullToRefreshBox(
             isRefreshing = false,
             onRefresh = { generatedImages.refresh() },
-            state = pullToRefreshState
+            state = pullToRefreshState,
+            modifier = Modifier.fillMaxSize(),
         ) {
             if (generatedImages.itemCount == 0) {
                 Box(
@@ -665,7 +658,12 @@ private fun ImageGalleryScreen(
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        top = 16.dp,
+                        end = 16.dp,
+                        bottom = bottomContentPadding,
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -810,6 +808,101 @@ private fun ImageGalleryScreen(
                 }
             }
         }
+
+        ImageGallerySelectionBar(
+            visible = selectionMode,
+            selectedCount = selectedImages.size,
+            isDeleting = isDeleting,
+            onExit = { clearSelection() },
+            onDelete = { showDeleteDialog = true },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+}
+
+/** 多选时的底部悬浮操作栏：退出多选、显示已选数量/删除状态、删除选中的图片。 */
+@Composable
+private fun ImageGallerySelectionBar(
+    visible: Boolean,
+    selectedCount: Int,
+    isDeleting: Boolean,
+    onExit: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var lastVisibleCount by remember { mutableIntStateOf(selectedCount) }
+    var lastVisibleDeleting by remember { mutableStateOf(isDeleting) }
+    if (visible) {
+        SideEffect {
+            lastVisibleCount = selectedCount
+            lastVisibleDeleting = isDeleting
+        }
+    }
+    val displayCount = if (visible) selectedCount else lastVisibleCount
+    val displayDeleting = if (visible) isDeleting else lastVisibleDeleting
+
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = slideInVertically(
+            initialOffsetY = { it * 2 },
+        ),
+        exit = slideOutVertically(
+            targetOffsetY = { it * 2 },
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = FloatingToolbarDefaults.ScreenOffset),
+            contentAlignment = Alignment.Center,
+        ) {
+            val paneName = stringResource(R.string.imggen_page_select_image)
+            HorizontalFloatingToolbar(
+                expanded = true,
+                modifier = Modifier.semantics { paneTitle = paneName },
+            ) {
+                val cancelLabel = stringResource(R.string.imggen_page_cancel)
+                Tooltip(tooltip = { Text(cancelLabel) }) {
+                    IconButton(
+                        onClick = onExit,
+                        enabled = visible && !isDeleting,
+                    ) {
+                        Icon(HugeIcons.Cancel01, contentDescription = cancelLabel)
+                    }
+                }
+                Text(
+                    text = if (displayDeleting) {
+                        stringResource(R.string.imggen_page_deleting)
+                    } else {
+                        stringResource(R.string.imggen_page_selected_count, displayCount)
+                    },
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 4.dp, end = 12.dp),
+                )
+                Button(
+                    onClick = onDelete,
+                    enabled = visible && selectedCount > 0 && !isDeleting,
+                    shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Delete01,
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonDefaults.IconSize),
+                    )
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text(stringResource(R.string.imggen_page_delete))
+                }
+            }
+        }
     }
 }
 
@@ -831,57 +924,60 @@ private fun SettingsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 text = stringResource(R.string.imggen_page_settings_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                modifier = Modifier.padding(horizontal = 8.dp),
             )
 
-            FormItem(
-                label = { Text(stringResource(R.string.imggen_page_generation_count)) },
-                description = { Text(stringResource(R.string.imggen_page_generation_count_desc)) }
-            ) {
-                OutlinedNumberInput(
-                    value = numberOfImages,
-                    onValueChange = vm::updateNumberOfImages,
-                    modifier = Modifier.width(120.dp)
-                )
-            }
-
-            FormItem(
-                label = { Text("Image Size") }
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            CardGroup {
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.imggen_page_generation_count)) },
+                    supportingContent = { Text(stringResource(R.string.imggen_page_generation_count_desc)) },
                 ) {
-                    ImageGenSize.entries.forEach { sizeOption ->
-                        FilterChip(
-                            selected = size == sizeOption.value,
-                            onClick = { vm.updateSize(sizeOption.value) },
-                            label = { Text(sizeOption.value) }
-                        )
-                    }
+                    OutlinedNumberInput(
+                        value = numberOfImages,
+                        onValueChange = vm::updateNumberOfImages,
+                        modifier = Modifier.width(120.dp),
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.imggen_page_image_size)) },
+                ) {
+                    FlowRow(
+                        modifier = Modifier.selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        ImageGenSize.entries.forEach { sizeOption ->
+                            FilterChip(
+                                selected = size == sizeOption.value,
+                                onClick = { vm.updateSize(sizeOption.value) },
+                                label = { Text(sizeOption.value) },
+                                shape = CircleShape,
+                            )
+                        }
+                    }
 
-                OutlinedTextField(
-                    value = size,
-                    onValueChange = vm::updateSize,
-                    label = { Text("Custom size") },
-                    placeholder = { Text("e.g. 1024x1024") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    textStyle = MaterialTheme.typography.bodySmall,
-                )
+                    OutlinedTextField(
+                        value = size,
+                        onValueChange = vm::updateSize,
+                        label = { Text(stringResource(R.string.imggen_page_custom_size)) },
+                        placeholder = { Text("1024x1024") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

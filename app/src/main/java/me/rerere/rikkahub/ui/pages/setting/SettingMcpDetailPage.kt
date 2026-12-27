@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
@@ -30,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -43,9 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -59,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +83,8 @@ import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpTool
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.Tag
@@ -90,8 +94,6 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
-import me.rerere.ui.components.Switch
-import me.rerere.ui.components.SwitchSize
 import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -315,6 +317,7 @@ private fun McpBasicSettingsTab(
             onDelete()
         },
         onDismiss = { showDeleteDialog = false },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, draft.commonOptions.name))
     }
@@ -361,6 +364,7 @@ private fun McpCommonOptionsConfigure(
             ) {
                 val nameInvalid = !isValidMcpName(config.commonOptions.name)
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = config.commonOptions.name,
                     onValueChange = { name ->
                         update(config.clone(commonOptions = config.commonOptions.copy(name = name)))
@@ -389,43 +393,36 @@ private fun McpCommonOptionsConfigure(
                     is McpServerConfig.SseTransportServer -> 1
                 }
 
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    transportTypes.forEachIndexed { index, type ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(index, transportTypes.size),
-                            onClick = {
-                                if (index != currentTypeIndex) {
-                                    val newConfig = when (index) {
-                                        0 -> McpServerConfig.StreamableHTTPServer(
-                                            id = config.id,
-                                            commonOptions = config.commonOptions,
-                                            url = when (config) {
-                                                is McpServerConfig.SseTransportServer -> config.url
-                                                is McpServerConfig.StreamableHTTPServer -> config.url
-                                            }
-                                        )
-
-                                        1 -> McpServerConfig.SseTransportServer(
-                                            id = config.id,
-                                            commonOptions = config.commonOptions,
-                                            url = when (config) {
-                                                is McpServerConfig.SseTransportServer -> config.url
-                                                is McpServerConfig.StreamableHTTPServer -> config.url
-                                            }
-                                        )
-
-                                        else -> config
-                                    }
-                                    update(newConfig)
-                                }
-                            },
-                            selected = index == currentTypeIndex
-                        ) {
-                            Text(type)
+                ConnectedChoiceButtons(
+                    options = transportTypes.indices.toList(),
+                    selected = currentTypeIndex,
+                    onSelect = { index ->
+                        val currentUrl = when (config) {
+                            is McpServerConfig.SseTransportServer -> config.url
+                            is McpServerConfig.StreamableHTTPServer -> config.url
                         }
-                    }
+                        val newConfig = when (index) {
+                            0 -> McpServerConfig.StreamableHTTPServer(
+                                id = config.id,
+                                commonOptions = config.commonOptions,
+                                url = currentUrl,
+                            )
+
+                            1 -> McpServerConfig.SseTransportServer(
+                                id = config.id,
+                                commonOptions = config.commonOptions,
+                                url = currentUrl,
+                            )
+
+                            else -> config
+                        }
+                        update(newConfig)
+                    },
+                ) { index, selected ->
+                    ConnectedChoiceLabel(
+                        text = transportTypes[index],
+                        selected = selected,
+                    )
                 }
             }
 
@@ -442,6 +439,7 @@ private fun McpCommonOptionsConfigure(
                 },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = when (config) {
                         is McpServerConfig.SseTransportServer -> config.url
                         is McpServerConfig.StreamableHTTPServer -> config.url
@@ -488,6 +486,7 @@ private fun McpCommonOptionsConfigure(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 OutlinedTextField(
+                                    shape = MaterialTheme.shapes.medium,
                                     value = headerName,
                                     onValueChange = {
                                         headerName = it
@@ -503,6 +502,7 @@ private fun McpCommonOptionsConfigure(
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 OutlinedTextField(
+                                    shape = MaterialTheme.shapes.medium,
                                     value = headerValue,
                                     onValueChange = {
                                         headerValue = it
@@ -593,21 +593,27 @@ private fun McpToolCard(
     onNeedsApprovalChange: (Boolean) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val schema = (tool.inputSchema as? InputSchema.Obj)?.takeIf { it.properties.isNotEmpty() }
+    val description = tool.description?.takeIf { it.isNotBlank() }
+    val hasDetails = description != null || schema != null
+
     Card(
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = CustomColors.listItemColors.containerColor
-        )
+        ),
     ) {
         Column(
             modifier = Modifier
                 .animateContentSize()
-                .fillMaxWidth()
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .fillMaxWidth(),
         ) {
-            // 第一行：工具名字和3个按钮
+            // 标题行：工具名称与展开/收起
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (hasDetails) Modifier.clickable { expanded = !expanded } else Modifier)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -618,61 +624,31 @@ private fun McpToolCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                // 需要审批开关
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.setting_mcp_page_needs_approval),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Switch(
-                        checked = tool.needsApproval,
-                        onCheckedChange = onNeedsApprovalChange,
-                        size = SwitchSize.Small
-                    )
-                }
-                // 启用开关
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "启用",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Switch(
-                        checked = tool.enable,
-                        onCheckedChange = onEnableChange,
-                        size = SwitchSize.Small
-                    )
-                }
-                // 展开/收起按钮
-                IconButton(
-                    onClick = { expanded = !expanded },
-                    modifier = Modifier.size(32.dp)
-                ) {
+                if (hasDetails) {
                     Icon(
-                        if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                        imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             // 展开后显示描述和参数
-            if (expanded) {
-                // 描述
-                if (!tool.description.isNullOrBlank()) {
-                    Text(
-                        text = tool.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                    )
-                }
-                // 参数标签
-                tool.inputSchema?.let { it as? InputSchema.Obj }?.let { schema ->
-                    if (schema.properties.isNotEmpty()) {
+            if (expanded && hasDetails) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (description != null) {
+                        Text(
+                            text = description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        )
+                    }
+                    if (schema != null) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -691,7 +667,50 @@ private fun McpToolCard(
                     }
                 }
             }
+            // 启用开关（整行可点）
+            McpToolSwitchRow(
+                label = stringResource(R.string.setting_mcp_page_enable),
+                checked = tool.enable,
+                onCheckedChange = onEnableChange,
+            )
+            // 需要审批开关（整行可点）
+            McpToolSwitchRow(
+                label = stringResource(R.string.setting_mcp_page_needs_approval),
+                checked = tool.needsApproval,
+                onCheckedChange = onNeedsApprovalChange,
+            )
         }
+    }
+}
+
+@Composable
+private fun McpToolSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+        )
     }
 }
 

@@ -28,8 +28,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -84,7 +82,9 @@ import me.rerere.rikkahub.data.model.MediaCreationNode
 import me.rerere.rikkahub.data.model.MediaCreationOutput
 import me.rerere.rikkahub.data.model.MediaCreationRecord
 import me.rerere.rikkahub.data.model.MediaCreationStatus
+import me.rerere.rikkahub.ui.components.ui.ActionMenuPopup
 import me.rerere.rikkahub.ui.components.ui.ImagePreviewDialog
+import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.VideoPlayerDialog
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -468,18 +468,6 @@ private fun OutputMenu(
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
 
-    @Composable
-    fun MenuItem(text: String, icon: ImageVector, onClick: () -> Unit) {
-        DropdownMenuItem(
-            text = { Text(text) },
-            leadingIcon = { Icon(icon, contentDescription = null) },
-            onClick = {
-                expanded = false
-                onClick()
-            },
-        )
-    }
-
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
@@ -497,52 +485,88 @@ private fun OutputMenu(
                 modifier = Modifier.size(16.dp),
             )
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            if (output.isVideo) {
-                MenuItem(stringResource(R.string.media_creation_page_continue_video_long), HugeIcons.Video01) {
-                    vm.continueVideo(output)
+        ActionMenuPopup(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            actions = buildList {
+                if (output.isVideo) {
+                    add(
+                        ItemAction(
+                            text = stringResource(R.string.media_creation_page_continue_video_long),
+                            icon = HugeIcons.Video01,
+                            onClick = { vm.continueVideo(output) },
+                        ),
+                    )
+                    add(
+                        ItemAction(
+                            text = stringResource(R.string.media_creation_page_use_as_reference_video),
+                            icon = HugeIcons.ImageAdd01,
+                            onClick = { vm.useVideo(output) },
+                        ),
+                    )
+                } else {
+                    add(
+                        ItemAction(
+                            text = stringResource(R.string.media_creation_page_use_as_reference_image),
+                            icon = HugeIcons.ImageAdd01,
+                            onClick = { vm.useImage(output, ImageRole.REFERENCE) },
+                        ),
+                    )
+                    add(
+                        ItemAction(
+                            text = stringResource(R.string.media_creation_page_use_as_first_frame),
+                            icon = HugeIcons.ImageToVideo,
+                            onClick = { vm.useImage(output, ImageRole.FIRST_FRAME) },
+                        ),
+                    )
+                    add(
+                        ItemAction(
+                            text = stringResource(R.string.media_creation_page_use_as_last_frame),
+                            icon = HugeIcons.ImageToVideo,
+                            onClick = { vm.useImage(output, ImageRole.LAST_FRAME) },
+                        ),
+                    )
                 }
-                MenuItem(stringResource(R.string.media_creation_page_use_as_reference_video), HugeIcons.ImageAdd01) {
-                    vm.useVideo(output)
-                }
-            } else {
-                MenuItem(stringResource(R.string.media_creation_page_use_as_reference_image), HugeIcons.ImageAdd01) {
-                    vm.useImage(output, ImageRole.REFERENCE)
-                }
-                MenuItem(stringResource(R.string.media_creation_page_use_as_first_frame), HugeIcons.ImageToVideo) {
-                    vm.useImage(output, ImageRole.FIRST_FRAME)
-                }
-                MenuItem(stringResource(R.string.media_creation_page_use_as_last_frame), HugeIcons.ImageToVideo) {
-                    vm.useImage(output, ImageRole.LAST_FRAME)
-                }
-            }
-            MenuItem(stringResource(R.string.media_creation_page_save_to_gallery), HugeIcons.Download01) {
-                scope.launch {
-                    runCatching { saveMediaToGallery(context, file, output.mimeType) }
-                        .onSuccess {
-                            toaster.show(
-                                context.getString(R.string.media_creation_page_saved_to_gallery),
-                                type = ToastType.Success,
-                            )
-                        }
-                        .onFailure {
-                            toaster.show(
-                                it.message ?: context.getString(R.string.media_creation_page_save_failed),
-                                type = ToastType.Error,
-                            )
-                        }
-                }
-            }
-            MenuItem(stringResource(R.string.share), HugeIcons.Share01) {
-                runCatching { shareMedia(context, file, output.mimeType) }
-                    .onFailure {
-                        toaster.show(
-                            it.message ?: context.getString(R.string.media_creation_page_share_failed),
-                            type = ToastType.Error,
-                        )
-                    }
-            }
-        }
+                add(
+                    ItemAction(
+                        text = stringResource(R.string.media_creation_page_save_to_gallery),
+                        icon = HugeIcons.Download01,
+                        onClick = {
+                            scope.launch {
+                                runCatching { saveMediaToGallery(context, file, output.mimeType) }
+                                    .onSuccess {
+                                        toaster.show(
+                                            context.getString(R.string.media_creation_page_saved_to_gallery),
+                                            type = ToastType.Success,
+                                        )
+                                    }
+                                    .onFailure {
+                                        toaster.show(
+                                            it.message ?: context.getString(R.string.media_creation_page_save_failed),
+                                            type = ToastType.Error,
+                                        )
+                                    }
+                            }
+                        },
+                    ),
+                )
+                add(
+                    ItemAction(
+                        text = stringResource(R.string.share),
+                        icon = HugeIcons.Share01,
+                        onClick = {
+                            runCatching { shareMedia(context, file, output.mimeType) }
+                                .onFailure {
+                                    toaster.show(
+                                        it.message ?: context.getString(R.string.media_creation_page_share_failed),
+                                        type = ToastType.Error,
+                                    )
+                                }
+                        },
+                    ),
+                )
+            },
+        )
     }
 }
 
@@ -665,6 +689,7 @@ private fun RecordActions(
             vm.delete(record)
         },
         onDismiss = { confirmDelete = false },
+        destructive = true,
     ) {
         val active = record.status.isActive
         Text(

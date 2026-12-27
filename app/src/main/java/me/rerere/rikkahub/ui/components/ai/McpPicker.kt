@@ -54,6 +54,7 @@ import me.rerere.rikkahub.data.ai.mcp.McpStatus
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
+import me.rerere.rikkahub.ui.components.ui.animateSheetContentHeight
 import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.ui.components.ToggleSurface
 import org.koin.compose.koinInject
@@ -251,7 +252,8 @@ internal fun McpPickerPage(
                 onUpdateAssistant = onUpdateAssistant,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false),
+                    .weight(1f, fill = false)
+                    .animateSheetContentHeight(),
                 contentPadding = PaddingValues(bottom = 16.dp),
             )
         } else {

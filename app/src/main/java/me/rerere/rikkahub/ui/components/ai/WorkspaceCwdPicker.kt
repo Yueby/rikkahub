@@ -41,6 +41,7 @@ import me.rerere.hugeicons.stroke.ArrowTurnBackward
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.ui.components.ui.animateSheetContentHeight
 import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceStorageArea
@@ -156,6 +157,7 @@ internal fun WorkspaceCwdPickerPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
+                .animateSheetContentHeight()
                 .padding(vertical = 12.dp),
         ) {
             when {

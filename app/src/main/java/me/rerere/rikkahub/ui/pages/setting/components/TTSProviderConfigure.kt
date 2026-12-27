@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -153,6 +154,7 @@ fun TTSProviderConfigure(
                 supportingContent = { Text(stringResource(R.string.setting_tts_page_name_description)) }
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = setting.name,
                     onValueChange = { newName ->
                         onValueChange(setting.copyProvider(name = newName))
@@ -193,6 +195,7 @@ private fun CardGroupScope.openAITTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_api_key_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -208,6 +211,7 @@ private fun CardGroupScope.openAITTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -223,6 +227,7 @@ private fun CardGroupScope.openAITTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_model_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.model,
             onValueChange = { newModel ->
                 onValueChange(setting.copy(model = newModel))
@@ -264,6 +269,7 @@ private fun CardGroupScope.miMoTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_api_key_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -279,6 +285,7 @@ private fun CardGroupScope.miMoTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -294,6 +301,7 @@ private fun CardGroupScope.miMoTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_model_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.model,
             onValueChange = { newModel ->
                 onValueChange(setting.copy(model = newModel))
@@ -345,6 +353,7 @@ private fun CardGroupScope.miniMaxTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_api_key_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -359,6 +368,7 @@ private fun CardGroupScope.miniMaxTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -374,6 +384,7 @@ private fun CardGroupScope.miniMaxTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_model_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.model,
             onValueChange = { newModel ->
                 onValueChange(setting.copy(model = newModel))
@@ -422,11 +433,8 @@ private fun CardGroupScope.miniMaxTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.speed,
-            onValueChange = { newSpeed ->
-                if (newSpeed in 0.25f..4.0f) {
-                    onValueChange(setting.copy(speed = newSpeed))
-                }
-            },
+            isAllowed = { it in 0.25f..4f },
+            onValueChange = { onValueChange(setting.copy(speed = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(R.string.setting_tts_page_speed)
         )
@@ -443,6 +451,7 @@ private fun CardGroupScope.geminiTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_api_key_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -458,6 +467,7 @@ private fun CardGroupScope.geminiTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -473,6 +483,7 @@ private fun CardGroupScope.geminiTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_model_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.model,
             onValueChange = { newModel ->
                 onValueChange(setting.copy(model = newModel))
@@ -488,6 +499,7 @@ private fun CardGroupScope.geminiTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_voice_name_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.voiceName,
             onValueChange = { newVoiceName ->
                 onValueChange(setting.copy(voiceName = newVoiceName))
@@ -509,11 +521,8 @@ private fun CardGroupScope.systemTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.speechRate,
-            onValueChange = { newRate ->
-                if (newRate in 0.1f..3.0f) {
-                    onValueChange(setting.copy(speechRate = newRate))
-                }
-            },
+            isAllowed = { it in 0.1f..3f },
+            onValueChange = { onValueChange(setting.copy(speechRate = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(R.string.setting_tts_page_speech_rate)
         )
@@ -526,11 +535,8 @@ private fun CardGroupScope.systemTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.pitch,
-            onValueChange = { newPitch ->
-                if (newPitch in 0.1f..2.0f) {
-                    onValueChange(setting.copy(pitch = newPitch))
-                }
-            },
+            isAllowed = { it in 0.1f..2f },
+            onValueChange = { onValueChange(setting.copy(pitch = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(R.string.setting_tts_page_pitch)
         )
@@ -547,6 +553,7 @@ private fun CardGroupScope.qwenTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_api_key_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -562,6 +569,7 @@ private fun CardGroupScope.qwenTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -677,6 +685,7 @@ private fun CardGroupScope.groqTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_api_key_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -692,6 +701,7 @@ private fun CardGroupScope.groqTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -707,6 +717,7 @@ private fun CardGroupScope.groqTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_model_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.model,
             onValueChange = { newModel ->
                 onValueChange(setting.copy(model = newModel))
@@ -747,6 +758,7 @@ private fun CardGroupScope.xAITTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_api_key_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -762,6 +774,7 @@ private fun CardGroupScope.xAITTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -793,6 +806,7 @@ private fun CardGroupScope.xAITTSItems(
             onOptionSelected = { (voiceId, _) ->
                 onValueChange(setting.copy(voiceId = voiceId))
             },
+            optionValue = { it.first },
             optionToString = { (_, description) -> description },
             modifier = Modifier.fillMaxWidth()
         )
@@ -833,6 +847,7 @@ private fun CardGroupScope.xAITTSItems(
             onOptionSelected = { (code, _) ->
                 onValueChange(setting.copy(language = code))
             },
+            optionValue = { it.first },
             optionToString = { (code, displayName) -> "$displayName ($code)" },
             modifier = Modifier.fillMaxWidth()
         )
@@ -849,6 +864,7 @@ private fun CardGroupScope.elevenLabsTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_api_key_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -864,6 +880,7 @@ private fun CardGroupScope.elevenLabsTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -893,6 +910,7 @@ private fun CardGroupScope.elevenLabsTTSItems(
             onOptionSelected = { (modelId, _) ->
                 onValueChange(setting.copy(model = modelId))
             },
+            optionValue = { it.first },
             optionToString = { (modelId, displayName) -> "$displayName ($modelId)" },
             modifier = Modifier.fillMaxWidth()
         )
@@ -904,6 +922,7 @@ private fun CardGroupScope.elevenLabsTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_voice_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.voiceId,
             onValueChange = { newVoiceId ->
                 onValueChange(setting.copy(voiceId = newVoiceId))
@@ -920,9 +939,8 @@ private fun CardGroupScope.elevenLabsTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.stability,
-            onValueChange = { newStability ->
-                onValueChange(setting.copy(stability = newStability.coerceIn(0f, 1f)))
-            },
+            isAllowed = { it in 0f..1f },
+            onValueChange = { onValueChange(setting.copy(stability = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "0.5",
         )
@@ -935,9 +953,8 @@ private fun CardGroupScope.elevenLabsTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.similarityBoost,
-            onValueChange = { newSimilarityBoost ->
-                onValueChange(setting.copy(similarityBoost = newSimilarityBoost.coerceIn(0f, 1f)))
-            },
+            isAllowed = { it in 0f..1f },
+            onValueChange = { onValueChange(setting.copy(similarityBoost = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "0.75",
         )
@@ -954,6 +971,7 @@ private fun CardGroupScope.fishAudioTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_api_key_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -969,6 +987,7 @@ private fun CardGroupScope.fishAudioTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -999,6 +1018,7 @@ private fun CardGroupScope.fishAudioTTSItems(
             onOptionSelected = { (modelId, _) ->
                 onValueChange(setting.copy(model = modelId))
             },
+            optionValue = { it.first },
             optionToString = { (modelId, displayName) -> "$displayName ($modelId)" },
             modifier = Modifier.fillMaxWidth()
         )
@@ -1010,6 +1030,7 @@ private fun CardGroupScope.fishAudioTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_voice_id_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.referenceId,
             onValueChange = { newReferenceId ->
                 onValueChange(setting.copy(referenceId = newReferenceId))
@@ -1026,9 +1047,8 @@ private fun CardGroupScope.fishAudioTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.temperature,
-            onValueChange = { newTemperature ->
-                onValueChange(setting.copy(temperature = newTemperature.coerceIn(0f, 1f)))
-            },
+            isAllowed = { it in 0f..1f },
+            onValueChange = { onValueChange(setting.copy(temperature = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "0.7",
         )
@@ -1041,9 +1061,8 @@ private fun CardGroupScope.fishAudioTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.speed,
-            onValueChange = { newSpeed ->
-                onValueChange(setting.copy(speed = newSpeed.coerceIn(0.5f, 2f)))
-            },
+            isAllowed = { it in 0.5f..2f },
+            onValueChange = { onValueChange(setting.copy(speed = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "1.0",
         )
@@ -1060,6 +1079,7 @@ private fun CardGroupScope.stepTTSItems(
         supportingContent = { Text("从阶跃星辰官网获取密钥: platform.stepfun.com/interface-key") }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { newApiKey ->
                 onValueChange(setting.copy(apiKey = newApiKey))
@@ -1075,6 +1095,7 @@ private fun CardGroupScope.stepTTSItems(
         supportingContent = { Text(stringResource(R.string.setting_tts_page_base_url_description)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { newBaseUrl ->
                 onValueChange(setting.copy(baseUrl = newBaseUrl))
@@ -1105,6 +1126,7 @@ private fun CardGroupScope.stepTTSItems(
             onOptionSelected = { (modelId, _) ->
                 onValueChange(setting.copy(model = modelId))
             },
+            optionValue = { it.first },
             optionToString = { (_, description) -> description },
             modifier = Modifier.fillMaxWidth()
         )
@@ -1160,6 +1182,7 @@ private fun CardGroupScope.stepTTSItems(
             onOptionSelected = { (voiceId, _) ->
                 onValueChange(setting.copy(voice = voiceId))
             },
+            optionValue = { it.first },
             optionToString = { (_, description) -> description },
             modifier = Modifier.fillMaxWidth()
         )
@@ -1192,11 +1215,8 @@ private fun CardGroupScope.stepTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.speed,
-            onValueChange = { newSpeed ->
-                if (newSpeed in 0.5f..2.0f) {
-                    onValueChange(setting.copy(speed = newSpeed))
-                }
-            },
+            isAllowed = { it in 0.5f..2f },
+            onValueChange = { onValueChange(setting.copy(speed = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(R.string.setting_tts_page_speed)
         )
@@ -1209,11 +1229,8 @@ private fun CardGroupScope.stepTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.volume,
-            onValueChange = { newVolume ->
-                if (newVolume in 0.1f..2.0f) {
-                    onValueChange(setting.copy(volume = newVolume))
-                }
-            },
+            isAllowed = { it in 0.1f..2f },
+            onValueChange = { onValueChange(setting.copy(volume = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "Volume"
         )
@@ -1233,6 +1250,7 @@ private fun CardGroupScope.stepTTSItems(
             onOptionSelected = { rate ->
                 onValueChange(setting.copy(sampleRate = rate))
             },
+            optionValue = { it.toString() },
             optionToString = { rate -> "$rate Hz" },
             modifier = Modifier.fillMaxWidth()
         )
@@ -1244,6 +1262,7 @@ private fun CardGroupScope.stepTTSItems(
         supportingContent = { Text("全局语境指令, 仅 stepaudio-2.5-tts 生效 (≤200 字符, 留空不下发)") }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.instruction,
             onValueChange = { newInstruction ->
                 // 服务端上限 200 字符, 客户端做一层保护
@@ -1269,6 +1288,7 @@ private fun CardGroupScope.volcengineTTSItems(
     ) {
         var keyVisible by remember(setting.id) { mutableStateOf(false) }
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { onValueChange(setting.copy(apiKey = it)) },
             visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -1286,6 +1306,7 @@ private fun CardGroupScope.volcengineTTSItems(
     }
     formItem(headlineContent = { Text(stringResource(R.string.setting_tts_page_base_url)) }) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { onValueChange(setting.copy(baseUrl = it)) },
             placeholder = { Text("https://openspeech.bytedance.com") },
@@ -1298,6 +1319,7 @@ private fun CardGroupScope.volcengineTTSItems(
         supportingContent = { Text("需与已开通的服务和音色匹配，默认 seed-tts-2.0。") }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.resourceId,
             onValueChange = { onValueChange(setting.copy(resourceId = it)) },
             singleLine = true,
@@ -1309,6 +1331,7 @@ private fun CardGroupScope.volcengineTTSItems(
         supportingContent = { Text("填写控制台中的音色 ID，默认使用 VV 音色。") }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.speaker,
             onValueChange = { onValueChange(setting.copy(speaker = it)) },
             singleLine = true,
@@ -1321,7 +1344,8 @@ private fun CardGroupScope.volcengineTTSItems(
     ) {
         OutlinedNumberInput(
             value = setting.speechRate,
-            onValueChange = { onValueChange(setting.copy(speechRate = it.coerceIn(-50, 100))) },
+            isAllowed = { it in -50..100 },
+            onValueChange = { onValueChange(setting.copy(speechRate = it)) },
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -1336,6 +1360,7 @@ private fun CardGroupScope.deepSeekTTSItems(
         supportingContent = { Text("DeepSeek 开放平台的 API Key") }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { onValueChange(setting.copy(apiKey = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -1349,6 +1374,7 @@ private fun CardGroupScope.deepSeekTTSItems(
         supportingContent = { Text("请求地址为 {Base URL}/v1/tools/tts") }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { onValueChange(setting.copy(baseUrl = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -1370,6 +1396,7 @@ private fun CardGroupScope.deepSeekTTSItems(
             options = voices,
             onValueChange = { onValueChange(setting.copy(voiceId = it)) },
             onOptionSelected = { (voiceId, _) -> onValueChange(setting.copy(voiceId = voiceId)) },
+            optionValue = { it.first },
             optionToString = { (_, label) -> label },
             modifier = Modifier.fillMaxWidth()
         )

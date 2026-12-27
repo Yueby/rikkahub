@@ -459,6 +459,11 @@ class WorkspaceRepository(
         outputStream: OutputStream,
     ) = readFromBackend(id) { it.exportAbsoluteFile(path, outputStream) }
 
+    internal suspend fun exportAbsoluteFileToCache(id: String, path: String, cacheDir: File): File =
+        readFromBackend(id) { backend ->
+            writeWorkspaceCacheExport(cacheDir, path.substringAfterLast('/')) { backend.exportAbsoluteFile(path, it) }
+        }
+
     suspend fun deleteFile(
         id: String,
         area: WorkspaceStorageArea,

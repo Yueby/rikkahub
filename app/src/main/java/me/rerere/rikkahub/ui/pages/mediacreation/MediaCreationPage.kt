@@ -252,6 +252,7 @@ fun MediaCreationPage(id: String) {
             vm.deleteSelected()
         },
         onDismiss = { confirmDeleteSelected = false },
+        destructive = true,
     ) {
         Text(stringResource(R.string.media_creation_page_delete_selected_text, selectedNodes?.size ?: 0))
     }

@@ -16,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,8 @@ import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.EditorPage
 import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
+import me.rerere.ui.components.LocalNumberInputDrafts
+import me.rerere.ui.components.NumberInputDrafts
 
 // 服务商类型选择列表，供单步选型面板与多步新建面板复用
 @Composable
@@ -121,23 +124,30 @@ internal fun <T> ProviderEditSheet(
     content: @Composable (value: T, onValueChange: (T) -> Unit, modifier: Modifier) -> Unit,
 ) {
     var current by remember(initial) { mutableStateOf(initial) }
+    val numberDrafts = remember(initial) { NumberInputDrafts() }
     val scrollState = rememberScrollState()
 
     EditorSheet(
         page = 0,
         onDismiss = onDismiss,
+        hasUnsavedChanges = current != initial || numberDrafts.hasErrors,
     ) {
         EditorPage(
             title = title,
             onCancel = onDismiss,
             onConfirm = {
-                onConfirm(current)
-                onDismiss()
+                if (!numberDrafts.hasErrors) {
+                    onConfirm(current)
+                    onDismiss()
+                }
             },
+            confirmEnabled = !numberDrafts.hasErrors,
             confirmText = confirmText,
             scrollState = scrollState,
         ) {
-            content(current, { current = it }, Modifier.fillMaxWidth())
+            CompositionLocalProvider(LocalNumberInputDrafts provides numberDrafts) {
+                content(current, { current = it }, Modifier.fillMaxWidth())
+            }
         }
     }
 }

@@ -13,16 +13,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +49,7 @@ import me.rerere.rikkahub.data.files.MediaCreationFiles
 import me.rerere.rikkahub.data.model.MediaCreationParams
 import me.rerere.rikkahub.data.model.MediaCreationStatus
 import me.rerere.rikkahub.utils.getActivity
+import me.rerere.ui.components.SimpleInputDialog
 import java.io.File
 
 internal val ImageRole.label: String
@@ -327,26 +323,13 @@ internal fun RenameSessionDialog(
     onDismiss: () -> Unit,
 ) {
     var title by remember { mutableStateOf(initialTitle) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.media_creation_page_rename_session)) },
-        text = {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(title) }) {
-                Text(stringResource(R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
+    SimpleInputDialog(
+        title = stringResource(R.string.media_creation_page_rename_session),
+        value = title,
+        onValueChange = { title = it },
+        onDismiss = onDismiss,
+        onConfirm = { onConfirm(title) },
+        confirmText = stringResource(R.string.confirm),
+        cancelText = stringResource(R.string.cancel),
     )
 }

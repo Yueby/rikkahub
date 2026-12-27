@@ -3,30 +3,30 @@ package me.rerere.rikkahub.ui.pages.setting
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Delete01
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,19 +36,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.fastForEachIndexed
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
+import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -56,7 +64,6 @@ import me.rerere.rikkahub.utils.plus
 import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchService
 import me.rerere.search.SearchServiceOptions
-import me.rerere.ui.components.FormItem
 import me.rerere.ui.components.OutlinedNumberInput
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -117,17 +124,21 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding(),
-            contentPadding = it + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = it + PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             state = lazyListState
         ) {
-            items(settings.searchServices, key = { it.id }) { service ->
+            itemsIndexed(
+                items = settings.searchServices,
+                key = { _, service -> service.id },
+            ) { index, service ->
                 ReorderableItem(
                     state = reorderableState,
                     key = service.id
                 ) { isDragging ->
                     SearchProviderCard(
                         service = service,
+                        shape = cardGroupItemShape(index, settings.searchServices.size),
                         onEdit = {
                             nav.navigate(Screen.SettingSearchDetail(service.id.toString()))
                         },
@@ -149,14 +160,17 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
                         vm.updateSettings {
                             it.copy(searchCommonOptions = options)
                         }
-                    }
+                    },
+                    modifier = Modifier.padding(
+                        top = if (settings.searchServices.isEmpty()) 0.dp else 14.dp
+                    ),
                 )
             }
         }
     }
 
     if (showAddDialog) {
-        AddProviderDialog(
+        AddSearchProviderSheet(
             onDismiss = { showAddDialog = false },
             onConfirm = { options ->
                 showAddDialog = false
@@ -186,119 +200,120 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, deleteTarget?.displayName.orEmpty()))
     }
 }
 
 @Composable
-private fun AddProviderDialog(
+private fun AddSearchProviderSheet(
     onDismiss: () -> Unit,
-    onConfirm: (SearchServiceOptions) -> Unit
+    onConfirm: (SearchServiceOptions) -> Unit,
 ) {
+    val typeEntries = remember {
+        SearchServiceOptions.TYPES.entries.map { (type, name) ->
+            Triple(type, name, SearchServiceOptions.FACTORIES.getValue(type)())
+        }
+    }
     var selectedType by remember {
         mutableStateOf(SearchServiceOptions.TYPES.keys.first())
     }
+    var confirmed by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(R.string.setting_page_search_add_provider))
-        },
-        text = {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                items(SearchServiceOptions.TYPES.keys.toList()) { type ->
-                    val name = SearchServiceOptions.TYPES[type] ?: "Unknown"
-                    val isSelected = selectedType == type
-                    Card(
-                        onClick = { selectedType = type },
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            }
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            AutoAIIcon(
-                                name = name,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Text(
-                                text = name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
+    ) {
+        EditorPage(
+            title = stringResource(R.string.setting_page_search_add_provider),
+            onCancel = onDismiss,
+            onConfirm = {
+                if (!confirmed) {
+                    confirmed = true
                     val instance = SearchServiceOptions.FACTORIES.getValue(selectedType)()
                     onConfirm(instance)
                 }
+            },
+            confirmText = stringResource(R.string.confirm),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
-                Text(stringResource(R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
+                typeEntries.fastForEachIndexed { index, (type, name, preview) ->
+                    val selected = selectedType == type
+                    SegmentedListItem(
+                        selected = selected,
+                        onClick = { selectedType = type },
+                        shapes = ListItemDefaults.segmentedShapes(
+                            index = index,
+                            count = typeEntries.size,
+                        ),
+                        leadingContent = {
+                            AutoAIIcon(
+                                name = name,
+                                modifier = Modifier.size(40.dp),
+                            )
+                        },
+                        supportingContent = {
+                            SearchAbilityTagLine(options = preview)
+                        },
+                        trailingContent = {
+                            RadioButton(selected = selected, onClick = null)
+                        },
+                    ) {
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @Composable
 private fun SearchProviderCard(
     service: SearchServiceOptions,
+    shape: Shape,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     canDelete: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    Surface(
         onClick = onEdit,
-        modifier = modifier,
-        colors = CardDefaults.cardColors(
-            containerColor = CustomColors.listItemColors.containerColor
-        )
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = CustomColors.listItemColors.containerColor,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             AutoAIIcon(
                 name = service.displayName,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(40.dp),
             )
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = service.displayName,
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 SearchAbilityTagLine(options = service)
             }
@@ -323,10 +338,11 @@ fun SearchAbilityTagLine(
     modifier: Modifier = Modifier,
     options: SearchServiceOptions
 ) {
-    Row(
+    FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        modifier = modifier,
     ) {
         Tag(
             type = TagType.DEFAULT,
@@ -345,42 +361,32 @@ fun SearchAbilityTagLine(
 
 @Composable
 private fun CommonOptions(
-    settings: me.rerere.rikkahub.data.datastore.Settings,
-    onUpdate: (SearchCommonOptions) -> Unit
+    settings: Settings,
+    onUpdate: (SearchCommonOptions) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var commonOptions by remember(settings.searchCommonOptions) {
         mutableStateOf(settings.searchCommonOptions)
     }
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = CustomColors.listItemColors.containerColor
-        )
+    CardGroup(
+        modifier = modifier.fillMaxWidth(),
+        title = {
+            Text(stringResource(R.string.setting_page_search_common_options))
+        },
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        formItem(
+            headlineContent = {
+                Text(stringResource(R.string.setting_page_search_result_size))
+            },
         ) {
-            Text(
-                text = stringResource(R.string.setting_page_search_common_options),
-                style = MaterialTheme.typography.titleMedium
+            OutlinedNumberInput(
+                value = commonOptions.resultSize,
+                onValueChange = {
+                    commonOptions = commonOptions.copy(resultSize = it)
+                    onUpdate(commonOptions)
+                },
+                modifier = Modifier.fillMaxWidth(),
             )
-
-            FormItem(
-                label = {
-                    Text(stringResource(R.string.setting_page_search_result_size))
-                }
-            ) {
-                OutlinedNumberInput(
-                    value = commonOptions.resultSize,
-                    onValueChange = {
-                        commonOptions = commonOptions.copy(resultSize = it)
-                        onUpdate(commonOptions)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
         }
     }
 }

@@ -5,8 +5,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -20,9 +23,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
+import me.rerere.ui.theme.SemanticColors
+import me.rerere.ui.theme.semanticColors
 
-val DiffAddedColor = Color(0xFF4CAF50)
-val DiffRemovedColor = Color(0xFFEF5350)
+private const val LAZY_DIFF_THRESHOLD = 80
 
 /** unified diff 的增删行数统计 */
 data class DiffStats(val additions: Int, val deletions: Int)
@@ -41,7 +45,7 @@ fun parseDiffStats(diff: String): DiffStats {
 }
 
 /**
- * 渲染 unified diff 文本, 按行前缀着色, 支持横向滚动; 纵向滚动由调用方容器提供
+ * 渲染 unified diff 文本。较长的完整差异在有界区域内按需加载，摘要仍由调用方限制行数。
  *
  * @param maxLines 最多渲染的行数, 超出部分折叠为一行提示
  * @param showFileHeader 是否渲染开头的 `---`/`+++` 文件头
@@ -63,24 +67,34 @@ fun DiffView(
             lines
         }
     }
+    val colors = MaterialTheme.semanticColors
+    val container = modifier
+        .clip(RoundedCornerShape(8.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+        .horizontalScroll(rememberScrollState())
+    if (allLines.size > LAZY_DIFF_THRESHOLD && allLines.size <= maxLines) {
+        LazyColumn(
+            modifier = container.heightIn(max = 360.dp).padding(vertical = 4.dp),
+        ) {
+            items(allLines) { line -> DiffLine(line, colors) }
+        }
+        return
+    }
+
     val lines = remember(allLines, maxLines) { allLines.take(maxLines) }
     val truncated = allLines.size - lines.size
-
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .horizontalScroll(rememberScrollState())
+        modifier = container
             .width(IntrinsicSize.Max)
             .padding(vertical = 4.dp),
     ) {
         lines.fastForEach { line ->
-            DiffLine(line)
+            DiffLine(line, colors)
         }
         if (truncated > 0) {
             Text(
                 text = "… +$truncated lines",
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                color = colors.muted,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
@@ -91,19 +105,19 @@ fun DiffView(
 }
 
 @Composable
-private fun DiffLine(line: String) {
+private fun DiffLine(line: String, colors: SemanticColors) {
     val (textColor, background) = when {
         line.startsWith("+++") || line.startsWith("---") ->
-            MaterialTheme.colorScheme.onSurfaceVariant to Color.Transparent
+            colors.muted to Color.Transparent
 
         line.startsWith("@@") ->
-            MaterialTheme.colorScheme.primary to Color.Transparent
+            colors.info.foreground to Color.Transparent
 
         line.startsWith("+") ->
-            DiffAddedColor to DiffAddedColor.copy(alpha = 0.12f)
+            colors.success.foreground to colors.success.container
 
         line.startsWith("-") ->
-            DiffRemovedColor to DiffRemovedColor.copy(alpha = 0.12f)
+            colors.error.foreground to colors.error.container
 
         else ->
             MaterialTheme.colorScheme.onSurface to Color.Transparent

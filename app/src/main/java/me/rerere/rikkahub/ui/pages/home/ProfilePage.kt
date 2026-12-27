@@ -19,15 +19,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -70,6 +67,7 @@ import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.ui.components.SimpleInputDialog
 import org.koin.androidx.compose.koinViewModel
 
 /** IM 模式的个人页（从首页搜索栏的头像进入）：头像大标题、常用入口磁贴、工具和设置 */
@@ -171,28 +169,15 @@ fun ProfilePage(vm: ProfileVM = koinViewModel()) {
     }
 
     nicknameEditState.EditStateContent { nickname, onUpdate ->
-        AlertDialog(
-            onDismissRequest = { nicknameEditState.dismiss() },
-            title = { Text(stringResource(R.string.chat_page_edit_nickname)) },
-            text = {
-                OutlinedTextField(
-                    value = nickname,
-                    onValueChange = onUpdate,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.chat_page_nickname_placeholder)) },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { nicknameEditState.confirm() }) {
-                    Text(stringResource(R.string.chat_page_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { nicknameEditState.dismiss() }) {
-                    Text(stringResource(R.string.chat_page_cancel))
-                }
-            },
+        SimpleInputDialog(
+            title = stringResource(R.string.chat_page_edit_nickname),
+            value = nickname,
+            onValueChange = onUpdate,
+            onDismiss = nicknameEditState::dismiss,
+            onConfirm = nicknameEditState::confirm,
+            confirmText = stringResource(R.string.chat_page_save),
+            cancelText = stringResource(R.string.chat_page_cancel),
+            placeholder = stringResource(R.string.chat_page_nickname_placeholder),
         )
     }
 }

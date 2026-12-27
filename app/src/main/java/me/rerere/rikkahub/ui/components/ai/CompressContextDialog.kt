@@ -39,19 +39,34 @@ import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.Remove01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.components.ui.LocalSheetCanSubmit
+import me.rerere.rikkahub.ui.components.ui.animateSheetContentHeight
+
+internal class CompressContextDraft(private val initialPrompt: String) {
+    var additionalPrompt by mutableStateOf(initialPrompt)
+    // 默认全部压缩，请求前缀与对话一致，缓存命中最好
+    private val initialKeepRecentText = "0"
+    var keepRecentText by mutableStateOf(initialKeepRecentText)
+
+    val hasUnsavedChanges: Boolean
+        get() = additionalPrompt != initialPrompt || keepRecentText != initialKeepRecentText
+}
 
 // 压缩上下文页，作为子页面嵌在加号 sheet 里
 @Composable
 internal fun CompressContextPage(
-    initialPrompt: String,
+    draft: CompressContextDraft,
+    isCurrent: () -> Boolean,
     onBack: () -> Unit,
     onConfirm: (additionalPrompt: String, keepRecentMessages: Int) -> Unit,
 ) {
-    var additionalPrompt by remember { mutableStateOf(initialPrompt) }
-    // 默认全部压缩，请求前缀与对话一致，缓存命中最好
-    var keepRecentText by remember { mutableStateOf("0") }
-    val keepRecentMessages = keepRecentText.toIntOrNull() ?: 0
-    var submitted by remember { mutableStateOf(false) }
+    val keepRecentMessages = draft.keepRecentText.toIntOrNull() ?: 0
+    var submitted by remember(draft) { mutableStateOf(false) }
+    // AnimatedContent 退场时旧按钮仍可能收到点击，事件发生时再检查页面和草稿。
+    val canSubmit = LocalSheetCanSubmit.current
+    fun isActive() = !submitted && isCurrent() && canSubmit()
+    val enabled = isActive()
+    val requestBack = { if (isActive()) onBack() }
 
     // 确认后压缩在对话里后台进行，整层面板直接关掉：聊天页显示压缩中，停止生成可以取消
     Column(
@@ -64,13 +79,8 @@ internal fun CompressContextPage(
             title = stringResource(R.string.chat_page_compress_context_title),
             navigationIcon = {
                 IconButton(
-                    enabled = !submitted,
-                    onClick = {
-                        if (!submitted) {
-                            submitted = true
-                            onBack()
-                        }
-                    },
+                    enabled = enabled,
+                    onClick = requestBack,
                 ) {
                     Icon(HugeIcons.ArrowLeft01, contentDescription = stringResource(R.string.back))
                 }
@@ -81,6 +91,7 @@ internal fun CompressContextPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
+                .animateSheetContentHeight()
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -93,16 +104,16 @@ internal fun CompressContextPage(
 
             // Additional context input
             OutlinedTextField(
-                value = additionalPrompt,
-                onValueChange = { additionalPrompt = it },
-                enabled = !submitted,
+                value = draft.additionalPrompt,
+                onValueChange = { draft.additionalPrompt = it },
+                enabled = enabled,
                 label = {
                     Text(stringResource(R.string.chat_page_compress_additional_prompt))
                 },
                 placeholder = {
                     Text(stringResource(R.string.chat_page_compress_additional_prompt_hint))
                 },
-                shape = MaterialTheme.shapes.large,
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 2,
                 maxLines = 4,
@@ -129,8 +140,8 @@ internal fun CompressContextPage(
                             modifier = Modifier.weight(1f),
                         )
                         FilledTonalIconButton(
-                            onClick = { keepRecentText = (keepRecentMessages - 1).toString() },
-                            enabled = keepRecentMessages > 0 && !submitted,
+                            onClick = { draft.keepRecentText = (keepRecentMessages - 1).toString() },
+                            enabled = keepRecentMessages > 0 && enabled,
                         ) {
                             Icon(
                                 HugeIcons.Remove01,
@@ -138,12 +149,12 @@ internal fun CompressContextPage(
                             )
                         }
                         BasicTextField(
-                            value = keepRecentText,
+                            value = draft.keepRecentText,
                             onValueChange = { input ->
                                 val digits = input.filter { it.isDigit() }.take(4)
-                                keepRecentText = digits.trimStart('0').ifEmpty { digits.take(1) }
+                                draft.keepRecentText = digits.trimStart('0').ifEmpty { digits.take(1) }
                             },
-                            enabled = !submitted,
+                            enabled = enabled,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             textStyle = MaterialTheme.typography.titleMediumEmphasized.copy(
@@ -162,8 +173,8 @@ internal fun CompressContextPage(
                                 .padding(vertical = 8.dp),
                         )
                         FilledTonalIconButton(
-                            onClick = { keepRecentText = (keepRecentMessages + 1).coerceAtMost(9999).toString() },
-                            enabled = keepRecentMessages < 9999 && !submitted,
+                            onClick = { draft.keepRecentText = (keepRecentMessages + 1).coerceAtMost(9999).toString() },
+                            enabled = keepRecentMessages < 9999 && enabled,
                         ) {
                             Icon(
                                 HugeIcons.Add01,
@@ -188,22 +199,17 @@ internal fun CompressContextPage(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(
-                enabled = !submitted,
-                onClick = {
-                    if (!submitted) {
-                        submitted = true
-                        onBack()
-                    }
-                },
+                enabled = enabled,
+                onClick = requestBack,
             ) {
                 Text(stringResource(R.string.cancel))
             }
             Button(
-                enabled = !submitted,
+                enabled = enabled,
                 onClick = {
-                    if (!submitted) {
+                    if (isActive()) {
                         submitted = true
-                        onConfirm(additionalPrompt, keepRecentMessages)
+                        onConfirm(draft.additionalPrompt, draft.keepRecentText.toIntOrNull() ?: 0)
                     }
                 },
             ) {

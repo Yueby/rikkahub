@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,6 +25,7 @@ import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.ui.components.ai.translationLanguageName
 import me.rerere.rikkahub.ui.components.ui.SwipeToDelete
 import me.rerere.rikkahub.utils.toLocalDateTime
+import me.rerere.ui.components.RikkaConfirmDialog
 import java.time.Instant
 import java.util.Locale
 
@@ -52,27 +52,19 @@ fun TranslationHistoryHeader(
         }
     }
 
-    if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text(stringResource(R.string.translator_page_clear_history_title)) },
-            text = { Text(stringResource(R.string.translator_page_clear_history_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onClear()
-                        showClearDialog = false
-                    }
-                ) {
-                    Text(stringResource(R.string.translator_page_clear_history))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
+    RikkaConfirmDialog(
+        show = showClearDialog,
+        title = stringResource(R.string.translator_page_clear_history_title),
+        confirmText = stringResource(R.string.translator_page_clear_history),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = {
+            onClear()
+            showClearDialog = false
+        },
+        onDismiss = { showClearDialog = false },
+        destructive = true,
+    ) {
+        Text(stringResource(R.string.translator_page_clear_history_message))
     }
 }
 

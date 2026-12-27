@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.setting.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +52,7 @@ fun ASRProviderConfigure(
                 supportingContent = { Text(stringResource(R.string.setting_asr_configure_name_desc)) }
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = setting.name,
                     onValueChange = { onValueChange(setting.copyProvider(name = it)) },
                     modifier = Modifier.fillMaxWidth(),
@@ -81,6 +83,7 @@ private fun CardGroupScope.openAIRealtimeASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_openai_api_key_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { onValueChange(setting.copy(apiKey = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -93,6 +96,7 @@ private fun CardGroupScope.openAIRealtimeASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_openai_websocket_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.websocketUrl,
             onValueChange = { onValueChange(setting.copy(websocketUrl = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -105,6 +109,7 @@ private fun CardGroupScope.openAIRealtimeASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_model_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.model,
             onValueChange = { onValueChange(setting.copy(model = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -117,6 +122,7 @@ private fun CardGroupScope.openAIRealtimeASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_language_iso_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.language,
             onValueChange = { onValueChange(setting.copy(language = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -129,6 +135,7 @@ private fun CardGroupScope.openAIRealtimeASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_prompt_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.prompt,
             onValueChange = { onValueChange(setting.copy(prompt = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -143,11 +150,8 @@ private fun CardGroupScope.openAIRealtimeASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.vadThreshold,
-            onValueChange = { value ->
-                if (value in 0.0f..1.0f) {
-                    onValueChange(setting.copy(vadThreshold = value))
-                }
-            },
+            isAllowed = { it in 0f..1f },
+            onValueChange = { onValueChange(setting.copy(vadThreshold = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "VAD Threshold"
         )
@@ -159,11 +163,8 @@ private fun CardGroupScope.openAIRealtimeASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.prefixPaddingMs,
-            onValueChange = { value ->
-                if (value in 0..2000) {
-                    onValueChange(setting.copy(prefixPaddingMs = value))
-                }
-            },
+            isAllowed = { it in 0..2000 },
+            onValueChange = { onValueChange(setting.copy(prefixPaddingMs = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "Prefix Padding"
         )
@@ -175,11 +176,8 @@ private fun CardGroupScope.openAIRealtimeASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.silenceDurationMs,
-            onValueChange = { value ->
-                if (value in 100..5000) {
-                    onValueChange(setting.copy(silenceDurationMs = value))
-                }
-            },
+            isAllowed = { it in 100..5000 },
+            onValueChange = { onValueChange(setting.copy(silenceDurationMs = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "Silence Duration"
         )
@@ -195,6 +193,7 @@ private fun CardGroupScope.dashScopeASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_dashscope_api_key_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { onValueChange(setting.copy(apiKey = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -207,6 +206,7 @@ private fun CardGroupScope.dashScopeASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_dashscope_websocket_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.websocketUrl,
             onValueChange = { onValueChange(setting.copy(websocketUrl = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -219,6 +219,7 @@ private fun CardGroupScope.dashScopeASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_model_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.model,
             onValueChange = { onValueChange(setting.copy(model = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -231,6 +232,7 @@ private fun CardGroupScope.dashScopeASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_language_iso_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.language,
             onValueChange = { onValueChange(setting.copy(language = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -244,11 +246,8 @@ private fun CardGroupScope.dashScopeASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.vadThreshold,
-            onValueChange = { value ->
-                if (value in -1.0f..1.0f) {
-                    onValueChange(setting.copy(vadThreshold = value))
-                }
-            },
+            isAllowed = { it in -1f..1f },
+            onValueChange = { onValueChange(setting.copy(vadThreshold = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "VAD Threshold"
         )
@@ -260,11 +259,8 @@ private fun CardGroupScope.dashScopeASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.silenceDurationMs,
-            onValueChange = { value ->
-                if (value in 200..6000) {
-                    onValueChange(setting.copy(silenceDurationMs = value))
-                }
-            },
+            isAllowed = { it in 200..6000 },
+            onValueChange = { onValueChange(setting.copy(silenceDurationMs = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "Silence Duration"
         )
@@ -280,6 +276,7 @@ private fun CardGroupScope.volcengineASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_volcengine_api_key_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { onValueChange(setting.copy(apiKey = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -292,6 +289,7 @@ private fun CardGroupScope.volcengineASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_volcengine_websocket_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.websocketUrl,
             onValueChange = { onValueChange(setting.copy(websocketUrl = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -304,6 +302,7 @@ private fun CardGroupScope.volcengineASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_resource_id_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.resourceId,
             onValueChange = { onValueChange(setting.copy(resourceId = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -316,6 +315,7 @@ private fun CardGroupScope.volcengineASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_language_code_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.language,
             onValueChange = { onValueChange(setting.copy(language = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -328,9 +328,8 @@ private fun CardGroupScope.volcengineASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.silenceDurationMs,
-            onValueChange = { value ->
-                if (value in 300..5000) onValueChange(setting.copy(silenceDurationMs = value))
-            },
+            isAllowed = { it in 300..5000 },
+            onValueChange = { onValueChange(setting.copy(silenceDurationMs = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(R.string.setting_page_asr_milliseconds),
         )
@@ -347,6 +346,7 @@ private fun CardGroupScope.miMoASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_mimo_api_key_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { onValueChange(setting.copy(apiKey = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -359,6 +359,7 @@ private fun CardGroupScope.miMoASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_mimo_base_url_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { onValueChange(setting.copy(baseUrl = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -371,6 +372,7 @@ private fun CardGroupScope.miMoASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_mimo_model_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.model,
             onValueChange = { onValueChange(setting.copy(model = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -383,6 +385,7 @@ private fun CardGroupScope.miMoASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_mimo_language_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.language,
             onValueChange = { onValueChange(setting.copy(language = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -396,11 +399,8 @@ private fun CardGroupScope.miMoASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.sampleRate,
-            onValueChange = { value ->
-                if (value in 8000..48000) {
-                    onValueChange(setting.copy(sampleRate = value))
-                }
-            },
+            isAllowed = { it in 8000..48000 },
+            onValueChange = { onValueChange(setting.copy(sampleRate = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "Sample Rate"
         )
@@ -412,11 +412,8 @@ private fun CardGroupScope.miMoASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.segmentDurationSec,
-            onValueChange = { value ->
-                if (value in 0..300) {
-                    onValueChange(setting.copy(segmentDurationSec = value))
-                }
-            },
+            isAllowed = { it in 0..300 },
+            onValueChange = { onValueChange(setting.copy(segmentDurationSec = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "Segment Duration (s)"
         )
@@ -432,6 +429,7 @@ private fun CardGroupScope.stepASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_step_api_key_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { onValueChange(setting.copy(apiKey = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -444,6 +442,7 @@ private fun CardGroupScope.stepASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_step_base_url_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { onValueChange(setting.copy(baseUrl = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -456,6 +455,7 @@ private fun CardGroupScope.stepASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_step_model_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.model,
             onValueChange = { onValueChange(setting.copy(model = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -468,6 +468,7 @@ private fun CardGroupScope.stepASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_step_language_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.language,
             onValueChange = { onValueChange(setting.copy(language = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -481,11 +482,8 @@ private fun CardGroupScope.stepASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.sampleRate,
-            onValueChange = { value ->
-                if (value in 8000..48000) {
-                    onValueChange(setting.copy(sampleRate = value))
-                }
-            },
+            isAllowed = { it in 8000..48000 },
+            onValueChange = { onValueChange(setting.copy(sampleRate = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "Sample Rate"
         )
@@ -497,11 +495,8 @@ private fun CardGroupScope.stepASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.segmentDurationSec,
-            onValueChange = { value ->
-                if (value in 0..300) {
-                    onValueChange(setting.copy(segmentDurationSec = value))
-                }
-            },
+            isAllowed = { it in 0..300 },
+            onValueChange = { onValueChange(setting.copy(segmentDurationSec = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "Segment Duration (s)"
         )
@@ -526,6 +521,7 @@ private fun CardGroupScope.stepASRItems(
         supportingContent = { Text(stringResource(R.string.setting_asr_configure_step_hotwords_desc)) }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             // 用逗号分隔展示, 输入时按逗号 split 回 List
             value = setting.hotwords.joinToString(","),
             onValueChange = { text ->
@@ -549,6 +545,7 @@ private fun CardGroupScope.deepSeekASRItems(
         supportingContent = { Text("DeepSeek 开放平台的 API Key") }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.apiKey,
             onValueChange = { onValueChange(setting.copy(apiKey = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -561,6 +558,7 @@ private fun CardGroupScope.deepSeekASRItems(
         supportingContent = { Text("请求地址为 {Base URL}/v1/tools/asr") }
     ) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = setting.baseUrl,
             onValueChange = { onValueChange(setting.copy(baseUrl = it)) },
             modifier = Modifier.fillMaxWidth(),
@@ -588,11 +586,8 @@ private fun CardGroupScope.deepSeekASRItems(
     ) {
         OutlinedNumberInput(
             value = setting.segmentDurationSec,
-            onValueChange = { value ->
-                if (value in 0..110) {
-                    onValueChange(setting.copy(segmentDurationSec = value))
-                }
-            },
+            isAllowed = { it in 0..110 },
+            onValueChange = { onValueChange(setting.copy(segmentDurationSec = it)) },
             modifier = Modifier.fillMaxWidth(),
             label = "Segment Duration (s)"
         )

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.setting
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Delete01
+import androidx.annotation.StringRes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,27 +12,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +50,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.CodeTextField
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupScope
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
@@ -60,7 +65,6 @@ import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchResult
 import me.rerere.search.SearchService
 import me.rerere.search.SearchServiceOptions
-import me.rerere.ui.components.FormItem
 import org.koin.androidx.compose.koinViewModel
 import kotlin.uuid.Uuid
 
@@ -121,34 +125,35 @@ fun SettingSearchDetailPage(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding(),
-            contentPadding = padding + PaddingValues(16.dp),
+            contentPadding = padding + PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item("config") {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = CustomColors.listItemColors.containerColor
-                    )
+                Column(
+                    modifier = Modifier
+                        .animateContentSize()
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .animateContentSize()
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    CardGroup(
+                        modifier = Modifier.fillMaxWidth(),
+                        title = {
+                            Text(stringResource(R.string.setting_page_search_config))
+                        },
                     ) {
-                        Text(
-                            text = stringResource(R.string.setting_page_search_config),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-
-                        SearchServiceOptionsEditor(
+                        searchServiceOptionItems(
                             options = options,
-                            onUpdateOptions = { save(it) }
+                            onUpdateOptions = { save(it) },
                         )
+                    }
 
-                        ProvideTextStyle(MaterialTheme.typography.labelMedium) {
-                            SearchService.getService(options).Description()
+                    if (options !is SearchServiceOptions.BingLocalOptions) {
+                        CompositionLocalProvider(
+                            LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            ProvideTextStyle(MaterialTheme.typography.bodySmall) {
+                                SearchService.getService(options).Description()
+                            }
                         }
                     }
                 }
@@ -164,74 +169,61 @@ fun SettingSearchDetailPage(
     }
 }
 
-@Suppress("UNCHECKED_CAST")
-@Composable
-private fun SearchServiceOptionsEditor(
+private val TavilyDepthOptions = listOf("basic", "advanced")
+private val StandardDepthOptions = listOf("standard", "deep")
+
+private fun CardGroupScope.searchServiceOptionItems(
     options: SearchServiceOptions,
-    onUpdateOptions: (SearchServiceOptions) -> Unit
+    onUpdateOptions: (SearchServiceOptions) -> Unit,
 ) {
     when (options) {
-        is SearchServiceOptions.TavilyOptions -> {
-            TavilyOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.TavilyOptions -> tavilyItems(options, onUpdateOptions)
+        is SearchServiceOptions.ExaOptions -> apiKeyItem(options.apiKey) {
+            onUpdateOptions(options.copy(apiKey = it))
         }
-        is SearchServiceOptions.ExaOptions -> {
-            ExaOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.ZhipuOptions -> apiKeyItem(options.apiKey) {
+            onUpdateOptions(options.copy(apiKey = it))
         }
-        is SearchServiceOptions.ZhipuOptions -> {
-            ZhipuOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.DoubaoOptions -> doubaoItems(options, onUpdateOptions)
+        is SearchServiceOptions.SearXNGOptions -> searXNGItems(options, onUpdateOptions)
+        is SearchServiceOptions.LinkUpOptions -> linkUpItems(options, onUpdateOptions)
+        is SearchServiceOptions.BraveOptions -> apiKeyItem(options.apiKey) {
+            onUpdateOptions(options.copy(apiKey = it))
         }
-        is SearchServiceOptions.DoubaoOptions -> {
-            DoubaoOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.MetasoOptions -> apiKeyItem(options.apiKey) {
+            onUpdateOptions(options.copy(apiKey = it))
         }
-        is SearchServiceOptions.SearXNGOptions -> {
-            SearXNGOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.OllamaOptions -> apiKeyItem(options.apiKey) {
+            onUpdateOptions(options.copy(apiKey = it))
         }
-        is SearchServiceOptions.LinkUpOptions -> {
-            SearchLinkUpOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.PerplexityOptions -> perplexityItems(options, onUpdateOptions)
+        is SearchServiceOptions.BingLocalOptions -> formItem {
+            CompositionLocalProvider(
+                LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                    SearchService.getService(options).Description()
+                }
+            }
         }
-        is SearchServiceOptions.BraveOptions -> {
-            BraveOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.FirecrawlOptions -> apiKeyItem(options.apiKey) {
+            onUpdateOptions(options.copy(apiKey = it))
         }
-        is SearchServiceOptions.MetasoOptions -> {
-            MetasoOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.JinaOptions -> jinaItems(options, onUpdateOptions)
+        is SearchServiceOptions.BochaOptions -> bochaItems(options, onUpdateOptions)
+        is SearchServiceOptions.RikkaHubOptions -> rikkaHubItems(options, onUpdateOptions)
+        is SearchServiceOptions.GrokOptions -> grokItems(options, onUpdateOptions)
+        is SearchServiceOptions.TinyfishOptions -> apiKeyItem(options.apiKey) {
+            onUpdateOptions(options.copy(apiKey = it))
         }
-        is SearchServiceOptions.OllamaOptions -> {
-            OllamaOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.SerperOptions -> apiKeyItem(options.apiKey) {
+            onUpdateOptions(options.copy(apiKey = it))
         }
-        is SearchServiceOptions.PerplexityOptions -> {
-            PerplexityOptions(options) { onUpdateOptions(it) }
+        is SearchServiceOptions.DeepSeekOptions -> apiKeyItem(options.apiKey) {
+            onUpdateOptions(options.copy(apiKey = it))
         }
-        is SearchServiceOptions.BingLocalOptions -> {}
-        is SearchServiceOptions.FirecrawlOptions -> {
-            FirecrawlOptions(options) { onUpdateOptions(it) }
-        }
-        is SearchServiceOptions.JinaOptions -> {
-            JinaOptions(options) { onUpdateOptions(it) }
-        }
-        is SearchServiceOptions.BochaOptions -> {
-            BochaOptions(options) { onUpdateOptions(it) }
-        }
-        is SearchServiceOptions.RikkaHubOptions -> {
-            RikkaHubOptions(options) { onUpdateOptions(it) }
-        }
-        is SearchServiceOptions.GrokOptions -> {
-            GrokOptions(options) { onUpdateOptions(it) }
-        }
-        is SearchServiceOptions.TinyfishOptions -> {
-            TinyfishOptions(options) { onUpdateOptions(it) }
-        }
-        is SearchServiceOptions.SerperOptions -> {
-            SerperOptions(options) { onUpdateOptions(it) }
-        }
-        is SearchServiceOptions.DeepSeekOptions -> {
-            DeepSeekOptions(options) { onUpdateOptions(it) }
-        }
-        is SearchServiceOptions.KimiOptions -> {
-            KimiOptions(options) { onUpdateOptions(it) }
-        }
-        is SearchServiceOptions.CustomJsOptions -> {
-            CustomJsOptions(options) { onUpdateOptions(it) }
-        }
+        is SearchServiceOptions.KimiOptions -> kimiItems(options, onUpdateOptions)
+        is SearchServiceOptions.CustomJsOptions -> customJsItems(options, onUpdateOptions)
     }
 }
 
@@ -244,37 +236,33 @@ private fun SearchTestSection(
     var testing by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Result<SearchResult>?>(null) }
     val scope = rememberCoroutineScope()
+    val errorItemColors = ListItemDefaults.colors(
+        containerColor = MaterialTheme.colorScheme.errorContainer,
+    )
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = CustomColors.listItemColors.containerColor
-        )
+    CardGroup(
+        modifier = Modifier
+            .animateContentSize()
+            .fillMaxWidth(),
+        title = {
+            Text(stringResource(R.string.setting_page_search_test))
+        },
     ) {
-        Column(
-            modifier = Modifier
-                .animateContentSize()
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.setting_page_search_test),
-                style = MaterialTheme.typography.titleMedium
-            )
-
+        formItem {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.weight(1f),
                     placeholder = { Text(stringResource(R.string.setting_page_search_test_query_hint)) },
-                    singleLine = true
+                    singleLine = true,
                 )
 
-                IconButton(
+                FilledTonalIconButton(
                     onClick = {
                         if (query.isNotBlank() && !testing) {
                             testing = true
@@ -289,778 +277,373 @@ private fun SearchTestSection(
                             }
                         }
                     },
-                    enabled = query.isNotBlank() && !testing
+                    enabled = query.isNotBlank() && !testing,
+                    shapes = IconButtonDefaults.shapes(),
                 ) {
                     if (testing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.padding(4.dp),
-                            strokeWidth = 2.dp
-                        )
+                        CircularWavyProgressIndicator(modifier = Modifier.size(20.dp))
                     } else {
                         Icon(
                             imageVector = HugeIcons.Play,
-                            contentDescription = stringResource(R.string.setting_page_search_test_run)
+                            contentDescription = stringResource(R.string.setting_page_search_test_run),
                         )
                     }
                 }
             }
+        }
 
-            result?.let { res ->
-                res.onSuccess { searchResult ->
-                    searchResult.answer?.let { answer ->
+        result?.fold(
+            onSuccess = { searchResult ->
+                searchResult.answer?.let { answer ->
+                    formItem {
                         Text(
                             text = answer,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    searchResult.items.forEachIndexed { index, item ->
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            )
+                }
+                searchResult.items.forEachIndexed { index, item ->
+                    formItem {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "${index + 1}. ${item.title}",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = item.url,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = item.text.take(200),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = "${index + 1}. ${item.title}",
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                            )
+                            Text(
+                                text = item.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = item.text.take(200),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
-                res.onFailure { error ->
-                    Text(
-                        text = error.message ?: stringResource(R.string.search_detail_unknown_error),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        }
+            },
+            onFailure = { error ->
+                item(
+                    colors = errorItemColors,
+                    headlineContent = {
+                        Text(
+                            text = error.message ?: stringResource(R.string.search_detail_unknown_error),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    },
+                )
+            },
+        )
     }
 }
 
-@Composable
-internal fun TavilyOptions(
-    options: SearchServiceOptions.TavilyOptions,
-    onUpdateOptions: (SearchServiceOptions.TavilyOptions) -> Unit
+private fun CardGroupScope.textFieldItem(
+    @StringRes label: Int,
+    value: String,
+    onValueChange: (String) -> Unit,
+    minLines: Int = 1,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    placeholder: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+) = formItem(
+    headlineContent = { Text(stringResource(label)) },
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
+    OutlinedTextField(
+        shape = MaterialTheme.shapes.medium,
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        minLines = minLines,
+        keyboardOptions = keyboardOptions,
+        placeholder = placeholder,
+        supportingText = supportingText,
+    )
+}
+
+private fun CardGroupScope.apiKeyItem(
+    value: String,
+    onValueChange: (String) -> Unit,
+) = textFieldItem(
+    label = R.string.search_detail_api_key,
+    value = value,
+    onValueChange = onValueChange,
+)
+
+private fun <T> CardGroupScope.choiceItem(
+    headlineContent: @Composable () -> Unit,
+    options: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    optionLabel: @Composable (T) -> String,
+) = formItem(
+    headlineContent = headlineContent,
+) {
+    ConnectedChoiceButtons(
+        options = options,
+        selected = selected,
+        onSelect = onSelect,
+    ) { option, isSelected ->
+        ConnectedChoiceLabel(
+            text = optionLabel(option),
+            selected = isSelected,
         )
     }
+}
 
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_depth))
-        }
-    ) {
-        val depthOptions = listOf("basic", "advanced")
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            depthOptions.forEachIndexed { index, depth ->
-                SegmentedButton(
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = depthOptions.size),
-                    onClick = {
-                        onUpdateOptions(options.copy(depth = depth))
-                    },
-                    selected = options.depth == depth
-                ) {
-                    Text(depth.replaceFirstChar { it.uppercase() })
-                }
-            }
-        }
+private fun CardGroupScope.depthChoiceItem(
+    options: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) = choiceItem(
+    headlineContent = { Text(stringResource(R.string.search_detail_depth)) },
+    options = options,
+    selected = selected,
+    onSelect = onSelect,
+    optionLabel = { depth -> depth.replaceFirstChar { it.uppercase() } },
+)
+
+private fun CardGroupScope.tavilyItems(
+    options: SearchServiceOptions.TavilyOptions,
+    onUpdateOptions: (SearchServiceOptions.TavilyOptions) -> Unit,
+) {
+    apiKeyItem(options.apiKey) {
+        onUpdateOptions(options.copy(apiKey = it))
     }
 
-    FormItem(
-        label = {
-            Text("Include Answer")
+    depthChoiceItem(
+        options = TavilyDepthOptions,
+        selected = options.depth,
+        onSelect = { onUpdateOptions(options.copy(depth = it)) },
+    )
+
+    switchItem(
+        checked = options.includeAnswer,
+        onCheckedChange = { checked ->
+            onUpdateOptions(options.copy(includeAnswer = checked))
         },
-        description = {
+        headlineContent = { Text("Include Answer") },
+        supportingContent = {
             Text("Let Tavily generate an answer summary alongside the search results")
         },
-        tail = {
-            Switch(
-                checked = options.includeAnswer,
-                onCheckedChange = { checked ->
-                    onUpdateOptions(options.copy(includeAnswer = checked))
-                }
-            )
-        }
     )
 }
 
-@Composable
-internal fun ExaOptions(
-    options: SearchServiceOptions.ExaOptions,
-    onUpdateOptions: (SearchServiceOptions.ExaOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun ZhipuOptions(
-    options: SearchServiceOptions.ZhipuOptions,
-    onUpdateOptions: (SearchServiceOptions.ZhipuOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun DoubaoOptions(
+private fun CardGroupScope.doubaoItems(
     options: SearchServiceOptions.DoubaoOptions,
-    onUpdateOptions: (SearchServiceOptions.DoubaoOptions) -> Unit
+    onUpdateOptions: (SearchServiceOptions.DoubaoOptions) -> Unit,
 ) {
-    FormItem(label = { Text(stringResource(R.string.search_detail_api_key)) }) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = { onUpdateOptions(options.copy(apiKey = it)) },
-            modifier = Modifier.fillMaxWidth()
-        )
+    apiKeyItem(options.apiKey) {
+        onUpdateOptions(options.copy(apiKey = it))
     }
 
-    FormItem(label = { Text("Mode") }) {
-        val modes = DoubaoSearchMode.entries
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            modes.forEachIndexed { index, mode ->
-                SegmentedButton(
-                    shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                    onClick = { onUpdateOptions(options.copy(mode = mode)) },
-                    selected = options.mode == mode
-                ) {
-                    Text(mode.name.lowercase().replaceFirstChar(Char::uppercase))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun SearXNGOptions(
-    options: SearchServiceOptions.SearXNGOptions,
-    onUpdateOptions: (SearchServiceOptions.SearXNGOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_url))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.url,
-            onValueChange = {
-                onUpdateOptions(options.copy(url = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_engines))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.engines,
-            onValueChange = {
-                onUpdateOptions(options.copy(engines = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_language))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.language,
-            onValueChange = {
-                onUpdateOptions(options.copy(language = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_username))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.username,
-            onValueChange = {
-                onUpdateOptions(options.copy(username = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_password))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.password,
-            onValueChange = {
-                onUpdateOptions(options.copy(password = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun SearchLinkUpOptions(
-    options: SearchServiceOptions.LinkUpOptions,
-    onUpdateOptions: (SearchServiceOptions.LinkUpOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_depth))
-        }
-    ) {
-        val depthOptions = listOf("standard", "deep")
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            depthOptions.forEachIndexed { index, depth ->
-                SegmentedButton(
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = depthOptions.size),
-                    onClick = {
-                        onUpdateOptions(options.copy(depth = depth))
-                    },
-                    selected = options.depth == depth
-                ) {
-                    Text(depth.replaceFirstChar { it.uppercase() })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun BraveOptions(
-    options: SearchServiceOptions.BraveOptions,
-    onUpdateOptions: (SearchServiceOptions.BraveOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun SerperOptions(
-    options: SearchServiceOptions.SerperOptions,
-    onUpdateOptions: (SearchServiceOptions.SerperOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun DeepSeekOptions(
-    options: SearchServiceOptions.DeepSeekOptions,
-    onUpdateOptions: (SearchServiceOptions.DeepSeekOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun KimiOptions(
-    options: SearchServiceOptions.KimiOptions,
-    onUpdateOptions: (SearchServiceOptions.KimiOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_url))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.baseUrl,
-            onValueChange = {
-                onUpdateOptions(options.copy(baseUrl = it.trim()))
-            },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = {
-                Text(KimiSearchService.DEFAULT_BASE_URL)
-            },
-            supportingText = {
-                Text("${KimiSearchService.DEFAULT_BASE_URL} / ${KimiSearchService.GLOBAL_BASE_URL}")
-            }
-        )
-    }
-}
-
-@Composable
-internal fun MetasoOptions(
-    options: SearchServiceOptions.MetasoOptions,
-    onUpdateOptions: (SearchServiceOptions.MetasoOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun OllamaOptions(
-    options: SearchServiceOptions.OllamaOptions,
-    onUpdateOptions: (SearchServiceOptions.OllamaOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun PerplexityOptions(
-    options: SearchServiceOptions.PerplexityOptions,
-    onUpdateOptions: (SearchServiceOptions.PerplexityOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_max_tokens))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.maxTokens?.takeIf { it > 0 }?.toString() ?: "",
-            onValueChange = { value ->
-                onUpdateOptions(options.copy(maxTokens = value.toIntOrNull()))
-            },
-            modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_max_tokens_per_page))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.maxTokensPerPage?.takeIf { it > 0 }?.toString() ?: "",
-            onValueChange = { value ->
-                onUpdateOptions(options.copy(maxTokensPerPage = value.toIntOrNull()))
-            },
-            modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-        )
-    }
-}
-
-@Composable
-internal fun FirecrawlOptions(
-    options: SearchServiceOptions.FirecrawlOptions,
-    onUpdateOptions: (SearchServiceOptions.FirecrawlOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun JinaOptions(
-    options: SearchServiceOptions.JinaOptions,
-    onUpdateOptions: (SearchServiceOptions.JinaOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_search_url))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.searchUrl,
-            onValueChange = {
-                onUpdateOptions(options.copy(searchUrl = it.trim()))
-            },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = {
-                Text("https://s.jina.ai/")
-            }
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_scrape_url))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.scrapeUrl,
-            onValueChange = {
-                onUpdateOptions(options.copy(scrapeUrl = it.trim()))
-            },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = {
-                Text("https://r.jina.ai/")
-            }
-        )
-    }
-}
-
-@Composable
-internal fun BochaOptions(
-    options: SearchServiceOptions.BochaOptions,
-    onUpdateOptions: (SearchServiceOptions.BochaOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_summary))
-        },
-        description = {
-            Text(stringResource(R.string.search_detail_summary_desc))
-        },
-        tail = {
-            Switch(
-                checked = options.summary,
-                onCheckedChange = { checked ->
-                    onUpdateOptions(options.copy(summary = checked))
-                }
-            )
-        }
+    choiceItem(
+        headlineContent = { Text("Mode") },
+        options = DoubaoSearchMode.entries,
+        selected = options.mode,
+        onSelect = { onUpdateOptions(options.copy(mode = it)) },
+        optionLabel = { mode -> mode.name.lowercase().replaceFirstChar(Char::uppercase) },
     )
 }
 
-@Composable
-internal fun RikkaHubOptions(
+private fun CardGroupScope.searXNGItems(
+    options: SearchServiceOptions.SearXNGOptions,
+    onUpdateOptions: (SearchServiceOptions.SearXNGOptions) -> Unit,
+) {
+    textFieldItem(
+        label = R.string.search_detail_api_url,
+        value = options.url,
+        onValueChange = { onUpdateOptions(options.copy(url = it)) },
+    )
+    textFieldItem(
+        label = R.string.search_detail_engines,
+        value = options.engines,
+        onValueChange = { onUpdateOptions(options.copy(engines = it)) },
+    )
+    textFieldItem(
+        label = R.string.search_detail_language,
+        value = options.language,
+        onValueChange = { onUpdateOptions(options.copy(language = it)) },
+    )
+    textFieldItem(
+        label = R.string.search_detail_username,
+        value = options.username,
+        onValueChange = { onUpdateOptions(options.copy(username = it)) },
+    )
+    textFieldItem(
+        label = R.string.search_detail_password,
+        value = options.password,
+        onValueChange = { onUpdateOptions(options.copy(password = it)) },
+    )
+}
+
+private fun CardGroupScope.linkUpItems(
+    options: SearchServiceOptions.LinkUpOptions,
+    onUpdateOptions: (SearchServiceOptions.LinkUpOptions) -> Unit,
+) {
+    apiKeyItem(options.apiKey) {
+        onUpdateOptions(options.copy(apiKey = it))
+    }
+
+    depthChoiceItem(
+        options = StandardDepthOptions,
+        selected = options.depth,
+        onSelect = { onUpdateOptions(options.copy(depth = it)) },
+    )
+}
+
+private fun CardGroupScope.kimiItems(
+    options: SearchServiceOptions.KimiOptions,
+    onUpdateOptions: (SearchServiceOptions.KimiOptions) -> Unit,
+) {
+    apiKeyItem(options.apiKey) {
+        onUpdateOptions(options.copy(apiKey = it))
+    }
+
+    textFieldItem(
+        label = R.string.search_detail_api_url,
+        value = options.baseUrl,
+        onValueChange = { onUpdateOptions(options.copy(baseUrl = it.trim())) },
+        placeholder = { Text(KimiSearchService.DEFAULT_BASE_URL) },
+        supportingText = {
+            Text("${KimiSearchService.DEFAULT_BASE_URL} / ${KimiSearchService.GLOBAL_BASE_URL}")
+        },
+    )
+}
+
+private fun CardGroupScope.perplexityItems(
+    options: SearchServiceOptions.PerplexityOptions,
+    onUpdateOptions: (SearchServiceOptions.PerplexityOptions) -> Unit,
+) {
+    apiKeyItem(options.apiKey) {
+        onUpdateOptions(options.copy(apiKey = it))
+    }
+
+    textFieldItem(
+        label = R.string.search_detail_max_tokens,
+        value = options.maxTokens?.takeIf { it > 0 }?.toString() ?: "",
+        onValueChange = { value ->
+            onUpdateOptions(options.copy(maxTokens = value.toIntOrNull()))
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    )
+
+    textFieldItem(
+        label = R.string.search_detail_max_tokens_per_page,
+        value = options.maxTokensPerPage?.takeIf { it > 0 }?.toString() ?: "",
+        onValueChange = { value ->
+            onUpdateOptions(options.copy(maxTokensPerPage = value.toIntOrNull()))
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    )
+}
+
+private fun CardGroupScope.jinaItems(
+    options: SearchServiceOptions.JinaOptions,
+    onUpdateOptions: (SearchServiceOptions.JinaOptions) -> Unit,
+) {
+    apiKeyItem(options.apiKey) {
+        onUpdateOptions(options.copy(apiKey = it))
+    }
+
+    textFieldItem(
+        label = R.string.search_detail_search_url,
+        value = options.searchUrl,
+        onValueChange = { onUpdateOptions(options.copy(searchUrl = it.trim())) },
+        placeholder = { Text("https://s.jina.ai/") },
+    )
+
+    textFieldItem(
+        label = R.string.search_detail_scrape_url,
+        value = options.scrapeUrl,
+        onValueChange = { onUpdateOptions(options.copy(scrapeUrl = it.trim())) },
+        placeholder = { Text("https://r.jina.ai/") },
+    )
+}
+
+private fun CardGroupScope.bochaItems(
+    options: SearchServiceOptions.BochaOptions,
+    onUpdateOptions: (SearchServiceOptions.BochaOptions) -> Unit,
+) {
+    apiKeyItem(options.apiKey) {
+        onUpdateOptions(options.copy(apiKey = it))
+    }
+
+    switchItem(
+        checked = options.summary,
+        onCheckedChange = { checked ->
+            onUpdateOptions(options.copy(summary = checked))
+        },
+        headlineContent = { Text(stringResource(R.string.search_detail_summary)) },
+        supportingContent = { Text(stringResource(R.string.search_detail_summary_desc)) },
+    )
+}
+
+private fun CardGroupScope.rikkaHubItems(
     options: SearchServiceOptions.RikkaHubOptions,
-    onUpdateOptions: (SearchServiceOptions.RikkaHubOptions) -> Unit
+    onUpdateOptions: (SearchServiceOptions.RikkaHubOptions) -> Unit,
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+    apiKeyItem(options.apiKey) {
+        onUpdateOptions(options.copy(apiKey = it))
     }
 
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_depth))
-        }
-    ) {
-        val depthOptions = listOf("standard", "deep")
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            depthOptions.forEachIndexed { index, depth ->
-                SegmentedButton(
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = depthOptions.size),
-                    onClick = {
-                        onUpdateOptions(options.copy(depth = depth))
-                    },
-                    selected = options.depth == depth
-                ) {
-                    Text(depth.replaceFirstChar { it.uppercase() })
-                }
-            }
-        }
-    }
+    depthChoiceItem(
+        options = StandardDepthOptions,
+        selected = options.depth,
+        onSelect = { onUpdateOptions(options.copy(depth = it)) },
+    )
 }
 
-@Composable
-internal fun TinyfishOptions(
-    options: SearchServiceOptions.TinyfishOptions,
-    onUpdateOptions: (SearchServiceOptions.TinyfishOptions) -> Unit
-) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun GrokOptions(
+private fun CardGroupScope.grokItems(
     options: SearchServiceOptions.GrokOptions,
-    onUpdateOptions: (SearchServiceOptions.GrokOptions) -> Unit
+    onUpdateOptions: (SearchServiceOptions.GrokOptions) -> Unit,
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_api_key))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.apiKey,
-            onValueChange = {
-                onUpdateOptions(options.copy(apiKey = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+    apiKeyItem(options.apiKey) {
+        onUpdateOptions(options.copy(apiKey = it))
     }
 
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_model))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.model,
-            onValueChange = {
-                onUpdateOptions(options.copy(model = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
+    textFieldItem(
+        label = R.string.search_detail_model,
+        value = options.model,
+        onValueChange = { onUpdateOptions(options.copy(model = it)) },
+    )
 
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_custom_url))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.customUrl,
-            onValueChange = {
-                onUpdateOptions(options.copy(customUrl = it))
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
+    textFieldItem(
+        label = R.string.search_detail_custom_url,
+        value = options.customUrl,
+        onValueChange = { onUpdateOptions(options.copy(customUrl = it)) },
+    )
 
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_system_prompt))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.systemPrompt,
-            onValueChange = {
-                onUpdateOptions(options.copy(systemPrompt = it))
-            },
-            minLines = 3,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
+    textFieldItem(
+        label = R.string.search_detail_system_prompt,
+        value = options.systemPrompt,
+        onValueChange = { onUpdateOptions(options.copy(systemPrompt = it)) },
+        minLines = 3,
+    )
 }
 
-@Composable
-internal fun CustomJsOptions(
+private fun CardGroupScope.customJsItems(
     options: SearchServiceOptions.CustomJsOptions,
-    onUpdateOptions: (SearchServiceOptions.CustomJsOptions) -> Unit
+    onUpdateOptions: (SearchServiceOptions.CustomJsOptions) -> Unit,
 ) {
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_name))
-        }
-    ) {
-        OutlinedTextField(
-            value = options.name,
-            onValueChange = {
-                onUpdateOptions(options.copy(name = it))
-            },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(stringResource(R.string.search_detail_custom_search_placeholder)) }
-        )
-    }
+    textFieldItem(
+        label = R.string.search_detail_name,
+        value = options.name,
+        onValueChange = { onUpdateOptions(options.copy(name = it)) },
+        placeholder = { Text(stringResource(R.string.search_detail_custom_search_placeholder)) },
+    )
 
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_search_script))
-        }
+    formItem(
+        headlineContent = { Text(stringResource(R.string.search_detail_search_script)) },
     ) {
         CodeTextField(
             value = options.searchScript,
-            onValueChange = {
-                onUpdateOptions(options.copy(searchScript = it))
-            },
+            onValueChange = { onUpdateOptions(options.copy(searchScript = it)) },
             language = "javascript",
             modifier = Modifier.fillMaxWidth(),
             lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 8, maxHeightInLines = 20),
@@ -1068,19 +651,13 @@ internal fun CustomJsOptions(
         )
     }
 
-    FormItem(
-        label = {
-            Text(stringResource(R.string.search_detail_scrape_script))
-        },
-        description = {
-            Text(stringResource(R.string.search_detail_scrape_script_desc))
-        }
+    formItem(
+        headlineContent = { Text(stringResource(R.string.search_detail_scrape_script)) },
+        supportingContent = { Text(stringResource(R.string.search_detail_scrape_script_desc)) },
     ) {
         CodeTextField(
             value = options.scrapeScript,
-            onValueChange = {
-                onUpdateOptions(options.copy(scrapeScript = it))
-            },
+            onValueChange = { onUpdateOptions(options.copy(scrapeScript = it)) },
             language = "javascript",
             modifier = Modifier.fillMaxWidth(),
             lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 4, maxHeightInLines = 20),

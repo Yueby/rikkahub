@@ -44,8 +44,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
-import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.UiState
+import me.rerere.ui.theme.semanticColors
 import org.koin.compose.koinInject
 
 // 只有 dialog 本身，开关由调用方持有：入口按钮所在的悬浮工具栏会在键盘弹出时移出 composition，
@@ -256,7 +256,7 @@ private fun TestResultItem(
                 Text(
                     text = "✓",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.extendColors.green6
+                    color = MaterialTheme.semanticColors.success.foreground
                 )
                 if (resultText.isNotBlank()) {
                     Text(
@@ -271,7 +271,7 @@ private fun TestResultItem(
             is UiState.Error -> Text(
                 text = state.error.message ?: "Error",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.extendColors.red6,
+                color = MaterialTheme.semanticColors.error.foreground,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -305,7 +305,7 @@ private fun TestResultItem(
                 Text(
                     text = state.error.message ?: "Error",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.extendColors.red6
+                    color = MaterialTheme.semanticColors.error.foreground
                 )
                 Text(
                     text = stackTrace,

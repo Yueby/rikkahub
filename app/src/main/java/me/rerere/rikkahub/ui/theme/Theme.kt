@@ -4,13 +4,11 @@ import android.os.Build
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -25,9 +23,6 @@ import me.rerere.rikkahub.ui.hooks.rememberCurrentColorMode
 import me.rerere.rikkahub.ui.hooks.rememberUserSettingsState
 import me.rerere.rikkahub.utils.getActivity
 
-private val ExtendLightColors = lightExtendColors()
-private val ExtendDarkColors = darkExtendColors()
-val LocalExtendColors = compositionLocalOf { ExtendLightColors }
 val LocalChatBubbleColors = compositionLocalOf { ChatBubbleColors() }
 
 val LocalDarkMode = compositionLocalOf { false }
@@ -76,7 +71,6 @@ fun RikkahubTheme(
             colorScheme
         }
     }
-    val extendColors = if (darkTheme) ExtendDarkColors else ExtendLightColors
     val bubbleColors = remember(settings.dynamicColor, settings.themeId, settings.customThemes) {
         if (settings.dynamicColor || PresetThemes.any { it.id == settings.themeId }) {
             ChatBubbleColors()
@@ -109,7 +103,6 @@ fun RikkahubTheme(
 
     CompositionLocalProvider(
         LocalDarkMode provides darkTheme,
-        LocalExtendColors provides extendColors,
         LocalChatBubbleColors provides bubbleColors,
         LocalOverscrollFactory provides null,
     ) {
@@ -121,8 +114,3 @@ fun RikkahubTheme(
         )
     }
 }
-
-val MaterialTheme.extendColors
-    @Composable
-    @ReadOnlyComposable
-    get() = LocalExtendColors.current

@@ -6,21 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
@@ -57,6 +51,8 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.ui.components.ui.ActionMenuPopup
+import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.pages.chat.ConversationListItem
 import me.rerere.rikkahub.utils.toLocalString
@@ -275,42 +271,28 @@ private fun ConversationMenu(
     onRegenerateTitle: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss) {
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 2)) {
-            DropdownMenuItem(
-                text = { Text(stringResource(if (pinned) R.string.unpin_chat else R.string.pin_chat)) },
-                leadingIcon = { Icon(if (pinned) HugeIcons.PinOff else HugeIcons.Pin, null) },
-                shape = MenuDefaults.itemShape(index = 0, count = 2).shape,
-                onClick = {
-                    onDismiss()
-                    onTogglePinned()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.chat_page_regenerate_title)) },
-                leadingIcon = { Icon(HugeIcons.Refresh01, null) },
-                shape = MenuDefaults.itemShape(index = 1, count = 2).shape,
-                onClick = {
-                    onDismiss()
-                    onRegenerateTitle()
-                },
-            )
-        }
-        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 1, count = 2)) {
-            val errorColor = MaterialTheme.colorScheme.error
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.chat_page_delete)) },
-                leadingIcon = { Icon(HugeIcons.Delete01, null) },
-                shape = MenuDefaults.itemShape(index = 0, count = 1).shape,
-                colors = MenuDefaults.itemColors(textColor = errorColor, leadingIconColor = errorColor),
-                onClick = {
-                    onDismiss()
-                    onDelete()
-                },
-            )
-        }
-    }
+    ActionMenuPopup(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        actions = listOf(
+            ItemAction(
+                text = stringResource(if (pinned) R.string.unpin_chat else R.string.pin_chat),
+                icon = if (pinned) HugeIcons.PinOff else HugeIcons.Pin,
+                onClick = onTogglePinned,
+            ),
+            ItemAction(
+                text = stringResource(R.string.chat_page_regenerate_title),
+                icon = HugeIcons.Refresh01,
+                onClick = onRegenerateTitle,
+            ),
+            ItemAction(
+                text = stringResource(R.string.chat_page_delete),
+                icon = HugeIcons.Delete01,
+                destructive = true,
+                onClick = onDelete,
+            ),
+        ),
+    )
 }
 
 @Composable

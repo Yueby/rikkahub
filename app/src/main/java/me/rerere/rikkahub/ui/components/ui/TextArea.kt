@@ -157,6 +157,7 @@ fun TextArea(
 
             // Multi-line text input
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 state = state,
                 modifier = Modifier
                     .fillMaxWidth(),

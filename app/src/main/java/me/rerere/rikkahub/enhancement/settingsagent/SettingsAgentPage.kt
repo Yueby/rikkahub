@@ -83,6 +83,7 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.ui.toast.ToastType
 import org.koin.compose.koinInject
 import java.time.Instant
@@ -146,6 +147,13 @@ private val SnapshotFieldLabels = mapOf(
     "titleModelId" to SnapshotPathLabel(R.string.ex_agent_path_title_model_id, "标题模型"),
     "reasoningLevel" to SnapshotPathLabel(R.string.ex_agent_path_reasoning_level, "思考强度"),
 )
+
+/** 工具结果行只使用内置字段名，不能回显自定义键名、选择器或路径。 */
+internal fun knownSettingsReadLabel(path: String): Int? {
+    val segments = runCatching { parseSettingsPath(path) }.getOrNull() ?: return null
+    val key = (segments.lastOrNull() as? PathSegment.Key)?.name ?: return null
+    return (if (segments.size == 1) SnapshotSectionLabels[key] else SnapshotFieldLabels[key])?.resourceId
+}
 
 internal fun formatSnapshotSectionName(path: String): String? {
     val first = path.trimStart('/').substringBefore('/').substringBefore('[').takeIf { it.isNotBlank() } ?: return null
@@ -521,52 +529,35 @@ fun SettingsAgentPage(highlightSnapshotId: String? = null) {
         )
     }
 
-    if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { if (!isBusy) showClearConfirm = false },
-            icon = { Icon(HugeIcons.Delete01, contentDescription = null) },
-            title = { Text(stringResource(R.string.ex_agent_clear_change_history)) },
-            text = {
-                Text(stringResource(R.string.ex_agent_clear_history_confirmation, snapshots.size))
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    onClick = {
-                        showClearConfirm = false
-                        scope.launch {
-                            isBusy = true
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    snapshotStore.clear()
-                                }
-                                toaster.show(context.getString(R.string.ex_agent_history_cleared), ToastType.Success)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                toaster.show(context.getString(R.string.ex_agent_clear_failed, e.message ?: context.getString(R.string.ex_agent_unknown_error)), ToastType.Error)
-                            } finally {
-                                isBusy = false
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.ex_agent_clear))
+    RikkaConfirmDialog(
+        show = showClearConfirm,
+        title = stringResource(R.string.ex_agent_clear_change_history),
+        confirmText = stringResource(R.string.ex_agent_clear),
+        dismissText = stringResource(R.string.ex_agent_cancel),
+        onConfirm = {
+            showClearConfirm = false
+            scope.launch {
+                isBusy = true
+                try {
+                    withContext(Dispatchers.IO) {
+                        snapshotStore.clear()
+                    }
+                    toaster.show(context.getString(R.string.ex_agent_history_cleared), ToastType.Success)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    toaster.show(context.getString(R.string.ex_agent_clear_failed, e.message ?: context.getString(R.string.ex_agent_unknown_error)), ToastType.Error)
+                } finally {
+                    isBusy = false
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isBusy,
-                    onClick = { showClearConfirm = false },
-                ) {
-                    Text(stringResource(R.string.ex_agent_cancel))
-                }
-            },
-        )
+            }
+        },
+        onDismiss = { showClearConfirm = false },
+        destructive = true,
+        confirmEnabled = !isBusy,
+        dismissEnabled = !isBusy,
+    ) {
+        Text(stringResource(R.string.ex_agent_clear_history_confirmation, snapshots.size))
     }
 }
 

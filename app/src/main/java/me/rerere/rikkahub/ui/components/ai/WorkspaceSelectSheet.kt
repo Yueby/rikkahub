@@ -33,6 +33,7 @@ import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.ui.components.ui.animateSheetContentHeight
 import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.rikkahub.ui.pages.extensions.workspace.statusLabel
 
@@ -74,6 +75,7 @@ internal fun WorkspaceSelectPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
+                .animateSheetContentHeight()
                 .selectableGroup(),
             contentPadding = PaddingValues(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),

@@ -233,6 +233,7 @@ private fun MediaProviderList(
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },
+        destructive = true,
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, deleteTarget?.name.orEmpty()))
     }

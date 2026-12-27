@@ -12,11 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -57,6 +53,8 @@ import kotlin.uuid.Uuid
 
 @Composable
 internal fun AssistantImporter(
+    isLoading: Boolean,
+    onLoadingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onImport: (TavernImportResult) -> Unit,
 ) {
@@ -65,25 +63,30 @@ internal fun AssistantImporter(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier,
     ) {
-        SillyTavernImporter(onImport = onImport)
+        SillyTavernImporter(
+            isLoading = isLoading,
+            onLoadingChange = onLoadingChange,
+            onImport = onImport,
+        )
     }
 }
 
 @Composable
 private fun SillyTavernImporter(
+    isLoading: Boolean,
+    onLoadingChange: (Boolean) -> Unit,
     onImport: (TavernImportResult) -> Unit
 ) {
     val context = LocalContext.current
     val filesManager: FilesManager = koinInject()
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
-    var isLoading by remember { mutableStateOf(false) }
 
-    val jsonPickerLauncher = rememberLauncherForActivityResult(
+    val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        uri?.let {
-            isLoading = true
+        if (uri != null && !isLoading) {
+            onLoadingChange(true)
             scope.launch {
                 try {
                     runCatching {
@@ -99,33 +102,7 @@ private fun SillyTavernImporter(
                         toaster.show(exception.message ?: context.getString(R.string.assistant_importer_import_failed))
                     }
                 } finally {
-                    isLoading = false
-                }
-            }
-        }
-    }
-
-    val pngPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let {
-            isLoading = true
-            scope.launch {
-                try {
-                    runCatching {
-                        importAssistantFromUri(
-                            context = context,
-                            uri = uri,
-                            onImport = onImport,
-                            toaster = toaster,
-                            filesManager = filesManager,
-                        )
-                    }.onFailure { exception ->
-                        exception.printStackTrace()
-                        toaster.show(exception.message ?: context.getString(R.string.assistant_importer_import_failed))
-                    }
-                } finally {
-                    isLoading = false
+                    onLoadingChange(false)
                 }
             }
         }
@@ -136,7 +113,7 @@ private fun SillyTavernImporter(
     ) {
         OutlinedButton(
             onClick = {
-                pngPickerLauncher.launch(arrayOf("image/png"))
+                pickerLauncher.launch(arrayOf("image/png"))
             },
             enabled = !isLoading
         ) {
@@ -146,7 +123,7 @@ private fun SillyTavernImporter(
 
         OutlinedButton(
             onClick = {
-                jsonPickerLauncher.launch(arrayOf("application/json"))
+                pickerLauncher.launch(arrayOf("application/json"))
             },
             enabled = !isLoading
         ) {

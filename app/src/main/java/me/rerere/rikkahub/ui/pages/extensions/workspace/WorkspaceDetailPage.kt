@@ -110,6 +110,7 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
 import me.rerere.rikkahub.data.ai.tools.resolveWorkspaceToolApproval
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.export.createExportShareIntent
 import me.rerere.rikkahub.data.model.WorkspaceStorageMount
 import androidx.compose.ui.res.stringResource
 import me.rerere.rikkahub.R
@@ -119,6 +120,8 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ImagePreviewDialog
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
@@ -131,6 +134,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.fileSizeToString
 import me.rerere.rikkahub.utils.writeClipboardText
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.components.SimpleInputDialog
 import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstallStage
 import me.rerere.workspace.WorkspaceFileEntry
@@ -161,7 +165,7 @@ fun WorkspaceDetailPage(id: String) {
     val settingsError by vm.settingsError.collectAsStateWithLifecycle()
     val pagerState = rememberPagerState { WorkspaceDetailTab.entries.size }
     var deleteTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
-    var showInstallDialog by remember { mutableStateOf(false) }
+    var showInstallSheet by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var previewImageUri by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -250,7 +254,7 @@ fun WorkspaceDetailPage(id: String) {
                     WorkspaceDetailTab.BASIC -> WorkspaceBasicPage(
                         workspace = state.workspace,
                         installProgress = installProgress,
-                        onInstallRootfs = { showInstallDialog = true },
+                        onInstallRootfs = { showInstallSheet = true },
                         onToolApprovalChange = vm::setToolApproval,
                         onShellCompatibilityModeChange = vm::setShellCompatibilityMode,
                         onStorageMountsChange = vm::setStorageMounts,
@@ -314,17 +318,12 @@ fun WorkspaceDetailPage(id: String) {
                         },
                         onShare = { entry ->
                             vm.exportToCacheFile(entry, context.cacheDir) { file ->
-                                val uri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    file,
-                                )
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/octet-stream"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                try {
+                                    val intent = createExportShareIntent(context, file, "application/octet-stream")
+                                    context.startActivity(Intent.createChooser(intent, null))
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, R.string.media_creation_page_share_failed, Toast.LENGTH_SHORT).show()
                                 }
-                                context.startActivity(Intent.createChooser(intent, null))
                             }
                         },
                     )
@@ -362,13 +361,13 @@ fun WorkspaceDetailPage(id: String) {
     }
 
     state.workspace?.let { workspace ->
-        if (showInstallDialog) {
-            InstallRootfsDialog(
+        if (showInstallSheet) {
+            InstallRootfsSheet(
                 workspace = workspace,
-                onDismiss = { showInstallDialog = false },
+                onDismiss = { showInstallSheet = false },
                 onConfirm = { url ->
                     vm.installRootfs(url)
-                    showInstallDialog = false
+                    showInstallSheet = false
                 },
             )
         }
@@ -418,6 +417,7 @@ fun WorkspaceDetailPage(id: String) {
                 deleteTarget = null
             },
             onDismiss = { deleteTarget = null },
+            destructive = true,
         ) {
             Text(stringResource(R.string.workspace_detail_will_delete, entry.path))
         }
@@ -689,46 +689,41 @@ private fun RootfsProgress(progress: RootfsInstallProgress) {
 }
 
 @Composable
-private fun InstallRootfsDialog(
+private fun InstallRootfsSheet(
     workspace: WorkspaceEntity,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
     var url by rememberSaveable(workspace.id) { mutableStateOf(DEFAULT_ROOTFS_URL) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.workspace_detail_install_rootfs)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = stringResource(R.string.workspace_detail_install_rootfs_desc, workspace.name),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.workspace_detail_download_url)) },
-                    maxLines = 5,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(url.trim()) },
-                enabled = url.isNotBlank(),
-            ) {
-                Text(stringResource(R.string.common_install))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-    )
+    EditorSheet(
+        page = 0,
+        onDismiss = onDismiss,
+        hasUnsavedChanges = url != DEFAULT_ROOTFS_URL,
+    ) {
+        EditorPage(
+            title = stringResource(R.string.workspace_detail_install_rootfs),
+            onCancel = onDismiss,
+            onConfirm = { onConfirm(url.trim()) },
+            confirmEnabled = url.isNotBlank(),
+            confirmText = stringResource(R.string.common_install),
+            cancelText = stringResource(R.string.common_cancel),
+        ) {
+            Text(
+                text = stringResource(R.string.workspace_detail_install_rootfs_desc, workspace.name),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
+                value = url,
+                onValueChange = { url = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.workspace_detail_download_url)) },
+                maxLines = 5,
+            )
+        }
+    }
 }
 
 @Composable
@@ -769,32 +764,17 @@ private fun CreateFolderDialog(
     // 只在当前目录下建一层, 不接受路径
     val invalid = name == "." || name == ".." || name.any { it == '/' || it == '\\' }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.chat_page_create_folder)) },
-        text = {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.chat_page_folder_name)) },
-                isError = invalid,
-                singleLine = true,
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(name) },
-                enabled = name.isNotEmpty() && !invalid,
-            ) {
-                Text(stringResource(R.string.common_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
+    SimpleInputDialog(
+        title = stringResource(R.string.chat_page_create_folder),
+        value = input,
+        onValueChange = { input = it },
+        onDismiss = onDismiss,
+        onConfirm = { onConfirm(name) },
+        confirmText = stringResource(R.string.common_confirm),
+        cancelText = stringResource(R.string.common_cancel),
+        confirmEnabled = name.isNotEmpty() && !invalid,
+        label = stringResource(R.string.chat_page_folder_name),
+        isError = invalid,
     )
 }
 

@@ -59,6 +59,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -82,20 +83,54 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.SlidersHorizontal
 import me.rerere.hugeicons.stroke.Sparkles
+import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
-import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.components.FormItem
+import me.rerere.ui.theme.semanticColors
 
 private const val MAX_INLINE_PATCH_ITEMS = 4
+private const val COMPACT_QUERY_MAX_CHARS = 20
 private val REDACTED_PRIMITIVE = JsonPrimitive("__REDACTED__")
+
+private fun compactRedactedQuery(raw: String?): String? {
+    val cleaned = raw
+        ?.redactedLorebookText()
+        ?.replace(Regex("\\s+"), " ")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: return null
+    if (cleaned.length <= COMPACT_QUERY_MAX_CHARS) return cleaned
+    return cleaned.take(COMPACT_QUERY_MAX_CHARS).dropLastWhile { it.isHighSurrogate() } + "…"
+}
+
+@Composable
+private fun compactReadTitle(
+    context: ToolUIContext,
+    @StringRes action: Int,
+    @StringRes totalLabel: Int,
+    page: JsonObject?,
+): String? {
+    val query = compactRedactedQuery(context.arguments.strField("query"))
+    val matches = query?.let { countTextPageMatches(page) }
+    val total = context.content?.jsonObjectOrNull?.intField("total")?.takeIf { it >= 0 }
+    val length = page?.intField("length")?.takeIf { it >= 0 }
+    val outcome = when {
+        matches != null -> stringResource(R.string.ex_agent_match_count, matches)
+        total != null -> stringResource(totalLabel, total)
+        length != null -> stringResource(R.string.ex_agent_character_count, length)
+        query != null -> null
+        else -> return null
+    }
+    return listOfNotNull(stringResource(action), outcome, query).joinToString(" · ")
+}
 
 object SettingsAgentToolUI {
     val all: List<ToolUIRenderer> = listOf(
@@ -131,6 +166,24 @@ private object SettingsOverviewToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String = stringResource(R.string.ex_agent_read_overview)
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val action = stringResource(R.string.ex_agent_read_overview)
+        val obj = context.content?.jsonObjectOrNull ?: return action
+        val parts = buildList {
+            (obj["sections"] as? JsonObject)?.size?.let {
+                add(stringResource(R.string.ex_agent_section_count, it))
+            }
+            obj.intField("extensionCount")?.let {
+                add(stringResource(R.string.ex_agent_extension_count, it))
+            }
+            obj.intField("skillCount")?.let {
+                add(stringResource(R.string.ex_agent_skill_count, it))
+            }
+        }
+        return if (parts.isNotEmpty()) "$action · ${parts.joinToString(" · ")}" else action
+    }
 
     override fun hasSummary(context: ToolUIContext): Boolean = context.content != null
 
@@ -223,6 +276,29 @@ private object SettingsGetToolUI : ToolUIRenderer {
             resolveSettingsEditTarget(path, settings, labels)
         }
         return stringResource(R.string.ex_agent_read_settings_path, resolved.displayLabel)
+    }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val result = context.content?.jsonObjectOrNull
+        compactReadTitle(context, genericTitleRes, R.string.ex_agent_total_settings, result)?.let { return it }
+        val field = result.strField("path")?.let(::knownSettingsReadLabel)
+        if (field != null && result?.containsKey("value") == true) {
+            return "${stringResource(genericTitleRes)} · ${stringResource(field)}"
+        }
+        // 无法匹配内置字段时仅显示类型。
+        val type = when (val value = result?.get("value")) {
+            is JsonObject -> "object"
+            is JsonArray -> "array"
+            JsonNull -> "null"
+            is JsonPrimitive -> when {
+                value.isString -> "string"
+                value.booleanOrNull != null -> "boolean"
+                else -> "number"
+            }
+            null -> return stringResource(genericTitleRes)
+        }
+        return "${stringResource(genericTitleRes)} · $type"
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean {
@@ -326,6 +402,14 @@ private object ExtensionGetToolUI : ToolUIRenderer {
         }
     }
 
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String = compactReadTitle(
+        context,
+        genericTitleRes,
+        R.string.ex_agent_total_extensions,
+        context.content?.jsonObjectOrNull?.get("source")?.jsonObjectOrNull,
+    ) ?: title(context)
+
     override fun hasSummary(context: ToolUIContext): Boolean {
         if (context.content.errorText() != null) return true
         if (isStreamingIncompleteEditArgs(context)) return false
@@ -422,6 +506,14 @@ private object SkillGetToolUI : ToolUIRenderer {
         }
     }
 
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String = compactReadTitle(
+        context,
+        genericTitleRes,
+        R.string.ex_agent_total_skills,
+        context.content?.jsonObjectOrNull?.get("content")?.jsonObjectOrNull,
+    ) ?: title(context)
+
     override fun hasSummary(context: ToolUIContext): Boolean {
         if (context.content.errorText() != null) return true
         if (isStreamingIncompleteEditArgs(context)) return false
@@ -506,6 +598,16 @@ private object SettingsPatchToolUI : ToolUIRenderer {
         return if (opCount > 0) stringResource(R.string.ex_agent_change_settings_count, opCount) else stringResource(R.string.ex_agent_change_settings)
     }
 
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val diffCount = (context.content?.jsonObjectOrNull?.get("diff") as? JsonArray)?.size
+        return if (diffCount != null) {
+            stringResource(R.string.ex_agent_change_settings_count, diffCount)
+        } else {
+            stringResource(R.string.ex_agent_change_settings)
+        }
+    }
+
     override fun hasSummary(context: ToolUIContext): Boolean = true
 
     @Composable
@@ -569,7 +671,71 @@ private class LorebookToolUI(
         return if (hint.isNotEmpty()) "$baseTitle · $hint" else baseTitle
     }
 
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val baseTitle = stringResource(titleRes)
+        val result = context.content?.jsonObjectOrNull
+        return when (toolName) {
+            SettingsAgentToolNames.LOREBOOK_SEARCH -> {
+                val args = context.arguments.jsonObjectOrNull
+                val rawQuery = args?.strField("query")?.trim()?.takeIf { it.isNotEmpty() }
+                val shortQuery = compactRedactedQuery(rawQuery)
+                val includeContent = args?.boolField("include_content") == true
+                val booksArray = result?.get("lorebooks") as? JsonArray
+                val entriesArray = result?.get("entries") as? JsonArray
+                val outcome = if (booksArray != null || entriesArray != null) {
+                    val hitCount = countLorebookSearchMatches(entriesArray)
+                    val entriesSize = entriesArray?.size ?: 0
+                    val booksSize = booksArray?.size ?: 0
+                    if (hitCount > 0 || (includeContent && rawQuery != null && entriesSize == 0)) {
+                        stringResource(R.string.ex_agent_match_count, hitCount)
+                    } else {
+                        stringResource(R.string.ex_agent_lorebook_search_result, booksSize, entriesSize)
+                    }
+                } else {
+                    null
+                }
+                listOfNotNull(baseTitle, outcome, shortQuery).joinToString(" · ")
+            }
+
+            SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY -> {
+                val action = when (result.strField("action")) {
+                    "created" -> R.string.prompt_page_add_entry
+                    "updated" -> R.string.prompt_page_edit_entry
+                    else -> return baseTitle
+                }
+                "${stringResource(R.string.ex_agent_path_lorebooks)} · ${stringResource(action)}"
+            }
+
+            SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY -> {
+                val updatedCount = result?.intField("updatedCount")
+                    ?: (result?.get("updatedEntries") as? JsonArray)?.size
+                if (updatedCount != null && updatedCount >= 0) {
+                    "$baseTitle · ${stringResource(R.string.ex_agent_total_settings, updatedCount)}"
+                } else {
+                    baseTitle
+                }
+            }
+
+            else -> baseTitle
+        }
+    }
+
     override fun hasSummary(context: ToolUIContext): Boolean = true
+
+    @Composable
+    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? {
+        if (toolName != SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY) return null
+        val settings = LocalSettings.current
+        val target = remember(context.arguments, context.content, settings.lorebooks) {
+            resolveCompactLorebookUpsertTarget(
+                arguments = context.arguments.jsonObjectOrNull,
+                content = context.content?.jsonObjectOrNull,
+                settings = settings,
+            )
+        } ?: return null
+        return ToolCompactEditPreview(target = target)
+    }
 
     @Composable
     override fun Summary(context: ToolUIContext) {
@@ -582,6 +748,29 @@ private class LorebookToolUI(
             LorebookToolBody(context, Int.MAX_VALUE, onDismissRequest)
         }
     }
+}
+
+internal fun resolveCompactLorebookUpsertTarget(
+    arguments: JsonObject?,
+    content: JsonObject?,
+    settings: Settings?,
+): String? {
+    cleanCompactTargetName(content?.strField("entryName"))?.let { return it }
+    cleanCompactTargetName(arguments?.strField("name"))?.let { return it }
+
+    val bookSelector = content?.strField("lorebookId")
+        ?: arguments?.strField("lorebook_id")
+    val book = bookSelector?.trim()?.takeIf { it.isNotEmpty() }?.let { selector ->
+        runCatching { settings?.lorebooks?.resolveAgentLorebook(selector) }.getOrNull()
+    }
+    val entrySelector = content?.strField("entryId") ?: arguments?.strField("entry_id")
+    if (book != null && !entrySelector.isNullOrBlank()) {
+        val entry = runCatching { book.entries.resolveAgentEntry(entrySelector) }.getOrNull()
+        cleanCompactTargetName(entry?.name)?.let { return it }
+    }
+    cleanCompactTargetName(content?.strField("lorebookName"))?.let { return it }
+    cleanCompactTargetName(book?.name)?.let { return it }
+    return null
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -988,6 +1177,16 @@ private object SettingsRollbackToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String = stringResource(R.string.ex_agent_restore_snapshot)
 
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val restored = context.content?.jsonObjectOrNull?.let { obj ->
+            !obj.strField("snapshotId").isNullOrBlank() || !obj.strField("restoredSnapshotId").isNullOrBlank()
+        } == true
+        return stringResource(
+            if (restored) R.string.ex_agent_snapshot_restored else R.string.ex_agent_restore_snapshot,
+        )
+    }
+
     override fun hasSummary(context: ToolUIContext): Boolean = true
 
     @Composable
@@ -1265,6 +1464,25 @@ private object AssistantDeleteToolUI : ToolUIRenderer {
         } else {
             stringResource(R.string.ex_agent_delete_assistant)
         }
+    }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val action = stringResource(R.string.ex_agent_delete_assistant)
+        val result = context.content?.jsonObjectOrNull ?: return action
+        val deletedConversations = result.intField("deletedConversations")
+        val deletedMemories = result.intField("deletedMemories")
+        val outcome = when {
+            deletedConversations != null && deletedMemories != null &&
+                (deletedConversations > 0 || deletedMemories > 0) ->
+                stringResource(R.string.ex_agent_assistant_deleted_counts, deletedConversations, deletedMemories)
+
+            !result.strField("assistantId").isNullOrBlank() || !result.strField("snapshotId").isNullOrBlank() ->
+                stringResource(R.string.ex_agent_assistant_deleted)
+
+            else -> null
+        }
+        return if (outcome != null) "$action · $outcome" else action
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
@@ -1945,10 +2163,10 @@ private fun SettingsAgentToolPreview(
 
 @Composable
 private fun PatchOpBadge(op: String) {
-    val extend = MaterialTheme.extendColors
+    val colors = MaterialTheme.semanticColors
     val (label, bg, fg) = when (op.lowercase()) {
-        "add" -> Triple("add", extend.green1, extend.green7)
-        "remove" -> Triple("remove", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+        "add" -> Triple("add", colors.success.container, colors.success.foreground)
+        "remove" -> Triple("remove", colors.error.container, colors.error.foreground)
         "replace" -> Triple("replace", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
         "merge" -> Triple("merge", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         else -> Triple(op, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)

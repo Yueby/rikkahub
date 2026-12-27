@@ -34,6 +34,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.transformers.quotedText
+import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.data.model.activeToolOrNull
 import me.rerere.rikkahub.data.model.isExecuting
 import me.rerere.rikkahub.data.model.isStreamingArguments
@@ -401,6 +402,19 @@ internal fun isGroupableSafeSettingsRead(tool: UIMessagePart.Tool): Boolean {
     val outputJson = runCatching { JsonInstant.parseToJsonElement(rawText) }.getOrNull() ?: return false
     val hasError = outputJson.jsonObjectOrNull?.get("error").let { it != null && it !is JsonNull }
     return !hasError
+}
+
+/**
+ * 按思考链展示样式生成展示节点：
+ * - [ChainOfThoughtStyle.CARD]：每次工具调用独立成行，不合并连续安全只读分组。
+ * - [ChainOfThoughtStyle.TEXT]：保持连续成功安全只读分组与折叠摘要行为。
+ */
+internal fun groupThinkingDisplayItems(
+    steps: List<ThinkingStep>,
+    style: ChainOfThoughtStyle,
+): List<ThinkingDisplayItem> = when (style) {
+    ChainOfThoughtStyle.CARD -> steps.map { ThinkingDisplayItem.Single(it) }
+    ChainOfThoughtStyle.TEXT -> groupThinkingDisplayItems(steps)
 }
 
 /**

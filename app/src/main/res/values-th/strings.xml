@@ -327,10 +327,7 @@
   <string name="error_title_operation">การดำเนินการล้มเหลว</string>
   <string name="error_title_regenerate_message">การสร้างข้อความใหม่ล้มเหลว</string>
   <string name="export_share">แชร์</string>
-  <string name="export_share_desc">แชร์ผ่านแอปอื่น</string>
   <string name="export_title">ส่งออก</string>
-  <string name="export_to_file">ส่งออกเป็นไฟล์</string>
-  <string name="export_to_file_desc">บันทึกเป็นไฟล์ JSON</string>
   <string name="extension_content_manage">จัดการ</string>
   <string name="extension_content_unnamed">ไม่มีชื่อ</string>
   <string name="extension_content_unnamed_lorebook">Lorebook ที่ไม่มีชื่อ</string>
@@ -362,7 +359,6 @@
   <string name="error_mcp_invalid_server_name">ชื่อเซิร์ฟเวอร์ MCP ไม่ถูกต้อง (อนุญาตเฉพาะตัวอักษรและตัวเลขเท่านั้น): %1$s</string>
   <string name="error_title_translate_message">แปลข้อความไม่สำเร็จ</string>
   <string name="expand_translation">ขยายคำแปล</string>
-  <string name="export_cancel">ยกเลิก</string>
   <string name="export_image_warning">"เนื้อหาข้างต้นสร้างโดยปัญญาประดิษฐ์และอาจมีข้อมูลที่ไม่ถูกต้อง "</string>
   <string name="export_import_failed">นำเข้าไม่สำเร็จ: %s</string>
   <string name="export_import_success">นำเข้าสำเร็จ</string>
@@ -2655,8 +2651,6 @@
   <string name="ex_ext_export_scope_desc">ส่งออกเฉพาะ manifest และสคริปต์ที่บันทึกล่าสุด ไม่รวมข้อมูลพื้นที่จัดเก็บ KV ในเครื่อง</string>
   <string name="ex_ext_export_unsaved_title">มีการแก้ไขที่ยังไม่บันทึก</string>
   <string name="ex_ext_export_unsaved_desc">คุณมีการแก้ไขที่ยังไม่บันทึกใน %1$s การส่งออกจะใช้เวอร์ชันที่บันทึกล่าสุด กรุณาบันทึกก่อนหากต้องการรวมการแก้ไขใหม่</string>
-  <string name="ex_ext_export_save_file">บันทึกไฟล์</string>
-  <string name="ex_ext_export_share">แชร์</string>
   <string name="ex_ext_share_chooser_title">แชร์ส่วนขยาย</string>
   <string name="ex_ext_export_saved">บันทึก %1$s แล้ว</string>
   <string name="ex_ext_export_failed">ส่งออกไม่สำเร็จ: %1$s</string>
@@ -2686,4 +2680,13 @@
   <string name="ex_agent_read_group">%1$s · อ่าน %2$d ครั้ง</string>
   <string name="ex_agent_match_count">แสดงผลที่ตรงกัน %1$d รายการ</string>
   <string name="ex_reliability_tool_declaration_stats">เครื่องมือ %1$d รายการ · %2$d ไบต์ · ประมาณ %3$d โทเค็น · คำอธิบายซ้ำ %4$d รายการ</string>
+  <string name="sheet_discard_title">ทิ้งการเปลี่ยนแปลงที่ยังไม่ได้บันทึกไหม</string>
+  <string name="sheet_discard_confirm">ทิ้งการเปลี่ยนแปลง</string>
+  <string name="sheet_keep_editing">แก้ไขต่อ</string>
+  <string name="export_save_json">บันทึกไฟล์ JSON</string>
+  <string name="export_share_json">แชร์ไฟล์ JSON</string>
+  <string name="export_save_file">บันทึกเป็นไฟล์</string>
+  <string name="assistant_page_create_title">สร้างผู้ช่วย</string>
+  <string name="imggen_page_image_size">ขนาดรูปภาพ</string>
+  <string name="imggen_page_custom_size">ขนาดที่กำหนดเอง</string>
 </resources>

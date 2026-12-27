@@ -1,12 +1,11 @@
 package me.rerere.rikkahub.enhancement.extensions
 
-import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import me.rerere.rikkahub.data.export.createExportShareIntent
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -70,13 +69,7 @@ internal suspend fun shareExtensionIntent(
     val file = File.createTempFile("extension-", "-$fileName", directory)
     try {
         file.writeBytes(bytes)
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file, fileName)
-        Intent(Intent.ACTION_SEND).apply {
-            type = format.mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = ClipData.newUri(context.contentResolver, fileName, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        createExportShareIntent(context, file, format.mimeType, fileName)
     } catch (error: Throwable) {
         file.delete()
         throw error

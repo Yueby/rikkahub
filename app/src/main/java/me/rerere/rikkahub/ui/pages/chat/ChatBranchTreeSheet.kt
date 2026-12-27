@@ -8,11 +8,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -248,16 +252,25 @@ private fun BranchPicker(label: String, index: Int, excluded: Int, count: Int, o
         TextButton(onClick = { expanded = true }) {
             Text(stringResource(R.string.chat_page_branch_tree_comparison_label, label, index + 1))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            repeat(count) { option ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.chat_page_branch_tree_branch, option + 1)) },
-                    enabled = option != excluded,
-                    onClick = {
-                        onSelect(option)
-                        expanded = false
-                    },
-                )
+        DropdownMenuPopup(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (count > 0) {
+                DropdownMenuGroup(
+                    shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
+                    repeat(count) { option ->
+                        SelectableDropdownMenuItem(
+                            selected = option == index,
+                            shapes = MenuDefaults.itemShape(index = option, count = count),
+                            text = { Text(stringResource(R.string.chat_page_branch_tree_branch, option + 1)) },
+                            enabled = option != excluded,
+                            onClick = {
+                                expanded = false
+                                onSelect(option)
+                            },
+                        )
+                    }
+                }
             }
         }
     }

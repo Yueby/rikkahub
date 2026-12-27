@@ -7,29 +7,20 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -40,7 +31,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -57,25 +47,22 @@ import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.Database02
-import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.FileExport
 import me.rerere.hugeicons.stroke.FileZip
 import me.rerere.hugeicons.stroke.JavaScript
-import me.rerere.hugeicons.stroke.Share04
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+import me.rerere.rikkahub.ui.components.ui.ExportAction
+import me.rerere.rikkahub.ui.components.ui.ExportActionRow
+import me.rerere.rikkahub.ui.components.ui.GuardedModalBottomSheet
+import me.rerere.rikkahub.ui.components.ui.animateSheetContentHeight
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.getActivity
+import me.rerere.ui.theme.semanticColors
 import me.rerere.ui.toast.ToastType
-
-internal enum class ScriptExtensionExportAction {
-    SAVE,
-    SHARE,
-}
 
 @Stable
 internal class ScriptExtensionExportController(
@@ -83,12 +70,12 @@ internal class ScriptExtensionExportController(
     private val onRequestShare: (InstalledExtension, ExtensionExportFormat, () -> Unit) -> Unit,
     private val onCancelPreparation: () -> Unit,
     private val isBusyProvider: () -> Boolean,
-    private val activeActionProvider: () -> ScriptExtensionExportAction?,
+    private val activeActionProvider: () -> ExportAction?,
 ) {
     val isBusy: Boolean
         get() = isBusyProvider()
 
-    val activeAction: ScriptExtensionExportAction?
+    val activeAction: ExportAction?
         get() = activeActionProvider()
 
     fun save(
@@ -128,7 +115,7 @@ internal fun rememberScriptExtensionExportController(
     val scope = rememberCoroutineScope()
 
     var pendingSaveExtensionId by rememberSaveable(extensionId) { mutableStateOf<String?>(null) }
-    var activeAction by remember(extensionId) { mutableStateOf<ScriptExtensionExportAction?>(null) }
+    var activeAction by remember(extensionId) { mutableStateOf<ExportAction?>(null) }
     var preparationJob by remember(extensionId) { mutableStateOf<Job?>(null) }
 
     fun isCurrentlyBusy(): Boolean = externalBusy || activeAction != null ||
@@ -174,7 +161,7 @@ internal fun rememberScriptExtensionExportController(
         onLaunched: () -> Unit,
     ) {
         if (isCurrentlyBusy()) return
-        activeAction = ScriptExtensionExportAction.SAVE
+        activeAction = ExportAction.SAVE
         preparationJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val saved = repository.listInstalled().firstOrNull { it.manifest.id == extension.manifest.id }
@@ -205,7 +192,7 @@ internal fun rememberScriptExtensionExportController(
         onShared: () -> Unit,
     ) {
         if (isCurrentlyBusy()) return
-        activeAction = ScriptExtensionExportAction.SHARE
+        activeAction = ExportAction.SHARE
         preparationJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val savedExtension = withContext(Dispatchers.IO) {
@@ -270,271 +257,217 @@ internal fun ScriptExtensionExportSheet(
         if (hasUnsavedCode) add(stringResource(R.string.ex_ext_code))
     }.joinToString(" / ")
 
-    ModalBottomSheet(
-        onDismissRequest = {
+    GuardedModalBottomSheet(
+        dismissEnabled = !controller.isBusy,
+        onDismiss = {
             controller.cancelPreparation()
             onDismiss()
         },
-        sheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-        ),
     ) {
+        BottomSheetDefaults.DragHandle()
         Column(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .weight(1f, fill = false)
+                    .animateSheetContentHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                CardGroupIcon(
-                    icon = HugeIcons.FileExport,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.ex_ext_export_title),
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    CardGroupIcon(
+                        icon = HugeIcons.FileExport,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
-                            text = manifest.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = stringResource(R.string.ex_ext_export_title),
+                            style = MaterialTheme.typography.titleLargeEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "v${manifest.version}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFeatureSettings = "tnum",
-                                ),
+                                text = manifest.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Text(
+                                    text = "v${manifest.version}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (hasUnsavedChanges) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.extendColors.orange2,
-                    contentColor = MaterialTheme.extendColors.orange8,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                if (hasUnsavedChanges) {
+                    val warning = MaterialTheme.semanticColors.warning
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = warning.container,
+                        contentColor = warning.foreground,
                     ) {
-                        Icon(
-                            imageVector = HugeIcons.Alert02,
-                            contentDescription = null,
+                        Row(
                             modifier = Modifier
-                                .padding(top = 1.dp)
-                                .size(18.dp),
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.ex_ext_export_unsaved_title),
-                                style = MaterialTheme.typography.titleSmallEmphasized,
+                            Icon(
+                                imageVector = HugeIcons.Alert02,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(18.dp),
                             )
-                            Text(
-                                text = stringResource(R.string.ex_ext_export_unsaved_desc, unsavedSections),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ex_ext_export_unsaved_title),
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                )
+                                Text(
+                                    text = stringResource(R.string.ex_ext_export_unsaved_desc, unsavedSections),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
                 }
+
+                ConnectedChoiceButtons(
+                    options = ExtensionExportFormat.entries,
+                    selected = selectedFormat,
+                    enabled = !controller.isBusy,
+                    onSelect = { selectedFormat = it },
+                ) { format, selected ->
+                    ConnectedChoiceLabel(
+                        text = when (format) {
+                            ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js)
+                            ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip)
+                        },
+                        selected = selected,
+                        icon = when (format) {
+                            ExtensionExportFormat.JS -> HugeIcons.JavaScript
+                            ExtensionExportFormat.ZIP -> HugeIcons.FileZip
+                        },
+                    )
+                }
+
+                CardGroup {
+                    item(
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = when (selectedFormat) {
+                                    ExtensionExportFormat.JS -> HugeIcons.JavaScript
+                                    ExtensionExportFormat.ZIP -> HugeIcons.FileZip
+                                },
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                text = previewFileName.ifBlank {
+                                    when (selectedFormat) {
+                                        ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js)
+                                        ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip)
+                                    }
+                                },
+                                fontFamily = if (previewFileName.isNotBlank()) FontFamily.Monospace else null,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                text = when (selectedFormat) {
+                                    ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js_desc)
+                                    ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip_desc)
+                                },
+                            )
+                        },
+                    )
+
+                    item(
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = HugeIcons.Database02,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        headlineContent = {
+                            Text(stringResource(R.string.ex_ext_export_scope_title))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.ex_ext_export_scope_desc))
+                        },
+                    )
+                }
             }
 
-            ConnectedChoiceButtons(
-                options = ExtensionExportFormat.entries,
-                selected = selectedFormat,
-                onSelect = { format ->
-                    if (!controller.isBusy) {
-                        selectedFormat = format
+            if (controller.activeAction != null) {
+                TextButton(
+                    onClick = controller::cancelPreparation,
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+            ExportActionRow(
+                onSave = {
+                    controller.save(extension, selectedFormat) {
+                        onDismiss()
                     }
                 },
-            ) { format, selected ->
-                ConnectedChoiceLabel(
-                    text = when (format) {
-                        ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js)
-                        ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip)
-                    },
-                    selected = selected,
-                    icon = when (format) {
-                        ExtensionExportFormat.JS -> HugeIcons.JavaScript
-                        ExtensionExportFormat.ZIP -> HugeIcons.FileZip
-                    },
-                )
-            }
-
-            CardGroup {
-                item(
-                    leadingContent = {
-                        CardGroupIcon(
-                            icon = when (selectedFormat) {
-                                ExtensionExportFormat.JS -> HugeIcons.JavaScript
-                                ExtensionExportFormat.ZIP -> HugeIcons.FileZip
-                            },
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    },
-                    headlineContent = {
-                        Text(
-                            text = previewFileName.ifBlank {
-                                when (selectedFormat) {
-                                    ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js)
-                                    ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip)
-                                }
-                            },
-                            fontFamily = if (previewFileName.isNotBlank()) FontFamily.Monospace else null,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    supportingContent = {
-                        Text(
-                            text = when (selectedFormat) {
-                                ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js_desc)
-                                ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip_desc)
-                            },
-                        )
-                    },
-                )
-
-                item(
-                    leadingContent = {
-                        CardGroupIcon(
-                            icon = HugeIcons.Database02,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    headlineContent = {
-                        Text(stringResource(R.string.ex_ext_export_scope_title))
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.ex_ext_export_scope_desc))
-                    },
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ScriptExportActionButton(
-                    text = stringResource(R.string.ex_ext_export_save_file),
-                    icon = HugeIcons.Download04,
-                    loading = controller.activeAction == ScriptExtensionExportAction.SAVE,
-                    enabled = !controller.isBusy,
-                    tonal = true,
-                    onClick = {
-                        controller.save(extension, selectedFormat) {
-                            onDismiss()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                ScriptExportActionButton(
-                    text = stringResource(R.string.ex_ext_export_share),
-                    icon = HugeIcons.Share04,
-                    loading = controller.activeAction == ScriptExtensionExportAction.SHARE,
-                    enabled = !controller.isBusy,
-                    tonal = false,
-                    onClick = {
-                        controller.share(extension, selectedFormat) {
-                            onDismiss()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScriptExportActionButton(
-    text: String,
-    icon: ImageVector,
-    loading: Boolean,
-    enabled: Boolean,
-    tonal: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val height = ButtonDefaults.MediumContainerHeight
-    val content: @Composable RowScope.() -> Unit = {
-        if (loading) {
-            LoadingIndicator(modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)))
-        } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)),
+                onShare = {
+                    controller.share(extension, selectedFormat) {
+                        onDismiss()
+                    }
+                },
+                loadingAction = controller.activeAction,
+                enabled = !controller.isBusy,
             )
         }
-        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-        Text(
-            text = text,
-            style = ButtonDefaults.textStyleFor(height),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-    val buttonModifier = modifier.heightIn(min = height)
-    val contentPadding = ButtonDefaults.contentPaddingFor(height)
-    if (tonal) {
-        FilledTonalButton(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = buttonModifier,
-            contentPadding = contentPadding,
-            content = content,
-        )
-    } else {
-        Button(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = buttonModifier,
-            contentPadding = contentPadding,
-            content = content,
-        )
     }
 }

@@ -26,9 +26,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.FloatingToolbarDefaults.ScreenOffset
@@ -38,7 +40,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -442,18 +446,25 @@ private fun TranslateToolbar(
                 )
             }
 
-            DropdownMenu(
+            DropdownMenuPopup(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
             ) {
-                TranslationLanguages.forEach { language ->
-                    DropdownMenuItem(
-                        text = { Text(translationLanguageName(language)) },
-                        onClick = {
-                            onLanguageSelected(language)
-                            menuExpanded = false
-                        },
-                    )
+                DropdownMenuGroup(
+                    shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
+                    TranslationLanguages.forEachIndexed { index, language ->
+                        SelectableDropdownMenuItem(
+                            selected = language == targetLanguage,
+                            shapes = MenuDefaults.itemShape(index = index, count = TranslationLanguages.size),
+                            text = { Text(translationLanguageName(language)) },
+                            onClick = {
+                                menuExpanded = false
+                                onLanguageSelected(language)
+                            },
+                        )
+                    }
                 }
             }
         }

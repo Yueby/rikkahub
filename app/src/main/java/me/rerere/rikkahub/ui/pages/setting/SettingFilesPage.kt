@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,6 +87,7 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FilesRepository
+import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.rikkahub.enhancement.context.AttachmentCleaner
 import me.rerere.rikkahub.enhancement.context.OrphanScanResult
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
@@ -133,35 +133,28 @@ fun SettingFilesPage(
     var selectedCleanRange by remember { mutableStateOf(CleanRange.ORPHANS) }
     val files by filesManager.observe(selectedFolder).collectAsState(initial = emptyList())
 
-    if (pendingDelete != null) {
-        val target = pendingDelete!!
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(stringResource(R.string.setting_files_page_delete_file_title)) },
-            text = { Text(target.displayName) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            val ok = filesManager.delete(target.id, deleteFromDisk = true)
-                            if (ok) {
-                                toaster.show(deletedToast)
-                            } else {
-                                toaster.show(deleteFailedToast)
-                            }
-                            pendingDelete = null
-                        }
+    pendingDelete?.let { target ->
+        RikkaConfirmDialog(
+            show = true,
+            title = stringResource(R.string.setting_files_page_delete_file_title),
+            confirmText = stringResource(R.string.setting_files_page_delete_action),
+            dismissText = stringResource(R.string.setting_files_page_cancel_action),
+            onConfirm = {
+                scope.launch {
+                    val ok = filesManager.delete(target.id, deleteFromDisk = true)
+                    if (ok) {
+                        toaster.show(deletedToast)
+                    } else {
+                        toaster.show(deleteFailedToast)
                     }
-                ) {
-                    Text(stringResource(R.string.setting_files_page_delete_action))
+                    pendingDelete = null
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
-                    Text(stringResource(R.string.setting_files_page_cancel_action))
-                }
-            }
-        )
+            onDismiss = { pendingDelete = null },
+            destructive = true,
+        ) {
+            Text(target.displayName)
+        }
     }
 
     if (showCleanSheet) {

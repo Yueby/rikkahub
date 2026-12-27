@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,17 +13,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -35,12 +37,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEachIndexed
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -51,10 +57,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.BubbleChatQuestion
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.ExclamationMark
 import me.rerere.hugeicons.stroke.Notification01
-import me.rerere.hugeicons.stroke.Tick01
+import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
@@ -62,18 +70,20 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.isExecuting
 import me.rerere.rikkahub.data.model.isStreamingArguments
 import me.rerere.rikkahub.ui.components.message.tools.DefaultToolPreview
+import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
 import me.rerere.rikkahub.ui.components.message.tools.shellSucceeded
+import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
 import me.rerere.ai.ui.ServerToolStatus
 import kotlinx.serialization.json.JsonNull
 import me.rerere.common.http.jsonObjectOrNull
-import me.rerere.hugeicons.stroke.AlertCircle
-import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
+import me.rerere.rikkahub.ui.components.ui.EditorPage
+import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.StepContentBlock
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.ui.stepIconTint
@@ -82,23 +92,41 @@ import me.rerere.rikkahub.ui.components.ui.stepLabelMaxLines
 import me.rerere.rikkahub.ui.components.ui.stepLabelTextStyle
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.ui.components.DotLoading
+import me.rerere.ui.components.FormItem
+import me.rerere.ui.components.SimpleInputDialog
+import me.rerere.ui.theme.SemanticColor
+import me.rerere.ui.theme.semanticColors
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.DurationUnit
 
 @Composable
-fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool) {
+fun ChainOfThoughtScope.ChatMessageServerToolStep(
+    tool: UIMessagePart.ServerTool,
+    interactive: Boolean = true,
+) {
     val loading = !tool.isFinished
     val failed = tool.status == ServerToolStatus.FAILED
+    val completedCard = !loading && style == ChainOfThoughtStyle.CARD
+    val title = if (tool.toolName.isBlank()) {
+        stringResource(R.string.chat_message_tool_call_title)
+    } else {
+        stringResource(R.string.chat_message_tool_call_generic, tool.toolName)
+    }
+    val canOpen = interactive && completedCard && (tool.input.hasServerToolData() || tool.output.hasServerToolData())
+    var showDetails by remember(tool.toolCallId, canOpen) { mutableStateOf(false) }
     ChainOfThoughtStep(
         icon = {
             if (loading) {
                 DotLoading(size = 10.dp)
+            } else if (failed && style == ChainOfThoughtStyle.TEXT) {
+                ToolStatusIcon(ToolCompletionStatus.FAILED)
             } else {
                 Icon(
-                    imageVector = if (failed && style == ChainOfThoughtStyle.TEXT) HugeIcons.AlertCircle else HugeIcons.Tools,
+                    imageVector = HugeIcons.Tools,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                     tint = stepIconTint(failed = failed),
@@ -107,15 +135,52 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool
         },
         label = {
             Text(
-                text = stringResource(R.string.chat_message_tool_call_generic, tool.toolName),
+                text = title,
                 style = stepLabelTextStyle,
                 color = stepLabelColor(failed = failed),
                 modifier = Modifier.shimmer(isLoading = loading),
-                maxLines = stepLabelMaxLines,
+                maxLines = if (completedCard) 1 else stepLabelMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         },
+        extra = if (completedCard && failed) {
+            { ToolStatusIcon(ToolCompletionStatus.FAILED) }
+        } else {
+            null
+        },
+        onClick = if (canOpen) ({ showDetails = true }) else null,
     )
+
+    if (showDetails) {
+        EditorSheet(page = tool.toolCallId, onDismiss = { showDetails = false }) {
+            EditorPage(title = title, onCancel = { showDetails = false }) {
+                ServerToolData(stringResource(R.string.chat_message_usage_input), tool.input)
+                ServerToolData(stringResource(R.string.chat_message_tool_call_result), tool.output)
+            }
+        }
+    }
+}
+
+private fun JsonElement?.hasServerToolData(): Boolean = when (this) {
+    null, JsonNull -> false
+    is JsonArray -> isNotEmpty()
+    is JsonObject -> isNotEmpty()
+    is JsonPrimitive -> content.isNotBlank()
+}
+
+@Composable
+private fun ServerToolData(label: String, value: JsonElement?) {
+    if (value == null || !value.hasServerToolData()) return
+    FormItem(label = { Text(label) }) {
+        val plainText = value is JsonPrimitive && value.isString
+        HighlightCodeBlock(
+            code = remember(value) {
+                if (plainText) value.jsonPrimitive.content else JsonInstantPretty.encodeToString(value)
+            },
+            language = if (plainText) "text" else "json",
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 /** 发给模型的运行时通知，例如后台命令结束；展开后显示发给模型的原文 */
@@ -255,16 +320,35 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     val isPending = tool.isPending
     val isDenied = tool.approvalState is ToolApprovalState.Denied
     val shellResult = if (tool.toolName == "workspace_shell") shellSucceeded(outputJson) else true
-    val failed = isDenied || shellResult == false ||
+    val hasToolError = isDenied || shellResult == false ||
         outputJson?.jsonObjectOrNull?.get("error").let { it != null && it !is JsonNull }
+    val failed = hasToolError || context.memoryRead?.allMissing == true
     val images = tool.output.filterIsInstance<UIMessagePart.Image>()
     val duration = rememberToolDuration(tool, isExecuting)
 
+    // 后台命令尚无退出状态，继续显示实时进度。已成功的卡片仅按需展示轻量编辑预览，全量差异在详情中计算。
+    val isCompactCompletedCardRow = style == ChainOfThoughtStyle.CARD && isCompleted && !hasToolError && shellResult == true
+    val baseTitle = if (isCompactCompletedCardRow) {
+        renderer.compactTitle(context)
+    } else {
+        renderer.title(context)
+    }
+    val compactEditPreview = if (isCompactCompletedCardRow) {
+        renderer.compactEditPreview(context)?.let { preview ->
+            val dedupedTarget = preview.target?.takeUnless { target ->
+                baseTitle.split(" · ").any { it == target }
+            }
+            preview.copy(target = dedupedTarget).takeUnless { it.isEmpty }
+        }
+    } else {
+        null
+    }
+    val showRendererSummary = !isCompactCompletedCardRow && renderer.hasSummary(context)
     // 摘要由注册的渲染器决定; 图片输出与拒绝原因为所有工具通用
-    val hasExtraContent = renderer.hasSummary(context) || isDenied || images.isNotEmpty()
+    val hasExtraContent = compactEditPreview != null || showRendererSummary || isDenied || images.isNotEmpty()
     // 行点击固定用来打开详情，没有地方切换展开，文本样式下普通摘要就一直收起；
-    // 但等待审批（要看清批准的是什么）、被拒绝（拒绝原因）、有图片输出时必须直接显示
-    val alwaysShowContent = isPending || isDenied || images.isNotEmpty()
+    // 但等待审批（要看清批准的是什么）、被拒绝（拒绝原因）、有图片输出或卡片紧凑编辑预览时直接显示
+    val alwaysShowContent = compactEditPreview != null || isPending || isDenied || images.isNotEmpty()
 
     ControlledChainOfThoughtStep(
         expanded = expanded,
@@ -272,28 +356,23 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         contentVisible = expanded || alwaysShowContent,
         icon = {
             if (isExecuting) {
-                DotLoading(
-                    size = 10.dp
-                )
+                DotLoading(size = 10.dp)
+            } else if (style == ChainOfThoughtStyle.TEXT && (isDenied || failed)) {
+                ToolStatusIcon(if (isDenied) ToolCompletionStatus.DENIED else ToolCompletionStatus.FAILED)
             } else {
                 Icon(
-                    imageVector = if (failed && style == ChainOfThoughtStyle.TEXT) {
-                        HugeIcons.AlertCircle
-                    } else {
-                        renderer.icon(context)
-                    },
+                    imageVector = renderer.icon(context),
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                     tint = if (isQueued) {
                         stepIconTint().copy(alpha = 0.6f)
                     } else {
-                        stepIconTint(failed = failed)
+                        stepIconTint(failed = failed && !isDenied)
                     },
                 )
             }
         },
         label = {
-            val baseTitle = renderer.title(context)
             val labelText = if (isExecuting) {
                 stringResource(R.string.tool_status_executing, baseTitle)
             } else {
@@ -305,37 +384,48 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 color = if (isQueued) {
                     stepLabelColor().copy(alpha = 0.7f)
                 } else {
-                    stepLabelColor(failed = failed)
+                    stepLabelColor(failed = failed && !isDenied)
                 },
                 modifier = Modifier.shimmer(isLoading = isExecuting),
-                maxLines = stepLabelMaxLines,
+                maxLines = if (isCompactCompletedCardRow) 1 else stepLabelMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         extra = when {
             isPending && onToolApproval != null -> {
                 {
+                    val approvalShapes = IconButtonDefaults.shapes(
+                        shape = IconButtonDefaults.extraSmallRoundShape,
+                        pressedShape = IconButtonDefaults.extraSmallPressedShape,
+                    )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         FilledTonalIconButton(
                             onClick = { showDenyDialog = true },
-                            modifier = Modifier.size(28.dp),
+                            shapes = approvalShapes,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            modifier = Modifier.size(IconButtonDefaults.extraSmallContainerSize()),
                         ) {
                             Icon(
                                 imageVector = HugeIcons.Cancel01,
                                 contentDescription = stringResource(R.string.chat_message_tool_deny),
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(IconButtonDefaults.extraSmallIconSize),
                             )
                         }
-                        FilledTonalIconButton(
+                        FilledIconButton(
                             onClick = { onToolApproval(tool.toolCallId, true, "") },
-                            modifier = Modifier.size(28.dp),
+                            shapes = approvalShapes,
+                            modifier = Modifier.size(IconButtonDefaults.extraSmallContainerSize()),
                         ) {
                             Icon(
-                                imageVector = HugeIcons.Tick01,
+                                imageVector = HugeIcons.Tick02,
                                 contentDescription = stringResource(R.string.chat_message_tool_approve),
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(IconButtonDefaults.extraSmallIconSize),
                             )
                         }
                     }
@@ -355,37 +445,19 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
             isCompleted -> {
                 val completedDuration = duration?.takeIf { it >= 100.milliseconds }
-                val showCardErrorIcon = failed && style == ChainOfThoughtStyle.CARD
-                val showSuccessIcon = !failed && shellResult == true
-                if (completedDuration != null || showCardErrorIcon || showSuccessIcon) {
+                val completionStatus = when {
+                    style != ChainOfThoughtStyle.CARD -> null
+                    isDenied -> ToolCompletionStatus.DENIED
+                    failed -> ToolCompletionStatus.FAILED
+                    else -> null
+                }
+                if (completedDuration != null || completionStatus != null) {
                     {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (completedDuration != null) {
-                                Text(
-                                    text = completedDuration.toString(DurationUnit.SECONDS, 1),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = stepLabelColor(failed = failed),
-                                )
-                            }
-                            if (showSuccessIcon) {
-                                Icon(
-                                    imageVector = HugeIcons.Tick01,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(12.dp),
-                                    tint = stepLabelColor(),
-                                )
-                            } else if (showCardErrorIcon) {
-                                Icon(
-                                    imageVector = HugeIcons.AlertCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(12.dp),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
+                        ToolCompletedExtra(
+                            duration = completedDuration,
+                            status = completionStatus,
+                            failed = failed && !isDenied,
+                        )
                     }
                 } else {
                     null
@@ -398,7 +470,12 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         content = if (hasExtraContent) {
             {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    renderer.Summary(context)
+                    if (compactEditPreview != null) {
+                        CompactToolEditPreview(preview = compactEditPreview)
+                    }
+                    if (showRendererSummary) {
+                        renderer.Summary(context)
+                    }
                     if (images.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -421,7 +498,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             text = stringResource(R.string.chat_message_tool_denied) +
                                 if (reason.isNotBlank()) ": $reason" else "",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -460,6 +537,70 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             },
         )
     }
+}
+
+@Composable
+private fun CompactToolEditPreview(preview: ToolCompactEditPreview) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        preview.target?.let { target ->
+            Text(
+                text = target,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (preview.hasDiff) {
+            val colors = MaterialTheme.semanticColors
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(vertical = 2.dp),
+            ) {
+                preview.removedLine?.let { line ->
+                    CompactDiffSnippetLine(
+                        prefix = "-",
+                        text = line,
+                        color = colors.error,
+                    )
+                }
+                preview.addedLine?.let { line ->
+                    CompactDiffSnippetLine(
+                        prefix = "+",
+                        text = line,
+                        color = colors.success,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactDiffSnippetLine(
+    prefix: String,
+    text: String,
+    color: SemanticColor,
+) {
+    Text(
+        text = "$prefix$text",
+        color = color.foreground,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(color.container)
+            .padding(horizontal = 8.dp, vertical = 1.dp),
+    )
 }
 
 /**
@@ -543,25 +684,10 @@ fun ChainOfThoughtScope.ChatMessageSafeReadGroupStep(
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        extra = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (totalDuration != null) {
-                    Text(
-                        text = totalDuration.toString(DurationUnit.SECONDS, 1),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = stepLabelColor(),
-                    )
-                }
-                Icon(
-                    imageVector = HugeIcons.Tick01,
-                    contentDescription = null,
-                    modifier = Modifier.size(12.dp),
-                    tint = stepLabelColor(),
-                )
-            }
+        extra = if (totalDuration != null) {
+            { ToolCompletedExtra(duration = totalDuration, status = null) }
+        } else {
+            null
         },
         content = {
             Column(
@@ -731,15 +857,8 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        extra = if (tool.isExecuted && !isPending) {
-            {
-                Icon(
-                    imageVector = HugeIcons.Tick01,
-                    contentDescription = null,
-                    modifier = Modifier.size(12.dp),
-                    tint = stepLabelColor(),
-                )
-            }
+        extra = if (tool.isExecuted && tool.approvalState is ToolApprovalState.Denied) {
+            { ToolStatusIcon(ToolCompletionStatus.DENIED) }
         } else {
             null
         },
@@ -795,6 +914,7 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                             OutlinedTextField(
                                 value = answers[q.id] ?: "",
                                 onValueChange = { answers[q.id] = it },
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.fillMaxWidth(),
                                 textStyle = MaterialTheme.typography.bodySmall,
                                 singleLine = false,
@@ -848,7 +968,7 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                         modifier = Modifier.align(Alignment.End),
                     ) {
                         Icon(
-                            imageVector = HugeIcons.Tick01,
+                            imageVector = HugeIcons.Tick02,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -861,6 +981,61 @@ private fun ChainOfThoughtScope.AskUserToolStep(
             }
         },
     )
+}
+
+private enum class ToolCompletionStatus {
+    FAILED,
+    DENIED,
+}
+
+@Composable
+private fun ToolStatusIcon(
+    status: ToolCompletionStatus,
+    modifier: Modifier = Modifier,
+) {
+    val imageVector = when (status) {
+        ToolCompletionStatus.FAILED -> HugeIcons.ExclamationMark
+        ToolCompletionStatus.DENIED -> HugeIcons.Cancel01
+    }
+    val contentDescription = stringResource(
+        when (status) {
+            ToolCompletionStatus.FAILED -> R.string.error_title_operation
+            ToolCompletionStatus.DENIED -> R.string.chat_message_tool_denied
+        }
+    )
+    val tint = when (status) {
+        ToolCompletionStatus.FAILED -> MaterialTheme.colorScheme.error
+        ToolCompletionStatus.DENIED -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Icon(
+        imageVector = imageVector,
+        contentDescription = contentDescription,
+        modifier = modifier.size(IconButtonDefaults.extraSmallIconSize),
+        tint = tint,
+    )
+}
+
+@Composable
+private fun ChainOfThoughtScope.ToolCompletedExtra(
+    duration: Duration?,
+    status: ToolCompletionStatus?,
+    failed: Boolean = false,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (duration != null) {
+            Text(
+                text = duration.toString(DurationUnit.SECONDS, 1),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = stepLabelColor(failed = failed),
+            )
+        }
+        if (status != null) {
+            ToolStatusIcon(status = status)
+        }
+    }
 }
 
 private data class AskUserQuestion(
@@ -877,31 +1052,16 @@ private fun ToolDenyReasonDialog(
 ) {
     var reason by remember { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(R.string.chat_message_tool_deny_dialog_title))
-        },
-        text = {
-            OutlinedTextField(
-                value = reason,
-                onValueChange = { reason = it },
-                label = { Text(stringResource(R.string.chat_message_tool_deny_dialog_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = false,
-                minLines = 2,
-                maxLines = 4
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(reason) }) {
-                Text(stringResource(R.string.chat_message_tool_deny))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(android.R.string.cancel))
-            }
-        }
+    SimpleInputDialog(
+        title = stringResource(R.string.chat_message_tool_deny_dialog_title),
+        value = reason,
+        onValueChange = { reason = it },
+        onDismiss = onDismiss,
+        onConfirm = { onConfirm(reason) },
+        confirmText = stringResource(R.string.chat_message_tool_deny),
+        cancelText = stringResource(android.R.string.cancel),
+        label = stringResource(R.string.chat_message_tool_deny_dialog_hint),
+        minLines = 2,
+        maxLines = 4,
     )
 }

@@ -338,15 +338,11 @@
   <string name="error_title_tool_unavailable">Инструмент недоступен</string>
   <string name="error_title_translate_message">Ошибка перевода сообщения</string>
   <string name="expand_translation">Развернуть перевод</string>
-  <string name="export_cancel">Отмена</string>
   <string name="export_image_warning">Приведённый выше контент сгенерирован искусственным интеллектом и может содержать неточности.</string>
   <string name="export_import_failed">Ошибка импорта: %s</string>
   <string name="export_import_success">Импорт выполнен успешно</string>
   <string name="export_share">Поделиться</string>
-  <string name="export_share_desc">Поделиться через другие приложения</string>
   <string name="export_title">Экспорт</string>
-  <string name="export_to_file">Экспорт в файл</string>
-  <string name="export_to_file_desc">Сохранить как файл JSON</string>
   <string name="extension_content_manage">Управлять</string>
   <string name="extension_content_unnamed">Без имени</string>
   <string name="extension_content_unnamed_lorebook">Безымянная книга знаний</string>
@@ -2655,8 +2651,6 @@
   <string name="ex_ext_export_scope_desc">Экспортируются только сохранённый манифест и скрипт. Локальные данные хранилища KV не включаются.</string>
   <string name="ex_ext_export_unsaved_title">Есть несохранённые изменения</string>
   <string name="ex_ext_export_unsaved_desc">В разделе «%1$s» есть несохранённые правки. В экспорт попадёт последняя сохранённая версия — сначала сохраните изменения, чтобы включить их.</string>
-  <string name="ex_ext_export_save_file">Сохранить файл</string>
-  <string name="ex_ext_export_share">Поделиться</string>
   <string name="ex_ext_share_chooser_title">Поделиться расширением</string>
   <string name="ex_ext_export_saved">Сохранено: %1$s</string>
   <string name="ex_ext_export_failed">Ошибка экспорта: %1$s</string>
@@ -2686,4 +2680,13 @@
   <string name="ex_agent_read_group">%1$s · Чтений: %2$d</string>
   <string name="ex_agent_match_count">Показано совпадений: %1$d</string>
   <string name="ex_reliability_tool_declaration_stats">Инструментов: %1$d · Байт: %2$d · ≈%3$d токенов · Повторов описаний: %4$d</string>
+  <string name="sheet_discard_title">Отменить несохранённые изменения?</string>
+  <string name="sheet_discard_confirm">Отменить изменения</string>
+  <string name="sheet_keep_editing">Продолжить редактирование</string>
+  <string name="export_save_json">Сохранить файл JSON</string>
+  <string name="export_share_json">Поделиться файлом JSON</string>
+  <string name="export_save_file">Сохранить в файл</string>
+  <string name="assistant_page_create_title">Создать ассистента</string>
+  <string name="imggen_page_image_size">Размер изображения</string>
+  <string name="imggen_page_custom_size">Свой размер</string>
 </resources>

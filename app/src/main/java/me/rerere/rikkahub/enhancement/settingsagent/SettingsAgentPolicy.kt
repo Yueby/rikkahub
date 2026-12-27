@@ -370,22 +370,29 @@ private const val htmlResources = "allowHtmlCardExternalResources"
 private val assistantGrantFields = setOf("mcpServers", "workspaceId")
 private val privilegedTools = setOf("app_settings", "phone_use")
 
+internal fun isSensitiveSettingsPath(path: String): Boolean {
+    val segments = runCatching { parseSettingsPath(path.trim()) }.getOrNull() ?: return true
+    return segments.isEmpty() || containsSensitivePath(segments)
+}
+
+private fun containsSensitivePath(segments: List<PathSegment>): Boolean {
+    val keys = segments.filterIsInstance<PathSegment.Key>().map { it.name }
+    return keys.firstOrNull()?.lowercase() in sensitiveSections ||
+        (keys.firstOrNull() == "displaySetting" && keys.getOrNull(1) == htmlResources) ||
+        (keys.firstOrNull() == "assistants" && (segments.getOrNull(2) as? PathSegment.Key)?.name in assistantGrantFields) ||
+        keys.any(::isSensitiveKey) ||
+        keys.zipWithNext().any { (key, next) ->
+            isHeaders(key) && next != "-" && next.toIntOrNull() == null && isSensitiveHeader(next)
+        }
+}
+
 fun findBlockedSensitivePath(
     paths: List<String>,
     ops: List<SettingsPatchOperation>,
     allowSensitiveWrites: Boolean,
 ): String? {
     if (allowSensitiveWrites) return null
-    return (paths + ops.map { it.path }).firstOrNull { path ->
-        val segments = parseSettingsPath(path)
-        val keys = segments.filterIsInstance<PathSegment.Key>().map { it.name }
-        keys.firstOrNull()?.lowercase() in sensitiveSections ||
-            (keys.firstOrNull() == "displaySetting" && keys.getOrNull(1) == htmlResources) ||
-            (keys.firstOrNull() == "assistants" && (segments.getOrNull(2) as? PathSegment.Key)?.name in assistantGrantFields) ||
-            keys.any(::isSensitiveKey) || keys.zipWithNext().any { (key, next) ->
-                isHeaders(key) && next != "-" && next.toIntOrNull() == null && isSensitiveHeader(next)
-            }
-    } ?: ops.firstOrNull { op ->
+    return (paths + ops.map { it.path }).firstOrNull { containsSensitivePath(parseSettingsPath(it)) } ?: ops.firstOrNull { op ->
         val segments = parseSettingsPath(op.path)
         val keys = segments.filterIsInstance<PathSegment.Key>().map { it.name }
         val container = keys.lastOrNull { isHeaders(it) || it == "customBodies" } ?: keys.lastOrNull().orEmpty()

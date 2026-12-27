@@ -426,15 +426,11 @@
   <string name="error_title_tool_unavailable">الأداة غير متاحة</string>
   <string name="error_title_translate_message">فشلت ترجمة الرسالة</string>
   <string name="expand_translation">توسيع الترجمة</string>
-  <string name="export_cancel">إلغاء</string>
   <string name="export_image_warning">\"المحتوى أعلاه من إنشاء الذكاء الاصطناعي وقد يحتوي على معلومات غير دقيقة. \"</string>
   <string name="export_import_failed">فشل الاستيراد: %s</string>
   <string name="export_import_success">تم الاستيراد بنجاح</string>
   <string name="export_share">مشاركة</string>
-  <string name="export_share_desc">مشاركة عبر تطبيقات أخرى</string>
   <string name="export_title">تصدير</string>
-  <string name="export_to_file">تصدير إلى ملف</string>
-  <string name="export_to_file_desc">حفظ كملف JSON</string>
   <string name="extension_content_manage">إدارة</string>
   <string name="extension_content_unnamed">بدون اسم</string>
   <string name="extension_content_unnamed_lorebook">كتاب معرفة بلا اسم</string>
@@ -2653,8 +2649,6 @@
   <string name="ex_ext_export_scope_desc">يُصدّر البيان والبرنامج النصي المحفوظين فقط، ولا يشمل بيانات تخزين KV المحلية.</string>
   <string name="ex_ext_export_unsaved_title">تعديلات غير محفوظة</string>
   <string name="ex_ext_export_unsaved_desc">لديك تعديلات غير محفوظة في %1$s. سيشمل التصدير آخر نسخة محفوظة فقط؛ احفظ أولًا لتضمين أحدث التعديلات.</string>
-  <string name="ex_ext_export_save_file">حفظ الملف</string>
-  <string name="ex_ext_export_share">مشاركة</string>
   <string name="ex_ext_share_chooser_title">مشاركة الإضافة</string>
   <string name="ex_ext_export_saved">تم حفظ %1$s</string>
   <string name="ex_ext_export_failed">فشل التصدير: %1$s</string>
@@ -2684,4 +2678,13 @@
   <string name="ex_agent_read_group">%1$s · عدد القراءات %2$d</string>
   <string name="ex_agent_match_count">التطابقات المعروضة %1$d</string>
   <string name="ex_reliability_tool_declaration_stats">الأدوات %1$d · البايتات %2$d · نحو %3$d رمزًا · الأوصاف المكررة %4$d</string>
+  <string name="sheet_discard_title">هل تريد تجاهل التغييرات غير المحفوظة؟</string>
+  <string name="sheet_discard_confirm">تجاهل التغييرات</string>
+  <string name="sheet_keep_editing">متابعة التعديل</string>
+  <string name="export_save_json">حفظ ملف JSON</string>
+  <string name="export_share_json">مشاركة ملف JSON</string>
+  <string name="export_save_file">حفظ في ملف</string>
+  <string name="assistant_page_create_title">إنشاء مساعد</string>
+  <string name="imggen_page_image_size">حجم الصورة</string>
+  <string name="imggen_page_custom_size">حجم مخصص</string>
 </resources>

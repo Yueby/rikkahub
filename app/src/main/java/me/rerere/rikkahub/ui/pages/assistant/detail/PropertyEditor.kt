@@ -9,17 +9,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.Json
@@ -108,6 +108,7 @@ fun CustomHeaders(headers: List<CustomHeader>, onUpdate: (List<CustomHeader>) ->
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
+                                shape = MaterialTheme.shapes.medium,
                                 value = headerValue,
                                 onValueChange = {
                                     headerValue = it
@@ -137,9 +138,40 @@ fun CustomHeaders(headers: List<CustomHeader>, onUpdate: (List<CustomHeader>) ->
     }
 }
 
+internal class CustomBodyDrafts {
+    data class Draft(val text: String, val value: JsonElement, val error: String? = null)
+
+    private val edits = mutableStateMapOf<Int, Draft>()
+    val hasErrors get() = edits.values.any { it.error != null }
+
+    fun get(index: Int, value: JsonElement): Draft? = edits[index]?.takeIf { it.value == value }
+
+    fun edit(index: Int, value: JsonElement, text: String): JsonElement? {
+        val parsed = try {
+            jsonLenient.parseToJsonElement(text)
+        } catch (e: IllegalArgumentException) {
+            edits[index] = Draft(text, value, e.message.orEmpty().take(100))
+            return null
+        }
+        edits[index] = Draft(text, parsed)
+        return parsed
+    }
+
+    fun removeAt(index: Int) {
+        // 请求体按位置编辑，删除时后面的草稿也要随行前移，即使两行的值相同。
+        edits.remove(index)
+        edits.keys.filter { it > index }.sorted().forEach { key ->
+            edits[key - 1] = checkNotNull(edits.remove(key))
+        }
+    }
+}
+
 @Composable
-fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) -> Unit) {
-    val context = LocalContext.current
+internal fun CustomBodies(
+    customBodies: List<CustomBody>,
+    drafts: CustomBodyDrafts = remember { CustomBodyDrafts() },
+    onUpdate: (List<CustomBody>) -> Unit,
+) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -161,18 +193,10 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) ->
             customBodies.forEachIndexed { index, body ->
                 formItem {
                     var bodyKey by remember(body.key) { mutableStateOf(body.key) }
-                    var bodyValueString by remember {
-                        mutableStateOf(jsonLenient.encodeToString(JsonElement.serializer(), body.value))
+                    val draft = drafts.get(index, body.value)
+                    val bodyValueString = draft?.text ?: remember(body.value) {
+                        jsonLenient.encodeToString(JsonElement.serializer(), body.value)
                     }
-                    // Rows are reused by position, so after a row above is removed this row shows
-                    // another body. Replace the text then, but not when it's the value just typed.
-                    LaunchedEffect(body.value) {
-                        val typed = runCatching { jsonLenient.parseToJsonElement(bodyValueString) }.getOrNull()
-                        if (typed != body.value) {
-                            bodyValueString = jsonLenient.encodeToString(JsonElement.serializer(), body.value)
-                        }
-                    }
-                    var jsonParseError by remember { mutableStateOf<String?>(null) }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -183,6 +207,7 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) ->
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             OutlinedTextField(
+                                shape = MaterialTheme.shapes.medium,
                                 value = bodyKey,
                                 onValueChange = {
                                     bodyKey = it
@@ -196,28 +221,19 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) ->
                             CodeTextField(
                                 value = bodyValueString,
                                 onValueChange = { newString ->
-                                    bodyValueString = newString
-                                    try {
-                                        val newJsonValue = jsonLenient.parseToJsonElement(newString)
+                                    drafts.edit(index, body.value, newString)?.let { newJsonValue ->
                                         val updatedBodies = customBodies.toMutableList()
                                         updatedBodies[index] =
                                             updatedBodies[index].copy(value = newJsonValue)
                                         onUpdate(updatedBodies)
-                                        jsonParseError = null
-                                    } catch (e: Exception) {
-                                        jsonParseError =
-                                            context.getString(
-                                                R.string.assistant_page_invalid_json,
-                                                e.message?.take(100) ?: ""
-                                            )
                                     }
                                 },
                                 label = { Text(stringResource(R.string.assistant_page_body_value)) },
                                 modifier = Modifier.fillMaxWidth(),
-                                isError = jsonParseError != null,
+                                isError = draft?.error != null,
                                 supportingText = {
-                                    if (jsonParseError != null) {
-                                        Text(jsonParseError!!)
+                                    draft?.error?.let {
+                                        Text(stringResource(R.string.assistant_page_invalid_json, it))
                                     }
                                 },
                                 language = "json",
@@ -230,6 +246,7 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) ->
                         IconButton(onClick = {
                             val updatedBodies = customBodies.toMutableList()
                             updatedBodies.removeAt(index)
+                            drafts.removeAt(index)
                             onUpdate(updatedBodies)
                         }) {
                             Icon(

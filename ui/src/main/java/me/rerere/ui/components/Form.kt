@@ -65,6 +65,7 @@ private fun FormItemPreview() {
         label = { Text("Label") },
         content = {
             OutlinedTextField(
+                shape = MaterialTheme.shapes.medium,
                 value = "",
                 onValueChange = {}
             )

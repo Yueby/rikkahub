@@ -168,9 +168,15 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
 
     if (proxyDialogVisible) {
         val proxyScrollState = rememberScrollState()
+        val initialUrl = remember { proxyUrlDraft }
+        val initialUsername = remember { proxyUsernameDraft }
+        val initialPassword = remember { proxyPasswordDraft }
         EditorSheet(
             page = 0,
             onDismiss = { proxyDialogVisible = false },
+            hasUnsavedChanges = proxyUrlDraft != initialUrl ||
+                proxyUsernameDraft != initialUsername ||
+                proxyPasswordDraft != initialPassword,
         ) {
             EditorPage(
                 title = stringResource(R.string.setting_page_preferences_network_proxy),
@@ -191,6 +197,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = proxyUrlDraft,
                     onValueChange = { proxyUrlDraft = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -214,6 +221,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                     singleLine = true,
                 )
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = proxyUsernameDraft,
                     onValueChange = { proxyUsernameDraft = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -223,6 +231,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                     singleLine = true,
                 )
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     value = proxyPasswordDraft,
                     onValueChange = { proxyPasswordDraft = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -323,6 +332,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                 ) {
                     formItem {
                         OutlinedTextField(
+                            shape = MaterialTheme.shapes.medium,
                             value = userAgent,
                             onValueChange = ::updateUserAgent,
                             modifier = Modifier.fillMaxWidth(),

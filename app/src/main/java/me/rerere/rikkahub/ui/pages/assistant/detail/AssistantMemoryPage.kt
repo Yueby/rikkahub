@@ -22,9 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
@@ -37,8 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -78,6 +74,7 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.components.SimpleInputDialog
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 import java.time.LocalDate
@@ -296,54 +293,45 @@ private fun MemoryTransferActions(
 
     pendingImport?.let { pending ->
         val counts = pending.preview.counts
-        AlertDialog(
-            onDismissRequest = { pendingImport = null },
-            title = { Text(stringResource(R.string.assistant_page_memory_import)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = if (pending.target.isGlobal) {
-                            stringResource(R.string.assistant_page_memory_import_target_global)
-                        } else {
-                            if (pending.target.assistantName.isBlank()) {
-                                stringResource(R.string.assistant_page_memory_import_target_private_unnamed)
-                            } else {
-                                stringResource(R.string.assistant_page_memory_import_target_private, pending.target.assistantName)
-                            }
-                        },
-                        style = MaterialTheme.typography.titleSmallEmphasized,
+        RikkaConfirmDialog(
+            show = true,
+            title = stringResource(R.string.assistant_page_memory_import),
+            confirmText = stringResource(R.string.confirm),
+            dismissText = stringResource(R.string.cancel),
+            onConfirm = {
+                pendingImport = null
+                runTransfer(R.string.assistant_page_memory_import_failed) {
+                    val result = vm.applyMemoryImport(pending)
+                    val summary = context.getString(
+                        R.string.assistant_page_memory_import_counts,
+                        result.added, result.updated, result.unchanged, result.skipped,
                     )
-                    Text(
-                        stringResource(
-                            R.string.assistant_page_memory_import_counts,
-                            counts.added, counts.updated, counts.unchanged, counts.skipped,
-                        )
-                    )
+                    Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
                 }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingImport = null
-                        runTransfer(R.string.assistant_page_memory_import_failed) {
-                            val result = vm.applyMemoryImport(pending)
-                            val summary = context.getString(
-                                R.string.assistant_page_memory_import_counts,
-                                result.added, result.updated, result.unchanged, result.skipped,
-                            )
-                            Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
+            onDismiss = { pendingImport = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (pending.target.isGlobal) {
+                        stringResource(R.string.assistant_page_memory_import_target_global)
+                    } else {
+                        if (pending.target.assistantName.isBlank()) {
+                            stringResource(R.string.assistant_page_memory_import_target_private_unnamed)
+                        } else {
+                            stringResource(R.string.assistant_page_memory_import_target_private, pending.target.assistantName)
                         }
                     },
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingImport = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                )
+                Text(
+                    stringResource(
+                        R.string.assistant_page_memory_import_counts,
+                        counts.added, counts.updated, counts.unchanged, counts.skipped,
+                    )
+                )
+            }
+        }
     }
 }
 
@@ -357,38 +345,24 @@ private fun MemorySettingsTab(
 
     if (showTimeReminderIntervalDialog) {
         val interval = timeReminderIntervalInput.toIntOrNull()?.takeIf { it > 0 }
-        AlertDialog(
-            onDismissRequest = { showTimeReminderIntervalDialog = false },
-            title = { Text(stringResource(R.string.assistant_page_time_reminder_interval)) },
-            text = {
-                TextField(
-                    value = timeReminderIntervalInput,
-                    onValueChange = { timeReminderIntervalInput = it },
-                    label = { Text(stringResource(R.string.assistant_page_time_reminder_interval_label)) },
-                    supportingText = { Text(stringResource(R.string.assistant_page_time_reminder_interval_hint)) },
-                    isError = interval == null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = interval != null,
-                    onClick = {
-                        interval?.let {
-                            onUpdateAssistant(assistant.copy(timeReminderIntervalMinutes = it))
-                        }
-                        showTimeReminderIntervalDialog = false
-                    },
-                ) {
-                    Text(stringResource(R.string.assistant_page_save))
+        SimpleInputDialog(
+            title = stringResource(R.string.assistant_page_time_reminder_interval),
+            value = timeReminderIntervalInput,
+            onValueChange = { timeReminderIntervalInput = it },
+            onDismiss = { showTimeReminderIntervalDialog = false },
+            onConfirm = {
+                interval?.let {
+                    onUpdateAssistant(assistant.copy(timeReminderIntervalMinutes = it))
                 }
+                showTimeReminderIntervalDialog = false
             },
-            dismissButton = {
-                TextButton(onClick = { showTimeReminderIntervalDialog = false }) {
-                    Text(stringResource(R.string.assistant_page_cancel))
-                }
-            },
+            confirmText = stringResource(R.string.assistant_page_save),
+            cancelText = stringResource(R.string.assistant_page_cancel),
+            confirmEnabled = interval != null,
+            label = stringResource(R.string.assistant_page_time_reminder_interval_label),
+            supportingText = stringResource(R.string.assistant_page_time_reminder_interval_hint),
+            isError = interval == null,
+            keyboardType = KeyboardType.Number,
         )
     }
 
@@ -603,13 +577,14 @@ private fun MemoryFilesTab(
     RikkaConfirmDialog(
         show = pendingDeleteMemory != null,
         title = stringResource(R.string.confirm_delete),
-        confirmText = stringResource(R.string.confirm),
+        confirmText = stringResource(R.string.delete),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
             pendingDeleteMemory?.let(onDeleteMemory)
             pendingDeleteMemory = null
         },
         onDismiss = { pendingDeleteMemory = null },
+        destructive = true,
         text = {
             Text(
                 text = pendingDeleteMemory?.path.orEmpty(),

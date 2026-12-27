@@ -338,15 +338,11 @@
   <string name="error_title_tool_unavailable">工具無法使用</string>
   <string name="error_title_translate_message">訊息翻譯失敗</string>
   <string name="expand_translation">展開翻譯</string>
-  <string name="export_cancel">取消</string>
   <string name="export_image_warning">「以上內容由人工智慧生成，可能包含不準確之處。」</string>
   <string name="export_import_failed">匯入失敗：%s</string>
   <string name="export_import_success">匯入成功</string>
   <string name="export_share">分享</string>
-  <string name="export_share_desc">透過其他應用程式分享</string>
   <string name="export_title">匯出</string>
-  <string name="export_to_file">匯出至檔案</string>
-  <string name="export_to_file_desc">另存為 JSON 檔案</string>
   <string name="extension_content_manage">管理</string>
   <string name="extension_content_unnamed">未命名</string>
   <string name="extension_content_unnamed_lorebook">未命名設定集</string>
@@ -2653,8 +2649,6 @@
   <string name="ex_ext_export_scope_desc">僅包含最近一次儲存的擴充清單與腳本原始碼，不包含本機 KV 儲存資料。</string>
   <string name="ex_ext_export_unsaved_title">有未儲存的修改</string>
   <string name="ex_ext_export_unsaved_desc">「%1$s」有未儲存的變更。目前匯出只會包含上次儲存的版本，如需包含最新修改，請先儲存。</string>
-  <string name="ex_ext_export_save_file">儲存檔案</string>
-  <string name="ex_ext_export_share">系統分享</string>
   <string name="ex_ext_share_chooser_title">分享擴充腳本</string>
   <string name="ex_ext_export_saved">已儲存 %1$s</string>
   <string name="ex_ext_export_failed">匯出失敗：%1$s</string>
@@ -2684,4 +2678,13 @@
   <string name="ex_agent_read_group">%1$s · 讀取 %2$d 次</string>
   <string name="ex_agent_match_count">已顯示 %1$d 處符合項目</string>
   <string name="ex_reliability_tool_declaration_stats">%1$d 個工具 · %2$d 位元組 · 約 %3$d 個 Token · 重複描述 %4$d 條</string>
+  <string name="sheet_discard_title">要捨棄未儲存的變更嗎？</string>
+  <string name="sheet_discard_confirm">捨棄變更</string>
+  <string name="sheet_keep_editing">繼續編輯</string>
+  <string name="export_save_json">儲存 JSON 檔案</string>
+  <string name="export_share_json">分享 JSON 檔案</string>
+  <string name="export_save_file">儲存至檔案</string>
+  <string name="assistant_page_create_title">建立助手</string>
+  <string name="imggen_page_image_size">圖片尺寸</string>
+  <string name="imggen_page_custom_size">自訂尺寸</string>
 </resources>

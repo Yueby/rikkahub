@@ -10,14 +10,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +32,7 @@ import androidx.compose.ui.util.fastForEach
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Tag
 import kotlin.uuid.Uuid
@@ -44,7 +44,7 @@ fun TagsInput(
     modifier: Modifier = Modifier,
     onValueChange: (value: List<Uuid>, tags: List<Tag>) -> Unit,
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddSheet by remember { mutableStateOf(false) }
 
     // 根据value获取对应的tags
     val selectedTags = tags.filter { tag -> value.contains(tag.id) }
@@ -81,7 +81,7 @@ fun TagsInput(
             tonalElevation = 2.dp,
             modifier = Modifier
                 .clip(CircleShape)
-                .clickable { showAddDialog = true }) {
+                .clickable { showAddSheet = true }) {
             Icon(
                 imageVector = HugeIcons.Add01,
                 contentDescription = stringResource(R.string.add),
@@ -93,117 +93,114 @@ fun TagsInput(
         }
     }
 
-    // 添加tag对话框
-    if (showAddDialog) {
+    if (showAddSheet) {
         var tagName by remember { mutableStateOf("") }
+        var pendingTagIds by remember { mutableStateOf(emptySet<Uuid>()) }
         var showError by remember { mutableStateOf(false) }
 
         // 获取未选择的标签
         val unselectedTags = tags.filter { tag -> !value.contains(tag.id) }
+        val additions = unselectedTags.filter { it.id in pendingTagIds }.map { it.id }
 
-        AlertDialog(onDismissRequest = {
-            showAddDialog = false
-            tagName = ""
-            showError = false
-        }, title = {
-            Text(stringResource(R.string.tag_input_dialog_title))
-        }, text = {
-            Column {
-                // 显示现有标签列表（如果有未选择的标签）
-                if (unselectedTags.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.tag_input_dialog_existing_tags),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        unselectedTags.forEach { tag ->
-                            InputChip(
-                                onClick = {
-                                    onValueChange(value + tag.id, tags)
-                                    showAddDialog = false
-                                    tagName = ""
-                                    showError = false
-                                }, label = { Text(tag.name) }, selected = false
-                            )
-                        }
+        EditorSheet(
+            page = 0,
+            onDismiss = { showAddSheet = false },
+            hasUnsavedChanges = tagName.isNotEmpty() || additions.isNotEmpty(),
+        ) {
+            EditorPage(
+                title = stringResource(R.string.tag_input_dialog_title),
+                onCancel = { showAddSheet = false },
+                onConfirm = {
+                    if (!showAddSheet) return@EditorPage
+                    val trimmedName = tagName.trim()
+                    if (trimmedName.isNotEmpty() && tags.any { it.name.equals(trimmedName, ignoreCase = true) }) {
+                        showError = true
+                        return@EditorPage
                     }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Text(
-                        text = stringResource(R.string.tag_input_dialog_create_new),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    val newTag = trimmedName.takeIf { it.isNotEmpty() }?.let { Tag(id = Uuid.random(), name = it) }
+                    showAddSheet = false
+                    onValueChange(
+                        (value + additions + listOfNotNull(newTag?.id)).distinct(),
+                        if (newTag == null) tags else tags + newTag,
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-
-                // 输入新标签名称
-                OutlinedTextField(
-                    value = tagName,
-                    onValueChange = {
-                        tagName = it
-                        showError = false
-                    },
-                    label = { Text(stringResource(R.string.tag_input_dialog_label)) },
-                    placeholder = { Text(stringResource(R.string.tag_input_dialog_placeholder)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    isError = showError
-                )
-
-                // 显示错误信息
-                if (showError) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.tag_input_dialog_tag_exists),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        }, confirmButton = {
-            TextButton(
-                onClick = {
-                    if (tagName.isNotBlank()) {
-                        val trimmedName = tagName.trim()
-                        // 检查是否已存在同名标签
-                        val existingTag =
-                            tags.find { it.name.equals(trimmedName, ignoreCase = true) }
-                        if (existingTag != null) {
-                            // 如果存在同名标签，显示错误信息
-                            showError = true
-                        } else {
-                            // 创建新标签
-                            val newTag = Tag(id = Uuid.random(), name = trimmedName)
-                            onValueChange(value + newTag.id, tags + newTag)
-                            showAddDialog = false
-                            tagName = ""
-                            showError = false
-                        }
-                    }
-                }, enabled = tagName.isNotBlank()
+                },
+                confirmEnabled = tagName.isNotBlank() || additions.isNotEmpty(),
+                confirmText = stringResource(R.string.confirm),
             ) {
-                Text(stringResource(R.string.confirm))
+                Column {
+                    // 显示现有标签列表（如果有未选择的标签）
+                    if (unselectedTags.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.tag_input_dialog_existing_tags),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            unselectedTags.forEach { tag ->
+                                val selected = tag.id in pendingTagIds
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        pendingTagIds = if (tag.id in pendingTagIds) {
+                                            pendingTagIds - tag.id
+                                        } else {
+                                            pendingTagIds + tag.id
+                                        }
+                                    },
+                                    label = { Text(tag.name) },
+                                    leadingIcon = if (selected) {
+                                        { Icon(HugeIcons.Tick01, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Text(
+                            text = stringResource(R.string.tag_input_dialog_create_new),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    // 输入新标签名称
+                    OutlinedTextField(
+                        shape = MaterialTheme.shapes.medium,
+                        value = tagName,
+                        onValueChange = {
+                            tagName = it
+                            showError = false
+                        },
+                        label = { Text(stringResource(R.string.tag_input_dialog_label)) },
+                        placeholder = { Text(stringResource(R.string.tag_input_dialog_placeholder)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        isError = showError
+                    )
+
+                    // 显示错误信息
+                    if (showError) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.tag_input_dialog_tag_exists),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
             }
-        }, dismissButton = {
-            TextButton(
-                onClick = {
-                    showAddDialog = false
-                    tagName = ""
-                    showError = false
-                }) {
-                Text(stringResource(R.string.cancel))
-            }
-        })
+        }
     }
 }

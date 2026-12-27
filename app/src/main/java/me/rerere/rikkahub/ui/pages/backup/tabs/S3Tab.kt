@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.backup.tabs
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -104,6 +105,7 @@ fun S3Tab(
                 headlineContent = { Text(stringResource(R.string.backup_page_path)) },
             ) {
                 OutlinedTextField(
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                     value = s3Config.path,
                     onValueChange = { updateS3Config(s3Config.copy(path = it.trim())) },

@@ -1,27 +1,21 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
-import me.rerere.hugeicons.stroke.Download04
-import me.rerere.hugeicons.stroke.Share04
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+import me.rerere.rikkahub.ui.components.ui.ExportAction
+import me.rerere.rikkahub.ui.components.ui.ExportActionRow
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import java.io.File
 import me.rerere.hugeicons.HugeIcons
@@ -34,6 +28,8 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Wrench01
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,18 +40,15 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -75,7 +68,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import androidx.compose.runtime.mutableStateListOf
 import androidx.navigation3.runtime.NavKey
 import me.rerere.rikkahub.ui.context.Navigator
@@ -99,6 +91,8 @@ import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.transformers.quotedText
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.export.copyExportToUri
+import me.rerere.rikkahub.data.export.createExportShareIntent
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.message.MessagePartBlock
 import me.rerere.rikkahub.ui.components.message.ThinkingStep
@@ -112,6 +106,8 @@ import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
+import me.rerere.rikkahub.ui.components.ui.GuardedModalBottomSheet
+import me.rerere.rikkahub.ui.components.ui.animateSheetContentHeight
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.ui.toast.rememberToasterState
@@ -141,8 +137,6 @@ private enum class ChatExportFormat(
     Image("png", "image/png"),
 }
 
-private enum class ChatExportAction { Save, Share }
-
 /**
  * 先选格式和选项，再决定「保存」（系统另存为，用户挑位置）还是「分享」（系统分享面板）。
  * 两种都是先在临时目录生成文件；保存时等用户选完位置再把文件拷过去。
@@ -161,29 +155,29 @@ fun ChatExportSheet(
     val settings = LocalSettings.current
     var exportOptions by remember { mutableStateOf(ExportOptions()) }
     var format by rememberSaveable { mutableStateOf(ChatExportFormat.Markdown) }
-    var exporting by remember { mutableStateOf<ChatExportAction?>(null) }
+    var exporting by remember { mutableStateOf<ExportAction?>(null) }
     // 另存为面板打开期间界面可能重建（比如旋转屏幕），待写入的临时文件路径要存下来
     var pendingSavePath by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun onSaveDocumentResult(uri: Uri?) {
         val source = pendingSavePath?.let(::File) ?: return
         pendingSavePath = null
-        if (uri == null) return
+        exporting = ExportAction.SAVE
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val output = context.contentResolver.openOutputStream(uri)
-                        ?: error("Cannot open $uri")
-                    output.use { out -> source.inputStream().use { it.copyTo(out) } }
-                }
-            }.onSuccess {
+            try {
+                if (uri == null) return@launch
+                val name = copyExportToUri(context, source, uri) ?: source.name
                 toaster.show(
-                    context.getString(R.string.chat_page_export_success, uri.displayName(context) ?: source.name),
+                    context.getString(R.string.chat_page_export_success, name),
                     type = ToastType.Success,
                 )
-            }.onFailure {
-                it.printStackTrace()
-                toaster.show(context.getString(R.string.chat_page_export_failed, it.message.orEmpty()), type = ToastType.Error)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                toaster.show(context.getString(R.string.chat_page_export_failed, error.message.orEmpty()), type = ToastType.Error)
+            } finally {
+                exporting = null
+                withContext(NonCancellable + Dispatchers.IO) { source.delete() }
             }
         }
     }
@@ -196,16 +190,17 @@ fun ChatExportSheet(
         ActivityResultContracts.CreateDocument(ChatExportFormat.Image.mimeType)
     ) { onSaveDocumentResult(it) }
 
-    fun export(action: ChatExportAction) {
-        if (exporting != null) return
+    fun export(action: ExportAction) {
+        if (exporting != null || pendingSavePath != null) return
         // 面板关掉后多选会被清空，这里先把要导出的内容取出来
         val messages = selectedMessages
         val options = exportOptions
         val exportFormat = format
         exporting = action
         scope.launch {
-            runCatching {
-                when (exportFormat) {
+            var temporary: File? = null
+            try {
+                val file = when (exportFormat) {
                     ChatExportFormat.Markdown -> writeMarkdownExport(context, conversation, messages, options)
                     ChatExportFormat.Image -> writeImageExport(
                         context = context,
@@ -217,10 +212,9 @@ fun ChatExportSheet(
                         options = options,
                     )
                 }
-            }.onSuccess { file ->
-                onDismissRequest()
+                temporary = file
                 when (action) {
-                    ChatExportAction.Save -> {
+                    ExportAction.SAVE -> {
                         pendingSavePath = file.path
                         when (exportFormat) {
                             ChatExportFormat.Markdown -> saveMarkdownLauncher.launch(file.name)
@@ -228,163 +222,127 @@ fun ChatExportSheet(
                         }
                     }
 
-                    ChatExportAction.Share -> {
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                        shareFile(context, uri, exportFormat.mimeType)
+                    ExportAction.SHARE -> {
+                        val send = withContext(Dispatchers.IO) {
+                            createExportShareIntent(context, file, exportFormat.mimeType)
+                        }
+                        context.startActivity(
+                            Intent.createChooser(send, context.getString(R.string.chat_page_export_share_via))
+                        )
                     }
                 }
-            }.onFailure {
-                if (it is CancellationException) throw it
-                it.printStackTrace()
-                toaster.show(context.getString(R.string.chat_page_export_failed, it.message.orEmpty()), type = ToastType.Error)
+                temporary = null
+                onDismissRequest()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (error !is Exception && error !is OutOfMemoryError) throw error
+                val message = if (action == ExportAction.SHARE) R.string.ex_ext_share_failed else R.string.chat_page_export_failed
+                toaster.show(context.getString(message, error.message.orEmpty()), type = ToastType.Error)
+            } finally {
+                exporting = null
+                temporary?.let { file ->
+                    pendingSavePath = null
+                    withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+                }
             }
-            exporting = null
         }
     }
 
     if (visible) {
-        ModalBottomSheet(
-            onDismissRequest = onDismissRequest,
-            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        val enabled = exporting == null && pendingSavePath == null
+        GuardedModalBottomSheet(
+            onDismiss = onDismissRequest,
+            dismissEnabled = enabled,
         ) {
+            BottomSheetDefaults.DragHandle()
             Column(
                 modifier = Modifier
+                    .weight(1f, fill = false)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text(
-                    text = stringResource(id = R.string.chat_page_export_format),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ConnectedChoiceButtons(
-                        options = ChatExportFormat.entries,
-                        selected = format,
-                        onSelect = { format = it },
-                    ) { option, selected ->
-                        ConnectedChoiceLabel(
-                            text = when (option) {
-                                ChatExportFormat.Markdown -> stringResource(R.string.chat_page_export_markdown)
-                                ChatExportFormat.Image -> stringResource(R.string.media_kind_image)
-                            },
-                            selected = selected,
-                            icon = when (option) {
-                                ChatExportFormat.Markdown -> HugeIcons.File02
-                                ChatExportFormat.Image -> HugeIcons.Image02
-                            },
-                        )
-                    }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .animateSheetContentHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
                     Text(
-                        text = when (format) {
-                            ChatExportFormat.Markdown -> stringResource(R.string.chat_page_export_markdown_desc)
-                            ChatExportFormat.Image -> stringResource(R.string.chat_page_export_image_desc)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = stringResource(id = R.string.chat_page_export_format),
+                        style = MaterialTheme.typography.titleLargeEmphasized,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
-                }
 
-                CardGroup {
-                    switchItem(
-                        checked = exportOptions.includeReasoning,
-                        onCheckedChange = { exportOptions = exportOptions.copy(includeReasoning = it) },
-                    ) {
-                        Text(stringResource(R.string.chat_page_export_include_reasoning))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ConnectedChoiceButtons(
+                            options = ChatExportFormat.entries,
+                            selected = format,
+                            enabled = enabled,
+                            onSelect = { format = it },
+                        ) { option, selected ->
+                            ConnectedChoiceLabel(
+                                text = when (option) {
+                                    ChatExportFormat.Markdown -> stringResource(R.string.chat_page_export_markdown)
+                                    ChatExportFormat.Image -> stringResource(R.string.media_kind_image)
+                                },
+                                selected = selected,
+                                icon = when (option) {
+                                    ChatExportFormat.Markdown -> HugeIcons.File02
+                                    ChatExportFormat.Image -> HugeIcons.Image02
+                                },
+                            )
+                        }
+                        Text(
+                            text = when (format) {
+                                ChatExportFormat.Markdown -> stringResource(R.string.chat_page_export_markdown_desc)
+                                ChatExportFormat.Image -> stringResource(R.string.chat_page_export_image_desc)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
                     }
-                    if (format == ChatExportFormat.Image) {
+
+                    CardGroup {
                         switchItem(
-                            checked = exportOptions.expandReasoning,
-                            enabled = exportOptions.includeReasoning,
-                            onCheckedChange = { exportOptions = exportOptions.copy(expandReasoning = it) },
+                            checked = exportOptions.includeReasoning,
+                            enabled = enabled,
+                            onCheckedChange = { exportOptions = exportOptions.copy(includeReasoning = it) },
                         ) {
-                            Text(stringResource(R.string.chat_page_export_image_expand_reasoning))
+                            Text(stringResource(R.string.chat_page_export_include_reasoning))
+                        }
+                        if (format == ChatExportFormat.Image) {
+                            switchItem(
+                                checked = exportOptions.expandReasoning,
+                                enabled = enabled && exportOptions.includeReasoning,
+                                onCheckedChange = { exportOptions = exportOptions.copy(expandReasoning = it) },
+                            ) {
+                                Text(stringResource(R.string.chat_page_export_image_expand_reasoning))
+                            }
                         }
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChatExportButton(
-                        text = stringResource(R.string.common_save),
-                        icon = HugeIcons.Download04,
-                        loading = exporting == ChatExportAction.Save,
-                        enabled = exporting == null,
-                        tonal = true,
-                        onClick = { export(ChatExportAction.Save) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ChatExportButton(
-                        text = stringResource(R.string.export_share),
-                        icon = HugeIcons.Share04,
-                        loading = exporting == ChatExportAction.Share,
-                        enabled = exporting == null,
-                        tonal = false,
-                        onClick = { export(ChatExportAction.Share) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                ExportActionRow(
+                    onSave = { export(ExportAction.SAVE) },
+                    onShare = { export(ExportAction.SHARE) },
+                    loadingAction = exporting,
+                    enabled = enabled,
+                )
             }
         }
     }
 }
 
-@Composable
-private fun ChatExportButton(
-    text: String,
-    icon: ImageVector,
-    loading: Boolean,
-    enabled: Boolean,
-    tonal: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val height = ButtonDefaults.MediumContainerHeight
-    val content: @Composable RowScope.() -> Unit = {
-        if (loading) {
-            LoadingIndicator(modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)))
-        } else {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)))
-        }
-        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-        Text(text, style = ButtonDefaults.textStyleFor(height))
-    }
-    val buttonModifier = modifier.heightIn(min = height)
-    val contentPadding = ButtonDefaults.contentPaddingFor(height)
-    if (tonal) {
-        FilledTonalButton(
-            onClick = onClick,
-            enabled = enabled,
-            shapes = ButtonDefaults.shapes(),
-            contentPadding = contentPadding,
-            modifier = buttonModifier,
-            content = content,
-        )
-    } else {
-        Button(
-            onClick = onClick,
-            enabled = enabled,
-            shapes = ButtonDefaults.shapes(),
-            contentPadding = contentPadding,
-            modifier = buttonModifier,
-            content = content,
-        )
-    }
-}
-
 private fun exportFileName(format: ChatExportFormat): String {
-    val time = LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))
+    val time = LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss-SSS"))
     return "chat-export-$time.${format.extension}"
 }
-
-private fun Uri.displayName(context: Context): String? = runCatching {
-    context.contentResolver.query(this, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0) else null
-    }
-}.getOrNull()
 
 private suspend fun writeMarkdownExport(
     context: Context,
@@ -702,7 +660,7 @@ private fun ExportedChatMessage(
                                     }
 
                                     is ThinkingStep.ServerToolStep -> {
-                                        ChatMessageServerToolStep(tool = step.tool)
+                                        ChatMessageServerToolStep(tool = step.tool, interactive = false)
                                     }
 
                                     // 导出前已经去掉了通知
@@ -920,19 +878,5 @@ private fun ChainOfThoughtScope.ExportedToolStep(
         },
         contentVisible = false,
         content = null,
-    )
-}
-
-private fun shareFile(context: Context, uri: Uri, mimeType: String) {
-    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-        type = mimeType
-        putExtra(android.content.Intent.EXTRA_STREAM, uri)
-        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(
-        android.content.Intent.createChooser(
-            intent,
-            context.getString(R.string.chat_page_export_share_via)
-        )
     )
 }

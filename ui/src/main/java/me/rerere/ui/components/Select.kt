@@ -9,16 +9,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExposedDropdownMenu
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,17 +31,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastForEach
+import androidx.compose.ui.util.fastForEachIndexed
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
+import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.ui.R
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun <T> Select(
     options: List<T>,
@@ -52,60 +57,55 @@ fun <T> Select(
     trailing: @Composable () -> Unit = {}
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var anchorWidth by remember { mutableIntStateOf(0) }
+    val toggleOptionsLabel = stringResource(R.string.select_toggle_options)
 
-    ExposedDropdownMenuBox(
-        modifier = modifier,
-        expanded = expanded,
-        onExpandedChange = { expanded = it }
-    ) {
+    Box(modifier = modifier) {
         Surface(
-            tonalElevation = 4.dp,
-            shape = RoundedCornerShape(50),
-            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = CircleShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { anchorWidth = it.size.width },
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable { expanded = true }
-                    .padding(vertical = 8.dp, horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .heightIn(min = 48.dp)
+                    .clickable(
+                        enabled = options.isNotEmpty(),
+                        onClickLabel = toggleOptionsLabel,
+                        role = Role.DropdownList,
+                    ) { expanded = !expanded }
+                    .padding(vertical = 10.dp, horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 leading()
                 Text(
                     text = optionToString(selectedOption),
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 trailing()
                 Icon(
                     imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                    contentDescription = null
+                    contentDescription = null,
                 )
             }
         }
-        ExposedDropdownMenu(
+        SelectOptionsPopup(
             expanded = expanded,
-            onDismissRequest = {
-                expanded = false
-            }
-        ) {
-            options.fastForEach { option ->
-                DropdownMenuItem(
-                    onClick = {
-                        onOptionSelected(option)
-                        expanded = false
-                    },
-                    text = {
-                        Text(text = optionToString(option), maxLines = 1)
-                    },
-                    leadingIcon = optionLeading?.let {
-                        { it(option) }
-                    }
-                )
-            }
-        }
+            onDismissRequest = { expanded = false },
+            options = options,
+            isOptionSelected = { option, _ -> option == selectedOption },
+            onOptionSelected = onOptionSelected,
+            optionToString = optionToString,
+            anchorWidth = anchorWidth,
+            optionLeading = optionLeading,
+        )
     }
 }
 
@@ -115,8 +115,9 @@ fun <T> Select(
  * 刻意不使用 ExposedDropdownMenuBox: 它的 ExposedDropdownMenuPositionProvider 在
  * "菜单高度 > 可见窗口高度 - 96dp" 时会 coerceIn(min > max) 直接抛异常 (issue #1549),
  * 小屏设备上点击底部的可编辑输入框会同时弹出输入法, 极易触发。
- * 普通 DropdownMenu 的定位逻辑对这种情况有兜底, 不会崩溃。
+ * 保留普通弹出菜单的定位逻辑，选项标签与实际存储值不同时由 optionValue 指定匹配值。
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun <T> SelectTextField(
     value: String,
@@ -127,14 +128,16 @@ fun <T> SelectTextField(
     readOnly: Boolean = false,
     label: @Composable (() -> Unit)? = null,
     placeholder: @Composable (() -> Unit)? = null,
+    optionValue: ((T) -> String)? = null,
     optionToString: @Composable (T) -> String = { it.toString() },
 ) {
     var expanded by remember { mutableStateOf(false) }
     var anchorWidth by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
+    val toggleOptionsLabel = stringResource(R.string.select_toggle_options)
 
     Box(modifier = modifier) {
         OutlinedTextField(
+            shape = MaterialTheme.shapes.medium,
             value = value,
             onValueChange = onValueChange,
             readOnly = readOnly,
@@ -144,13 +147,16 @@ fun <T> SelectTextField(
                 .fillMaxWidth()
                 .onGloballyPositioned { anchorWidth = it.size.width },
             trailingIcon = {
-                IconButton(onClick = { expanded = !expanded }) {
+                IconButton(
+                    onClick = { if (options.isNotEmpty()) expanded = !expanded },
+                    enabled = options.isNotEmpty(),
+                ) {
                     Icon(
                         imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                        contentDescription = stringResource(R.string.select_toggle_options)
+                        contentDescription = toggleOptionsLabel,
                     )
                 }
-            }
+            },
         )
 
         // 只读时整个输入框都可点击展开, 且不会抢焦点弹出输入法
@@ -160,25 +166,86 @@ fun <T> SelectTextField(
                     .matchParentSize()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { expanded = !expanded }
+                        indication = null,
+                        enabled = options.isNotEmpty(),
+                        onClickLabel = toggleOptionsLabel,
+                        role = Role.DropdownList,
+                    ) { expanded = !expanded },
             )
         }
 
-        DropdownMenu(
+        SelectOptionsPopup(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier
-                .width(with(density) { anchorWidth.toDp() })
-                .heightIn(max = 240.dp)
+            options = options,
+            isOptionSelected = { option, optionLabel -> (optionValue?.invoke(option) ?: optionLabel) == value },
+            onOptionSelected = onOptionSelected,
+            optionToString = optionToString,
+            anchorWidth = anchorWidth,
+            modifier = Modifier.heightIn(max = 240.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun <T> SelectOptionsPopup(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    options: List<T>,
+    isOptionSelected: (T, String) -> Boolean,
+    onOptionSelected: (T) -> Unit,
+    optionToString: @Composable (T) -> String,
+    anchorWidth: Int,
+    modifier: Modifier = Modifier,
+    optionLeading: @Composable ((T) -> Unit)? = null,
+) {
+    val density = LocalDensity.current
+    val widthModifier = if (anchorWidth > 0) {
+        Modifier.width(with(density) { anchorWidth.toDp() })
+    } else {
+        Modifier
+    }
+
+    DropdownMenuPopup(
+        expanded = expanded && options.isNotEmpty(),
+        onDismissRequest = onDismissRequest,
+        modifier = widthModifier.then(modifier),
+    ) {
+        DropdownMenuGroup(
+            shapes = MenuDefaults.groupShape(index = 0, count = 1),
+            modifier = widthModifier.verticalScroll(rememberScrollState()),
         ) {
-            options.fastForEach { option ->
-                DropdownMenuItem(
-                    text = { Text(text = optionToString(option), maxLines = 1) },
+            options.fastForEachIndexed { index, option ->
+                val optionLabel = optionToString(option)
+                val selected = isOptionSelected(option, optionLabel)
+                SelectableDropdownMenuItem(
+                    selected = selected,
+                    shapes = MenuDefaults.itemShape(index = index, count = options.size),
+                    text = {
+                        Text(
+                            text = optionLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = optionLeading?.let { leading ->
+                        { leading(option) }
+                    },
+                    trailingContent = if (selected) {
+                        {
+                            Icon(
+                                imageVector = HugeIcons.Tick02,
+                                contentDescription = null,
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     onClick = {
-                        expanded = false
+                        onDismissRequest()
                         onOptionSelected(option)
-                    }
+                    },
                 )
             }
         }

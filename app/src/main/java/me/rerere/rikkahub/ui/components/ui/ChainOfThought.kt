@@ -624,13 +624,23 @@ private class ChainOfThoughtScopeImpl(
         val shouldFillMaxWidth = !collapsedAdaptiveWidth || contentVisible
 
         Column(
-            modifier = Modifier.then(
-                if (shouldFillMaxWidth) {
-                    Modifier.fillMaxWidth()
-                } else {
-                    Modifier
-                }
-            ),
+            modifier = Modifier
+                .then(
+                    if (shouldFillMaxWidth) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier
+                    }
+                )
+                .then(
+                    if (onClick != null) {
+                        Modifier
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { onClick() }
+                    } else {
+                        Modifier
+                    }
+                ),
         ) {
             // Label 行：Icon + Label + Extra + 指示器
             Row(
@@ -666,11 +676,7 @@ private class ChainOfThoughtScopeImpl(
                         }
                     )
                     .then(
-                        if (onClick != null) {
-                            Modifier
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { onClick() }
-                        } else if (hasContent) {
+                        if (onClick == null && hasContent) {
                             Modifier
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable { onExpandedChange(!expanded) }
@@ -766,7 +772,12 @@ private class ChainOfThoughtScopeImpl(
                                 )
                             }
                         }
-                        .padding(start = 32.dp, top = 4.dp, bottom = 8.dp)
+                        .padding(
+                            start = 32.dp,
+                            top = if (onClick != null) 0.dp else 4.dp,
+                            end = if (onClick != null) 4.dp else 0.dp,
+                            bottom = 8.dp,
+                        )
                 ) {
                     content()
                 }

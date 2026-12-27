@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
@@ -115,6 +116,19 @@ class MemoryFileToolUI(override val toolName: String) : ToolUIRenderer {
         memoryToolTitle(toolName, context.arguments)
             ?: stringResource(R.string.chat_message_tool_call_generic, toolName)
 
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val read = context.memoryRead ?: return title(context)
+        val total = read.found.size + read.missing.size
+        if (total == 0) return title(context)
+        val count = "${read.found.size}/$total"
+        return if (read.missing.isEmpty()) {
+            "${title(context)} · $count"
+        } else {
+            "${title(context)} · $count · ${stringResource(R.string.ex_reliability_prefix_missed)} ${read.missing.size}"
+        }
+    }
+
     // memory_read 的 path 是数组, 其余工具是单个路径
     private fun paths(context: ToolUIContext): List<String> =
         when (val path = context.arguments.jsonObjectOrNull?.get("path")) {
@@ -126,17 +140,26 @@ class MemoryFileToolUI(override val toolName: String) : ToolUIRenderer {
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        FileLinks(context, showAll = false)
+    }
+
+    @Composable
+    internal fun FileLinks(context: ToolUIContext, showAll: Boolean) {
+        val read = context.memoryRead
+        val paths = if (showAll && read != null) read.found + read.missing else paths(context)
+        if (paths.isEmpty()) return
         val navController = LocalNavController.current
-        val paths = paths(context)
+        val visible = if (showAll) paths else paths.take(MAX_SUMMARY_PATHS)
         // 参数还在生成时路径可能不完整; 删掉的文件没有详情可看
         val memoryId = context.assistant?.memoryId
             ?.takeIf { !context.loading && toolName != MemoryToolNames.DELETE }
         Column {
-            paths.take(MAX_SUMMARY_PATHS).fastForEach { path ->
+            visible.fastForEach { path ->
+                val missing = read?.missing?.contains(path) == true
                 Row(
                     modifier = Modifier
                         .clip(MaterialTheme.shapes.small)
-                        .clickable(enabled = memoryId != null) {
+                        .clickable(enabled = memoryId != null && !missing) {
                             memoryId?.let { navController.navigate(Screen.MemoryFile(it, path)) }
                         }
                         .padding(vertical = 4.dp),
@@ -153,7 +176,13 @@ class MemoryFileToolUI(override val toolName: String) : ToolUIRenderer {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (memoryId != null) {
+                    if (missing) {
+                        Text(
+                            text = stringResource(R.string.memory_file_page_missing),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else if (memoryId != null) {
                         Icon(
                             imageVector = HugeIcons.ArrowRight01,
                             contentDescription = null,
@@ -163,9 +192,9 @@ class MemoryFileToolUI(override val toolName: String) : ToolUIRenderer {
                     }
                 }
             }
-            if (paths.size > MAX_SUMMARY_PATHS) {
+            if (paths.size > visible.size) {
                 Text(
-                    text = "+${paths.size - MAX_SUMMARY_PATHS}",
+                    text = "+${paths.size - visible.size}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 )
@@ -203,6 +232,14 @@ internal fun memoryToolTitle(toolName: String, arguments: JsonElement?): String?
     else -> null
 }
 
+@Composable
+private fun compactSearchTitle(action: String, count: Int?, query: String? = null): String =
+    listOfNotNull(
+        action,
+        count?.let { stringResource(R.string.chat_message_tool_search_results_count, it) },
+        query?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+
 /**
  * 网络搜索: 标题带查询词, 摘要显示 answer 与结果数, 详情为结果列表
  */
@@ -223,11 +260,18 @@ object SearchWebToolUI : ToolUIRenderer {
         }
     }
 
-    private fun items(context: ToolUIContext): List<JsonElement> =
-        context.content?.jsonObjectOrNull?.get("items")?.jsonArray ?: emptyList()
+    private fun items(context: ToolUIContext): JsonArray? =
+        context.content?.jsonObjectOrNull?.get("items") as? JsonArray
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String = compactSearchTitle(
+        stringResource(genericTitleRes),
+        items(context)?.size,
+        context.arguments.getStringContent("query"),
+    )
 
     override fun hasSummary(context: ToolUIContext): Boolean =
-        context.content.getStringContent("answer") != null || items(context).isNotEmpty()
+        context.content.getStringContent("answer") != null || !items(context).isNullOrEmpty()
 
     @Composable
     override fun Summary(context: ToolUIContext) {
@@ -241,7 +285,7 @@ object SearchWebToolUI : ToolUIRenderer {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val items = items(context)
+        val items = items(context).orEmpty()
         if (items.isNotEmpty()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -501,6 +545,13 @@ object ConversationSearchToolUI : ToolUIRenderer {
         }
     }
 
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String = compactSearchTitle(
+        stringResource(genericTitleRes),
+        (context.content as? JsonArray)?.size,
+        context.arguments.getStringContent("query"),
+    )
+
     private fun results(context: ToolUIContext): List<JsonElement> =
         (context.content as? JsonArray) ?: emptyList()
 
@@ -623,6 +674,14 @@ object CalendarQueryToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String =
         stringResource(R.string.chat_message_tool_calendar_query)
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val result = context.content?.jsonObjectOrNull
+        val count = (result?.get("events") as? JsonArray)?.size
+            ?: result?.get("count")?.jsonPrimitiveOrNull?.intOrNull?.takeIf { it >= 0 }
+        return compactSearchTitle(stringResource(genericTitleRes), count)
+    }
 
     private fun events(context: ToolUIContext): List<JsonElement> =
         context.content?.jsonObjectOrNull?.get("events")?.let { it as? JsonArray } ?: emptyList()

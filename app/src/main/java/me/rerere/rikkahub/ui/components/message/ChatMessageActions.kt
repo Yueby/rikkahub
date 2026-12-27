@@ -209,13 +209,14 @@ fun ColumnScope.ChatMessageActionButtons(
     RikkaConfirmDialog(
         show = showRegenerateConfirm,
         title = stringResource(R.string.regenerate),
-        confirmText = stringResource(R.string.confirm),
+        confirmText = stringResource(R.string.regenerate),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
             showRegenerateConfirm = false
             onRegenerate()
         },
         onDismiss = { showRegenerateConfirm = false },
+        destructive = true,
         text = { Text(stringResource(R.string.regenerate_confirm_message)) }
     )
 }
