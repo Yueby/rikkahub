@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.components.message
 
-import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
@@ -70,11 +69,10 @@ import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -138,13 +136,30 @@ internal data class StreamingExtensionSnapshot(
     val input: String,
     val result: ExtensionRenderResult,
     val streaming: Boolean,
-)
+) {
+    private val unchangedProseTail = result.transformed && hasUnchangedProseTail(input, result.text)
 
-private val extensionClosingBoundary = Regex("```|~~~|\\[/[^\\]]{1,64}\\]|</[^>]{1,64}>")
+    fun canPreview(text: String): Boolean {
+        if (!text.startsWith(input)) return false
+        if (!result.transformed) return true
+        if (!unchangedProseTail) return false
+        for (index in input.length until text.length) {
+            when (text[index]) {
+                '\n', '\r', '<', '[', '`', '~', '&' -> return false
+            }
+        }
+        return true
+    }
+}
 
-internal fun hasAppendedExtensionBoundary(input: String, text: String): Boolean =
-    text.length > input.length && text.startsWith(input) &&
-        extensionClosingBoundary.findAll(text, (input.length - 68).coerceAtLeast(0)).any { it.range.last >= input.length }
+private fun hasUnchangedProseTail(input: String, output: String): Boolean {
+    if ('\n' !in input || '\n' !in output) return false
+    val tail = output.substringAfterLast('\n')
+    val trimmed = tail.trimStart()
+    return tail.isNotEmpty() && input.substringAfterLast('\n') == tail &&
+        !trimmed.startsWith("```") && !trimmed.startsWith("~~~") && !trimmed.startsWith(">") &&
+        '<' !in tail && '[' !in tail && '&' !in tail
+}
 
 internal fun resolveStreamingExtensionResult(
     regexedText: String,
@@ -154,28 +169,26 @@ internal fun resolveStreamingExtensionResult(
     if (rendered == null) return ExtensionRenderResult(regexedText, transformed = false)
     if (rendered.input == regexedText) return rendered.result
     if (!loading && !rendered.streaming) return ExtensionRenderResult(regexedText, transformed = false)
-    if (!regexedText.startsWith(rendered.input)) return rendered.result
+    if (!rendered.canPreview(regexedText)) return rendered.result
     if (!rendered.result.transformed) return ExtensionRenderResult(regexedText, transformed = false)
+    return rendered.result.copy(text = rendered.result.text + regexedText.substring(rendered.input.length))
+}
 
-    val input = rendered.input
-    val result = rendered.result
-    if ('\n' !in input || '\n' !in result.text) return result
-
-    val inputTail = input.substringAfterLast('\n')
-    val resultTail = result.text.substringAfterLast('\n')
-    val trimmedTail = resultTail.trimStart()
-    val delta = regexedText.substring(input.length)
-    // Keep the previous preview unless the suffix continues an unchanged single-line prose tail.
-    return if (
-        resultTail.isNotEmpty() && inputTail == resultTail &&
-        !trimmedTail.startsWith("```") && !trimmedTail.startsWith("~~~") && !trimmedTail.startsWith(">") &&
-        '<' !in resultTail && '[' !in resultTail && '&' !in resultTail &&
-        '\n' !in delta && '\r' !in delta &&
-        '<' !in delta && '[' !in delta && '`' !in delta && '~' !in delta && '&' !in delta
-    ) {
-        result.copy(text = result.text + delta)
-    } else {
-        result
+internal suspend fun collectStreamingExtensionInputs(
+    latestInput: () -> String,
+    renderMutex: Mutex,
+    render: suspend (String) -> Unit,
+) {
+    // Deduplicate only within this effect. The final render must run even for identical text.
+    var lastRendered: String? = null
+    snapshotFlow { latestInput() }.conflate().collect {
+        renderMutex.withLock {
+            // A newer input may have arrived while waiting for the previous render.
+            val input = latestInput()
+            if (input == lastRendered) return@withLock
+            render(input)
+            lastRendered = input
+        }
     }
 }
 
@@ -692,28 +705,12 @@ private fun MessagePartsBlock(
                                         cardKey, repository, extensionIds, renderConversationId, renderAssistantId,
                                     ) { mutableStateOf<StreamingExtensionSnapshot?>(null) }
                                     val latestRegexedText by rememberUpdatedState(regexedText)
+                                    // A cancelled streaming script may still be unwinding when the final render starts.
+                                    val renderMutex = remember(cardKey) { Mutex() }
                                     LaunchedEffect(
                                         cardKey, repository, installed, extensionIds, revision, messageDepth, renderConversationId, renderAssistantId, loading,
                                     ) {
-                                        var lastRunMs: Long? = null
-                                        snapshotFlow { latestRegexedText }.conflate().collect {
-                                            val previous = snapshot
-                                            val started = lastRunMs
-                                            if (loading && previous != null && started != null) {
-                                                val remaining = 250L - (SystemClock.elapsedRealtime() - started)
-                                                if (remaining > 0L) {
-                                                    // A closing tag or fence can wake the throttle before its ordinary deadline.
-                                                    withTimeoutOrNull(remaining) {
-                                                        snapshotFlow { latestRegexedText }.first {
-                                                            hasAppendedExtensionBoundary(previous.input, it)
-                                                        }
-                                                    }
-                                                    delay((50L - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(0L))
-                                                }
-                                            }
-                                            val input = latestRegexedText
-                                            if (started != null && previous?.input == input) return@collect
-                                            lastRunMs = SystemClock.elapsedRealtime()
+                                        collectStreamingExtensionInputs({ latestRegexedText }, renderMutex) { input ->
                                             val result = ExtensionMessageRenderer.render(
                                                 repository, extensionIds, input, messageDepth, "assistant",
                                                 conversationId = renderConversationId,
