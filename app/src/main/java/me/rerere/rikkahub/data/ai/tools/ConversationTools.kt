@@ -43,6 +43,7 @@ internal fun createConversationTools(
 ): List<Tool> = listOf(
     Tool(
         name = "recent_chats",
+        parallelRead = true,
         description = """
             List the user's recent conversations with you to understand their preferences and ongoing topics.
             Returns each conversation's id, title, and last activity date, with pinned conversations first.
@@ -149,6 +150,7 @@ private fun createConversationReadTool(
 ): Tool =
     Tool(
         name = CONVERSATION_READ_TOOL_NAME,
+        parallelRead = true,
         description = """
             Read a page of user and assistant messages from the selected branch of one conversation.
             Use it when a message you were given was cut off, or a search snippet needs its surrounding context.

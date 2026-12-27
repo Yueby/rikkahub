@@ -312,6 +312,11 @@ fun List<UIMessagePart>.toSortedMessageParts(): List<UIMessagePart> {
     }
 }
 
+fun UIMessage.withoutStreamingTools(): UIMessage {
+    if (parts.none { it is UIMessagePart.Tool && it.streamingInputChars != null }) return this
+    return copy(parts = parts.filterNot { it is UIMessagePart.Tool && it.streamingInputChars != null })
+}
+
 fun UIMessage.finishReasoning(): UIMessage {
     return copy(
         parts = parts.map { part ->

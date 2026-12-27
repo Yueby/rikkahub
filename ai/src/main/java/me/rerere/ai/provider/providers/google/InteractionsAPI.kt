@@ -34,7 +34,9 @@ import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
+import me.rerere.ai.provider.reportToolDeclarations
 import me.rerere.ai.provider.stream.SseEvent
+import me.rerere.ai.provider.stream.ToolArgumentStreaming
 import me.rerere.ai.registry.ModelRegistry
 import me.rerere.ai.ui.GoogleInteractionsMetadata
 import me.rerere.ai.ui.ServerToolMetadata
@@ -100,6 +102,8 @@ internal class InteractionsAPI(
     private val authorize: suspend (ProviderSetting.Google, Request) -> Request = { _, request -> request },
     private val onKeyLevelFailure: (ProviderSetting.Google, Request, String?) -> Unit = { _, _, _ -> },
 ) {
+    private val argumentStreaming = ToolArgumentStreaming(INTERACTIONS_STREAM_FIELD)
+
     suspend fun generateText(
         providerSetting: ProviderSetting.Google,
         messages: List<UIMessage>,
@@ -127,8 +131,24 @@ internal class InteractionsAPI(
         providerSetting: ProviderSetting.Google,
         messages: List<UIMessage>,
         params: TextGenerationParams,
+    ): Flow<StreamChunk> = argumentStreaming.stream(
+        endpoint = "${providerSetting.interactionsUrl()}:${params.model.modelId}",
+        body = { buildRequestBody(messages, params, stream = true) },
+        enable = { body ->
+            if (!providerSetting.vertexAI && providerSetting.baseUrl.trimEnd('/').endsWith("/v1beta")) {
+                body.withInteractionsStreaming(params.model)
+            } else {
+                body
+            }
+        },
+        request = { streamRequest(providerSetting, params, it) },
+    )
+
+    private fun streamRequest(
+        providerSetting: ProviderSetting.Google,
+        params: TextGenerationParams,
+        requestBody: JsonObject,
     ): Flow<StreamChunk> = callbackFlow {
-        val requestBody = buildRequestBody(messages, params, stream = true)
         val request = buildRequest(providerSetting, params, requestBody)
 
         logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
@@ -271,6 +291,7 @@ internal class InteractionsAPI(
 
         // safety_settings 只在 Vertex 上可用，Gemini API 的 Interactions 会直接拒绝该参数
     }.mergeCustomBody(params.customBody)
+        .also { params.reportToolDeclarations(it) }
 
     // Interactions API 只接受 thinking_level，没有 thinkingBudget
     private fun thinkingLevel(params: TextGenerationParams): String? = when (params.reasoningLevel) {

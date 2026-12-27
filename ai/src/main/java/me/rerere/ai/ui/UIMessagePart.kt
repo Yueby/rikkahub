@@ -191,6 +191,9 @@ sealed class UIMessagePart {
         // 本地执行的起止时间，只统计真正运行工具的耗时；拒绝、问答和旧消息都为空
         val startedAt: Instant? = null,
         val finishedAt: Instant? = null,
+        @kotlinx.serialization.Transient val streamingInputChars: Int? = null,
+        // 当前响应流内最近一次开始调用或收到参数增量的顺序，0 表示无记录。
+        @kotlinx.serialization.Transient val streamingInputOrder: Long = 0L,
     ) : UIMessagePart() {
         /** Whether the tool has been executed (has output) */
         val isExecuted: Boolean get() = output.isNotEmpty()
@@ -199,7 +202,8 @@ sealed class UIMessagePart {
         val isPending: Boolean get() = !isExecuted && approvalState is ToolApprovalState.Pending
 
         /** Whether generation can resume and handle this tool immediately */
-        val canResumeExecution: Boolean get() = !isExecuted && approvalState.canResumeToolExecution()
+        val canResumeExecution: Boolean
+            get() = streamingInputChars == null && !isExecuted && approvalState.canResumeToolExecution()
 
         /** Parse input string as JsonElement */
         fun inputAsJson(): JsonElement = runCatching {
@@ -216,6 +220,8 @@ sealed class UIMessagePart {
                 metadata = if (other.metadata != null) other.metadata else metadata,
                 startedAt = startedAt,
                 finishedAt = finishedAt,
+                streamingInputChars = other.streamingInputChars ?: streamingInputChars,
+                streamingInputOrder = maxOf(streamingInputOrder, other.streamingInputOrder),
             )
         }
     }

@@ -30,18 +30,14 @@ import java.io.File
 import kotlin.uuid.Uuid
 
 private const val TAG = "ChatToolFactory"
-private const val MAX_TOOL_OUTPUT_CHARS = 32 * 1024
+internal const val MAX_TOOL_OUTPUT_CHARS = 32 * 1024
 private const val TOOL_OUTPUT_PREVIEW_CHARS = 4 * 1024
 
 // 搜索结果的体积由用户设置的结果数决定，且结果列表 UI 与引用跳转都依赖完整的 JSON 结构，不参与截断
-private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = SettingsAgentToolNames.ALL + setOf(
+private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = SettingsAgentToolNames.ALL + MemoryToolNames.WRITES + setOf(
     "search_web",
-    "memory_read",
-    "memory_list",
-    "memory_search",
-    "memory_write",
-    "memory_edit",
-    "memory_delete",
+    MemoryToolNames.READ,
+    MemoryToolNames.LIST,
     READ_HISTORY_MESSAGE_TOOL_NAME,
     CONVERSATION_READ_TOOL_NAME,
     WORKSPACE_PRESENT_FILE_TOOL_NAME,
@@ -53,6 +49,15 @@ internal fun shouldUseExternalWebSearch(assistant: Assistant, model: Model): Boo
 
 class InvalidMcpServerNamesException(val names: List<String>) :
     IllegalStateException("Invalid MCP server names: ${names.joinToString(", ")}")
+
+internal fun validateMcpToolNames(names: List<String>) {
+    val seen = mutableSetOf<String>()
+    for (name in names) {
+        check(seen.add(name)) {
+            "Duplicate MCP tool '${name.take(160)}'. Rename one MCP server or disable the duplicate tool, then retry."
+        }
+    }
+}
 
 /** Creates the complete tool set for one generation run, including approval resumption. */
 class ChatToolFactory(
@@ -110,10 +115,12 @@ class ChatToolFactory(
             if (invalidNames.isNotEmpty()) {
                 throw InvalidMcpServerNamesException(invalidNames)
             }
-            mcpTools.forEach { (serverId, serverName, tool) ->
+            val mcpNames = mcpTools.map { (_, serverName, tool) -> "mcp__${serverName}__${tool.name}" }
+            validateMcpToolNames(mcpNames)
+            mcpTools.forEachIndexed { index, (serverId, _, tool) ->
                 add(
                     Tool(
-                        name = "mcp__${serverName}__${tool.name}",
+                        name = mcpNames[index],
                         description = tool.description ?: "",
                         parameters = { tool.inputSchema },
                         needsApproval = { tool.needsApproval },

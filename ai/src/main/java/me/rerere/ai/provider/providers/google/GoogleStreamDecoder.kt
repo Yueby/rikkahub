@@ -30,6 +30,7 @@ internal class GoogleStreamDecoder(
     private val model: String,
 ) : StreamChunkDecoder {
     private val streamState = GoogleStreamState()
+    private val functionCalls = GoogleFunctionCalls(responseId)
     private var finishReason: String? = null
     private var finished = false
     private var toolSequence = 0
@@ -60,7 +61,7 @@ internal class GoogleStreamDecoder(
     private fun finish(): List<StreamChunk> {
         if (finished) return emptyList()
         finished = true
-        return streamState.finish(finishReason, responseId, model)
+        return streamState.finish(finishReason, responseId, model, functionCalls.completedIds())
     }
 
     private fun parseMessage(content: JsonObject, groundingMetadata: JsonObject?): UIMessage = UIMessage(
@@ -83,18 +84,8 @@ internal class GoogleStreamDecoder(
                 }
             }
 
-            part.containsKey("functionCall") -> {
-                val functionCall = part["functionCall"]!!.jsonObject
-                val toolCallId = functionCall["id"]?.jsonPrimitive?.contentOrNull
-                    ?: "$responseId:tool-${++toolSequence}"
-                UIMessagePart.Tool(
-                    toolCallId = toolCallId,
-                    toolName = functionCall["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                    input = functionCall["args"]?.let(json::encodeToString) ?: "",
-                    output = emptyList(),
-                    metadata = thoughtMetadata,
-                )
-            }
+            part.containsKey("functionCall") ->
+                functionCalls.append(part.getValue("functionCall").jsonObject, thoughtMetadata)
 
             part.containsKey("toolCall") -> {
                 val toolCall = part["toolCall"]!!.jsonObject
@@ -192,7 +183,6 @@ internal class GoogleStreamDecoder(
                         part.text.isNotEmpty() -> {
                             addAll(closeReasoning())
                             addAll(closeImage())
-                            addAll(closeTools())
                             if (part.metadata.hasGoogleThoughtSignature || textMetadata.hasGoogleThoughtSignature) {
                                 addAll(closeText())
                             }
@@ -213,7 +203,6 @@ internal class GoogleStreamDecoder(
                         part.metadata.hasGoogleThoughtSignature) {
                         addAll(closeText())
                         addAll(closeImage())
-                        addAll(closeTools())
                         if (part.metadata.hasGoogleThoughtSignature || reasoningMetadata.hasGoogleThoughtSignature) {
                             addAll(closeReasoning())
                         }
@@ -229,35 +218,27 @@ internal class GoogleStreamDecoder(
                         addAll(closeReasoning())
                         addAll(closeImage())
                         val id = part.toolCallId.ifBlank { nextId(responseId, "tool") }
+                        val previous = openToolMetadata[id]
                         if (id !in openToolMetadata) {
                             openToolMetadata[id] = part.metadata
                             add(StreamChunk.ToolCallStart(id, part.toolName, part.metadata))
-                            if (part.input.isNotEmpty()) {
-                                add(StreamChunk.ToolCallDelta(id, inputDelta = part.input))
-                            }
-                        } else {
-                            val previous = openToolMetadata[id]
-                            val incoming = part.metadata?.filterKeys {
-                                it != GOOGLE_RESPONSE_ID && it != GOOGLE_PART_INDEX
-                            }
-                            val merged = if (!incoming.isNullOrEmpty()) {
-                                val updated = JsonObject(previous.orEmpty() + incoming)
-                                updated.takeIf { it != previous }?.also { openToolMetadata[id] = it }
-                            } else {
-                                null
-                            }
-                            if (part.input.isNotEmpty() || merged != null) {
-                                add(StreamChunk.ToolCallDelta(id, inputDelta = part.input, metadata = merged))
-                            }
+                        }
+                        val merged = part.metadata?.get("thoughtSignature")?.let { signature ->
+                            previous?.let { JsonObject(it + ("thoughtSignature" to signature)) }
+                        }?.takeIf { it != previous }?.also { openToolMetadata[id] = it }
+                        if (part.input.isNotEmpty() || merged != null || part.streamingInputChars != null) {
+                            add(StreamChunk.ToolCallDelta(
+                                id = id,
+                                inputDelta = part.input,
+                                metadata = merged,
+                                inputChars = part.streamingInputChars,
+                            ))
                         }
                     }
                     is UIMessagePart.ServerTool -> {
                         addAll(closeText())
                         addAll(closeReasoning())
                         addAll(closeImage())
-                        addAll(
-                            closeTools()
-                        )
                         if (part.status == ServerToolStatus.IN_PROGRESS) {
                             add(
                                 StreamChunk.ServerToolStart(
@@ -282,7 +263,6 @@ internal class GoogleStreamDecoder(
                     is UIMessagePart.Image -> {
                         addAll(closeText())
                         addAll(closeReasoning())
-                        addAll(closeTools())
                         if (imageCount > 1 && emittedImages > 0) addAll(closeImage())
                         val id = imageId ?: nextId(responseId, "image").also {
                             imageId = it
@@ -305,11 +285,16 @@ internal class GoogleStreamDecoder(
             if (message.annotations.isNotEmpty()) add(StreamChunk.Annotations(message.annotations))
         }
 
-        fun finish(reason: String?, responseId: String, model: String): List<StreamChunk> = buildList {
+        fun finish(
+            reason: String?,
+            responseId: String,
+            model: String,
+            readyTools: List<String>,
+        ): List<StreamChunk> = buildList {
             addAll(closeText())
             addAll(closeReasoning())
             addAll(closeImage())
-            addAll(closeTools())
+            if (reason == null || reason == "STOP") readyTools.forEach { add(StreamChunk.ToolCallEnd(it)) }
             add(StreamChunk.Finish(reason, responseId, model))
         }
 
@@ -335,7 +320,6 @@ internal class GoogleStreamDecoder(
                     addAll(closeText())
                     addAll(closeReasoning())
                     addAll(closeImage())
-                    addAll(closeTools())
                     val id = nextId(responseId, "text")
                     textId = id
                     textMetadata = metadata
@@ -359,9 +343,6 @@ internal class GoogleStreamDecoder(
             imageMetadata = null
             listOf(StreamChunk.ImageEnd(it))
         }.orEmpty()
-        private fun closeTools() = openToolMetadata.keys.toList().map { StreamChunk.ToolCallEnd(it) }.also {
-            openToolMetadata.clear()
-        }
         private fun nextId(responseId: String, kind: String): String =
             "$responseId:$kind-${++sequence}"
     }

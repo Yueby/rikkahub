@@ -20,6 +20,7 @@ import me.rerere.ai.util.parseErrorDetail
 
 internal class ClaudeStreamDecoder : StreamChunkDecoder {
     private val blocks = mutableMapOf<Int, ClaudeStreamBlock>()
+    private val stoppedTools = mutableListOf<String>()
     private var responseId: String? = null
     private var responseModel: String? = null
     private var finishReason: String? = null
@@ -144,7 +145,8 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
 
             if (event.event == "content_block_stop" && index != null) {
                 val block = blocks.remove(index) ?: error("Unknown content block index: $index")
-                endBlock(block)?.let(::add)
+                // 被 max_tokens 截断时也会先收到 content_block_stop，等待 message_delta 确认。
+                if (block.kind == "tool_use") stoppedTools.add(block.id) else endBlock(block)?.let(::add)
             }
         }
 
@@ -163,6 +165,9 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
         return buildList {
             blocks.values.mapNotNull(::endBlock).forEach(::add)
             blocks.clear()
+            if (finishReason == null || finishReason == "tool_use" || finishReason == "end_turn") {
+                stoppedTools.forEach { add(StreamChunk.ToolCallEnd(it)) }
+            }
             add(StreamChunk.Finish(finishReason, responseId, responseModel))
         }
     }
@@ -170,7 +175,6 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
     private fun endBlock(block: ClaudeStreamBlock): StreamChunk? = when (block.kind) {
         "text" -> StreamChunk.TextEnd(block.id)
         "thinking", "redacted_thinking" -> StreamChunk.ReasoningEnd(block.id, block.metadata)
-        "tool_use" -> StreamChunk.ToolCallEnd(block.id)
         else -> if (block.kind.isClaudeServerToolUseType()) {
             StreamChunk.ServerToolInputEnd(block.id)
         } else {

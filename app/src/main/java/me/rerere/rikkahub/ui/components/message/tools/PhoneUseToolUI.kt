@@ -28,6 +28,8 @@ object PhoneUseToolUI : ToolUIRenderer {
 
     override val toolName: String = PHONE_USE_TOOL_NAME
 
+    override val genericTitleRes: Int = R.string.assistant_page_local_tools_phone_use_title
+
     override fun icon(context: ToolUIContext): ImageVector =
         when (context.arguments.getStringContent("action")) {
             "observe" -> HugeIcons.View

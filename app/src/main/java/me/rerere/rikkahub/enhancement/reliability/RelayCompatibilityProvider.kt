@@ -60,8 +60,8 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
         var status: String? = null
         try {
             for (attempt in 0..retrySuffixes.size) {
-                record(params, outbound)
-                val result = delegate.generateText(providerSetting, outbound, params)
+                val requestParams = record(params, outbound)
+                val result = delegate.generateText(providerSetting, outbound, requestParams)
                 val message = result.message
                 if (message.hasVisibleReply()) return result
                 if (!result.finishReason.allowsReasoningPromotion()) return result
@@ -89,46 +89,49 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
     ): Flow<StreamChunk> {
         val base = prepareMessages(messages)
         if (!setting.enableProxyReplyFix && !setting.enableAntiEmptyResponse) {
-            record(params, base)
-            return delegate.streamText(providerSetting, base, params)
+            return delegate.streamText(providerSetting, base, record(params, base))
         }
         return flow {
             var outbound = base
             var status: String? = null
             try {
                 for (attempt in 0..retrySuffixes.size) {
-                    record(params, outbound)
+                    val requestParams = record(params, outbound)
                     var finish: StreamChunk.Finish? = null
                     val text = StringBuilder()
                     val reasoning = StringBuilder()
                     val provisional = mutableListOf<StreamChunk>()
-                    var qualified = false
-                    var hasToolOrImage = false
-                    delegate.streamText(providerSetting, outbound, params).collect { chunk ->
+                    var live = false
+                    var hasValidContent = false
+                    delegate.streamText(providerSetting, outbound, requestParams).collect { chunk ->
                         if (chunk is StreamChunk.Finish) {
                             finish = chunk
                             return@collect
                         }
-                        if (qualified) {
+                        when (chunk) {
+                            is StreamChunk.TextDelta -> if (!hasValidContent) {
+                                text.append(chunk.text)
+                                val prefix = text.toString().trimStart()
+                                hasValidContent = !"response:".startsWith(prefix, ignoreCase = true) &&
+                                    prefix.hasResponseText()
+                            }
+                            is StreamChunk.ReasoningDelta -> {
+                                if (setting.enableProxyReplyFix && !hasValidContent) reasoning.append(chunk.text)
+                            }
+                            is StreamChunk.ToolCallEnd, is StreamChunk.ToolCallOutput,
+                            is StreamChunk.ServerToolStart, is StreamChunk.ServerToolEnd,
+                            is StreamChunk.ImageDelta, is StreamChunk.ImageSnapshot -> hasValidContent = true
+                            else -> Unit
+                        }
+                        if (live) {
                             emit(chunk)
                             return@collect
                         }
-                        when (chunk) {
-                            is StreamChunk.TextDelta -> text.append(chunk.text)
-                            is StreamChunk.ReasoningDelta -> {
-                                if (setting.enableProxyReplyFix) reasoning.append(chunk.text)
-                            }
-                            is StreamChunk.ToolCallStart, is StreamChunk.ToolCallDelta,
-                            is StreamChunk.ToolCallEnd, is StreamChunk.ToolCallOutput,
-                            is StreamChunk.ServerToolStart, is StreamChunk.ServerToolEnd,
-                            is StreamChunk.ImageDelta, is StreamChunk.ImageSnapshot -> hasToolOrImage = true
-                            else -> Unit
-                        }
                         provisional.add(chunk)
-                        val prefix = text.toString().trimStart()
-                        val couldBePartialMarker = "response:".startsWith(prefix, ignoreCase = true)
-                        if (hasToolOrImage || (!couldBePartialMarker && prefix.hasResponseText())) {
-                            qualified = true
+                        val toolProgress = chunk is StreamChunk.ToolCallStart || chunk is StreamChunk.ToolCallDelta
+                        if (toolProgress || hasValidContent) {
+                            live = true
+                            val prefix = text.toString().trimStart()
                             val bareMarker = responseMarker.containsMatchIn(prefix) && !prefix.hasResponseText()
                             for (pending in provisional) {
                                 if (!bareMarker || !pending.isTextChunk()) emit(pending)
@@ -136,7 +139,7 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
                             provisional.clear()
                         }
                     }
-                    val empty = !qualified && !text.toString().hasResponseText()
+                    val empty = !hasValidContent && !text.toString().hasResponseText()
                     val completed = finish?.finishReason.allowsReasoningPromotion()
                     val promote = empty && completed && setting.enableProxyReplyFix && allowReasoningPromotion &&
                         reasoning.isNotBlank()
@@ -154,6 +157,7 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
                         finish?.let { emit(it) }
                         break
                     }
+                    if (live) emit(StreamChunk.ResetAttempt)
                     outbound = next
                     status = showRetry(attempt)
                 }
@@ -163,7 +167,7 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
         }
     }
 
-    private fun record(params: TextGenerationParams, messages: List<UIMessage>) {
+    private fun record(params: TextGenerationParams, messages: List<UIMessage>): TextGenerationParams {
         if (setting.enablePromptCacheDiagnostics && diagnosticsEnabled()) {
             val rawToolsSpec = buildString {
                 params.tools.forEach { tool ->
@@ -178,15 +182,17 @@ private class RelayCompatibilityProvider<T : ProviderSetting>(
                         append("builtin:").append(builtIn).append('\n')
                     }
             }
-            PromptDebugCache.record(
+            val report = PromptDebugCache.record(
                 conversationId = conversationId.toString(),
                 modelId = params.model.modelId,
                 messages = messages,
                 expectedGeneration = diagnosticsGeneration,
                 enabled = diagnosticsEnabled,
                 toolsFingerprint = if (rawToolsSpec.isEmpty()) "" else sha256Hex(rawToolsSpec),
-            )
+            ) ?: return params
+            return params.copy(onToolDeclarations = report)
         }
+        return params
     }
 
     private fun prepareMessages(messages: List<UIMessage>): List<UIMessage> {

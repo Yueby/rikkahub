@@ -45,7 +45,9 @@ import me.rerere.ai.provider.runQuotaQuery
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.google.vertex.ServiceAccountTokenProvider
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
+import me.rerere.ai.provider.reportToolDeclarations
 import me.rerere.ai.provider.stream.SseEvent
+import me.rerere.ai.provider.stream.ToolArgumentStreaming
 import me.rerere.ai.registry.ModelRegistry
 import me.rerere.ai.ui.GoogleThoughtMetadata
 import me.rerere.ai.ui.ServerToolMetadata
@@ -87,6 +89,7 @@ import kotlin.uuid.Uuid
 private const val TAG = "GoogleProvider"
 
 class GoogleProvider(private val client: OkHttpClient, context: Context? = null) : Provider<ProviderSetting.Google> {
+    private val argumentStreaming = ToolArgumentStreaming(GENERATE_STREAM_FIELD)
     private val keyRoulette = if (context != null) KeyRoulette.lru(context) else KeyRoulette.default()
     private val serviceAccountTokenProvider by lazy {
         ServiceAccountTokenProvider(client)
@@ -270,16 +273,19 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
     ): Flow<StreamChunk> = if (providerSetting.usesInteractionsApi()) {
         interactionsAPI.streamText(providerSetting, messages, params)
     } else {
-        streamGenerateContent(providerSetting, messages, params)
+        argumentStreaming.stream(
+            endpoint = "${providerSetting.baseUrl}:${providerSetting.vertexAI}:${params.model.modelId}",
+            body = { buildCompletionRequestBody(messages, params) },
+            enable = { it.withGenerateContentStreaming(params.model) },
+            request = { streamGenerateContent(providerSetting, it, params) },
+        )
     }
 
     private fun streamGenerateContent(
         providerSetting: ProviderSetting.Google,
-        messages: List<UIMessage>,
+        requestBody: JsonObject,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = callbackFlow {
-        val requestBody = buildCompletionRequestBody(messages, params)
-
         val url = buildUrl(
             providerSetting = providerSetting,
             path = if (providerSetting.vertexAI) {
@@ -518,6 +524,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             })
         }
     }.mergeCustomBody(params.customBody)
+        .also { params.reportToolDeclarations(it) }
 
     private fun commonRoleToGoogleRole(role: MessageRole): String {
         return when (role) {

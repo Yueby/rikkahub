@@ -60,6 +60,8 @@ class StreamChunkHandler(private val model: Model? = null) {
     private val reasoningPartIndexes = mutableMapOf<String, Int>()
     private val imagePartIndexes = mutableMapOf<String, Int>()
     private val serverToolInputBuffers = mutableMapOf<String, StringBuilder>()
+    private var toolInputOrder = 0L
+    private var initialMessage: UIMessage? = null
 
     /**
      * 将一个 [chunk] 合并进消息列表末尾的助手消息，并返回新的消息列表。
@@ -74,12 +76,14 @@ class StreamChunkHandler(private val model: Model? = null) {
         } else {
             messages
         }
+        if (initialMessage == null) initialMessage = targetMessages.last()
         val updatedMessage = append(targetMessages.last(), chunk)
         return targetMessages.dropLast(1) + updatedMessage
     }
 
     private fun append(message: UIMessage, chunk: StreamChunk): UIMessage = with(message) {
         when (chunk) {
+            StreamChunk.ResetAttempt -> checkNotNull(initialMessage).also { reset() }
             is StreamChunk.TextStart -> {
                 if (chunk.id in textPartIndexes) {
                     this
@@ -171,27 +175,47 @@ class StreamChunkHandler(private val model: Model? = null) {
                         toolName = chunk.toolName,
                         input = "",
                         metadata = chunk.metadata,
+                        streamingInputChars = 0,
+                        streamingInputOrder = ++toolInputOrder,
                     ))
                 }
             }
 
             is StreamChunk.ToolCallDelta -> copy(parts = parts.map { part ->
                 // 工具调用可以并行生成，通过 toolCallId 而不是 part 位置识别目标。
-                if (part is UIMessagePart.Tool && part.toolCallId == chunk.id) {
+                if (part is UIMessagePart.Tool && part.toolCallId == chunk.id && part.streamingInputChars != null) {
+                    // 结构化参数可能只上报字符数；仅补签名的事件不能抢占正在生成的调用。
+                    val hasInput = chunk.inputDelta.isNotEmpty() ||
+                        (chunk.inputChars != null && chunk.inputChars > part.streamingInputChars)
                     part.copy(
                         toolName = part.toolName + chunk.toolNameDelta,
                         input = part.input + chunk.inputDelta,
                         metadata = chunk.metadata ?: part.metadata,
+                        streamingInputChars = chunk.inputChars
+                            ?: (part.input.length + chunk.inputDelta.length).coerceAtLeast(part.streamingInputChars),
+                        streamingInputOrder = if (hasInput) ++toolInputOrder else part.streamingInputOrder,
                     )
                 } else {
                     part
                 }
             })
 
-            is StreamChunk.ToolCallEnd -> this
+            is StreamChunk.ToolCallEnd -> copy(parts = parts.map { part ->
+                if (part is UIMessagePart.Tool && part.toolCallId == chunk.id &&
+                    part.streamingInputChars != null && part.toolName.isNotBlank()
+                ) {
+                    part.copy(streamingInputChars = null, streamingInputOrder = 0L)
+                } else {
+                    part
+                }
+            })
             is StreamChunk.ToolCallOutput -> copy(parts = parts.map { part ->
                 if (part is UIMessagePart.Tool && part.toolCallId == chunk.id) {
-                    part.copy(output = listOf(UIMessagePart.Text(chunk.output)))
+                    part.copy(
+                        output = listOf(UIMessagePart.Text(chunk.output)),
+                        streamingInputChars = null,
+                        streamingInputOrder = 0L,
+                    )
                 } else {
                     part
                 }
@@ -315,16 +339,19 @@ class StreamChunkHandler(private val model: Model? = null) {
             is StreamChunk.ImageEnd -> this.also { imagePartIndexes.remove(chunk.id) }
             is StreamChunk.Annotations -> copy(annotations = (annotations + chunk.annotations).distinct())
             is StreamChunk.Usage -> copy(usage = usage.merge(chunk.usage))
-            is StreamChunk.Finish -> copy(
+            is StreamChunk.Finish -> withoutStreamingTools().copy(
                 finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-            ).finishReasoning().also {
-                // Finish 同时结束尚未显式结束的 reasoning，并释放本次响应流的索引状态。
-                textPartIndexes.clear()
-                reasoningPartIndexes.clear()
-                imagePartIndexes.clear()
-                serverToolInputBuffers.clear()
-            }
+            ).finishReasoning().also { reset() }
         }
+    }
+
+    private fun reset() {
+        initialMessage = null
+        textPartIndexes.clear()
+        reasoningPartIndexes.clear()
+        imagePartIndexes.clear()
+        serverToolInputBuffers.clear()
+        toolInputOrder = 0L
     }
 
     private fun UIMessage.updateServerTool(

@@ -1,14 +1,17 @@
 package me.rerere.ai.agent
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -20,6 +23,8 @@ import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
+import me.rerere.ai.provider.providers.openai.ResponseApiStreamDecoder
+import me.rerere.ai.provider.stream.SseEvent
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
@@ -31,6 +36,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.net.SocketTimeoutException
 
 class AgentLoopTest {
     private val model = Model(modelId = "test-model")
@@ -65,6 +71,58 @@ class AgentLoopTest {
                 if (index >= newPartsFrom && part is UIMessagePart.Text) part.copy(text = part.text + "!") else part
             }
         )
+    }
+
+    @Test
+    fun `unfinished calls are not approved executed or resumed even with a complete JSON prefix`() = runTest {
+        var runs = 0
+        val tools = listOf(tool("search") {
+            runs++
+            ok()
+        }, tool("approval", needsApproval = true))
+        provider.stream {
+            emit(StreamChunk.ToolCallStart("blank", "search"))
+            emit(StreamChunk.ToolCallStart("partial", "approval"))
+            emit(StreamChunk.ToolCallDelta("partial", inputDelta = "{}"))
+        }
+        val events = runToEnd(request(tools = tools))
+        assertTrue(events.finished().message.getTools().isEmpty())
+        val preview = events.filterIsInstance<AgentEvent.MessageUpdated>().last { it.message.getTools().size == 2 }
+        assertTrue(preview.message.getTools().none { it.canResumeExecution })
+
+        provider.stream { text("continued") }
+        val resumed = runToEnd(request(messages = listOf(UIMessage.user("go"), preview.message), tools = tools))
+        assertTrue(provider.requests.last().messages.last().getTools().isEmpty())
+        assertEquals(AgentFinishReason.Completed, resumed.finished().reason)
+        assertEquals(0, runs)
+    }
+
+    @Test
+    fun `responses terminal output prevents local execution without intermediate argument events`() = runTest {
+        var runs = 0
+        val search = tool("search") {
+            runs++
+            ok()
+        }
+        provider.stream {
+            val decoder = ResponseApiStreamDecoder()
+            val start = """{"type":"response.output_item.added","item":{
+                "type":"function_call","id":"fc","call_id":"c","name":"search","arguments":""}}"""
+            val end = """{"type":"response.completed","response":{"status":"completed","output":[
+                {"type":"function_call","id":"fc","call_id":"c","name":"search","arguments":"{\"q\":\"kotlin\"}"},
+                {"type":"function_call_output","id":"out","call_id":"c","output":"server result"}]}}"""
+            for (data in listOf(start, end)) {
+                decoder.accept(SseEvent(data = data)).chunks.forEach { emit(it) }
+            }
+        }
+
+        val finished = runToEnd(request(tools = listOf(search), maxSteps = 1)).finished()
+        assertEquals(0, runs)
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+        val result = finished.message.getTools().single()
+        assertEquals("c", result.toolCallId)
+        assertEquals("""{"q":"kotlin"}""", result.input)
+        assertEquals("server result", result.outputText())
     }
 
     @Test
@@ -127,14 +185,15 @@ class AgentLoopTest {
                 executed += "write"
                 ok()
             },
-            tool("read") {
+            tool("read", parallelRead = true) {
                 executed += "read"
                 ok()
             },
         )
         provider.stream {
-            toolCall("call-1", "write")
             toolCall("call-2", "read")
+            toolCall("call-3", "read")
+            toolCall("call-1", "write")
             finish()
         }
 
@@ -143,6 +202,7 @@ class AgentLoopTest {
         assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-1")), finished.reason)
         assertEquals(ToolApprovalState.Pending, finished.message.tool("call-1").approvalState)
         assertEquals(ToolApprovalState.Auto, finished.message.tool("call-2").approvalState)
+        assertTrue(finished.message.getTools().all { it.startedAt == null })
         assertTrue(executed.isEmpty())
         assertEquals(1, provider.requests.size)
     }
@@ -262,10 +322,122 @@ class AgentLoopTest {
     }
 
     @Test
-    fun `tool failures are reported to the model and the run continues`() = runTest {
-        val tools = listOf(tool("broken") { throw IllegalStateException("disk full") })
+    fun `parallel reads refill three slots and preserve call order across serial barriers`() = runTest {
+        val trace = mutableListOf<String>()
+        val read = tool("read", parallelRead = true) { args ->
+            val id = args.jsonObject.getValue("id").jsonPrimitive.content
+            trace += "start$id"
+            delay(if (id == "1") 100L else 10L)
+            trace += "end$id"
+            listOf(UIMessagePart.Text(id))
+        }
+        val write = tool("write") {
+            trace += "write"
+            delay(10)
+            trace += "written"
+            ok()
+        }
+        fun call(id: Int, state: ToolApprovalState = ToolApprovalState.Auto) =
+            UIMessagePart.Tool("call-$id", "read", """{"id":$id}""", approvalState = state)
+        val message = assistant(
+            call(1),
+            call(2),
+            call(3),
+            call(4),
+            UIMessagePart.Tool("write", "write", "{}"),
+            call(5),
+            call(6, ToolApprovalState.Approved),
+            call(7),
+        )
+        provider.stream { finish() }
+
+        val events = runToEnd(request(messages = listOf(message), tools = listOf(read, write)))
+
+        assertEquals(
+            listOf(
+                "start1", "start2", "start3", "end2", "end3", "start4", "end4", "end1",
+                "write", "written", "start5", "end5", "start6", "end6", "start7", "end7",
+            ),
+            trace,
+        )
+        val results = provider.requests.single().messages.last().getTools()
+        assertEquals(message.getTools().map { it.toolCallId }, results.map { it.toolCallId })
+        assertEquals(listOf("1", "2", "3", "4", "ok", "5", "6", "7"), results.map { it.outputText() })
+        assertTrue(results.all { it.startedAt != null && it.finishedAt != null })
+        assertEquals(AgentFinishReason.Completed, events.finished().reason)
+    }
+
+    @Test
+    fun `stopping parallel reads keeps later results and cancels unfinished reads`() = runTest {
+        var cancelled = false
+        val slow = tool("slow", parallelRead = true) {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
         provider.stream {
-            toolCall("call-1", "broken")
+            toolCall("first", "slow")
+            toolCall("second", "fast")
+            finish()
+        }
+        val tools = listOf(slow, tool("fast", parallelRead = true))
+        val completed = CompletableDeferred<UIMessage>()
+        val job = launch {
+            runAgent(request(tools = tools), hooks).collect { event ->
+                if (event is AgentEvent.MessageUpdated && event.message.getTools().any { it.isExecuted }) {
+                    completed.complete(event.message)
+                }
+            }
+        }
+        val message = completed.await()
+        job.cancelAndJoin()
+
+        assertTrue(cancelled)
+        assertNotNull(message.tool("first").startedAt)
+        assertNull(message.tool("first").finishedAt)
+        assertFalse(message.tool("first").isExecuted)
+        assertEquals("ok", message.tool("second").outputText())
+        assertNotNull(message.tool("second").finishedAt)
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test
+    fun `cancellation from a parallel tool propagates and stops its siblings`() = runTest {
+        var cancelled = false
+        val tools = listOf(
+            tool("slow", parallelRead = true) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            },
+            tool("stop", parallelRead = true) { throw CancellationException("stop") },
+        )
+        provider.stream {
+            toolCall("first", "slow")
+            toolCall("second", "stop")
+            finish()
+        }
+
+        val error = runCatching { runToEnd(request(tools = tools)) }.exceptionOrNull()
+
+        assertTrue(error is CancellationException)
+        assertTrue(cancelled)
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test
+    fun `tool failures are reported to the model and the run continues`() = runTest {
+        val tools = listOf(
+            tool("broken", parallelRead = true) { args -> throw IllegalStateException("disk full $args") },
+            tool("read", parallelRead = true),
+        )
+        provider.stream {
+            toolCall("call-1", "broken", """{"token":"secret"}""")
+            toolCall("call-2", "read")
             finish()
         }
         provider.stream {
@@ -276,9 +448,31 @@ class AgentLoopTest {
         val finished = runToEnd(request(tools = tools)).finished()
 
         val output = finished.message.tool("call-1").outputText()
-        assertTrue(output.contains("IllegalStateException"))
-        assertTrue(output.contains("disk full"))
+        assertToolError(output, "tool_execution_failed")
+        assertFalse(output.contains("IllegalStateException"))
+        assertFalse(output.contains("disk full"))
+        assertEquals("ok", finished.message.tool("call-2").outputText())
         assertEquals(AgentFinishReason.Completed, finished.reason)
+    }
+
+    @Test
+    fun `timed out writes are reported without leaking details or replaying`() = runTest {
+        var writes = 0
+        val write = tool("write") {
+            writes++
+            throw SocketTimeoutException("secret")
+        }
+        provider.stream {
+            toolCall("write-once", "write")
+            finish()
+        }
+        provider.stream {
+            text("checking")
+            finish()
+        }
+        val result = runToEnd(request(tools = listOf(write), retry = RetryPolicy.NETWORK)).finished()
+        assertEquals(1, writes)
+        assertToolError(result.message.tool("write-once").outputText(), "tool_timeout")
     }
 
     @Test
@@ -289,7 +483,7 @@ class AgentLoopTest {
             ok()
         })
         provider.stream {
-            toolCall("call-1", "search", "{bad")
+            toolCall("call-1", "search", """{"token":"secret"""")
             toolCall("call-2", "missing")
             finish()
         }
@@ -300,8 +494,8 @@ class AgentLoopTest {
 
         val message = runToEnd(request(tools = tools)).finished().message
 
-        assertTrue(message.tool("call-1").outputText().contains("Invalid tool arguments JSON for search"))
-        assertTrue(message.tool("call-2").outputText().contains("Tool missing not found"))
+        assertToolError(message.tool("call-1").outputText(), "invalid_arguments")
+        assertToolError(message.tool("call-2").outputText(), "tool_not_found")
         assertFalse(executed)
     }
 
@@ -702,8 +896,24 @@ private suspend fun FlowCollector<StreamChunk>.finish() {
 private fun tool(
     name: String,
     needsApproval: Boolean = false,
+    parallelRead: Boolean = false,
     execute: suspend (JsonElement) -> List<UIMessagePart> = { ok() },
-) = Tool(name = name, description = name, needsApproval = { needsApproval }, execute = execute)
+) = Tool(
+    name = name,
+    description = name,
+    needsApproval = { needsApproval },
+    parallelRead = parallelRead,
+    execute = execute,
+)
+
+private fun assertToolError(output: String, code: String) {
+    val result = Json.parseToJsonElement(output).jsonObject
+    assertEquals(setOf("error", "code"), result.keys)
+    assertEquals(code, result.getValue("code").jsonPrimitive.content)
+    val error = result.getValue("error").jsonPrimitive
+    assertTrue(error.isString && error.content.isNotBlank() && error.content.length < 160)
+    assertFalse(output.contains("secret"))
+}
 
 private fun ok() = listOf(UIMessagePart.Text("ok"))
 

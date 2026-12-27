@@ -78,6 +78,7 @@ import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.GridView
 import me.rerere.hugeicons.stroke.Internet
 import me.rerere.hugeicons.stroke.Layers01
+import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.SlidersHorizontal
 import me.rerere.hugeicons.stroke.Sparkles
@@ -86,6 +87,7 @@ import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
@@ -102,6 +104,7 @@ object SettingsAgentToolUI {
         SettingsGetToolUI,
         ExtensionGetToolUI,
         SkillGetToolUI,
+        SettingsEditToolUI,
         SettingsPatchToolUI,
         SettingsRollbackToolUI,
         AssistantDeleteToolUI,
@@ -109,7 +112,9 @@ object SettingsAgentToolUI {
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY, R.string.ex_agent_lorebook_upsert_entry),
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY, R.string.ex_agent_lorebook_toggle_entry),
         ExtensionUpsertToolUI,
+        ExtensionEditToolUI,
         ExtensionDeleteToolUI,
+        SkillEditToolUI,
         SkillWriteToolUI,
         SkillDeleteToolUI,
     )
@@ -119,6 +124,8 @@ object SettingsAgentToolUI {
 
 private object SettingsOverviewToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.SETTINGS_OVERVIEW
+
+    override val genericTitleRes: Int = R.string.ex_agent_read_overview
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.GridView
 
@@ -163,6 +170,8 @@ private object SettingsOverviewToolUI : ToolUIRenderer {
 private object SettingsSchemaToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.SETTINGS_SCHEMA
 
+    override val genericTitleRes: Int = R.string.ex_agent_query_schema
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Layers01
 
     @Composable
@@ -194,35 +203,94 @@ private object SettingsSchemaToolUI : ToolUIRenderer {
 private object SettingsGetToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.SETTINGS_GET
 
+    override val genericTitleRes: Int = R.string.ex_agent_read_settings
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Settings03
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val path = context.arguments.strField("path")?.takeIf { it.isNotBlank() }
-        return if (path != null) stringResource(R.string.ex_agent_read_settings_path, path) else stringResource(R.string.ex_agent_read_settings)
+        if (isStreamingIncompleteEditArgs(context)) {
+            return stringResource(R.string.ex_agent_read_settings)
+        }
+        val path = (context.content?.jsonObjectOrNull?.strField("editPath")
+            ?: context.content?.jsonObjectOrNull?.strField("path")
+            ?: context.arguments.strField("path"))
+            ?.takeIf { it.isNotBlank() }
+            ?: return stringResource(R.string.ex_agent_read_settings)
+        val settings = LocalSettings.current
+        val labels = rememberSettingsEditFieldLabels()
+        val resolved = remember(path, settings, labels) {
+            resolveSettingsEditTarget(path, settings, labels)
+        }
+        return stringResource(R.string.ex_agent_read_settings_path, resolved.displayLabel)
     }
 
-    override fun hasSummary(context: ToolUIContext): Boolean =
-        !context.arguments.strField("path").isNullOrBlank() || context.content.errorText() != null
+    override fun hasSummary(context: ToolUIContext): Boolean {
+        if (context.content.errorText() != null) return true
+        if (isStreamingIncompleteEditArgs(context)) return false
+        return !context.arguments.strField("path").isNullOrBlank() ||
+            !context.arguments.strField("query").isNullOrBlank() ||
+            context.content != null
+    }
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     override fun Summary(context: ToolUIContext) {
         val error = context.content.errorText()
         if (error != null) {
-            ToolErrorBanner(error)
+            ToolErrorBanner(redactFreeTextSecrets(error))
             return
         }
-        val path = context.arguments.strField("path")?.takeIf { it.isNotBlank() }
-        val total = context.content?.jsonObjectOrNull?.intField("total")
+        if (isStreamingIncompleteEditArgs(context)) return
+        val contentObj = context.content?.jsonObjectOrNull
+        val rawPath = (contentObj?.strField("editPath")
+            ?: contentObj?.strField("path")
+            ?: context.arguments.strField("path"))
+            ?.takeIf { it.isNotBlank() }
+        val settings = LocalSettings.current
+        val labels = rememberSettingsEditFieldLabels()
+        val resolved = remember(rawPath, settings, labels) {
+            rawPath?.let { resolveSettingsEditTarget(it, settings, labels) }
+        }
+        val query = context.arguments.strField("query")
+            ?.let(::redactFreeTextSecrets)
+            ?.takeIf { it.isNotBlank() }
+        val total = contentObj?.intField("total")
+        val matchCount = if (query != null && context.tool.isExecuted) {
+            countTextPageMatches(contentObj)
+        } else {
+            null
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (path != null) {
-                MonospaceChip(text = path)
+            if (resolved != null) {
+                if (resolved.isFriendly) {
+                    StatusPill(
+                        text = resolved.displayLabel,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                } else {
+                    MonospaceChip(text = resolved.stablePath)
+                }
             }
-            if (total != null) {
+            if (query != null) {
+                StatusPill(
+                    text = query,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    icon = HugeIcons.Search01,
+                )
+            }
+            if (matchCount != null) {
+                StatusPill(
+                    text = stringResource(R.string.ex_agent_match_count, matchCount),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            } else if (total != null) {
                 StatusPill(
                     text = stringResource(R.string.ex_agent_total_settings, total),
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -241,36 +309,75 @@ private object SettingsGetToolUI : ToolUIRenderer {
 private object ExtensionGetToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.EXTENSION_GET
 
+    override val genericTitleRes: Int = R.string.ex_agent_view_extension
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Code
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val id = context.arguments.strField("id")?.takeIf { it.isNotBlank() }
-        return if (id != null) stringResource(R.string.ex_agent_view_extension_id, id) else stringResource(R.string.ex_agent_view_extension)
+        if (isStreamingIncompleteEditArgs(context)) {
+            return stringResource(R.string.ex_agent_view_extension)
+        }
+        val target = extractExtensionGetTarget(context)
+        return if (target != null) {
+            stringResource(R.string.ex_agent_view_extension_id, target)
+        } else {
+            stringResource(R.string.ex_agent_view_extension)
+        }
     }
 
-    override fun hasSummary(context: ToolUIContext): Boolean =
-        !context.arguments.strField("id").isNullOrBlank() || context.content != null
+    override fun hasSummary(context: ToolUIContext): Boolean {
+        if (context.content.errorText() != null) return true
+        if (isStreamingIncompleteEditArgs(context)) return false
+        return extractExtensionGetTarget(context) != null ||
+            !context.arguments.strField("query").isNullOrBlank() ||
+            context.content != null
+    }
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     override fun Summary(context: ToolUIContext) {
         val error = context.content.errorText()
         if (error != null) {
-            ToolErrorBanner(error)
+            ToolErrorBanner(redactFreeTextSecrets(error))
             return
         }
-        val id = context.arguments.strField("id")?.takeIf { it.isNotBlank() }
-        val total = context.content?.jsonObjectOrNull?.intField("total")
+        if (isStreamingIncompleteEditArgs(context)) return
+        val contentObj = context.content?.jsonObjectOrNull
+        val target = extractExtensionGetTarget(context)
+        val query = context.arguments.strField("query")
+            ?.let(::redactFreeTextSecrets)
+            ?.takeIf { it.isNotBlank() }
+        val total = contentObj?.intField("total")
+        val matchCount = if (query != null && context.tool.isExecuted) {
+            countTextPageMatches(contentObj?.get("source")?.jsonObjectOrNull)
+        } else {
+            null
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (id != null) {
-                MonospaceChip(text = id)
+            if (target != null) {
+                MonospaceChip(text = target)
             } else if (total != null) {
                 StatusPill(
                     text = stringResource(R.string.ex_agent_total_extensions, total),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            if (query != null) {
+                StatusPill(
+                    text = query,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    icon = HugeIcons.Search01,
+                )
+            }
+            if (matchCount != null) {
+                StatusPill(
+                    text = stringResource(R.string.ex_agent_match_count, matchCount),
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -284,40 +391,93 @@ private object ExtensionGetToolUI : ToolUIRenderer {
     }
 }
 
+private fun extractExtensionGetTarget(context: ToolUIContext): String? =
+    (context.content?.jsonObjectOrNull?.strField("id")?.takeIf { it.isNotBlank() }
+        ?: context.arguments.strField("id")?.takeIf { it.isNotBlank() }
+        ?: context.arguments.strField("name")?.takeIf { it.isNotBlank() })
+        ?.let(::redactFreeTextSecrets)
+
 private object SkillGetToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.SKILL_GET
+
+    override val genericTitleRes: Int = R.string.ex_agent_view_skill
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Sparkles
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val name = context.arguments.strField("name")?.takeIf { it.isNotBlank() }
-        return if (name != null) stringResource(R.string.ex_agent_view_skill_name, name) else stringResource(R.string.ex_agent_view_skill)
+        if (isStreamingIncompleteEditArgs(context)) {
+            return stringResource(R.string.ex_agent_view_skill)
+        }
+        val contentObj = context.content?.jsonObjectOrNull
+        val name = (contentObj?.strField("name") ?: context.arguments.strField("name"))
+            ?.takeIf { it.isNotBlank() }
+        val relPath = (contentObj?.strField("relativePath") ?: context.arguments.strField("relativePath"))
+            ?.takeIf { it.isNotBlank() }
+        val target = formatSkillFileTarget(name, relPath)
+        return if (target != null) {
+            stringResource(R.string.ex_agent_view_skill_name, target)
+        } else {
+            stringResource(R.string.ex_agent_view_skill)
+        }
     }
 
-    override fun hasSummary(context: ToolUIContext): Boolean =
-        !context.arguments.strField("name").isNullOrBlank() || context.content != null
+    override fun hasSummary(context: ToolUIContext): Boolean {
+        if (context.content.errorText() != null) return true
+        if (isStreamingIncompleteEditArgs(context)) return false
+        return !context.arguments.strField("name").isNullOrBlank() ||
+            !context.arguments.strField("query").isNullOrBlank() ||
+            context.content != null
+    }
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     override fun Summary(context: ToolUIContext) {
         val error = context.content.errorText()
         if (error != null) {
-            ToolErrorBanner(error)
+            ToolErrorBanner(redactFreeTextSecrets(error))
             return
         }
-        val name = context.arguments.strField("name")?.takeIf { it.isNotBlank() }
-        val relPath = context.arguments.strField("relativePath")?.takeIf { it.isNotBlank() }
-        val total = context.content?.jsonObjectOrNull?.intField("total")
+        if (isStreamingIncompleteEditArgs(context)) return
+        val contentObj = context.content?.jsonObjectOrNull
+        val name = (contentObj?.strField("name") ?: context.arguments.strField("name"))
+            ?.takeIf { it.isNotBlank() }
+        val relPath = (contentObj?.strField("relativePath") ?: context.arguments.strField("relativePath"))
+            ?.takeIf { it.isNotBlank() }
+        val fileTarget = formatSkillFileTarget(name, relPath)
+        val query = context.arguments.strField("query")
+            ?.let(::redactFreeTextSecrets)
+            ?.takeIf { it.isNotBlank() }
+        val total = contentObj?.intField("total")
+        val matchCount = if (query != null && context.tool.isExecuted) {
+            countTextPageMatches(contentObj?.get("content")?.jsonObjectOrNull)
+        } else {
+            null
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (name != null) {
-                MonospaceChip(text = if (relPath != null) "$name / $relPath" else name)
+            if (fileTarget != null) {
+                MonospaceChip(text = fileTarget)
             } else if (total != null) {
                 StatusPill(
                     text = stringResource(R.string.ex_agent_total_skills, total),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            if (query != null) {
+                StatusPill(
+                    text = query,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    icon = HugeIcons.Search01,
+                )
+            }
+            if (matchCount != null) {
+                StatusPill(
+                    text = stringResource(R.string.ex_agent_match_count, matchCount),
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -335,6 +495,8 @@ private object SkillGetToolUI : ToolUIRenderer {
 
 private object SettingsPatchToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.SETTINGS_PATCH
+
+    override val genericTitleRes: Int = R.string.ex_agent_change_settings
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.SlidersHorizontal
 
@@ -382,10 +544,30 @@ private class LorebookToolUI(
     override val toolName: String,
     @StringRes private val titleRes: Int,
 ) : ToolUIRenderer {
+    override val genericTitleRes: Int = titleRes
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Layers01
 
     @Composable
-    override fun title(context: ToolUIContext): String = stringResource(titleRes)
+    override fun title(context: ToolUIContext): String {
+        val baseTitle = stringResource(titleRes)
+        if (toolName != SettingsAgentToolNames.LOREBOOK_SEARCH || isStreamingIncompleteEditArgs(context)) {
+            return baseTitle
+        }
+        val args = context.arguments.jsonObjectOrNull
+        val bookSelector = args?.strField("lorebook_id")?.trim()?.takeIf { it.isNotEmpty() }
+        val settings = LocalSettings.current
+        val bookLabel = remember(bookSelector, settings.lorebooks) {
+            bookSelector?.let { selector ->
+                runCatching { settings.lorebooks.resolveAgentLorebook(selector) }.getOrNull()
+                    ?.name?.redactedLorebookText()?.takeIf { it.isNotBlank() }
+                    ?: selector.redactedLorebookText()
+            }
+        }
+        val query = args?.strField("query")?.trim()?.takeIf { it.isNotEmpty() }?.redactedLorebookText()
+        val hint = listOfNotNull(bookLabel, query).joinToString(" · ")
+        return if (hint.isNotEmpty()) "$baseTitle · $hint" else baseTitle
+    }
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
 
@@ -402,6 +584,7 @@ private class LorebookToolUI(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LorebookToolBody(
     context: ToolUIContext,
@@ -410,7 +593,7 @@ private fun LorebookToolBody(
 ) {
     val error = context.content.errorText()
     if (error != null) {
-        ToolErrorBanner(error)
+        ToolErrorBanner(redactFreeTextSecrets(error))
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -439,8 +622,35 @@ private fun LorebookToolBody(
                     },
                 )
             } else {
+                val args = context.arguments.jsonObjectOrNull
+                val query = args?.strField("query")?.trim()?.takeIf { it.isNotEmpty() }?.redactedLorebookText()
+                val includeContent = args?.boolField("include_content") == true
                 val books = (result["lorebooks"] as? JsonArray).orEmpty()
-                val entries = (result["entries"] as? JsonArray).orEmpty()
+                val entriesArray = result["entries"] as? JsonArray
+                val entries = entriesArray.orEmpty()
+                val hitCount = countLorebookSearchMatches(entriesArray)
+                if (query != null || hitCount > 0) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (query != null) {
+                            StatusPill(
+                                text = query,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                icon = HugeIcons.Search01,
+                            )
+                        }
+                        if (hitCount > 0 || (includeContent && query != null)) {
+                            StatusPill(
+                                text = stringResource(R.string.ex_agent_match_count, hitCount),
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
                 LorebookToolLine(stringResource(R.string.ex_agent_lorebook_search_result, books.size, entries.size))
                 entries.take(maxItems).forEach { entry ->
                     val unnamed = stringResource(R.string.prompt_page_unnamed_entry)
@@ -458,13 +668,41 @@ private fun LorebookToolBody(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LorebookToolArguments(context: ToolUIContext, maxItems: Int) {
     val args = redactToolArguments(context.tool.toolName, context.arguments).jsonObjectOrNull ?: return
     val bookSelector = args.strField("lorebook_id")
     if (context.tool.toolName == SettingsAgentToolNames.LOREBOOK_SEARCH) {
-        bookSelector?.let { LorebookToolLine(it) }
-        args.strField("query")?.let { LorebookToolLine(it) }
+        val settings = LocalSettings.current
+        val bookLabel = bookSelector?.let { selector ->
+            runCatching { settings.lorebooks.resolveAgentLorebook(selector) }.getOrNull()
+                ?.name?.redactedLorebookText()?.takeIf { it.isNotBlank() }
+                ?: selector.redactedLorebookText()
+        }
+        val query = args.strField("query")?.trim()?.takeIf { it.isNotEmpty() }?.redactedLorebookText()
+        if (bookLabel != null || query != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                bookLabel?.let {
+                    StatusPill(
+                        text = it,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                query?.let {
+                    StatusPill(
+                        text = it,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        icon = HugeIcons.Search01,
+                    )
+                }
+            }
+        }
         return
     }
 
@@ -743,6 +981,8 @@ private fun SettingsPatchBody(
 private object SettingsRollbackToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.SETTINGS_ROLLBACK
 
+    override val genericTitleRes: Int = R.string.ex_agent_restore_snapshot
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.DatabaseRestore
 
     @Composable
@@ -828,6 +1068,8 @@ private fun SettingsRollbackBody(
 
 private object ExtensionUpsertToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.EXTENSION_UPSERT
+
+    override val genericTitleRes: Int = R.string.ex_agent_write_extension
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Code
 
@@ -996,6 +1238,8 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
 
 private object AssistantDeleteToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.ASSISTANT_DELETE
+
+    override val genericTitleRes: Int = R.string.ex_agent_delete_assistant
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Delete01
 
@@ -1177,6 +1421,8 @@ private fun AssistantDeleteBody(
 private object ExtensionDeleteToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.EXTENSION_DELETE
 
+    override val genericTitleRes: Int = R.string.ex_agent_delete_extension
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Delete01
 
     @Composable
@@ -1223,6 +1469,8 @@ private object ExtensionDeleteToolUI : ToolUIRenderer {
 
 private object SkillWriteToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.SKILL_WRITE
+
+    override val genericTitleRes: Int = R.string.ex_agent_write_skill
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileEdit
 
@@ -1302,6 +1550,8 @@ private object SkillWriteToolUI : ToolUIRenderer {
 private object SkillDeleteToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.SKILL_DELETE
 
+    override val genericTitleRes: Int = R.string.ex_agent_delete_skill
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Delete01
 
     @Composable
@@ -1352,18 +1602,19 @@ private object SkillDeleteToolUI : ToolUIRenderer {
 
 // ---------- Message-Level Snapshot Rollback Strip ----------
 
-private data class SettingsSnapshotRef(
+internal data class SettingsSnapshotRef(
     val id: String,
     val isRollback: Boolean,
 )
 
-private fun extractMessageSettingsSnapshots(message: UIMessage): List<SettingsSnapshotRef> {
+internal fun extractMessageSettingsSnapshots(message: UIMessage): List<SettingsSnapshotRef> {
     if (message.role != MessageRole.ASSISTANT) return emptyList()
     val seen = LinkedHashMap<String, SettingsSnapshotRef>()
     message.parts.forEach { part ->
         if (part !is UIMessagePart.Tool || !part.isExecuted) return@forEach
         val isRollback = when (part.toolName) {
             SettingsAgentToolNames.SETTINGS_PATCH,
+            SettingsAgentToolNames.SETTINGS_EDIT,
             SettingsAgentToolNames.ASSISTANT_DELETE,
             SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY,
             SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY -> false
@@ -1542,7 +1793,7 @@ fun SettingsAgentSnapshotBar(
 }
 
 @Composable
-private fun SnapshotJumpChip(
+internal fun SnapshotJumpChip(
     snapshotId: String,
     label: String,
     actionLabel: String,
@@ -1677,11 +1928,7 @@ private fun SettingsAgentToolPreview(
                     context.tool.output.fastForEach { part ->
                         if (part is UIMessagePart.Text) {
                             val formatted = remember(part.text) {
-                                runCatching {
-                                    JsonInstantPretty.encodeToString(
-                                        redactJson(JsonInstant.parseToJsonElement(part.text))
-                                    )
-                                }.getOrElse { part.text }
+                                formatRedactedOutputForDisplay(part.text)
                             }
                             HighlightCodeBlock(
                                 code = formatted,
@@ -1723,7 +1970,7 @@ private fun PatchOpBadge(op: String) {
 }
 
 @Composable
-private fun MonospaceChip(text: String) {
+internal fun MonospaceChip(text: String) {
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1740,7 +1987,7 @@ private fun MonospaceChip(text: String) {
 }
 
 @Composable
-private fun StatusPill(
+internal fun StatusPill(
     text: String,
     containerColor: Color,
     contentColor: Color,
@@ -1774,7 +2021,7 @@ private fun StatusPill(
 }
 
 @Composable
-private fun ToolErrorBanner(message: String) {
+internal fun ToolErrorBanner(message: String) {
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.errorContainer,
@@ -1935,6 +2182,16 @@ private fun redactPreviewJson(value: JsonElement): JsonElement {
 
 internal fun redactToolArguments(toolName: String, arguments: JsonElement): JsonElement {
     val base = redactPreviewJson(arguments)
+    if (toolName == SettingsAgentToolNames.SETTINGS_EDIT ||
+        toolName == SettingsAgentToolNames.SKILL_EDIT ||
+        toolName == SettingsAgentToolNames.EXTENSION_EDIT ||
+        toolName == SettingsAgentToolNames.SETTINGS_GET ||
+        toolName == SettingsAgentToolNames.EXTENSION_GET ||
+        toolName == SettingsAgentToolNames.SKILL_GET ||
+        toolName == SettingsAgentToolNames.LOREBOOK_SEARCH
+    ) {
+        return redactFreeTextInJson(base)
+    }
     if (toolName != SettingsAgentToolNames.SETTINGS_PATCH) return base
     val obj = base as? JsonObject ?: return base
     val ops = (arguments as? JsonObject)?.get("operations") as? JsonArray ?: return base

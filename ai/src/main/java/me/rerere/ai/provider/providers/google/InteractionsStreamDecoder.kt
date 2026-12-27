@@ -254,7 +254,8 @@ internal class InteractionsStreamDecoder(
         finished = true
         return buildList {
             // 连接提前断开时，未完成的服务端工具结果没有可回传的内容，不物化
-            steps.values.filterNot { isInteractionsServerToolResult(it.type) }.forEach { addAll(closeStep(it)) }
+            steps.values.filterNot { it.type == "function_call" || isInteractionsServerToolResult(it.type) }
+                .forEach { addAll(closeStep(it)) }
             steps.clear()
             add(StreamChunk.Finish(status, interactionId, model ?: fallbackModel))
         }

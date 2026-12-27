@@ -37,7 +37,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
 
     override fun accept(event: SseEvent): DecodeResult {
         if (finished) return DecodeResult(completed = true)
-        if (event.data == "[DONE]") return DecodeResult(finish(), completed = true)
+        if (event.data == "[DONE]") return DecodeResult(finish(done = true), completed = true)
 
         val chunks = buildList {
             event.data.trim().split("\n").filter(String::isNotBlank).forEach { line ->
@@ -85,10 +85,10 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
 
     override fun onClosed(): List<StreamChunk> = finish()
 
-    private fun finish(): List<StreamChunk> {
+    private fun finish(done: Boolean = false): List<StreamChunk> {
         if (finished) return emptyList()
         finished = true
-        return streamState.finish(finishReason, responseId, responseModel)
+        return streamState.finish(finishReason, responseId, responseModel, done)
     }
 
     private fun parseMessage(payload: JsonObject): UIMessage {
@@ -185,7 +185,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
         private var textId: String? = null
         private var reasoningId: String? = null
         private var imageId: String? = null
-        private val openToolIds = linkedSetOf<String>()
+        private val openToolIds = linkedMapOf<String, Boolean>()
         private var lastToolId: String? = null
 
         fun append(message: UIMessage, sourceId: String?): List<StreamChunk> = buildList {
@@ -194,7 +194,6 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                     is UIMessagePart.Text -> if (part.text.isNotEmpty()) {
                         addAll(closeReasoning())
                         addAll(closeImage())
-                        addAll(closeTools())
                         val id = textId ?: nextId(sourceId, "text").also {
                             textId = it
                             add(StreamChunk.TextStart(it))
@@ -204,7 +203,6 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                     is UIMessagePart.Reasoning -> if (part.reasoning.isNotEmpty() || part.metadata != null) {
                         addAll(closeText())
                         addAll(closeImage())
-                        addAll(closeTools())
                         val id = reasoningId ?: nextId(sourceId, "reasoning").also {
                             reasoningId = it
                             add(StreamChunk.ReasoningStart(it, part.metadata))
@@ -217,10 +215,11 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                         addAll(closeImage())
                         val id = part.toolCallId.ifBlank { lastToolId ?: nextId(sourceId, "tool") }
                         var nameDelta = part.toolName
-                        if (openToolIds.add(id)) {
+                        if (id !in openToolIds) {
                             nameDelta = ""
                             add(StreamChunk.ToolCallStart(id, part.toolName, part.metadata))
                         }
+                        openToolIds[id] = openToolIds[id] == true || part.input.isNotBlank()
                         lastToolId = id
                         if (nameDelta.isNotEmpty() || part.input.isNotEmpty()) {
                             add(StreamChunk.ToolCallDelta(id, nameDelta, part.input, part.metadata))
@@ -229,7 +228,6 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                     is UIMessagePart.Image -> {
                         addAll(closeText())
                         addAll(closeReasoning())
-                        addAll(closeTools())
                         val id = imageId ?: nextId(sourceId, "image").also {
                             imageId = it
                             add(StreamChunk.ImageStart(it, metadata = part.metadata))
@@ -242,11 +240,18 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
             if (message.annotations.isNotEmpty()) add(StreamChunk.Annotations(message.annotations))
         }
 
-        fun finish(reason: String?, responseId: String?, model: String?): List<StreamChunk> = buildList {
+        fun finish(reason: String?, responseId: String?, model: String?, done: Boolean): List<StreamChunk> = buildList {
             addAll(closeText())
             addAll(closeReasoning())
             addAll(closeImage())
-            addAll(closeTools())
+            // 兼容只发 [DONE] 的中转。裸 EOF 或 length 等中断原因不能确认工具参数已生成完毕。
+            openToolIds.forEach { (id, hasInput) ->
+                if (reason == "tool_calls" || reason == "function_call" || reason == "stop" ||
+                    (reason == null && done && hasInput)
+                ) {
+                    add(StreamChunk.ToolCallEnd(id))
+                }
+            }
             add(StreamChunk.Finish(reason, responseId, model))
         }
 
@@ -262,10 +267,6 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
             imageId = null
             listOf(StreamChunk.ImageEnd(it))
         }.orEmpty()
-        private fun closeTools() = openToolIds.toList().map { StreamChunk.ToolCallEnd(it) }.also {
-            openToolIds.clear()
-            lastToolId = null
-        }
         private fun nextId(sourceId: String?, kind: String): String =
             "${sourceId?.takeIf(String::isNotBlank)?.let { "$it:" }.orEmpty()}$kind-${++sequence}"
     }

@@ -29,12 +29,14 @@ import me.rerere.rikkahub.enhancement.extensions.readBounded
 import me.rerere.rikkahub.enhancement.extensions.writeAtomically
 import me.rerere.rikkahub.utils.JsonInstant
 import java.io.File
+import java.nio.file.Files
 import kotlin.uuid.Uuid
 
 object SettingsAgentToolNames {
     const val SETTINGS_OVERVIEW = "settings_overview"
     const val SETTINGS_SCHEMA = "settings_schema"
     const val SETTINGS_GET = "settings_get"
+    const val SETTINGS_EDIT = "settings_edit"
     const val SETTINGS_PATCH = "settings_patch"
     const val SETTINGS_ROLLBACK = "settings_rollback"
     const val ASSISTANT_DELETE = "assistant_delete"
@@ -43,16 +45,18 @@ object SettingsAgentToolNames {
     const val LOREBOOK_TOGGLE_ENTRY = "lorebook_toggle_entry"
     const val EXTENSION_GET = "extension_get"
     const val EXTENSION_UPSERT = "extension_upsert"
+    const val EXTENSION_EDIT = "extension_edit"
     const val EXTENSION_DELETE = "extension_delete"
     const val SKILL_GET = "skill_get"
+    const val SKILL_EDIT = "skill_edit"
     const val SKILL_WRITE = "skill_write"
     const val SKILL_DELETE = "skill_delete"
 
     val ALL = setOf(
-        SETTINGS_OVERVIEW, SETTINGS_SCHEMA, SETTINGS_GET, SETTINGS_PATCH, SETTINGS_ROLLBACK,
+        SETTINGS_OVERVIEW, SETTINGS_SCHEMA, SETTINGS_GET, SETTINGS_EDIT, SETTINGS_PATCH, SETTINGS_ROLLBACK,
         ASSISTANT_DELETE,
         LOREBOOK_SEARCH, LOREBOOK_UPSERT_ENTRY, LOREBOOK_TOGGLE_ENTRY,
-        EXTENSION_GET, EXTENSION_UPSERT, EXTENSION_DELETE, SKILL_GET, SKILL_WRITE, SKILL_DELETE,
+        EXTENSION_GET, EXTENSION_UPSERT, EXTENSION_EDIT, EXTENSION_DELETE, SKILL_GET, SKILL_EDIT, SKILL_WRITE, SKILL_DELETE,
     )
 }
 
@@ -88,17 +92,18 @@ object SettingsAgentTools {
                 properties = mapOf("path" to string),
             ) { SettingsPathEngine.describeSchema(it.text("path") ?: "") },
             tool(
-                SettingsAgentToolNames.SETTINGS_GET, "Read redacted settings by JSON Pointer or [id=…] selector. Paginate arrays and long strings with offset and limit (clamped to 1..8000 for strings, 1..250 for arrays); responses include hasMore and nextOffset.",
-                properties = mapOf("path" to string, "maxDepth" to integer, "offset" to integer, "limit" to integer),
+                SettingsAgentToolNames.SETTINGS_GET, "Read redacted settings by JSON Pointer or [id=…] selector. Use query on a text field for literal hits with context, then pass editPath and revision to settings_edit. Paginate arrays and strings with offset and limit.",
+                properties = mapOf("path" to string, "maxDepth" to integer, "offset" to integer, "limit" to integer, "query" to string),
                 required = listOf("path"),
             ) {
                 SettingsPathEngine.readPath(
                     settingsStore.awaitLoaded(), it.requireText("path"),
-                    it.number("maxDepth", 4), it.number("offset", 0), it.optionalNumber("limit"),
+                    it.number("maxDepth", 4), it.number("offset", 0), it.optionalNumber("limit"), it.text("query"),
                 )
             },
+            createSettingsEditTool(settingsStore, policy, snapshots, mutationLock),
             tool(
-                SettingsAgentToolNames.SETTINGS_PATCH, "Apply replace, add, remove or merge operations atomically. Use /- to append to an array. To delete an assistant along with its conversations and memories, use assistant_delete instead. Provide a concise Chinese reason describing what changed so it appears clearly in the snapshot history UI.",
+                SettingsAgentToolNames.SETTINGS_PATCH, "Apply replace, add, remove or merge operations atomically. Prefer settings_edit for local text changes. Use /- to append to an array. To delete an assistant along with its conversations and memories, use assistant_delete instead. Provide a concise Chinese reason describing what changed so it appears clearly in the snapshot history UI.",
                 mutationLock,
                 mapOf(
                     "operations" to operationArray,
@@ -145,29 +150,10 @@ object SettingsAgentTools {
                 }.getOrThrow()
                 buildJsonObject { put("snapshotId", restored.id) }
             },
+            createExtensionGetTool(extensions),
+            createExtensionEditTool(extensions, policy, mutationLock),
             tool(
-                SettingsAgentToolNames.EXTENSION_GET, "List QuickJS extensions or read one extension's manifest, source and KV key names. Set limit=0 to inspect metadata/enabled state without source; otherwise offset (>=0) and limit (clamped to 1..8000) paginate source with hasMore/nextOffset.",
-                properties = mapOf("id" to string, "offset" to integer, "limit" to integer),
-            ) { input ->
-                val id = input.text("id")
-                val installed = extensions.listInstalled()
-                if (id == null) {
-                    listPage("extensions", installed.map(::extensionSummary), input)
-                } else {
-                    val extension = requireNotNull(installed.find { it.manifest.id == id }) { "Extension does not exist" }
-                    val keys = extensions.storage.listEntries(id).keys
-                        .filterNot(::isCredentialName)
-                    buildJsonObject {
-                        put("manifest", redactJson(JsonInstant.encodeToJsonElement(extension.manifest)))
-                        put("enabled", extension.enabled)
-                        put("installedAt", extension.installedAt)
-                        put("source", textPage(extension.scriptSource, input))
-                        put("kvKeys", JsonArray(keys.take(50).map { JsonPrimitive(it.take(120)) }))
-                    }
-                }
-            },
-            tool(
-                SettingsAgentToolNames.EXTENSION_UPSERT, "Create or update a QuickJS extension. Supply a manifest or top-level metadata. When replacing code on an extension with existing capabilities or permissions, explicitly supply both capabilities and permissions. Network permissions require sensitive writes to be enabled.",
+                SettingsAgentToolNames.EXTENSION_UPSERT, "Create or fully replace a QuickJS extension. Prefer extension_get with query then extension_edit for local changes. Supply a manifest or top-level metadata. When replacing code on an extension with existing capabilities or permissions, explicitly supply both capabilities and permissions. Network permissions require sensitive writes to be enabled.",
                 mutationLock, manifestProperties + mapOf("manifest" to obj, "source" to string, "enabled" to bool),
                 listOf("source"),
             ) { input ->
@@ -188,36 +174,35 @@ object SettingsAgentTools {
                 success()
             },
             tool(
-                SettingsAgentToolNames.SKILL_GET, "List skills or read SKILL.md or a relative file. Set limit=0 for metadata only; otherwise offset (>=0) and limit (clamped to 1..8000) paginate text with hasMore/nextOffset.",
-                properties = skillProperties + mapOf("offset" to integer, "limit" to integer),
+                SettingsAgentToolNames.SKILL_GET, "List skills or read SKILL.md or a relative file. Use name and query for literal hits with context, then skill_edit with revision. Set limit=0 for metadata only, or paginate with offset and limit.",
+                properties = skillProperties + mapOf("offset" to integer, "limit" to integer, "query" to string),
             ) { input ->
                 val name = input.text("name")
                 if (name == null) {
+                    require("query" !in input) { "Provide name to search a skill file" }
                     listPage("skills", skills.listSkills().map(::skillSummary), input)
                 } else {
-                    validateSkillName(name)
-                    val skill = requireNotNull(skills.findSkill(name)) { "Skill does not exist" }
+                    val skill = skills.resolveAgentSkill(name)
                     val path = input.text("relativePath") ?: "SKILL.md"
                     val root = if (skill.builtin) skills.getBuiltinSkillsDir() else skills.getSkillsDir()
-                    val directory = requireNotNull(SkillPaths.resolveSkillDir(root, skill.skillDir.name))
-                    val file = resolveAgentSkillFile(directory, path)
-                    require(file.isFile) { "Skill file does not exist" }
-                    val content = file.inputStream().use { it.readBounded(MAX_SKILL_BYTES) }.decodeToString(throwOnInvalidSequence = true)
-                    buildJsonObject {
-                        put("skill", skillSummary(skill))
-                        put("relativePath", path)
-                        put("content", textPage(content, input))
-                    }
+                    readAgentSkill(root, skill, path, input)
                 }
             },
             tool(
-                SettingsAgentToolNames.SKILL_WRITE, "Create or update a user skill or relative file. Write a valid SKILL.md before adding supporting files.",
+                SettingsAgentToolNames.SKILL_EDIT, "Edit an existing UTF-8 user skill file. Omit relativePath for SKILL.md. $EDIT_RULES",
+                mutationLock, skillEditProperties, listOf("name", "revision", "edits"),
+            ) { input ->
+                require(input.keys.all { it in skillEditProperties }) { "Unexpected skill_edit parameter" }
+                val skill = skills.resolveAgentSkill(input.requireText("name"))
+                editAgentSkill(skills.getSkillsDir(), skill, input.text("relativePath") ?: "SKILL.md", input)
+            },
+            tool(
+                SettingsAgentToolNames.SKILL_WRITE, "Create or fully replace a user skill or relative file. Prefer skill_edit for local changes. Write a valid SKILL.md before adding supporting files.",
                 mutationLock, skillProperties + ("content" to string), listOf("name", "content"),
             ) { input ->
                 val name = validateSkillName(input.requireText("name"))
                 val path = input.text("relativePath") ?: "SKILL.md"
                 val content = input.requireText("content").encodeToByteArray()
-                require(content.size <= MAX_SKILL_BYTES) { "Skill file is too large" }
                 val existing = skills.findSkill(name)
                 val userRoot = skills.getSkillsDir()
                 val nominalDir = requireNotNull(SkillPaths.resolveSkillDir(userRoot, name)) { "Invalid skill directory" }
@@ -226,19 +211,13 @@ object SettingsAgentTools {
                 } ?: nominalDir
                 checkSkillDirectoryCollision(directory, name)
                 val file = resolveAgentSkillFile(directory, path)
-                if (file.name == "SKILL.md" && file.parentFile == directory) {
-                    require(SkillValidator.validate(content.decodeToString()).getOrNull() == name) {
-                        "Invalid SKILL.md or frontmatter name does not match"
-                    }
-                } else {
-                    require(existing != null && !existing.builtin) { "Create a user SKILL.md before editing supporting files" }
-                }
+                validateAgentSkillWrite(directory, file, name, content, existing)
                 val overridesBuiltin = existing?.builtin == true || skills.getBuiltinSkillsDir().listFiles().orEmpty().any {
                     resolveAgentSkillFile(it, "SKILL.md").takeIf(File::isFile)?.let { file ->
                         SkillValidator.validate(file.readText()).getOrNull() == name
                     } == true
                 }
-                file.writeAtomically(content)
+                file.writeAtomically(content, preservePermissions = true)
                 buildJsonObject {
                     put("name", name)
                     put("relativePath", path)
@@ -277,6 +256,37 @@ object SettingsAgentTools {
             baseTools
         }
     }
+}
+
+internal const val MAX_EXTENSION_EDITS = 32
+internal const val MAX_EDIT_CHARS = 64 * 1024
+private const val EDIT_RULES = "Supply revision and 1..$MAX_EXTENSION_EDITS literal edits ($MAX_EDIT_CHARS characters total). " +
+    "Each non-empty oldText must occur exactly once in the original, without overlap. Use empty newText to delete."
+
+internal fun createSettingsEditTool(
+    settingsStore: SettingsStore,
+    policy: SettingsAgentPolicyStore,
+    snapshots: SettingsSnapshotStore,
+    mutationLock: Mutex = Mutex(),
+) = tool(
+    SettingsAgentToolNames.SETTINGS_EDIT,
+    "Use editPath as path from settings_get or lorebook_search for local edits to prompts, assistant regexes, " +
+        "quick messages, mode injections and lorebook entries. Use [id=UUID], never indexes. Optional Chinese reason. $EDIT_RULES",
+    mutationLock, settingsEditProperties, listOf("path", "revision", "edits"),
+) { input ->
+    require(input.keys.all { it in settingsEditProperties }) { "Unexpected settings_edit parameter" }
+    val path = input.requireText("path")
+    val revision = input.requireText("revision")
+    val reason = input.lorebookSummary("局部修改设置文本")
+    val (snapshot, edit) = snapshots.updateWithSnapshot(settingsStore, "pre_patch", reason) { before ->
+        prepareSettingsEdit(before, path, revision, input["edits"], policy.isAllowSensitiveWrites())
+    }
+    val target = snapshot.changedPaths.single()
+    edit.result(SettingsAgentToolNames.SETTINGS_EDIT, textRevision(target, edit.text), buildJsonObject {
+        put("path", target)
+        put("snapshotId", snapshot.id)
+        put("summary", snapshot.summary)
+    })
 }
 
 internal fun createAssistantDeleteTool(
@@ -361,15 +371,17 @@ internal fun createLorebookAgentTools(
         SettingsAgentToolNames.LOREBOOK_SEARCH,
         "Search lorebooks by UUID or partial name and entries by name, keyword, or content. Matching is case-insensitive. " +
             "enabled_only requires both the lorebook and entry to be enabled. " +
-            "Entries default to 20 (limit: 1..50). Set include_content for previews up to max_content_chars (default 800).",
+            "Set include_content for matching context. Continue entries with offset=nextOffset if needed. " +
+            "Pass editPath as path and revision directly to settings_edit for local content changes.",
         properties = mapOf(
             "lorebook_id" to string, "query" to string, "enabled_only" to bool, "include_content" to bool,
-            "max_content_chars" to integer, "limit" to integer,
+            "max_content_chars" to integer, "limit" to integer, "offset" to integer,
         ),
     ) { searchLorebooks(settingsStore.awaitLoaded().lorebooks, it) },
     tool(
         SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY,
-        "Append a lorebook entry or update only the supplied fields of an existing entry. " +
+        "Append a lorebook entry or update supplied fields. content replaces the entire body. " +
+            "For local text changes prefer lorebook_search with include_content then settings_edit. " +
             "Use the lorebook UUID or unique full name, and the entry UUID for an update. " +
             "Entries need keywords unless constant_active is true. Optionally give a concise Chinese reason.",
         mutationLock,
@@ -487,6 +499,8 @@ private fun searchLorebooks(lorebooks: List<Lorebook>, input: JsonObject): JsonO
     val enabledOnly = input.flag("enabled_only") == true
     val includeContent = input.flag("include_content") == true
     val maxContentChars = input.number("max_content_chars", 800).coerceIn(1, 8000)
+    val offset = input.number("offset", 0)
+    require(offset >= 0) { "offset must be non-negative" }
     val limit = input.number("limit", 20).coerceIn(1, 50)
     val books = lorebooks.filter { book ->
         (!enabledOnly || book.enabled) && (id?.let { book.id == it } ?: book.name.redactedLorebookText().contains(selector, true))
@@ -507,7 +521,7 @@ private fun searchLorebooks(lorebooks: List<Lorebook>, input: JsonObject): JsonO
                     entry.content.redactedLorebookText().contains(query, true)
             }
             .map { book to it }
-    }.take(limit + 1).toList()
+    }.drop(offset).take(limit + 1).toList()
     val entries = matches.take(limit).map { (book, entry) ->
         buildJsonObject {
             put("lorebookId", book.id.toString())
@@ -522,20 +536,45 @@ private fun searchLorebooks(lorebooks: List<Lorebook>, input: JsonObject): JsonO
             put("priority", entry.priority)
             put("keywords", JsonArray(entry.keywords.map { JsonPrimitive(it.redactedLorebookText()) }))
             put("contentChars", entry.content.length)
-            if (includeContent) put("contentPreview", entry.content.redactedLorebookText().take(maxContentChars))
+            val path = "/lorebooks[id=${book.id}]/entries[id=${entry.id}]/content"
+            val content = entry.content.redactedLorebookText()
+            if (entry.content.isEditableText(content)) {
+                put("editPath", path)
+                put("revision", textRevision(path, content))
+            }
+            if (includeContent) {
+                put("contentPreview", content.take(content.safeTextBoundary(minOf(content.length, maxContentChars))))
+                if (query.isNotEmpty()) put("hits", textHits(content, query, 0, maxContentChars, ignoreCase = true))
+            }
         }
     }
     var bookCount = bookMetadata.size
     var entryCount = entries.size
+    var page = entries
     while (true) {
         val result = buildJsonObject {
             put("lorebooks", JsonArray(bookMetadata.take(bookCount)))
-            put("entries", JsonArray(entries.take(entryCount)))
+            put("entries", JsonArray(page.take(entryCount)))
             put("hasMoreLorebooks", bookCount < bookMetadata.size)
             put("hasMore", entryCount < matches.size)
+            if (entryCount in 1 until matches.size) put("nextOffset", offset + entryCount)
         }
         if (boundedSettingsResult(result) == result) return result
-        if (entryCount > 0) entryCount-- else bookCount /= 2
+        // 大型书库优先保留可直接修改的命中结果，不能只返回空列表和 hasMore。
+        when {
+            entryCount > 1 -> entryCount--
+            bookCount > 0 -> bookCount /= 2
+            entryCount == 1 && page === entries -> {
+                val first = entries.first()
+                page = listOf(buildJsonObject {
+                    for (key in listOf("lorebookId", "entryId", "editPath", "revision", "contentChars", "hits")) {
+                        first[key]?.let { put(key, it) }
+                    }
+                    put("truncated", true)
+                })
+            }
+            else -> return boundedSettingsResult(result)
+        }
     }
 }
 
@@ -576,7 +615,7 @@ private fun RegexInjection.updateFromAgent(input: JsonObject): RegexInjection {
     require(scanDepth == null || scanDepth >= 0) { "scan_depth must be non-negative" }
     return copy(
         name = input.text("name") ?: name,
-        content = input.text("content") ?: content,
+        content = input.text("content")?.also { requireUnmaskedReplacement(content, it) } ?: content,
         keywords = keywords ?: this.keywords,
         enabled = input.flag("enabled") ?: enabled,
         constantActive = input.flag("constant_active") ?: constantActive,
@@ -628,6 +667,91 @@ private fun lorebookWriteResult(snapshot: SettingsSnapshotMeta, result: JsonObje
 
 internal fun String.redactedLorebookText(): String = redactFreeTextSecrets(this)
 
+internal fun createExtensionGetTool(extensions: ExtensionRepository) = tool(
+    SettingsAgentToolNames.EXTENSION_GET,
+    "Find QuickJS by id or unique partial name. For edits, pass name and a literal query together. " +
+        "Use source.hits, id, revision and manifest grants directly for extension_edit. " +
+        "Only request more hits with nextHitsOffset if needed. Omit query for paged source, limit=0 for metadata. " +
+        "Omit id and name to list scripts.",
+    properties = mapOf("id" to string, "name" to string, "query" to string, "offset" to integer, "limit" to integer),
+) { input ->
+    val id = input.text("id")
+    val name = input.text("name")
+    val query = input.text("query")
+    require(id == null || name == null) { "Provide either id or name" }
+    require(query == null || (id != null || name != null) && query.isNotEmpty()) { "Provide id or name and a non-empty query" }
+    val installed = extensions.listInstalled()
+    if (id == null && name == null) {
+        listPage("extensions", installed.map(::extensionSummary), input)
+    } else {
+        val matches = if (id != null) {
+            installed.filter { it.manifest.id == id }
+        } else {
+            val selector = requireNotNull(name).trim()
+            require(selector.isNotEmpty()) { "Provide a non-blank script name" }
+            installed.filter { it.manifest.name.equals(selector, true) }.ifEmpty {
+                installed.filter { it.manifest.name.contains(selector, ignoreCase = true) }
+            }
+        }
+        require(matches.size <= 1) { "Ambiguous extension name. List extensions and pass id." }
+        val extension = requireNotNull(matches.singleOrNull()) { "Extension does not exist" }
+        // 完整清单里的工具描述和 KV 键名可能挤掉搜索结果，局部编辑只需要核对现有授权。
+        val searching = query != null && input.optionalNumber("limit") != 0
+        val manifest = JsonInstant.encodeToJsonElement(extension.manifest).jsonObject
+        val keys = if (searching) null else extensions.storage.listEntries(extension.manifest.id).keys.filterNot(::isCredentialName)
+        buildJsonObject {
+            val visible = if (searching) {
+                JsonObject(manifest.filterKeys { it == "id" || it == "capabilities" || it == "permissions" })
+            } else {
+                manifest
+            }
+            put("id", extension.manifest.id)
+            put("manifest", redactJson(visible))
+            put("revision", extension.revision())
+            put("enabled", extension.enabled)
+            put("installedAt", extension.installedAt)
+            val visibleSource = redactFreeTextSecrets(extension.scriptSource)
+            if (!extension.scriptSource.isEditableText(visibleSource)) put("redacted", true)
+            put("source", textPage(visibleSource, input, query))
+            if (keys != null) put("kvKeys", JsonArray(keys.take(50).map { JsonPrimitive(it.take(120)) }))
+        }
+    }
+}
+
+private fun InstalledExtension.revision() = textRevision(JsonInstant.encodeToString(manifest), scriptSource)
+
+internal fun createExtensionEditTool(
+    extensions: ExtensionRepository,
+    policy: SettingsAgentPolicyStore,
+    mutationLock: Mutex = Mutex(),
+) = tool(
+    SettingsAgentToolNames.EXTENSION_EDIT,
+    "Prefer this for local QuickJS source edits. Pass id and revision from extension_get and 1..$MAX_EXTENSION_EDITS edits " +
+        "($MAX_EDIT_CHARS characters total). Each non-empty oldText must match exactly once in the original source, " +
+        "without overlap. Use empty newText to delete. All edits apply atomically. " +
+        "If any capability or permission is granted, copy both capabilities and permissions from the manifest to the top level. " +
+        "Network permissions require sensitive writes. Manifest, enabled state and KV are preserved.",
+    mutationLock, extensionEditProperties, listOf("id", "revision", "edits"),
+) { input ->
+    require(input.keys.all { it in extensionEditProperties }) { "Only source edits are supported" }
+    val id = input.requireText("id")
+    val revision = input.requireText("revision")
+    lateinit var edit: AgentTextEdit
+    val updated = extensions.upsertExtension(id) { existing ->
+        requireNotNull(existing) { "Extension does not exist" }
+        require(existing.revision() == revision) { "Extension changed. Read it again with extension_get and retry." }
+        val manifest = existing.manifest
+        require(!manifest.missingGrants(input)) { "Explicitly supply both capabilities and permissions" }
+        checkExtensionPermissions(manifest, policy.isAllowSensitiveWrites())
+        (input["permissions"] as? JsonObject)?.flag("kv")
+        val declared = effectiveExtensionManifest(id, extensionManifestArguments(input), existing, replacingSource = true)
+        require(declared == manifest) { "Capabilities and permissions must match the installed extension" }
+        edit = applyAgentTextEdits(existing.scriptSource, input["edits"], SettingsAgentToolNames.EXTENSION_GET)
+        manifest to edit.text
+    }
+    edit.result(SettingsAgentToolNames.EXTENSION_EDIT, updated.revision(), buildJsonObject { put("id", id) })
+}
+
 internal suspend fun upsertAgentExtension(
     extensions: ExtensionRepository,
     policy: SettingsAgentPolicyStore,
@@ -637,6 +761,7 @@ internal suspend fun upsertAgentExtension(
     enabled: Boolean?,
 ): InstalledExtension = extensions.upsertExtension(id, enabled) { existing ->
     val replacingSource = existing != null && existing.scriptSource != source
+    if (existing != null) requireUnmaskedReplacement(existing.scriptSource, source)
     require(!missingExtensionPermissionDeclaration(existing, provided, source)) {
         "替换扩展代码时必须显式声明 capabilities 和 permissions，避免隐式继承未审查权限"
     }
@@ -657,10 +782,12 @@ internal fun extensionManifestArguments(input: JsonObject): JsonObject {
 
 internal fun missingExtensionPermissionDeclaration(existing: InstalledExtension?, provided: JsonObject, source: String?): Boolean {
     if (existing == null || source == null || source == existing.scriptSource) return false
-    val manifest = existing.manifest
-    return (manifest.capabilities.isNotEmpty() || manifest.permissions.kv || manifest.permissions.allowedDomains.isNotEmpty()) &&
-        ("capabilities" !in provided || "permissions" !in provided)
+    return existing.manifest.missingGrants(provided)
 }
+
+private fun ExtensionManifest.missingGrants(provided: JsonObject): Boolean =
+    (capabilities.isNotEmpty() || permissions.kv || permissions.allowedDomains.isNotEmpty()) &&
+        ("capabilities" !in provided || "permissions" !in provided)
 
 internal fun effectiveExtensionManifest(
     id: String,
@@ -680,6 +807,86 @@ internal fun effectiveExtensionManifest(
     } catch (_: IllegalArgumentException) {
         throw IllegalArgumentException("Invalid extension manifest")
     }
+}
+
+private fun SkillManager.resolveAgentSkill(name: String): SkillMetadata {
+    validateSkillName(name)
+    val matches = listSkills().filter { it.name == name }
+    require(matches.size <= 1) { "Ambiguous skill name. Resolve duplicate names first." }
+    return requireNotNull(matches.singleOrNull()) { "Skill does not exist" }
+}
+
+internal fun validateAgentSkillWrite(directory: File, file: File, name: String, content: ByteArray, existing: SkillMetadata?) {
+    require(content.size <= MAX_SKILL_BYTES) { "Skill file is too large" }
+    val text = content.decodeToString()
+    if (text.containsRedactionMarker() && existing != null) {
+        requireUnmaskedReplacement(if (file.isFile) file.readSkillText() else "", text)
+    }
+    if (file == directory.resolve("SKILL.md")) {
+        require(SkillValidator.validate(text).getOrNull() == name) {
+            "Invalid SKILL.md or frontmatter name does not match"
+        }
+    } else {
+        require(existing != null && !existing.builtin) { "Create a user SKILL.md before editing supporting files" }
+    }
+}
+
+private fun SkillMetadata.fileRevision(path: String, content: String) =
+    textRevision("$builtin/$name/${skillDir.name}/$path", content)
+
+private fun existingSkillFile(root: File, skill: SkillMetadata, path: String): File {
+    val directory = requireNotNull(SkillPaths.resolveSkillDir(root, skill.skillDir.name)) { "Invalid skill directory" }
+    val file = resolveAgentSkillFile(directory, path)
+    require(!Files.isSymbolicLink(root.toPath()) && directory == root.canonicalFile.resolve(skill.skillDir.name) &&
+        file == directory.resolve(path) && !Files.isSymbolicLink(directory.resolve("SKILL.md").toPath())
+    ) { "Symbolic links are not supported in skill paths" }
+    require(file.isFile) { "Skill file does not exist" }
+    return file
+}
+
+private fun File.readSkillText(): String {
+    val bytes = inputStream().use { it.readBounded(MAX_SKILL_BYTES) }
+    return try {
+        bytes.decodeToString(throwOnInvalidSequence = true).also {
+            require('\u0000' !in it) { "Expected a UTF-8 text file" }
+        }
+    } catch (_: java.nio.charset.CharacterCodingException) {
+        throw IllegalArgumentException("Expected a UTF-8 text file")
+    }
+}
+
+internal fun readAgentSkill(root: File, skill: SkillMetadata, path: String, input: JsonObject): JsonObject {
+    val content = existingSkillFile(root, skill, path).readSkillText()
+    return buildJsonObject {
+        put("name", skill.name)
+        put("skill", skillSummary(skill))
+        put("relativePath", path)
+        put("revision", skill.fileRevision(path, content))
+        val visible = redactFreeTextSecrets(content)
+        if (!content.isEditableText(visible)) put("redacted", true)
+        put("content", textPage(visible, input, input.text("query")))
+    }
+}
+
+internal fun editAgentSkill(root: File, skill: SkillMetadata, path: String, input: JsonObject): JsonObject {
+    requireUserSkill(skill)
+    val file = existingSkillFile(root, skill, path)
+    val directory = skill.skillDir.canonicalFile
+    val content = file.readSkillText()
+    val conflict = "Skill file changed. Read it again with skill_get and retry."
+    require(skill.fileRevision(path, content) == input.requireText("revision")) { conflict }
+    val edit = applyAgentTextEdits(content, input["edits"], SettingsAgentToolNames.SKILL_GET)
+    require('\u0000' !in edit.text) { "Expected a UTF-8 text file" }
+    val bytes = edit.text.encodeToByteArray()
+    validateAgentSkillWrite(directory, file, skill.name, bytes, skill)
+    require(SkillValidator.validate(directory.resolve("SKILL.md").readSkillText()).getOrNull() == skill.name &&
+        existingSkillFile(root, skill, path) == file && file.readSkillText() == content
+    ) { conflict }
+    file.writeAtomically(bytes, preservePermissions = true)
+    return edit.result(SettingsAgentToolNames.SKILL_EDIT, skill.fileRevision(path, edit.text), buildJsonObject {
+        put("name", skill.name)
+        put("relativePath", path)
+    })
 }
 
 internal fun checkSkillDirectoryCollision(directory: File, name: String) {
@@ -723,7 +930,7 @@ internal fun extensionSummary(extension: InstalledExtension) = buildJsonObject {
 
 internal fun skillSummary(skill: SkillMetadata) = buildJsonObject {
     put("name", skill.name.take(120))
-    put("description", skill.description.take(180))
+    put("description", redactFreeTextSecrets(skill.description).take(180))
     put("builtin", skill.builtin)
 }
 
@@ -741,6 +948,12 @@ private fun tool(
     description = description,
     parameters = { InputSchema.Obj(JsonObject(properties), required) },
     needsApproval = { settingsAgentToolNeedsApproval(name) },
+    parallelRead = when (name) {
+        SettingsAgentToolNames.SETTINGS_SCHEMA,
+        SettingsAgentToolNames.SETTINGS_GET,
+        SettingsAgentToolNames.LOREBOOK_SEARCH -> true
+        else -> false
+    },
     execute = { input ->
         withContext(Dispatchers.IO) {
             val result = try {
@@ -767,7 +980,7 @@ private fun JsonObject.text(key: String): String? = get(key)?.let {
     it.content
 }
 
-private fun JsonObject.requireText(key: String): String = requireNotNull(text(key)) { "Missing $key" }
+internal fun JsonObject.requireText(key: String): String = requireNotNull(text(key)) { "Missing $key" }
 private fun JsonObject.number(key: String, default: Int): Int = optionalNumber(key) ?: default
 private fun JsonObject.optionalNumber(key: String): Int? = get(key)?.let {
     requireNotNull((it as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull) { "Expected an integer for $key" }
@@ -784,9 +997,12 @@ private fun JsonObject.stringList(key: String): List<String>? = get(key)?.let {
     }
 }
 
-private fun textPage(text: String, input: JsonObject): JsonObject {
-    val offset = input.number("offset", 0)
-    val rawLimit = input.number("limit", 4000)
+private fun textPage(text: String, input: JsonObject, query: String? = null): JsonObject =
+    textPage(text, input.number("offset", 0), input.optionalNumber("limit"), query)
+
+internal fun textPage(text: String, offset: Int, requestedLimit: Int?, query: String?): JsonObject {
+    require(query == null || query.isNotEmpty()) { "Provide a non-empty query" }
+    val rawLimit = requestedLimit ?: if (query == null) 4000 else 600
     require(offset >= 0 && rawLimit >= 0) { "Invalid text range: offset and limit must be >= 0" }
     if (rawLimit == 0) {
         return buildJsonObject {
@@ -797,17 +1013,76 @@ private fun textPage(text: String, input: JsonObject): JsonObject {
             put("nextOffset", offset.coerceAtMost(text.length))
         }
     }
-    val limit = rawLimit.coerceIn(1, 8000)
+    var limit = rawLimit.coerceIn(1, 8000)
+    // Leave room for the target, revision and manifest when a page contains multibyte or escaped text.
+    while (true) {
+        val page = buildTextPage(text, offset, limit, query)
+        if (limit == 1 || page.toString().encodeToByteArray().size < 16_000) return page
+        limit /= 2
+    }
+}
+
+private fun buildTextPage(text: String, offset: Int, limit: Int, query: String?): JsonObject {
     val safeOffset = offset.coerceAtMost(text.length)
-    val chunk = text.drop(safeOffset).take(limit)
-    val nextOffset = safeOffset + chunk.length
+    if (query != null) {
+        val match = text.indexOf(query, safeOffset)
+        val next = if (match < 0) -1 else text.indexOf(query, match + 1)
+        val before = (limit - query.length).coerceAtLeast(0) / 2
+        val start = if (match < 0) text.length else text.safeTextBoundary((match - before).coerceIn(0, (text.length - limit).coerceAtLeast(0)))
+        val hits = textHits(text, query, safeOffset, limit)
+        val lastHit = hits.lastOrNull()?.jsonObject?.getValue("matchOffsets")?.jsonArray?.lastOrNull()?.jsonPrimitive?.int
+        return buildJsonObject {
+            put("length", text.length)
+            put("offset", start)
+            put("matchOffset", match.takeIf { it >= 0 })
+            put("hits", hits)
+            if (lastHit != null) {
+                val nextHit = text.indexOf(query, lastHit + 1)
+                if (nextHit >= 0) put("nextHitsOffset", nextHit)
+            }
+            put("text", text.substring(start, text.safeTextBoundary((start + limit).coerceAtMost(text.length), forward = true)))
+            put("hasMore", next >= 0)
+            put("nextOffset", if (next < 0) text.length else next)
+        }
+    }
+    val start = text.safeTextBoundary(safeOffset)
+    val nextOffset = text.safeTextBoundary((start + limit).coerceAtMost(text.length), forward = true)
+    val chunk = text.substring(start, nextOffset)
     return buildJsonObject {
         put("length", text.length)
-        put("offset", safeOffset)
+        put("offset", start)
         put("text", chunk)
         put("hasMore", nextOffset < text.length)
         put("nextOffset", nextOffset)
     }
+}
+
+private fun textHits(text: String, query: String, offset: Int, limit: Int, ignoreCase: Boolean = false): JsonArray {
+    val windows = mutableListOf<IntRange>()
+    val matches = mutableListOf<Int>()
+    val width = minOf(limit, 240)
+    var cursor = offset
+    while (matches.size < 8) {
+        val match = text.indexOf(query, cursor, ignoreCase)
+        if (match < 0) break
+        matches.add(match)
+        val start = text.safeTextBoundary((match - (width - query.length).coerceAtLeast(0) / 2).coerceAtLeast(0))
+        val end = text.safeTextBoundary(minOf(text.length, start + width), forward = true)
+        val previous = windows.lastOrNull()
+        if (previous != null && start <= previous.last + 1) {
+            windows[windows.lastIndex] = previous.first until end
+        } else {
+            windows.add(start until end)
+        }
+        cursor = match + 1
+    }
+    return JsonArray(windows.map { window ->
+        buildJsonObject {
+            put("offset", window.first)
+            put("matchOffsets", JsonArray(matches.filter { it in window }.map(::JsonPrimitive)))
+            put("text", text.substring(window))
+        }
+    })
 }
 
 private fun listPage(key: String, items: List<JsonObject>, input: JsonObject): JsonObject {
@@ -847,6 +1122,35 @@ private val stringArray = buildJsonObject {
     put("items", string)
 }
 private val skillProperties = mapOf("name" to string, "relativePath" to string)
+private val editProperties = mapOf(
+    "revision" to string,
+    "edits" to buildJsonObject {
+        put("type", "array")
+        put("minItems", 1)
+        put("maxItems", MAX_EXTENSION_EDITS)
+        putJsonObject("items") {
+            put("type", "object")
+            putJsonObject("properties") {
+                put("oldText", string)
+                put("newText", string)
+            }
+            put("required", JsonArray(listOf(JsonPrimitive("oldText"), JsonPrimitive("newText"))))
+        }
+    },
+)
+private val settingsEditProperties = editProperties + mapOf("path" to string, "reason" to string)
+private val skillEditProperties = skillProperties + editProperties
+private val extensionEditProperties = editProperties + mapOf(
+    "id" to string,
+    "capabilities" to stringArray,
+    "permissions" to buildJsonObject {
+        put("type", "object")
+        putJsonObject("properties") {
+            put("kv", bool)
+            put("allowedDomains", stringArray)
+        }
+    },
+)
 internal val manifestProperties = mapOf(
     "id" to string, "name" to string, "version" to string, "description" to string, "author" to string,
     "entry" to string, "capabilities" to array, "permissions" to obj, "tools" to array, "commands" to array,

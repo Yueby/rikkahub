@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.finishReasoning
+import me.rerere.ai.ui.withoutStreamingTools
 import me.rerere.rikkahub.data.ai.transformers.localizeBase64Images
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
@@ -134,8 +135,16 @@ class ConversationSession(
                 // Image I/O can suspend while newer stream updates arrive.
                 tryUpdate { if (it === snapshot) current else null }
             }
-            store.write(previous = lastWritten.takeIf { existsInDatabase }, current = current)
-            lastWritten = current
+            // 参数预览只在会话内存中展示，不能在重启后被当作待执行调用。
+            val persistedNodes = current.messageNodes.map { node ->
+                val messages = node.messages.map { it.withoutStreamingTools() }
+                if (messages == node.messages) node else node.copy(messages = messages)
+            }
+            val persisted = if (persistedNodes == current.messageNodes) current else {
+                current.copy(messageNodes = persistedNodes)
+            }
+            store.write(previous = lastWritten.takeIf { existsInDatabase }, current = persisted)
+            lastWritten = persisted
             existsInDatabase = true
             current
         }
@@ -215,7 +224,7 @@ class ConversationSession(
         update { current ->
             current.copy(
                 messageNodes = current.messageNodes.map { node ->
-                    node.copy(messages = node.messages.map { it.finishReasoning() })
+                    node.copy(messages = node.messages.map { it.withoutStreamingTools().finishReasoning() })
                 },
                 updateAt = Instant.now(),
             )

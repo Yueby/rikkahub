@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.enhancement.reliability
 
+import me.rerere.ai.provider.ToolDeclarationMetrics
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import org.junit.After
@@ -11,6 +12,28 @@ import org.junit.Test
 class PromptDebugCacheTest {
     @After
     fun clear() = PromptDebugCache.clear()
+
+    @Test
+    fun declarationMetricsBelongOnlyToTheMatchingRequestAndLeaveMessageTotalsUnchanged() {
+        val messages = listOf(UIMessage.user("12345678"))
+        val first = checkNotNull(PromptDebugCache.record("chat", "model", messages, toolsFingerprint = "a"))
+        val current = checkNotNull(PromptDebugCache.record("chat", "model", messages, toolsFingerprint = "a"))
+        val before = checkNotNull(PromptDebugCache.diagnose("chat"))
+        assertNull(before.toolDeclarations)
+        assertEquals(2, before.estimatedTotalTokens)
+        assertEquals(2, before.estimatedPrefixTokens)
+        val metrics = ToolDeclarationMetrics(2, 400, 100, 1)
+        current(metrics)
+        first(ToolDeclarationMetrics(0, 0, 0, 0))
+        assertEquals(before.copy(toolDeclarations = metrics), PromptDebugCache.diagnose("chat"))
+
+        PromptDebugCache.record("chat", "model", messages, toolsFingerprint = "b")
+        assertEquals(PrefixDivergenceKind.CONTENT_CHANGED, PromptDebugCache.diagnose("chat")?.divergenceKind)
+        assertNull(PromptDebugCache.diagnose("chat")?.toolDeclarations)
+        PromptDebugCache.clear("chat")
+        current(metrics)
+        assertNull(PromptDebugCache.diagnose("chat"))
+    }
 
     @Test
     fun keepsTwelveTrendPointsAndAccumulatesReuseUntilCleared() {

@@ -3,67 +3,44 @@ package me.rerere.rikkahub.data.ai.tools
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.toLocalString
+import me.rerere.search.ScrapedResult
 import me.rerere.search.SearchService
 import me.rerere.search.SearchServiceOptions
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 fun createSearchTools(settings: Settings): Set<Tool> {
+    val options = settings.searchServices.getOrElse(settings.searchServiceSelected) { SearchServiceOptions.DEFAULT }
+    val service = SearchService.getService(options)
+    val scrapeSchema = service.scrapingParameters(options) as? InputSchema.Obj
+    val verify = if (scrapeSchema != null) " or verify the source with scrape_web" else ""
     return buildSet {
         add(
             Tool(
                 name = "search_web",
                 description = """
-                    Search the web for up-to-date or specific information.
-                    Use this when the user asks for the latest news, current facts, or needs verification.
-                    Do not treat result order as proof of freshness. Prefer primary sources and inspect
-                    each result's title, URL, publication date, and content before making a current claim.
-                    Use the optional publication-date and domain filters only when they match the question.
-                    If a date or primary source is missing, or sources conflict, run another focused search
-                    or use scrape_web to verify the most relevant source before answering.
-                    Generate focused keywords and run multiple searches if needed.
-                    Today is ${LocalDate.now().toLocalString(true)}.
-
-                    Response format:
-                    - retrievedAt is the local retrieval time, never a publication date
-                    - items[].id (short id), index, title, url, publishedDate (if supplied), highlights (if supplied), text
-                    - images[]: image urls related to the query (may be empty)
-
-                    Citations:
-                    - After using results, add `[citation,domain](id)` after the sentence.
-                    - Multiple citations are allowed.
-                    - If no results are cited, omit citations.
-
-                    Images:
-                    - When images help the user understand the answer, embed relevant ones using Markdown: `![](url)`.
-                    - Embed 2 to 4 images, and only use urls from `images[]` (never fabricate or alter urls).
-                    - Usually place the images at the very beginning of your reply; skip them entirely if none are relevant.
-
-                    Example:
-                    The capital of France is Paris. [citation,example.com](abc123)
-                    The population is about 2.1 million. [citation,example.com](abc123) [citation,example2.com](def456)
-                    """.trimIndent(),
-                parameters = {
-                    val options = settings.searchServices.getOrElse(
-                        index = settings.searchServiceSelected,
-                        defaultValue = { SearchServiceOptions.DEFAULT })
-                    val service = SearchService.getService(options)
-                    service.parameters(options)
-                },
+                    Search for current facts, news or verification. Today is ${LocalDate.now().toLocalString(true)}.
+                    Use focused keywords and relevant supported date/domain filters. Prefer primary sources.
+                    Check title, URL, publishedDate and content. Rank and retrievedAt do not establish publication date.
+                    For missing dates, absent primary sources or conflicting evidence, refine the search$verify.
+                    After each supported sentence add one or more `[citation,domain](id)` using items[].id. Omit unused citations.
+                    When helpful, embed 2–4 relevant images, usually first, as `![](url)` using only unchanged images[] URLs.
+                """.trimIndent(),
+                parameters = { service.parameters(options) },
                 execute = {
-                    val options = settings.searchServices.getOrElse(
-                        index = settings.searchServiceSelected,
-                        defaultValue = { SearchServiceOptions.DEFAULT })
-                    val service = SearchService.getService(options)
                     val result = service.search(
                         params = it.jsonObject,
                         commonOptions = settings.searchCommonOptions,
@@ -86,41 +63,66 @@ fun createSearchTools(settings: Settings): Set<Tool> {
             )
         )
 
-        val options = settings.searchServices.getOrElse(
-            index = settings.searchServiceSelected,
-            defaultValue = { SearchServiceOptions.DEFAULT })
-        val service = SearchService.getService(options)
-        if (service.scrapingParameters(options) != null) {
-            add(
-                Tool(
-                    name = "scrape_web",
-                    description = """
-                        Scrape a URL for detailed page content.
-                        Use this when the user requests content from a specific page, when search snippets are insufficient,
-                        or when a current claim needs verification against a specific source.
-                        Avoid using it for common questions unless the user asks.
-                        """.trimIndent(),
-                    parameters = {
-                        val options = settings.searchServices.getOrElse(
-                            index = settings.searchServiceSelected,
-                            defaultValue = { SearchServiceOptions.DEFAULT })
-                        val service = SearchService.getService(options)
-                        service.scrapingParameters(options)
-                    },
-                    execute = {
-                        val options = settings.searchServices.getOrElse(
-                            index = settings.searchServiceSelected,
-                            defaultValue = { SearchServiceOptions.DEFAULT })
-                        val service = SearchService.getService(options)
-                        val result = service.scrape(
-                            params = it.jsonObject,
-                            commonOptions = settings.searchCommonOptions,
-                            serviceOptions = options,
-                        ).getOrThrow().copy(retrievedAt = Clock.System.now().toString())
-                        val payload = JsonInstantPretty.encodeToJsonElement(result).jsonObject
-                        listOf(UIMessagePart.Text(payload.toString()))
-                    }
-                ))
+        if (scrapeSchema != null) {
+            add(createScrapeTool(scrapeSchema) { params ->
+                service.scrape(params, settings.searchCommonOptions, options).getOrThrow()
+            })
+        }
+    }
+}
+
+internal fun createScrapeTool(schema: InputSchema.Obj, fetch: suspend (JsonObject) -> ScrapedResult): Tool {
+    val parameters = schema.copy(properties = buildJsonObject {
+        schema.properties.forEach { (key, value) -> put(key, value) }
+        putTextWindowProperties()
+    })
+    // 仅本轮续读复用最近一次抓取。首次读取仍遵循提供方的时效参数。
+    val recent = AtomicReference<Pair<JsonObject, ScrapedResult>?>()
+    return Tool(
+        name = "scrape_web",
+        description = "Read requested pages or verify insufficient snippets. For long content, repeat the same " +
+            "request with offset=nextOffset across urls[].content in order.",
+        parameters = { parameters },
+        execute = {
+            val args = it.jsonObject
+            val window = TextWindow.from(args)
+            val params = JsonObject(args - "offset" - "limit")
+            val cached = recent.get()?.takeIf { window.offset > 0 && it.first == params }?.second
+            val result = cached ?: fetch(params).copy(retrievedAt = Clock.System.now().toString()).also { result ->
+                val totalChars = result.urls.sumOf { it.content.length.toLong() }
+                recent.set(if (totalChars <= 1_048_576) params to result else null)
+            }
+            listOf(UIMessagePart.Text(result.page(window)))
+        },
+    )
+}
+
+private fun ScrapedResult.page(window: TextWindow): String {
+    val total = urls.sumOf { it.content.length }
+    return window.render { limit ->
+        var start = window.offset.coerceAtMost(total)
+        var base = 0
+        var copied = 0
+        var finished = false
+        val pages = urls.map { page ->
+            val text = page.content
+            val skip = (start - base).coerceIn(0, text.length)
+            val from = text.textBoundary(skip)
+            start -= skip - from
+            base += text.length
+            val end = if (finished) from else text.pageEnd(from, limit - copied)
+            copied += end - from
+            finished = finished || end < text.length || copied >= limit
+            page.copy(content = text.substring(from, end))
+        }
+        val payload = JsonInstantPretty.encodeToJsonElement(copy(urls = pages)).jsonObject
+        val end = start + copied
+        if (start == 0 && end == total) return@render payload
+        buildJsonObject {
+            payload.forEach { (key, value) -> put(key, value) }
+            put("offset", start)
+            put("totalLength", total)
+            if (end < total) put("nextOffset", end)
         }
     }
 }

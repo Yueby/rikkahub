@@ -58,6 +58,53 @@ class LorebookAgentToolsTest {
         val limited = call(LOREBOOK_SEARCH, """{"lorebook_id":"Atlas","limit":0}""")
         assertEquals(listOf("River"), limited.entryNames())
         assertTrue(limited["hasMore"]!!.jsonPrimitive.boolean)
+        val next = limited["nextOffset"]!!.jsonPrimitive.int
+        val rest = call(LOREBOOK_SEARCH, """{"lorebook_id":"Atlas","offset":$next}""")
+        assertEquals(listOf("Tower"), rest.entryNames())
+        assertFalse("nextOffset" in rest)
+    }
+
+    @Test
+    fun largeMultibytePreviewKeepsMatchingContextAndTarget() = withTools {
+        val entry = river.copy(content = "林".repeat(9000) + "庭前落雨")
+        store.update { it.copy(lorebooks = listOf(atlas.copy(entries = listOf(entry)))) }
+        val result = call(LOREBOOK_SEARCH, """{"query":"落雨","include_content":true,"max_content_chars":8000}""")
+        val hit = result["entries"]!!.jsonArray.single().jsonObject
+        assertTrue(hit.text("editPath").contains(entry.id.toString()))
+        assertTrue(hit["hits"]!!.jsonArray.single().jsonObject.text("text").contains("庭前落雨"))
+    }
+
+    @Test
+    fun farEndSearchFeedsApprovedEditAndUndoWithoutRestoringOtherSettings() = withTools {
+        val entry = river.copy(content = "x".repeat(12000) + " OLD village")
+        store.update { it.copy(lorebooks = listOf(atlas.copy(entries = listOf(entry)))) }
+        val summary = call(LOREBOOK_SEARCH, """{"query":"old"}""")["entries"]!!.jsonArray.single().jsonObject
+        assertFalse("hits" in summary || "contentPreview" in summary)
+        val result = call(LOREBOOK_SEARCH, """{"query":"old","include_content":true}""")
+        val hit = result["entries"]!!.jsonArray.single().jsonObject
+        assertTrue(hit["hits"]!!.jsonArray.single().jsonObject.text("text").contains("OLD village"))
+        val path = hit.text("editPath")
+        assertEquals("/lorebooks[id=${atlas.id}]/entries[id=${entry.id}]/content", path)
+        val tool = createSettingsEditTool(store, SettingsAgentPolicyStore(), snapshots)
+        val args = Json.parseToJsonElement(
+            """{"path":"$path","revision":${hit["revision"]},"edits":[{"oldText":"OLD","newText":"NEW"}],"reason":"更新村落"}"""
+        )
+        assertTrue(tool.needsApproval(args))
+        suspend fun edit(input: kotlinx.serialization.json.JsonElement): JsonObject =
+            Json.parseToJsonElement((tool.execute(input).single() as UIMessagePart.Text).text).jsonObject
+        val changed = edit(args)
+        assertEquals("pre_patch", snapshots.listSnapshots().single().source)
+        assertEquals("更新村落", changed.text("summary"))
+        assertFalse(changed.toString().contains("x".repeat(1000)))
+        assertTrue("error" in edit(args))
+        assertEquals(1, snapshots.listSnapshots().size)
+        store.update { it.copy(titlePrompt = "preserved") }
+        val inverse = Json.parseToJsonElement(
+            """{"path":"$path","revision":${changed["revision"]},"edits":${changed["inverseEdits"]}}"""
+        )
+        assertFalse("error" in edit(inverse))
+        assertEquals("preserved", store.awaitLoaded().titlePrompt)
+        assertEquals(entry, store.awaitLoaded().lorebooks.single().entries.single())
     }
 
     @Test

@@ -85,6 +85,8 @@ import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
 import me.rerere.rikkahub.enhancement.settingsagent.redactToolArguments
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
+import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
 import me.rerere.rikkahub.ui.components.ui.drawAppLogo
 import me.rerere.rikkahub.ui.components.ui.logoMorphShape
 import me.rerere.rikkahub.ui.components.ui.rememberAppLogoLayers
@@ -315,7 +317,7 @@ private fun PanelHeader(
             )
             Text(
                 text = state.statusText(),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = if (state.failed) colors.error else colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -527,6 +529,11 @@ private fun FloatingChatUiState.statusText(): String {
     // 网络重试等提示优先
     processingStatus?.let { return it }
     return when (phase) {
+        is GenerationPhase.GeneratingToolArguments -> formatGeneratingToolArguments(
+            toolName = phase.toolName,
+            inputChars = phase.inputChars,
+            truncateLabel = true,
+        )
         is GenerationPhase.RunningTool -> stringResource(R.string.notification_live_update_tool, phase.displayName())
         is GenerationPhase.Thinking -> stringResource(R.string.notification_live_update_thinking)
         is GenerationPhase.Writing -> stringResource(R.string.notification_live_update_writing)
@@ -535,7 +542,9 @@ private fun FloatingChatUiState.statusText(): String {
 }
 
 // Phone Use 一轮要调用很多次同一个工具，带上动作名才看得出进行到哪一步
+@Composable
 private fun GenerationPhase.RunningTool.displayName(): String {
-    if (toolName != PHONE_USE_TOOL_NAME) return toolName
-    return phoneUseActionOf(input)?.let { "$toolName · $it" } ?: toolName
+    val label = ToolUIRegistry.genericTitle(toolName)
+    if (toolName != PHONE_USE_TOOL_NAME) return label
+    return phoneUseActionOf(input)?.let { "$label · $it" } ?: label
 }

@@ -11,7 +11,6 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
@@ -22,14 +21,38 @@ import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.data.model.generationPhase
+import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
+import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
 import me.rerere.rikkahub.utils.cancelNotification
 import me.rerere.rikkahub.utils.sendNotification
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.reflect.KClass
 import kotlin.uuid.Uuid
 
 // Live Update 通知节流间隔：流式输出每个chunk都会触发一次更新，
 // notify() 是 binder IPC 且系统本身会对高频更新限流，必须在应用侧节流
 private const val LIVE_UPDATE_NOTIFICATION_THROTTLE_MS = 1000L
+
+/** 由生成事件收集器串行调用。只记录阶段类型，避免持有完整正文或工具参数。 */
+internal class LiveUpdateThrottle {
+    private data class Sent(val phase: KClass<out GenerationPhase>, val timeMs: Long)
+
+    private val lastSent = mutableMapOf<Uuid, Sent>()
+
+    fun shouldSend(conversationId: Uuid, phase: GenerationPhase, nowMs: Long): Boolean {
+        val previous = lastSent[conversationId]
+        if (previous != null && previous.phase == phase::class &&
+            nowMs - previous.timeMs < LIVE_UPDATE_NOTIFICATION_THROTTLE_MS
+        ) {
+            return false
+        }
+        lastSent[conversationId] = Sent(phase::class, nowMs)
+        return true
+    }
+
+    fun clear(conversationId: Uuid) {
+        lastSent.remove(conversationId)
+    }
+}
 
 /**
  * 订阅 [AppEventBus] 上的聊天生成事件，负责后台生成相关的系统通知
@@ -42,7 +65,7 @@ class ChatNotificationManager(
     private val settingsStore: SettingsStore,
 ) {
     private val isForeground = MutableStateFlow(false)
-    private val liveUpdateLastSentAt = ConcurrentHashMap<Uuid, Long>()
+    private val liveUpdateThrottle = LiveUpdateThrottle()
 
     init {
         // ProcessLifecycleOwner 要求在主线程注册观察者
@@ -74,12 +97,10 @@ class ChatNotificationManager(
         if (!displaySetting.enableNotificationOnMessageGeneration) return
         if (!displaySetting.enableLiveUpdateNotification) return
 
-        val now = SystemClock.elapsedRealtime()
-        val lastSentAt = liveUpdateLastSentAt[event.conversationId]
-        if (lastSentAt != null && now - lastSentAt < LIVE_UPDATE_NOTIFICATION_THROTTLE_MS) return
-        liveUpdateLastSentAt[event.conversationId] = now
+        val phase = event.lastMessage.generationPhase()
+        if (!liveUpdateThrottle.shouldSend(event.conversationId, phase, SystemClock.elapsedRealtime())) return
 
-        sendLiveUpdateNotification(event.conversationId, event.lastMessage, event.senderName)
+        sendLiveUpdateNotification(event.conversationId, phase, event.senderName)
     }
 
     private fun handleGenerationEnded(event: AppEvent.ChatGenerationEnded) {
@@ -111,11 +132,10 @@ class ChatNotificationManager(
 
     private fun sendLiveUpdateNotification(
         conversationId: Uuid,
-        lastMessage: UIMessage,
+        phase: GenerationPhase,
         senderName: String
     ) {
-        // 确定当前状态
-        val (chipText, statusText, contentText) = determineNotificationContent(lastMessage)
+        val (chipText, statusText, contentText) = determineNotificationContent(phase)
 
         context.sendNotification(
             channelId = CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID,
@@ -135,12 +155,21 @@ class ChatNotificationManager(
         }
     }
 
-    private fun determineNotificationContent(message: UIMessage): Triple<String, String, String> =
-        when (val phase = message.generationPhase()) {
+    private fun determineNotificationContent(phase: GenerationPhase): Triple<String, String, String> =
+        when (phase) {
+            is GenerationPhase.GeneratingToolArguments -> Triple(
+                context.getString(R.string.notification_live_update_chip_tool),
+                formatGeneratingToolArguments(context, phase.toolName, phase.inputChars),
+                "",
+            )
+
             is GenerationPhase.RunningTool -> Triple(
                 context.getString(R.string.notification_live_update_chip_tool),
-                context.getString(R.string.notification_live_update_tool, phase.toolName),
-                phase.input.take(100)
+                context.getString(
+                    R.string.notification_live_update_tool,
+                    ToolUIRegistry.genericTitle(context, phase.toolName),
+                ),
+                phase.input.take(100),
             )
 
             is GenerationPhase.Thinking -> Triple(
@@ -163,7 +192,7 @@ class ChatNotificationManager(
         }
 
     private fun cancelLiveUpdateNotification(conversationId: Uuid) {
-        liveUpdateLastSentAt.remove(conversationId)
+        liveUpdateThrottle.clear(conversationId)
         // 前台服务持有通知时系统会保留它；启动失败时则清理普通 ongoing 通知。
         context.cancelNotification(ChatGenerationForegroundService.NOTIFICATION_ID)
     }

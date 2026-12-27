@@ -503,13 +503,18 @@ private fun MessagePartsBlock(
         when (block) {
             is MessagePartBlock.ThinkingBlock -> {
                 if (block.steps.isNotEmpty()) {
+                    val displayItems = remember(block.steps) { groupThinkingDisplayItems(block.steps) }
                     val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
                     // 等待审批的工具不能折叠起来，否则用户看不到审批按钮，这一轮会一直卡在等待审批
-                    val firstPendingIndex = block.steps.indexOfFirst { it is ThinkingStep.ToolStep && it.tool.isPending }
-                    val pendingStepCount = if (firstPendingIndex == -1) 0 else block.steps.size - firstPendingIndex
+                    val firstPendingIndex = displayItems.indexOfFirst { item ->
+                        item is ThinkingDisplayItem.Single &&
+                            item.step is ThinkingStep.ToolStep &&
+                            item.step.tool.isPending
+                    }
+                    val pendingStepCount = if (firstPendingIndex == -1) 0 else displayItems.size - firstPendingIndex
                     val chainOfThoughtStyle = settings.displaySetting.chainOfThoughtStyle
-                    // 只有一个步骤时摘要和步骤本身说的是同一件事，直接显示步骤，省得点两次
-                    val isSingleStep = block.steps.size == 1
+                    // 只有一个可见步骤时摘要和步骤本身说的是同一件事，直接显示步骤，省得点两次
+                    val isSingleStep = displayItems.size == 1
                     // 文本样式默认整组收成一行摘要，只露出等待审批的步骤
                     val collapsedVisibleCount = when (chainOfThoughtStyle) {
                         ChainOfThoughtStyle.CARD -> maxOf(COLLAPSED_VISIBLE_STEPS, pendingStepCount)
@@ -517,7 +522,7 @@ private fun MessagePartsBlock(
                     }
                     ChainOfThought(
                         modifier = Modifier.animateContentSize(),
-                        steps = block.steps,
+                        steps = displayItems,
                         collapsedVisibleCount = collapsedVisibleCount,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
                         style = chainOfThoughtStyle,
@@ -529,40 +534,53 @@ private fun MessagePartsBlock(
                         cardColors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
                         ),
-                    ) { step ->
-                        when (step) {
-                            is ThinkingStep.ReasoningStep -> {
-                                key(step.reasoning.createdAt) {
-                                    ChatMessageReasoningStep(
-                                        reasoning = step.reasoning,
-                                        model = model,
+                    ) { item ->
+                        when (item) {
+                            is ThinkingDisplayItem.SafeReadGroup -> {
+                                val firstId = item.tools.firstOrNull()?.toolCallId.orEmpty()
+                                key("read_group:${item.toolName}:${firstId.ifBlank { item.hashCode().toString() }}") {
+                                    ChatMessageSafeReadGroupStep(
+                                        toolName = item.toolName,
+                                        tools = item.tools,
                                         assistant = assistant,
-                                        collapsedAdaptiveWidth = isReasoningOnlyBlock,
-                                        messageDepth = messageDepth,
-                                        onQuoteText = onQuoteText,
                                     )
                                 }
                             }
 
-                            is ThinkingStep.ToolStep -> {
-                                key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
-                                    ChatMessageToolStep(
-                                        tool = step.tool,
-                                        loading = loading && !step.tool.isExecuted,
-                                        assistant = assistant,
-                                        onToolApproval = onToolApproval,
-                                        onToolAnswer = onToolAnswer,
-                                    )
+                            is ThinkingDisplayItem.Single -> when (val step = item.step) {
+                                is ThinkingStep.ReasoningStep -> {
+                                    key(step.reasoning.createdAt) {
+                                        ChatMessageReasoningStep(
+                                            reasoning = step.reasoning,
+                                            model = model,
+                                            assistant = assistant,
+                                            collapsedAdaptiveWidth = isReasoningOnlyBlock,
+                                            messageDepth = messageDepth,
+                                            onQuoteText = onQuoteText,
+                                        )
+                                    }
                                 }
-                            }
 
-                            is ThinkingStep.ServerToolStep -> {
-                                key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
-                                    ChatMessageServerToolStep(tool = step.tool)
+                                is ThinkingStep.ToolStep -> {
+                                    key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
+                                        ChatMessageToolStep(
+                                            tool = step.tool,
+                                            loading = loading && !step.tool.isExecuted,
+                                            assistant = assistant,
+                                            onToolApproval = onToolApproval,
+                                            onToolAnswer = onToolAnswer,
+                                        )
+                                    }
                                 }
-                            }
 
-                            is ThinkingStep.NoticeStep -> ChatMessageNoticeStep(notice = step.notice)
+                                is ThinkingStep.ServerToolStep -> {
+                                    key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
+                                        ChatMessageServerToolStep(tool = step.tool)
+                                    }
+                                }
+
+                                is ThinkingStep.NoticeStep -> ChatMessageNoticeStep(notice = step.notice)
+                            }
                         }
                     }
                 }

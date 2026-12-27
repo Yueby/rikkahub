@@ -3,6 +3,7 @@ package me.rerere.rikkahub.enhancement.reliability
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.ToolDeclarationMetrics
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.enhancement.context.maskInlineBinary
@@ -76,6 +77,7 @@ data class PromptCacheDiagnosis(
     val tokenBreakdown: PromptTokenBreakdown,
     val trend: List<PromptCacheTrendPoint>,
     val cumulativeSavedTokens: Long,
+    val toolDeclarations: ToolDeclarationMetrics? = null,
 )
 
 object PromptDebugCache {
@@ -90,7 +92,7 @@ object PromptDebugCache {
         val tokenBreakdown: PromptTokenBreakdown,
         val toolsFingerprint: String = "",
     )
-    private data class Entry(val current: RecordedPrompt, val diagnosis: PromptCacheDiagnosis)
+    private data class Entry(val current: RecordedPrompt, val diagnosis: PromptCacheDiagnosis, val requestId: Any)
 
     private val entries = object : LinkedHashMap<String, Entry>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 8
@@ -106,7 +108,7 @@ object PromptDebugCache {
         expectedGeneration: Long = generation(),
         enabled: () -> Boolean = { true },
         toolsFingerprint: String = "",
-    ) {
+    ): ((ToolDeclarationMetrics) -> Unit)? {
         val fingerprints = messages.map { message -> message.parts.map { it.fingerprint() } }
         var remaining = MAX_SNAPSHOT_CHARS
         val snapshots = messages.map { message ->
@@ -123,12 +125,22 @@ object PromptDebugCache {
             PromptMessageSnapshot(message.role.name, preview, retained, text.length, estimateTokens(text))
         }
         val tokenBreakdown = breakdown(messages, snapshots)
+        val requestId = Any()
         synchronized(entries) {
-            if (generation != expectedGeneration || !enabled()) return
+            if (generation != expectedGeneration || !enabled()) return null
             val snapshot = PromptDebugSnapshot(conversationId, modelId, Clock.System.now(), snapshots)
             val current = RecordedPrompt(snapshot, fingerprints, tokenBreakdown, toolsFingerprint)
             val previous = entries[conversationId]
-            entries[conversationId] = Entry(current, compare(current, previous))
+            entries[conversationId] = Entry(current, compare(current, previous), requestId)
+        }
+        // A delayed provider or retry must only update the snapshot it recorded.
+        return { metrics ->
+            synchronized(entries) {
+                val entry = entries[conversationId]
+                if (entry != null && entry.requestId === requestId && enabled()) {
+                    entries[conversationId] = entry.copy(diagnosis = entry.diagnosis.copy(toolDeclarations = metrics))
+                }
+            }
         }
     }
 

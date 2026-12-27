@@ -8,6 +8,7 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.serialization.kotlinx.json.json
 import io.modelcontextprotocol.kotlin.sdk.client.Client
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CancellationException
@@ -18,6 +19,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
 import me.rerere.oauth.OAuthHttpClient
@@ -27,6 +32,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.saveUploadFromBytes
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextSecrets
 import me.rerere.rikkahub.utils.JsonInstant
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -120,22 +126,8 @@ class McpManager(
             }
     }
 
-    suspend fun callTool(serverId: Uuid, toolName: String, args: JsonObject): List<UIMessagePart> {
-        val result = try {
-            sessionRegistry.callTool(serverId, toolName, args)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: McpClientUnavailableException) {
-            return listOf(UIMessagePart.Text("Failed to execute MCP tool: ${e.message ?: e.javaClass.name}"))
-        }
-        return result.content.map { content ->
-            when (content) {
-                is TextContent -> UIMessagePart.Text(content.text)
-                is ImageContent -> convertImageContentToFilePart(content)
-                else -> UIMessagePart.Text(JsonInstant.encodeToString(content))
-            }
-        }
-    }
+    suspend fun callTool(serverId: Uuid, toolName: String, args: JsonObject): List<UIMessagePart> =
+        executeMcpCall(::convertImageContentToFilePart) { sessionRegistry.callTool(serverId, toolName, args) }
 
     suspend fun addClient(config: McpServerConfig) = sessionRegistry.addClient(config)
 
@@ -168,3 +160,41 @@ class McpManager(
         return UIMessagePart.Image(url = filesManager.getFile(entity).toUri().toString())
     }
 }
+
+internal suspend fun executeMcpCall(
+    convertImage: suspend (ImageContent) -> UIMessagePart.Image,
+    call: suspend () -> CallToolResult,
+): List<UIMessagePart> {
+    val result = try {
+        call()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: McpClientUnavailableException) {
+        return mcpError("mcp_unavailable", "MCP server unavailable. Reconnect it in MCP settings, then retry.")
+    } catch (_: Exception) {
+        return mcpError("mcp_call_failed", "MCP call failed. Check the connection and authorization before retrying.")
+    }
+    if (result.isError == true) {
+        val details = result.structuredContent as? JsonObject
+        val message = sequenceOf(details?.get("error"), details?.get("message"))
+            .filterIsInstance<JsonPrimitive>().mapNotNull { it.contentOrNull }
+            .plus(result.content.asSequence().filterIsInstance<TextContent>().map { it.text })
+            .map { redactFreeTextSecrets(it.take(1024).trim().lineSequence().first()).take(512) }
+            .firstOrNull { it.isNotBlank() }
+        return mcpError("mcp_tool_error", message ?: "MCP tool failed. Check the arguments and server status.")
+    }
+    return result.content.map { content ->
+        when (content) {
+            is TextContent -> UIMessagePart.Text(content.text)
+            is ImageContent -> convertImage(content)
+            else -> UIMessagePart.Text(JsonInstant.encodeToString(content))
+        }
+    }
+}
+
+private fun mcpError(code: String, message: String) = listOf(
+    UIMessagePart.Text(buildJsonObject {
+        put("error", message)
+        put("code", code)
+    }.toString())
+)

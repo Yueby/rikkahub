@@ -65,6 +65,30 @@ class ConversationForkTest {
     }
 
     @Test
+    fun `fork strips unfinished tools from every retained branch without mutating the source`() {
+        val text = UIMessagePart.Text("answer")
+        val completed = UIMessagePart.Tool("done", "read", "{}", output = listOf(UIMessagePart.Text("ok")))
+        val preview = UIMessagePart.Tool("open", "write", "{", streamingInputChars = 1)
+        val earlier = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(text, preview))
+        val alternate = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(completed, preview))
+        val target = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(text, completed, preview))
+        val source = Conversation.ofId(
+            Uuid.random(),
+            messages = listOf(
+                earlier.toMessageNode(),
+                MessageNode(messages = listOf(alternate, target), selectIndex = 1),
+            ),
+        )
+
+        val fork = source.fork(target.id, emptySet()) { it }!!
+
+        assertEquals(listOf(text), fork.messageNodes.first().currentMessage.parts)
+        assertEquals(listOf(completed), fork.messageNodes.last().messages.first().parts)
+        assertEquals(listOf(text, completed), fork.messageNodes.last().currentMessage.parts)
+        assertEquals(preview, source.messageNodes.last().currentMessage.parts.last())
+    }
+
+    @Test
     fun `fork copies local attachments including files inside tool results`() {
         val local = "file:///data/upload/a.png"
         val nested = "file:///data/upload/b.png"

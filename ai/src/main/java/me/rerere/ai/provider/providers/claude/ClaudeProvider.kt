@@ -46,8 +46,10 @@ import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
+import me.rerere.ai.provider.reportToolDeclarations
 import me.rerere.ai.provider.runQuotaQuery
 import me.rerere.ai.provider.stream.SseEvent
+import me.rerere.ai.provider.stream.ToolArgumentStreaming
 import me.rerere.ai.ui.ClaudeReasoningMetadata
 import me.rerere.ai.ui.ImageGenerationItem
 import me.rerere.ai.ui.ServerToolMetadata
@@ -74,6 +76,7 @@ import me.rerere.ai.util.toHttpException
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -87,6 +90,23 @@ private const val TAG = "ClaudeProvider"
 private const val ANTHROPIC_VERSION = "2023-06-01"
 private const val CLAUDE_PAUSE_TURN = "pause_turn"
 private const val MAX_PAUSE_TURN_CONTINUATIONS = 5
+private const val EAGER_INPUT = "eager_input_streaming"
+
+internal fun JsonObject.withClaudeInputStreaming(baseUrl: String): JsonObject {
+    val url = baseUrl.toHttpUrlOrNull() ?: return this
+    if (!url.isHttps || url.host != "api.anthropic.com") return this
+    val tools = this["tools"] as? JsonArray ?: return this
+    var changed = false
+    val enabled = tools.map { tool ->
+        if (tool is JsonObject && "input_schema" in tool && "type" !in tool && EAGER_INPUT !in tool) {
+            changed = true
+            JsonObject(tool + (EAGER_INPUT to JsonPrimitive(true)))
+        } else {
+            tool
+        }
+    }
+    return if (changed) JsonObject(this + ("tools" to JsonArray(enabled))) else this
+}
 
 internal suspend fun generateClaudeWithPauseTurn(
     messages: List<UIMessage>,
@@ -236,6 +256,7 @@ private fun StreamChunk.maxClaudeServerToolIndex(): Int? {
 private fun ServerToolMetadata.maxIndex(): Int? = listOfNotNull(callIndex, resultIndex).maxOrNull()
 
 class ClaudeProvider(private val client: OkHttpClient, context: Context? = null) : Provider<ProviderSetting.Claude> {
+    private val argumentStreaming = ToolArgumentStreaming(EAGER_INPUT)
     private val keyRoulette = if (context != null) KeyRoulette.lru(context) else KeyRoulette.default()
 
     override suspend fun getQuota(providerSetting: ProviderSetting.Claude): ProviderQuota? =
@@ -297,6 +318,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         params: TextGenerationParams,
     ): TextGenerationResult {
         val requestBody = buildMessageRequest(providerSetting, messages, params)
+        params.reportToolDeclarations(requestBody)
         val selectedKey = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString(), params.sessionId)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/messages")
@@ -349,15 +371,20 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         messages: List<UIMessage>,
         params: TextGenerationParams
     ): Flow<StreamChunk> = streamClaudeWithPauseTurn(messages, params.model) { requestMessages ->
-        streamTextOnce(providerSetting, requestMessages, params)
+        argumentStreaming.stream(
+            endpoint = "${providerSetting.baseUrl}:${params.model.modelId}",
+            body = { buildMessageRequest(providerSetting, requestMessages, params, stream = true) },
+            enable = { it.withClaudeInputStreaming(providerSetting.baseUrl) },
+            request = { streamTextOnce(providerSetting, it, params) },
+        )
     }
 
     private fun streamTextOnce(
         providerSetting: ProviderSetting.Claude,
-        messages: List<UIMessage>,
+        requestBody: JsonObject,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = callbackFlow {
-        val requestBody = buildMessageRequest(providerSetting, messages, params, stream = true)
+        params.reportToolDeclarations(requestBody)
         val selectedKey = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString(), params.sessionId)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/messages")
