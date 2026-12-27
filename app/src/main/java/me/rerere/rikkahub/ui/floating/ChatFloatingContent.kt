@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -55,7 +54,10 @@ import androidx.compose.ui.graphics.shadow.DropShadowPainter
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,9 +71,16 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.ArrowUp02
+import me.rerere.hugeicons.stroke.BubbleChatQuestion
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Clock01
+import me.rerere.hugeicons.stroke.Code
+import me.rerere.hugeicons.stroke.Edit03
 import me.rerere.hugeicons.stroke.Fullscreen
+import me.rerere.hugeicons.stroke.Idea01
+import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Remove01
+import me.rerere.hugeicons.stroke.Shield01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Stop
 import me.rerere.hugeicons.stroke.Tick01
@@ -125,16 +134,34 @@ data class FloatingChatUiState(
     val failed: Boolean get() = !generating && error != null
 }
 
-/** 收起时的小图标：应用 logo，生成中轮廓不停变形，结束后在角上标出结果 */
+/** 收起时保留应用图标和生成动效，角标跟随当前阶段。 */
 @Composable
 fun ChatFloatingBubble(state: FloatingChatUiState, onClick: () -> Unit) {
+    val status = state.status()
+    FloatingBubbleIcon(
+        generating = state.generating,
+        status = status,
+        showBadge = state.generating || state.failed || state.pendingTools.isNotEmpty() || state.hasReply,
+        needsAttention = state.failed || state.pendingTools.isNotEmpty(),
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun FloatingBubbleIcon(
+    generating: Boolean,
+    status: FloatingStatus,
+    showBadge: Boolean,
+    needsAttention: Boolean,
+    onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val logoLayers = rememberAppLogoLayers()
     val shapePosition = remember { Animatable(0f) }
     val spin = remember { Animatable(0f) }
     // 收起到面板时窗口隐藏，帧还在跑，停下动画
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val morphing = state.generating && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    val morphing = generating && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     // 节奏照搬 LoadingIndicator：固定间隔变一个形状，弹簧和计时同时跑，另外整体匀速自转
     LaunchedEffect(morphing) {
         if (!morphing) {
@@ -166,13 +193,15 @@ fun ChatFloatingBubble(state: FloatingChatUiState, onClick: () -> Unit) {
                 .morphingDropShadow(logoShape, BubbleShadow)
                 .clip(logoShape)
                 .clickable(onClick = onClick)
+                .semantics { contentDescription = status.text }
                 .drawAppLogo(logoLayers)
         )
-        when {
-            state.generating -> {}
-            state.error != null -> StatusBadge(HugeIcons.Alert01, colors.error, colors.onError)
-            state.pendingTools.isNotEmpty() -> StatusBadge(HugeIcons.Wrench01, colors.error, colors.onError)
-            state.hasReply -> StatusBadge(HugeIcons.Tick01, colors.primary, colors.onPrimary)
+        if (showBadge) {
+            StatusBadge(
+                status.icon,
+                if (needsAttention) colors.error else colors.primary,
+                if (needsAttention) colors.onError else colors.onPrimary,
+            )
         }
     }
 }
@@ -202,7 +231,7 @@ private fun BoxScope.StatusBadge(icon: ImageVector, containerColor: Color, conte
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(10.dp))
+        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(10.dp).testTag("floating_status_badge"))
     }
 }
 
@@ -286,27 +315,24 @@ private fun PanelHeader(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val status = state.status()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (state.generating) {
-            ContainedLoadingIndicator(modifier = Modifier.size(40.dp))
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (state.failed) colors.errorContainer else colors.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = state.statusIcon(),
-                    contentDescription = null,
-                    tint = if (state.failed) colors.onErrorContainer else colors.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(if (state.failed) colors.errorContainer else colors.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = status.icon,
+                contentDescription = null,
+                tint = if (state.failed) colors.onErrorContainer else colors.onPrimaryContainer,
+                modifier = Modifier.size(20.dp),
+            )
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -316,7 +342,7 @@ private fun PanelHeader(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = state.statusText(),
+                text = status.text,
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = if (state.failed) colors.error else colors.onSurfaceVariant,
                 maxLines = 1,
@@ -508,36 +534,39 @@ private fun ReplyBar(
     }
 }
 
-private fun FloatingChatUiState.statusIcon(): ImageVector = when {
-    error != null -> HugeIcons.Alert01
-    pendingTools.isNotEmpty() -> HugeIcons.Wrench01
-    hasReply -> HugeIcons.Tick01
-    else -> HugeIcons.Sparkles
-}
+private data class FloatingStatus(val icon: ImageVector, val text: String)
 
 @Composable
-private fun FloatingChatUiState.statusText(): String {
-    if (!generating) {
-        return when {
-            error != null -> error.title ?: error.error.message ?: stringResource(R.string.floating_chat_status_failed)
-            pendingTools.any { it.toolName == ASK_USER_TOOL_NAME } -> stringResource(R.string.floating_chat_status_awaiting_answer)
-            pendingTools.isNotEmpty() -> stringResource(R.string.floating_chat_status_awaiting_approval)
-            hasReply -> stringResource(R.string.floating_chat_status_done)
-            else -> stringResource(R.string.floating_chat_status_idle)
-        }
-    }
-    // 网络重试等提示优先
-    processingStatus?.let { return it }
-    return when (phase) {
-        is GenerationPhase.GeneratingToolArguments -> formatGeneratingToolArguments(
-            toolName = phase.toolName,
-            inputChars = phase.inputChars,
-            truncateLabel = true,
+private fun FloatingChatUiState.status(): FloatingStatus {
+    if (!generating && error != null) {
+        return FloatingStatus(
+            HugeIcons.Alert01,
+            error.title ?: error.error.message ?: stringResource(R.string.floating_chat_status_failed),
         )
-        is GenerationPhase.RunningTool -> stringResource(R.string.notification_live_update_tool, phase.displayName())
-        is GenerationPhase.Thinking -> stringResource(R.string.notification_live_update_thinking)
-        is GenerationPhase.Writing -> stringResource(R.string.notification_live_update_writing)
-        GenerationPhase.Waiting -> stringResource(R.string.notification_live_update_title)
+    }
+    if (pendingTools.any { it.toolName == ASK_USER_TOOL_NAME }) {
+        return FloatingStatus(HugeIcons.BubbleChatQuestion, stringResource(R.string.floating_chat_status_awaiting_answer))
+    }
+    if (pendingTools.isNotEmpty()) {
+        return FloatingStatus(HugeIcons.Shield01, stringResource(R.string.floating_chat_status_awaiting_approval))
+    }
+    if (!generating) {
+        return if (hasReply) FloatingStatus(HugeIcons.Tick01, stringResource(R.string.floating_chat_status_done))
+        else FloatingStatus(HugeIcons.Sparkles, stringResource(R.string.floating_chat_status_idle))
+    }
+    processingStatus?.let { return FloatingStatus(HugeIcons.Refresh01, it) }
+    return when (phase) {
+        is GenerationPhase.GeneratingToolArguments -> FloatingStatus(
+            HugeIcons.Code,
+            formatGeneratingToolArguments(phase.toolName, phase.inputChars, truncateLabel = true),
+        )
+        is GenerationPhase.RunningTool -> FloatingStatus(
+            HugeIcons.Wrench01,
+            stringResource(R.string.notification_live_update_tool, phase.displayName()),
+        )
+        is GenerationPhase.Thinking -> FloatingStatus(HugeIcons.Idea01, stringResource(R.string.notification_live_update_thinking))
+        is GenerationPhase.Writing -> FloatingStatus(HugeIcons.Edit03, stringResource(R.string.notification_live_update_writing))
+        GenerationPhase.Waiting -> FloatingStatus(HugeIcons.Clock01, stringResource(R.string.notification_live_update_title))
     }
 }
 

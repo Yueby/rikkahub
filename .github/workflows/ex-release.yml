@@ -124,16 +124,20 @@ jobs:
           cp app/build/outputs/apk/github/release/*-universal-release.apk "dist/RikkaHub-Ex-${VERSION}-universal.apk"
           zip -j "dist/mapping-${VERSION}.zip" app/build/outputs/mapping/githubRelease/mapping.txt
 
-      - name: Generate release notes from commits
+      - name: Generate release notes and update manifest
         env:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
+          PRERELEASE: ${{ inputs.prerelease || false }}
         run: |
           python3 - <<'PY'
+          import hashlib
+          import json
           import os
           import re
           import subprocess
+          from datetime import datetime, timezone
           from pathlib import Path
 
           def git(*args, check=True):
@@ -210,7 +214,36 @@ jobs:
               f"- `RikkaHub-Ex-{version}-universal.apk`：通用安装包，兼容全部架构。",
               f"- `mapping-{version}.zip`：R8/ProGuard 混淆映射文件，用于还原崩溃堆栈。",
           ])
-          Path("dist/RELEASE_NOTES.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          dist = Path("dist")
+          body = "\n".join(lines) + "\n"
+          (dist / "RELEASE_NOTES.md").write_text(body, encoding="utf-8")
+
+          # The stable /releases/latest/download/update.json entry point only
+          # exposes published releases. Pin APK URLs to the manifest's own tag.
+          repo = os.environ["GITHUB_REPOSITORY"]
+          assets = []
+          for abi in ("arm64-v8a", "universal"):
+              apk = dist / f"RikkaHub-Ex-{version}-{abi}.apk"
+              size = apk.stat().st_size
+              if not size:
+                  raise ValueError(f"Empty APK: {apk}")
+              with apk.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              assets.append({
+                  "name": apk.name,
+                  "browser_download_url": f"https://github.com/{repo}/releases/download/{tag}/{apk.name}",
+                  "size": size,
+                  "digest": f"sha256:{digest}",
+              })
+          manifest = {
+              "tag_name": tag,
+              "published_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "body": body,
+              "draft": False,
+              "prerelease": os.environ.get("PRERELEASE") == "true",
+              "assets": assets,
+          }
+          (dist / "update.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
           PY
 
       - name: Publish GitHub Release
@@ -226,3 +259,4 @@ jobs:
           files: |
             dist/*.apk
             dist/mapping-*.zip
+            dist/update.json

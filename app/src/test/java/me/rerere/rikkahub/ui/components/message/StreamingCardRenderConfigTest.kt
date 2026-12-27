@@ -1,14 +1,21 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.runTest
 import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.enhancement.cards.CardRenderConfig
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRenderResult
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class StreamingCardRenderConfigTest {
     private val enabledConfig = CardRenderConfig(
         enabled = true,
@@ -116,6 +123,7 @@ class StreamingCardRenderConfigTest {
             " `",
             " ~",
             "\nnext line",
+            "\rnext line",
             "\n&lt;html&gt;&lt;body&gt;Card&lt;/body&gt;&lt;/html&gt;",
             " &lt;div&gt;"
         )) {
@@ -129,7 +137,7 @@ class StreamingCardRenderConfigTest {
 
     @Test
     fun `tokens cannot extend an ambiguous trailing line even if it is unchanged`() {
-        for (tail in listOf("", " ```", " ~~~", " > quote", "prefix <hud", "prefix [card")) {
+        for (tail in listOf("", " ```", " ~~~", " > quote", "prefix <hud", "prefix [card", "prefix &lt;")) {
             val snapshot = preview("source\n$tail", "preview\n$tail")
             assertEquals(
                 tail,
@@ -179,18 +187,92 @@ class StreamingCardRenderConfigTest {
     }
 
     @Test
-    fun `closing tag wakes extension throttle on closing delimiter instead of premature prefix`() {
-        assertFalse(hasAppendedExtensionBoundary("<hud>status", "<hud>status</"))
-        assertFalse(hasAppendedExtensionBoundary("<hud>status</", "<hud>status</hud"))
-        assertTrue(hasAppendedExtensionBoundary("<hud>status</hud", "<hud>status</hud>"))
-        assertFalse(hasAppendedExtensionBoundary("<hud>status</hud>\n", "<hud>status</hud>\n后续正文"))
+    fun `rewritten and wrapped prose never append raw tokens`() {
+        for (snapshot in listOf(
+            preview("Text", "TEXT"),
+            preview("source\nText", "<div>\nText</div>"),
+            preview("<hud>pri", "[Rendering preview]"),
+        )) {
+            assertEquals(snapshot.result, resolveStreamingExtensionResult(snapshot.input + " more", snapshot, true))
+        }
     }
 
     @Test
-    fun `closing fence and bracket tags wake extension throttle`() {
-        assertTrue(hasAppendedExtensionBoundary("```rikka-card\n<div/>\n``", "```rikka-card\n<div/>\n```"))
-        assertTrue(hasAppendedExtensionBoundary("[card]body[/card", "[card]body[/card]"))
-        assertTrue(hasAppendedExtensionBoundary("~~~rikka-card\n<div/>\n~~", "~~~rikka-card\n<div/>\n~~~"))
+    fun `a changed prefix cannot pass through even after an untransformed render`() {
+        val snapshot = StreamingExtensionSnapshot("Text", ExtensionRenderResult("Text", false), streaming = true)
+        assertEquals(snapshot.result, resolveStreamingExtensionResult("Changed prefix <hud>private", snapshot, true))
+    }
+
+    @Test
+    fun `idle renderer processes prose and markup without advancing time`() = runTest {
+        val texts = listOf("Text", "Text more", "Text more <hud>private", "Text more <hud>private</hud>")
+        val input = mutableStateOf(texts.first())
+        val rendered = mutableListOf<String>()
+        backgroundScope.launch {
+            collectStreamingExtensionInputs({ input.value }, Mutex()) { rendered += it }
+        }
+        testScheduler.runCurrent()
+        for (text in texts.drop(1)) {
+            Snapshot.withMutableSnapshot { input.value = text }
+            testScheduler.runCurrent()
+        }
+        assertEquals(texts, rendered)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `slow render completes before only the newest pending text runs`() = runTest {
+        val input = mutableStateOf("a")
+        val release = CompletableDeferred<Unit>()
+        val rendered = mutableListOf<String>()
+        backgroundScope.launch {
+            collectStreamingExtensionInputs({ input.value }, Mutex()) { text ->
+                if (text == "a") release.await()
+                rendered += text
+            }
+        }
+        testScheduler.runCurrent()
+        for (text in listOf("ab", "abc", "abcd")) {
+            Snapshot.withMutableSnapshot { input.value = text }
+            testScheduler.runCurrent()
+        }
+        assertEquals(emptyList<String>(), rendered)
+        release.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(listOf("a", "abcd"), rendered)
+    }
+
+    @Test
+    fun `waiting for the render lock reads the newest text exactly once`() = runTest {
+        val input = mutableStateOf("old")
+        val mutex = Mutex(locked = true)
+        val rendered = mutableListOf<String>()
+        backgroundScope.launch {
+            collectStreamingExtensionInputs({ input.value }, mutex) { rendered += it }
+        }
+        testScheduler.runCurrent()
+        Snapshot.withMutableSnapshot { input.value = "new" }
+        testScheduler.runCurrent()
+        assertEquals(emptyList<String>(), rendered)
+        mutex.unlock()
+        testScheduler.runCurrent()
+        assertEquals(listOf("new"), rendered)
+    }
+
+    @Test
+    fun `final collector renders identical streaming text again`() = runTest {
+        val mutex = Mutex()
+        val rendered = mutableListOf<Pair<String, Boolean>>()
+        fun startCollector(streaming: Boolean) = backgroundScope.launch {
+            collectStreamingExtensionInputs({ "same" }, mutex) { rendered += it to streaming }
+        }
+
+        val streaming = startCollector(true)
+        testScheduler.runCurrent()
+        streaming.cancelAndJoin()
+        startCollector(false)
+        testScheduler.runCurrent()
+        assertEquals(listOf("same" to true, "same" to false), rendered)
     }
 
     private fun preview(input: String, output: String) =
