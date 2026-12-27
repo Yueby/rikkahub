@@ -183,7 +183,7 @@ internal fun formatSnapshotSummary(context: Context?, summary: String): String {
 
 internal fun formatReadableSnapshotPath(path: String): String = formatReadableSnapshotPath(null, path)
 
-private fun formatReadableSnapshotPath(context: Context?, path: String): String {
+internal fun formatReadableSnapshotPath(context: Context?, path: String): String {
     val rawSegments = path.trimStart('/').split('/').filter { it.isNotBlank() }
     if (rawSegments.isEmpty()) return context?.getString(R.string.ex_agent_path_global) ?: "全局配置"
     val parts = mutableListOf<String>()
@@ -201,7 +201,7 @@ private fun formatReadableSnapshotPath(context: Context?, path: String): String 
         } else if (seg == "-") {
             parts += context?.getString(R.string.ex_agent_path_new_item) ?: "新增项"
         } else if (seg.all(Char::isDigit)) {
-            parts += "#${seg.toInt() + 1}"
+            parts += seg.toIntOrNull()?.let { "#${it.toLong() + 1}" } ?: "#?"
         } else {
             parts += (if (index == 0) SnapshotSectionLabels[seg] else SnapshotFieldLabels[seg])?.resolve(context) ?: seg
         }

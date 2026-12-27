@@ -2689,4 +2689,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="assistant_page_create_title">アシスタントを作成</string>
   <string name="imggen_page_image_size">画像サイズ</string>
   <string name="imggen_page_custom_size">カスタムサイズ</string>
+  <string name="ex_agent_read_lorebook">ロアブックを読み取る</string>
+  <string name="ex_agent_patch_unchanged">変更なし</string>
+  <string name="ex_agent_patch_merge">統合</string>
 </resources>

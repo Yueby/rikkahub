@@ -2687,4 +2687,7 @@
   <string name="assistant_page_create_title">إنشاء مساعد</string>
   <string name="imggen_page_image_size">حجم الصورة</string>
   <string name="imggen_page_custom_size">حجم مخصص</string>
+  <string name="ex_agent_read_lorebook">قراءة كتاب المعرفة</string>
+  <string name="ex_agent_patch_unchanged">بلا تغيير</string>
+  <string name="ex_agent_patch_merge">دمج</string>
 </resources>

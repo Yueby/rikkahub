@@ -122,6 +122,7 @@ class ExtensionAgentToolsTest {
         repo.storage.transaction(id) { it["player"] = JsonPrimitive("Ada") }
         val result = read(query = "score")
         assertTrue("kvKeys" !in result)
+        assertEquals(large.name, result.getValue("name").jsonPrimitive.content)
         val editManifest = result.getValue("manifest").jsonObject
         assertEquals(setOf("id", "capabilities", "permissions"), editManifest.keys)
         assertTrue(editManifest.getValue("permissions").jsonObject.getValue("kv").jsonPrimitive.boolean)

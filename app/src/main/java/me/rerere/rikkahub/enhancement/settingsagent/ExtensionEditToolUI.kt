@@ -41,9 +41,9 @@ internal object ExtensionEditToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val id = extractCompleteExtensionId(context)
-        return if (id != null) {
-            stringResource(R.string.ex_agent_edit_extension_id, id)
+        val label = extensionEditLabel(context)
+        return if (label != null) {
+            stringResource(R.string.ex_agent_edit_extension_id, label)
         } else {
             stringResource(R.string.ex_agent_edit_extension)
         }
@@ -58,7 +58,7 @@ internal object ExtensionEditToolUI : ToolUIRenderer {
     @Composable
     override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
         remember(context.arguments, context.content) {
-            val target = cleanCompactTargetName(extractCompleteExtensionId(context))
+            val target = cleanCompactTargetName(extensionEditLabel(context))
             val diff = extractFirstCompactAgentEditDiff(context.arguments)
             ToolCompactEditPreview(
                 target = target,
@@ -149,6 +149,10 @@ private data class ExtensionEditGrantDeclaration(
     val capabilities: List<String>?,
     val permissions: ExtensionEditPermissionsUpdate?,
 )
+
+private fun extensionEditLabel(context: ToolUIContext): String? =
+    context.content?.jsonObjectOrNull?.editStrField("name")?.takeIf { it.isNotBlank() }
+        ?.let(::redactFreeTextSecrets) ?: extractCompleteExtensionId(context)
 
 private fun extractCompleteExtensionId(context: ToolUIContext): String? {
     val fromContent = context.content?.jsonObjectOrNull?.editStrField("id")?.takeIf { it.isNotBlank() }

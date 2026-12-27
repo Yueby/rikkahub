@@ -2689,4 +2689,7 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="assistant_page_create_title">어시스턴트 만들기</string>
   <string name="imggen_page_image_size">이미지 크기</string>
   <string name="imggen_page_custom_size">사용자 지정 크기</string>
+  <string name="ex_agent_read_lorebook">로어북 읽기</string>
+  <string name="ex_agent_patch_unchanged">변경 없음</string>
+  <string name="ex_agent_patch_merge">병합</string>
 </resources>

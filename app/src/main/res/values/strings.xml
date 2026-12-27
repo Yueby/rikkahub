@@ -2689,4 +2689,7 @@
   <string name="assistant_page_create_title">Create assistant</string>
   <string name="imggen_page_image_size">Image size</string>
   <string name="imggen_page_custom_size">Custom size</string>
+  <string name="ex_agent_read_lorebook">Read lorebook</string>
+  <string name="ex_agent_patch_unchanged">Unchanged</string>
+  <string name="ex_agent_patch_merge">Merge</string>
 </resources>

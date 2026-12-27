@@ -36,9 +36,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
@@ -83,6 +88,7 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.SlidersHorizontal
 import me.rerere.hugeicons.stroke.Sparkles
+import me.rerere.rikkahub.ui.components.message.tools.ToolCompactChangeGroup
 import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
@@ -95,12 +101,13 @@ import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.components.FormItem
 import me.rerere.ui.theme.semanticColors
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private const val MAX_INLINE_PATCH_ITEMS = 4
 private const val COMPACT_QUERY_MAX_CHARS = 20
 private val REDACTED_PRIMITIVE = JsonPrimitive("__REDACTED__")
 
-private fun compactRedactedQuery(raw: String?): String? {
+internal fun compactRedactedQuery(raw: String?): String? {
     val cleaned = raw
         ?.redactedLorebookText()
         ?.replace(Regex("\\s+"), " ")
@@ -117,7 +124,8 @@ private fun compactReadTitle(
     @StringRes action: Int,
     @StringRes totalLabel: Int,
     page: JsonObject?,
-): String? {
+    target: String?,
+): String {
     val query = compactRedactedQuery(context.arguments.strField("query"))
     val matches = query?.let { countTextPageMatches(page) }
     val total = context.content?.jsonObjectOrNull?.intField("total")?.takeIf { it >= 0 }
@@ -126,10 +134,14 @@ private fun compactReadTitle(
         matches != null -> stringResource(R.string.ex_agent_match_count, matches)
         total != null -> stringResource(totalLabel, total)
         length != null -> stringResource(R.string.ex_agent_character_count, length)
-        query != null -> null
-        else -> return null
+        else -> null
     }
-    return listOfNotNull(stringResource(action), outcome, query).joinToString(" · ")
+    val parts = if (matches != null) {
+        listOfNotNull(stringResource(action), outcome, target, query)
+    } else {
+        listOfNotNull(stringResource(action), target, outcome, query)
+    }
+    return parts.distinct().joinToString(" · ")
 }
 
 object SettingsAgentToolUI {
@@ -220,6 +232,12 @@ private object SettingsOverviewToolUI : ToolUIRenderer {
     }
 }
 
+@Composable
+private fun schemaTitle(path: String): String? {
+    val resources = LocalResources.current
+    return settingsSchemaTitle(path) { resources.getString(it) }
+}
+
 private object SettingsSchemaToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.SETTINGS_SCHEMA
 
@@ -231,6 +249,12 @@ private object SettingsSchemaToolUI : ToolUIRenderer {
     override fun title(context: ToolUIContext): String {
         val path = context.arguments.strField("path")?.takeIf { it.isNotBlank() }
         return if (path != null) stringResource(R.string.ex_agent_query_schema_path, path) else stringResource(R.string.ex_agent_query_schema)
+    }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val path = context.arguments.strField("path") ?: return stringResource(genericTitleRes)
+        return listOfNotNull(stringResource(genericTitleRes), schemaTitle(path)).joinToString(" · ")
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean =
@@ -260,46 +284,52 @@ private object SettingsGetToolUI : ToolUIRenderer {
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Settings03
 
-    @Composable
-    override fun title(context: ToolUIContext): String {
-        if (isStreamingIncompleteEditArgs(context)) {
-            return stringResource(R.string.ex_agent_read_settings)
-        }
-        val path = (context.content?.jsonObjectOrNull?.strField("editPath")
-            ?: context.content?.jsonObjectOrNull?.strField("path")
-            ?: context.arguments.strField("path"))
-            ?.takeIf { it.isNotBlank() }
-            ?: return stringResource(R.string.ex_agent_read_settings)
-        val settings = LocalSettings.current
-        val labels = rememberSettingsEditFieldLabels()
-        val resolved = remember(path, settings, labels) {
-            resolveSettingsEditTarget(path, settings, labels)
-        }
-        return stringResource(R.string.ex_agent_read_settings_path, resolved.displayLabel)
+    private fun path(context: ToolUIContext): String? {
+        if (isStreamingIncompleteEditArgs(context)) return null
+        val result = context.content?.jsonObjectOrNull
+        return result.strField("path") ?: result.strField("editPath") ?: context.arguments.strField("path")
     }
 
     @Composable
-    override fun compactTitle(context: ToolUIContext): String {
+    private fun target(context: ToolUIContext, path: String): SettingsReadTarget? {
         val result = context.content?.jsonObjectOrNull
-        compactReadTitle(context, genericTitleRes, R.string.ex_agent_total_settings, result)?.let { return it }
-        val field = result.strField("path")?.let(::knownSettingsReadLabel)
-        if (field != null && result?.containsKey("value") == true) {
-            return "${stringResource(genericTitleRes)} · ${stringResource(field)}"
+        val query = context.arguments.strField("query")
+        val settings = LocalSettings.current
+        return remember(path, result, query, settings) {
+            resolveSettingsReadTarget(path, result, query, settings)
         }
-        // 无法匹配内置字段时仅显示类型。
-        val type = when (val value = result?.get("value")) {
-            is JsonObject -> "object"
-            is JsonArray -> "array"
-            JsonNull -> "null"
-            is JsonPrimitive -> when {
-                value.isString -> "string"
-                value.booleanOrNull != null -> "boolean"
-                else -> "number"
-            }
-            null -> return stringResource(genericTitleRes)
-        }
-        return "${stringResource(genericTitleRes)} · $type"
     }
+
+    @Composable
+    private fun readTitle(context: ToolUIContext, compact: Boolean): String {
+        val path = path(context) ?: return stringResource(genericTitleRes)
+        val target = target(context, path)
+        return listOfNotNull(
+            stringResource(target?.action ?: genericTitleRes),
+            if (target == null || target.label in promptLabels.values) schemaTitle(path) else target.labelText(),
+            if (compact) target?.outcome() else null,
+            if (compact) target?.query else null,
+        ).joinToString(" · ")
+    }
+
+    @Composable
+    private fun SettingsReadTarget.labelText(): String? =
+        listOfNotNull(name ?: position, label?.let { stringResource(it) }).joinToString(" · ").ifBlank { null }
+
+    @Composable
+    private fun SettingsReadTarget.outcome(): String? = when {
+        matches != null -> stringResource(R.string.ex_agent_match_count, matches)
+        total != null -> stringResource(R.string.ex_agent_total_settings, total)
+        length != null && label != R.string.ex_agent_path_chat_model_id && label != R.string.ex_agent_path_reasoning_level ->
+            stringResource(R.string.ex_agent_character_count, length)
+        else -> null
+    }
+
+    @Composable
+    override fun title(context: ToolUIContext): String = readTitle(context, compact = false)
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String = readTitle(context, compact = true)
 
     override fun hasSummary(context: ToolUIContext): Boolean {
         if (context.content.errorText() != null) return true
@@ -317,58 +347,30 @@ private object SettingsGetToolUI : ToolUIRenderer {
             ToolErrorBanner(redactFreeTextSecrets(error))
             return
         }
-        if (isStreamingIncompleteEditArgs(context)) return
-        val contentObj = context.content?.jsonObjectOrNull
-        val rawPath = (contentObj?.strField("editPath")
-            ?: contentObj?.strField("path")
-            ?: context.arguments.strField("path"))
-            ?.takeIf { it.isNotBlank() }
-        val settings = LocalSettings.current
-        val labels = rememberSettingsEditFieldLabels()
-        val resolved = remember(rawPath, settings, labels) {
-            rawPath?.let { resolveSettingsEditTarget(it, settings, labels) }
-        }
-        val query = context.arguments.strField("query")
-            ?.let(::redactFreeTextSecrets)
-            ?.takeIf { it.isNotBlank() }
-        val total = contentObj?.intField("total")
-        val matchCount = if (query != null && context.tool.isExecuted) {
-            countTextPageMatches(contentObj)
-        } else {
-            null
-        }
+        val path = path(context) ?: return
+        val target = target(context, path)
+        val label = target?.labelText() ?: schemaTitle(path) ?: return
+        val outcome = target?.outcome()
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (resolved != null) {
-                if (resolved.isFriendly) {
-                    StatusPill(
-                        text = resolved.displayLabel,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    )
-                } else {
-                    MonospaceChip(text = resolved.stablePath)
-                }
-            }
-            if (query != null) {
+            StatusPill(
+                text = label,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            )
+            if (target?.query != null) {
                 StatusPill(
-                    text = query,
+                    text = target.query,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     icon = HugeIcons.Search01,
                 )
             }
-            if (matchCount != null) {
+            if (outcome != null) {
                 StatusPill(
-                    text = stringResource(R.string.ex_agent_match_count, matchCount),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            } else if (total != null) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_total_settings, total),
+                    text = outcome,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -408,7 +410,8 @@ private object ExtensionGetToolUI : ToolUIRenderer {
         genericTitleRes,
         R.string.ex_agent_total_extensions,
         context.content?.jsonObjectOrNull?.get("source")?.jsonObjectOrNull,
-    ) ?: title(context)
+        cleanCompactTargetName(extractExtensionGetTarget(context)),
+    )
 
     override fun hasSummary(context: ToolUIContext): Boolean {
         if (context.content.errorText() != null) return true
@@ -476,7 +479,9 @@ private object ExtensionGetToolUI : ToolUIRenderer {
 }
 
 private fun extractExtensionGetTarget(context: ToolUIContext): String? =
-    (context.content?.jsonObjectOrNull?.strField("id")?.takeIf { it.isNotBlank() }
+    (context.content?.jsonObjectOrNull?.get("manifest").strField("name")?.takeIf { it.isNotBlank() }
+        ?: context.content?.jsonObjectOrNull?.strField("name")?.takeIf { it.isNotBlank() }
+        ?: context.content?.jsonObjectOrNull?.strField("id")?.takeIf { it.isNotBlank() }
         ?: context.arguments.strField("id")?.takeIf { it.isNotBlank() }
         ?: context.arguments.strField("name")?.takeIf { it.isNotBlank() })
         ?.let(::redactFreeTextSecrets)
@@ -507,12 +512,18 @@ private object SkillGetToolUI : ToolUIRenderer {
     }
 
     @Composable
-    override fun compactTitle(context: ToolUIContext): String = compactReadTitle(
-        context,
-        genericTitleRes,
-        R.string.ex_agent_total_skills,
-        context.content?.jsonObjectOrNull?.get("content")?.jsonObjectOrNull,
-    ) ?: title(context)
+    override fun compactTitle(context: ToolUIContext): String {
+        val result = context.content?.jsonObjectOrNull
+        val name = result.strField("name") ?: context.arguments.strField("name")
+        val path = result.strField("relativePath") ?: context.arguments.strField("relativePath")
+        return compactReadTitle(
+            context,
+            genericTitleRes,
+            R.string.ex_agent_total_skills,
+            result?.get("content")?.jsonObjectOrNull,
+            formatCompactSkillTarget(name, path),
+        )
+    }
 
     override fun hasSummary(context: ToolUIContext): Boolean {
         if (context.content.errorText() != null) return true
@@ -600,11 +611,61 @@ private object SettingsPatchToolUI : ToolUIRenderer {
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String {
-        val diffCount = (context.content?.jsonObjectOrNull?.get("diff") as? JsonArray)?.size
-        return if (diffCount != null) {
+        val diffCount = rememberPatchDiffs(context).size
+        return if (diffCount > 0) {
             stringResource(R.string.ex_agent_change_settings_count, diffCount)
         } else {
             stringResource(R.string.ex_agent_change_settings)
+        }
+    }
+
+    @Composable
+    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? {
+        val diffs = rememberPatchDiffs(context)
+        if (diffs.isEmpty()) return null
+        val settings = LocalSettings.current
+        val resources = LocalResources.current
+        val groups = remember(diffs, settings, resources.configuration.locales) {
+            compactPatchGroups(diffs.take(MAX_INLINE_PATCH_ITEMS), settings) { resources.getString(it) }
+        }
+        val changes = groups.map { group ->
+            val priority = group.fields.indexOfFirst {
+                it.fieldId == R.string.prompt_page_priority_label && it.diff.op == "replace" &&
+                    it.diff.beforeSummary.toIntOrNull() != null && it.diff.afterSummary.toIntOrNull() != null
+            }
+            val lines = group.fields.map { field -> compactPatchLine(field, settings, resources) }
+            ToolCompactChangeGroup(
+                name = group.name,
+                trailing = lines.getOrNull(priority),
+                lines = lines.filterIndexed { index, _ -> index != priority },
+            )
+        }
+        val overflow = diffs.size - MAX_INLINE_PATCH_ITEMS
+        return ToolCompactEditPreview(
+            changes = changes,
+            overflow = if (overflow > 0) stringResource(R.string.ex_agent_more_changes, overflow) else null,
+        )
+    }
+
+    @Composable
+    private fun compactPatchLine(field: CompactPatchField, settings: Settings, resources: Resources): AnnotatedString {
+        val diff = field.diff
+        if (diff.op != "replace") return AnnotatedString("${patchOpLabel(diff.op)} · ${field.label}")
+        if (diff.unchanged) return AnnotatedString("${field.label} · ${stringResource(R.string.ex_agent_patch_unchanged)}")
+        val comparison = remember(diff, settings, resources.configuration.locales) {
+            compactPatchComparison(diff.path, diff.beforeSummary, diff.afterSummary) { value ->
+                formatPatchValue(resources, settings, diff.path, value)
+            }
+        } ?: return AnnotatedString(field.label)
+        val newValueStyle = SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        return buildAnnotatedString {
+            if (field.fieldId != R.string.ex_agent_path_content) {
+                append(field.label)
+                append(" ")
+            }
+            append(comparison.before)
+            append(" → ")
+            withStyle(newValueStyle) { append(comparison.after) }
         }
     }
 
@@ -969,12 +1030,20 @@ private data class PlannedPatchOp(
     val changesDestination: Boolean,
 )
 
-private data class ExecutedPatchDiff(
-    val op: String,
-    val path: String,
-    val beforeSummary: String,
-    val afterSummary: String,
-)
+@Composable
+private fun rememberPatchDiffs(context: ToolUIContext): List<SettingDiffItem> =
+    remember(context.content, context.arguments) {
+        executedPatchDiffs(context.content?.jsonObjectOrNull, context.arguments.jsonObjectOrNull)
+    }
+
+@Composable
+private fun patchTargetTitle(path: String, compact: Boolean = false): String {
+    val settings = LocalSettings.current
+    val resources = LocalResources.current
+    return remember(path, settings, compact, resources.configuration.locales) {
+        settingsPatchTargetTitle(path, settings, compact) { resources.getString(it) }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -989,18 +1058,11 @@ private fun SettingsPatchBody(
         return
     }
 
+    val settings = LocalSettings.current
+    val resources = LocalResources.current
     if (context.tool.isExecuted) {
         val contentObj = context.content?.jsonObjectOrNull
-        val diffs = remember(contentObj) {
-            (contentObj?.get("diff") as? JsonArray).orEmpty().mapNotNull { item ->
-                val obj = item.jsonObjectOrNull ?: return@mapNotNull null
-                val path = obj.strField("path") ?: return@mapNotNull null
-                val op = obj.strField("op") ?: "replace"
-                val before = obj.strField("beforeSummary").orEmpty()
-                val after = obj.strField("afterSummary").orEmpty()
-                ExecutedPatchDiff(op = op, path = path, beforeSummary = before, afterSummary = after)
-            }
-        }
+        val diffs = rememberPatchDiffs(context)
         val snapshotId = contentObj?.strField("snapshotId")?.takeIf { it.isNotBlank() }
         val note = contentObj?.strField("note")?.takeIf { it.isNotBlank() }
 
@@ -1022,29 +1084,31 @@ private fun SettingsPatchBody(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                PatchOpBadge(diff.op)
+                                PatchOpBadge(if (diff.unchanged) "unchanged" else diff.op)
                                 Text(
-                                    text = diff.path,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
+                                    text = patchTargetTitle(diff.path),
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            Text(
-                                text = "${diff.beforeSummary} → ${diff.afterSummary}",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (diff.hasSummaries) {
+                                val before = formatPatchValue(resources, settings, diff.path, diff.beforeSummary)
+                                val after = formatPatchValue(resources, settings, diff.path, diff.afterSummary)
+                                Text(
+                                    text = when {
+                                        diff.unchanged || diff.beforeSummary == "(missing)" || diff.op == "add" -> after
+                                        diff.op == "remove" -> before
+                                        else -> "$before → $after"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                     if (overflow > 0) {
@@ -1085,14 +1149,13 @@ private fun SettingsPatchBody(
             }
         }
     } else {
-        val resources = LocalResources.current
-        val planned = remember(context.arguments, resources.configuration.locales) {
+        val planned = remember(context.arguments, settings, resources.configuration.locales) {
             (context.arguments.jsonObjectOrNull?.get("operations") as? JsonArray).orEmpty().mapNotNull { item ->
                 val obj = item.jsonObjectOrNull ?: return@mapNotNull null
                 val op = obj.strField("op") ?: return@mapNotNull null
                 val path = obj.strField("path") ?: return@mapNotNull null
                 val value = obj["value"]?.takeIf { op != "remove" }
-                val preview = value?.let { formatRedactedValuePreview(resources, path, it) }
+                val preview = value?.let { formatRedactedValuePreview(resources, settings, path, it) }
                 PlannedPatchOp(op, path, preview, changesCredentialDestination(path, value))
             }
         }
@@ -1131,12 +1194,10 @@ private fun SettingsPatchBody(
                     ) {
                         PatchOpBadge(item.op)
                         Text(
-                            text = item.path,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                            ),
+                            text = patchTargetTitle(item.path),
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
@@ -2162,14 +2223,26 @@ private fun SettingsAgentToolPreview(
 }
 
 @Composable
+private fun patchOpLabel(op: String): String = stringResource(
+    when (op.lowercase()) {
+        "add" -> R.string.add
+        "remove" -> R.string.ex_agent_edit_op_delete
+        "replace" -> R.string.ex_agent_edit_op_replace
+        "merge" -> R.string.ex_agent_patch_merge
+        "unchanged" -> R.string.ex_agent_patch_unchanged
+        else -> R.string.ex_agent_change_settings
+    }
+)
+
+@Composable
 private fun PatchOpBadge(op: String) {
     val colors = MaterialTheme.semanticColors
-    val (label, bg, fg) = when (op.lowercase()) {
-        "add" -> Triple("add", colors.success.container, colors.success.foreground)
-        "remove" -> Triple("remove", colors.error.container, colors.error.foreground)
-        "replace" -> Triple("replace", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-        "merge" -> Triple("merge", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
-        else -> Triple(op, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
+    val (bg, fg) = when (op.lowercase()) {
+        "add" -> colors.success.container to colors.success.foreground
+        "remove" -> colors.error.container to colors.error.foreground
+        "replace" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        "merge" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
         shape = RoundedCornerShape(6.dp),
@@ -2177,11 +2250,8 @@ private fun PatchOpBadge(op: String) {
         contentColor = fg,
     ) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-            ),
+            text = patchOpLabel(op),
+            style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
@@ -2372,12 +2442,19 @@ private fun redactPatchValue(path: String, value: JsonElement): JsonElement {
     return redacted
 }
 
-private fun formatRedactedValuePreview(resources: Resources, path: String, value: JsonElement): String {
+private fun formatRedactedValuePreview(resources: Resources, settings: Settings, path: String, value: JsonElement): String {
     val safe = redactPatchValue(path, value)
+    // Approvals must identify the destination without showing credentials, paths or query parameters.
+    if (safe is JsonPrimitive && safe.isString && changesCredentialDestination(path, safe)) {
+        safe.content.toHttpUrlOrNull()?.let { url ->
+            return url.newBuilder().username("").password("").encodedPath("/").query(null).fragment(null)
+                .build().toString().removeSuffix("/")
+        }
+    }
     return when (safe) {
         is JsonArray -> resources.getString(R.string.ex_agent_array_preview, safe.size)
         is JsonObject -> resources.getString(R.string.ex_agent_object_preview, safe.size)
-        else -> safe.toString().take(120)
+        else -> formatPatchValue(resources, settings, path, safe.toString()).take(120)
     }
 }
 

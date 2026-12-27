@@ -2689,4 +2689,7 @@
   <string name="assistant_page_create_title">สร้างผู้ช่วย</string>
   <string name="imggen_page_image_size">ขนาดรูปภาพ</string>
   <string name="imggen_page_custom_size">ขนาดที่กำหนดเอง</string>
+  <string name="ex_agent_read_lorebook">อ่าน Lorebook</string>
+  <string name="ex_agent_patch_unchanged">ไม่เปลี่ยนแปลง</string>
+  <string name="ex_agent_patch_merge">รวม</string>
 </resources>

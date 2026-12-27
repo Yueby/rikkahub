@@ -2687,4 +2687,7 @@
   <string name="assistant_page_create_title">建立助手</string>
   <string name="imggen_page_image_size">圖片尺寸</string>
   <string name="imggen_page_custom_size">自訂尺寸</string>
+  <string name="ex_agent_read_lorebook">讀取 Lorebook</string>
+  <string name="ex_agent_patch_unchanged">未變更</string>
+  <string name="ex_agent_patch_merge">合併</string>
 </resources>
