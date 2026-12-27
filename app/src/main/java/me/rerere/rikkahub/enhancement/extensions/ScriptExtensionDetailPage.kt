@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -25,12 +26,16 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -61,9 +66,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -73,10 +81,13 @@ import me.rerere.hugeicons.stroke.ArrowTurnBackward
 import me.rerere.hugeicons.stroke.Clean
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.ComputerTerminal01
+import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.FileExport
 import me.rerere.hugeicons.stroke.FloppyDisk
 import me.rerere.hugeicons.stroke.GridView
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Refresh
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick01
@@ -99,6 +110,7 @@ import me.rerere.ui.components.RikkaConfirmDialog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 private enum class ExtensionDetailTab(
     val label: Int,
@@ -122,6 +134,7 @@ private val detailCapabilityChoices = listOf(
 private class BasicInfoConflictException :
     IllegalStateException("基本信息已被外部更新，请还原后重新编辑")
 
+@Serializable
 internal data class BasicInfoDraft(
     val name: String,
     val description: String,
@@ -205,10 +218,27 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     var hasLoaded by remember(repository) { mutableStateOf(extensions.isNotEmpty()) }
     var isBusy by remember { mutableStateOf(false) }
     var selectedTab by rememberSaveable(extensionId) { mutableStateOf(ExtensionDetailTab.BASIC_INFO) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
+    var showExportSheet by rememberSaveable(extensionId) { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showUpgradeDialog by remember { mutableStateOf(false) }
     var clearKvTarget by remember(extensionId) { mutableStateOf<String?>(null) }
     var debugPrompt by remember(extensionId) { mutableStateOf<String?>(null) }
+
+    val sessionId = rememberSaveable(extensionId) { UUID.randomUUID().toString() }
+    val editor = viewModel<ScriptExtensionEditor>(key = "$extensionId:$sessionId") {
+        ScriptExtensionEditor(context.noBackupFilesDir, extensionId, sessionId)
+    }
+    LifecycleResumeEffect(editor) {
+        onPauseOrDispose { editor.onPause() }
+    }
+    val exportController = rememberScriptExtensionExportController(
+        extensionId = extensionId,
+        repository = repository,
+        editor = editor,
+        externalBusy = isBusy,
+    )
+    val effectiveBusy = isBusy || exportController.isBusy
 
     LaunchedEffect(repository) {
         try {
@@ -225,7 +255,11 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         extensions.firstOrNull { it.manifest.id == extensionId }
     }
 
-    if (extension == null) {
+    LaunchedEffect(editor, extension?.installedAt) {
+        if (extension != null) editor.load(extension)
+    }
+    val edits = editor.edits
+    if (extension == null || edits == null || edits.installedAt != extension.installedAt) {
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -236,7 +270,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
             },
             containerColor = CustomColors.topBarColors.containerColor,
         ) { innerPadding ->
-            if (hasLoaded) {
+            if (hasLoaded && extension == null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -293,9 +327,8 @@ fun ScriptExtensionDetailPage(extensionId: String) {
 
     val manifest = extension.manifest
 
-    // Hoist draft basic info and code across tab switches so unsaved edits are preserved.
-    var draftBasicInfo by remember(manifest.id) { mutableStateOf(BasicInfoDraft.fromManifest(manifest)) }
-    var baselineBasicInfo by remember(manifest.id) { mutableStateOf(BasicInfoDraft.fromManifest(manifest)) }
+    var draftBasicInfo by edits.basic
+    var baselineBasicInfo by edits.basicBaseline
     var basicInfoError by remember(manifest.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(manifest, draftBasicInfo == baselineBasicInfo) {
@@ -306,8 +339,8 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         }
     }
 
-    var draftSource by remember(manifest.id) { mutableStateOf(extension.scriptSource) }
-    var lastSavedSource by remember(manifest.id) { mutableStateOf(extension.scriptSource) }
+    var draftSource by edits.source
+    var lastSavedSource by edits.sourceBaseline
     var codeError by remember(manifest.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(extension.scriptSource, draftSource == lastSavedSource) {
@@ -336,6 +369,35 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         ExtensionLogStore.logsFor(extensionId)
     }
 
+    val checkUpdateFromUrl = {
+        if (!effectiveBusy) {
+            isBusy = true
+            scope.launch {
+                try {
+                    val result = repository.checkAndUpdateFromUrl(extensionId)
+                    val messageRes = when (result) {
+                        UpdateExtensionResult.UPDATED -> R.string.ex_ext_updated
+                        UpdateExtensionResult.UP_TO_DATE -> R.string.ex_ext_up_to_date
+                    }
+                    toaster.show(context.getString(messageRes))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val reason = e.message ?: context.getString(R.string.ex_ext_unknown_error)
+                    toaster.show(context.getString(R.string.ex_ext_check_update_failed, reason))
+                } finally {
+                    isBusy = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(effectiveBusy) {
+        if (effectiveBusy) {
+            moreMenuExpanded = false
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -343,7 +405,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                     Text(
                         text = manifest.name,
                         style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
@@ -362,9 +424,80 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                                 }
                             }
                         },
-                        enabled = !isBusy,
-                        modifier = Modifier.padding(end = 12.dp),
+                        enabled = !effectiveBusy,
+                        modifier = Modifier.padding(end = 4.dp),
                     )
+
+                    Box {
+                        IconButton(
+                            onClick = { moreMenuExpanded = true },
+                            enabled = !effectiveBusy,
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.MoreVertical,
+                                contentDescription = stringResource(R.string.more_options),
+                            )
+                        }
+                        DropdownMenuPopup(
+                            expanded = moreMenuExpanded,
+                            onDismissRequest = { moreMenuExpanded = false },
+                        ) {
+                            val hasUpdateUrl = manifest.updateUrl.isNotBlank()
+                            val primaryCount = if (hasUpdateUrl) 3 else 2
+                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 2)) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ex_ext_export)) },
+                                    leadingIcon = { Icon(HugeIcons.FileExport, contentDescription = null) },
+                                    shape = MenuDefaults.itemShape(index = 0, count = primaryCount).shape,
+                                    enabled = !effectiveBusy,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        showExportSheet = true
+                                    },
+                                )
+                                if (hasUpdateUrl) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.ex_ext_check_update)) },
+                                        leadingIcon = { Icon(HugeIcons.Refresh, contentDescription = null) },
+                                        shape = MenuDefaults.itemShape(index = 1, count = primaryCount).shape,
+                                        enabled = !effectiveBusy,
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            checkUpdateFromUrl()
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ex_ext_copy_debug_package)) },
+                                    leadingIcon = { Icon(HugeIcons.Copy01, contentDescription = null) },
+                                    shape = MenuDefaults.itemShape(index = primaryCount - 1, count = primaryCount).shape,
+                                    enabled = !effectiveBusy,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        debugPrompt = buildExtensionDebugPrompt(extension, ExtensionLogStore.logsFor(extensionId))
+                                    },
+                                )
+                            }
+                            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 1, count = 2)) {
+                                val errorColor = MaterialTheme.colorScheme.error
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ex_ext_delete_this)) },
+                                    leadingIcon = { Icon(HugeIcons.Delete01, contentDescription = null) },
+                                    shape = MenuDefaults.itemShape(index = 0, count = 1).shape,
+                                    colors = MenuDefaults.itemColors(
+                                        textColor = errorColor,
+                                        leadingIconColor = errorColor,
+                                    ),
+                                    enabled = !effectiveBusy,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        showDeleteDialog = true
+                                    },
+                                )
+                            }
+                        }
+                    }
                 },
                 colors = CustomColors.topBarColors,
             )
@@ -390,47 +523,13 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                 )
             }
 
-            FlowRow(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (manifest.updateUrl.isNotBlank()) {
-                    FilledTonalButton(
-                        enabled = !isBusy,
-                        onClick = {
-                            isBusy = true
-                            scope.launch {
-                                try {
-                                    val result = repository.checkAndUpdateFromUrl(extensionId)
-                                    val messageRes = when (result) {
-                                        UpdateExtensionResult.UPDATED -> R.string.ex_ext_updated
-                                        UpdateExtensionResult.UP_TO_DATE -> R.string.ex_ext_up_to_date
-                                    }
-                                    toaster.show(context.getString(messageRes))
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    val reason = e.message ?: context.getString(R.string.ex_ext_unknown_error)
-                                    toaster.show(context.getString(R.string.ex_ext_check_update_failed, reason))
-                                } finally {
-                                    isBusy = false
-                                }
-                            }
-                        },
-                    ) { Text(stringResource(R.string.ex_ext_check_update)) }
-                }
-                FilledTonalButton(onClick = {
-                    debugPrompt = buildExtensionDebugPrompt(extension, ExtensionLogStore.logsFor(extensionId))
-                }) { Text(stringResource(R.string.ex_ext_copy_debug_package)) }
-            }
-
             when (selectedTab) {
                 ExtensionDetailTab.BASIC_INFO -> ExtensionBasicInfoTab(
                     extension = extension,
                     draft = draftBasicInfo,
                     savedDraft = baselineBasicInfo,
                     errorMessage = basicInfoError,
-                    busy = isBusy,
+                    busy = effectiveBusy,
                     onDraftChange = {
                         draftBasicInfo = it
                         if (basicInfoError != null) basicInfoError = null
@@ -442,7 +541,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                         basicInfoError = null
                     },
                     onSave = {
-                        if (isBusy) return@ExtensionBasicInfoTab
+                        if (effectiveBusy) return@ExtensionBasicInfoTab
                         val trimmedName = draftBasicInfo.name.trim()
                         val trimmedVersion = draftBasicInfo.version.trim()
                         val parsedDomains = parseAllowedDomains(draftBasicInfo.allowedDomainsText)
@@ -490,7 +589,6 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                         }
                     },
                     onUpgradeSample = { showUpgradeDialog = true },
-                    onRequestDelete = { showDeleteDialog = true },
                     modifier = Modifier.weight(1f),
                 )
 
@@ -498,7 +596,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                     draftSource = draftSource,
                     savedSource = extension.scriptSource,
                     errorMessage = codeError,
-                    busy = isBusy,
+                    busy = effectiveBusy,
                     onDraftChange = {
                         draftSource = it
                         if (codeError != null) codeError = null
@@ -509,7 +607,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                         codeError = null
                     },
                     onSave = {
-                        if (isBusy) return@ExtensionCodeTab
+                        if (effectiveBusy) return@ExtensionCodeTab
                         val submitted = draftSource
                         val baseline = lastSavedSource
                         scope.launch {
@@ -538,12 +636,12 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                     hasKvPermission = manifest.permissions.kv,
                     entries = kvEntries,
                     sessionStorageCount = sessionStorageCount,
-                    busy = isBusy,
+                    busy = effectiveBusy,
                     onRefresh = { manualKvRefreshTick++ },
                     onRequestClearAll = { clearKvTarget = "kv" },
                     onRequestClearSession = { clearKvTarget = "sessionKv" },
                     onDeleteKey = { key ->
-                        if (isBusy) return@ExtensionKvTab
+                        if (effectiveBusy) return@ExtensionKvTab
                         scope.launch {
                             isBusy = true
                             try {
@@ -578,7 +676,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         show = showUpgradeDialog,
         onConfirm = {
             showUpgradeDialog = false
-            if (!isBusy) {
+            if (!effectiveBusy) {
                 scope.launch {
                     isBusy = true
                     try {
@@ -611,6 +709,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         dismissText = stringResource(R.string.ex_ext_cancel),
         onConfirm = {
             showDeleteDialog = false
+            if (effectiveBusy) return@RikkaConfirmDialog
             scope.launch {
                 isBusy = true
                 try {
@@ -710,6 +809,16 @@ fun ScriptExtensionDetailPage(extensionId: String) {
             }
         }
     }
+
+    if (showExportSheet) {
+        ScriptExtensionExportSheet(
+            extension = extension,
+            hasUnsavedBasicInfo = draftBasicInfo != baselineBasicInfo,
+            hasUnsavedCode = draftSource != extension.scriptSource,
+            controller = exportController,
+            onDismiss = { showExportSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -723,7 +832,6 @@ private fun ExtensionBasicInfoTab(
     onRestore: () -> Unit,
     onSave: () -> Unit,
     onUpgradeSample: () -> Unit,
-    onRequestDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val manifest = extension.manifest
@@ -1121,29 +1229,6 @@ private fun ExtensionBasicInfoTab(
                         )
                     }
                 }
-            }
-        }
-
-        item(key = "overview_delete_action") {
-            FilledTonalButton(
-                onClick = onRequestDelete,
-                enabled = !busy,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ),
-            ) {
-                Icon(
-                    imageVector = HugeIcons.Delete01,
-                    contentDescription = null,
-                    modifier = Modifier.size(ButtonDefaults.IconSize),
-                )
-                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text(stringResource(R.string.ex_ext_delete_this))
             }
         }
     }
