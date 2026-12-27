@@ -2353,7 +2353,6 @@
   <string name="ex_agent_cancel">Abbrechen</string>
   <string name="ex_agent_capabilities">Funktionen: %1$s</string>
   <string name="ex_agent_change_settings">App-Einstellungen ändern</string>
-  <string name="ex_agent_change_settings_count">App-Einstellungen ändern (%1$d)</string>
   <string name="ex_agent_character_count">Zeichen: %1$d</string>
   <string name="ex_agent_clear">Löschen</string>
   <string name="ex_agent_clear_change_history">Änderungsverlauf löschen</string>
@@ -2690,4 +2689,14 @@
   <string name="ex_agent_read_lorebook">Lorebook lesen</string>
   <string name="ex_agent_patch_unchanged">Unverändert</string>
   <string name="ex_agent_patch_merge">Zusammenführen</string>
+  <string name="ex_agent_change_target_count">%1$s ändern (%2$d)</string>
+  <string name="ex_agent_read_target">%1$s lesen</string>
+  <string name="ex_agent_edit_target">%1$s bearbeiten</string>
+  <string name="ex_agent_enable_entry">Weltbucheintrag aktivieren</string>
+  <string name="ex_agent_disable_entry">Weltbucheintrag deaktivieren</string>
+  <string name="tool_ui_shell_output">Hintergrundausgabe lesen</string>
+  <string name="tool_ui_shell_kill">Hintergrundbefehl stoppen</string>
+  <string name="tool_ui_conversation_read">Unterhaltung lesen</string>
+  <string name="tool_ui_file_search">Dateien durchsuchen</string>
+  <string name="tool_ui_code_execution">Code ausführen</string>
 </resources>

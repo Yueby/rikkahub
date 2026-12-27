@@ -2355,7 +2355,6 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="ex_agent_cancel">취소</string>
   <string name="ex_agent_capabilities">기능: %1$s</string>
   <string name="ex_agent_change_settings">앱 설정 변경</string>
-  <string name="ex_agent_change_settings_count">앱 설정 변경(%1$d개)</string>
   <string name="ex_agent_character_count">문자 수: %1$d</string>
   <string name="ex_agent_clear">지우기</string>
   <string name="ex_agent_clear_change_history">변경 기록 지우기</string>
@@ -2692,4 +2691,14 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="ex_agent_read_lorebook">로어북 읽기</string>
   <string name="ex_agent_patch_unchanged">변경 없음</string>
   <string name="ex_agent_patch_merge">병합</string>
+  <string name="ex_agent_change_target_count">%1$s 변경(%2$d개)</string>
+  <string name="ex_agent_read_target">%1$s 읽기</string>
+  <string name="ex_agent_edit_target">%1$s 편집</string>
+  <string name="ex_agent_enable_entry">로어북 항목 활성화</string>
+  <string name="ex_agent_disable_entry">로어북 항목 비활성화</string>
+  <string name="tool_ui_shell_output">백그라운드 명령 출력 읽기</string>
+  <string name="tool_ui_shell_kill">백그라운드 명령 중지</string>
+  <string name="tool_ui_conversation_read">대화 읽기</string>
+  <string name="tool_ui_file_search">파일 검색</string>
+  <string name="tool_ui_code_execution">코드 실행</string>
 </resources>

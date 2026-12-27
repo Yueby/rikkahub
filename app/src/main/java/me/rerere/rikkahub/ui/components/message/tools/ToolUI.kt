@@ -5,7 +5,6 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -19,7 +18,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
@@ -31,6 +31,7 @@ import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.tools.CONVERSATION_READ_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.model.Assistant
@@ -39,6 +40,9 @@ import me.rerere.rikkahub.enhancement.context.ReadHistoryMessageToolUI
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolUI
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.animateSheetContentHeight
+import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
@@ -81,18 +85,12 @@ internal data class MemoryReadResult(val found: List<String>, val missing: List<
     val allMissing: Boolean get() = found.isEmpty() && missing.isNotEmpty()
 }
 
-data class ToolCompactChangeGroup(
-    val name: String?,
-    val trailing: AnnotatedString?,
-    val lines: List<AnnotatedString>,
-)
-
-/** 卡片样式下成功完成编辑工具的紧凑预览，支持文本差异或按目标分组的字段变化。 */
+/** 卡片样式下成功完成编辑工具的紧凑预览，支持文本差异或按操作顺序列出的字段变化。 */
 data class ToolCompactEditPreview(
     val target: String? = null,
     val removedLine: String? = null,
     val addedLine: String? = null,
-    val changes: List<ToolCompactChangeGroup> = emptyList(),
+    val changes: List<AnnotatedString> = emptyList(),
     val overflow: String? = null,
 ) {
     val hasDiff: Boolean get() = removedLine != null || addedLine != null
@@ -151,15 +149,33 @@ interface ToolUIRenderer {
     }
 }
 
-/** 未注册工具使用的默认渲染器, 全部行为来自 [ToolUIRenderer] 的默认实现 */
+/** 仅拼接已筛选的显示名与统计数据，原始参数留在详情里。 */
+internal fun toolRowTitle(action: String, vararg parts: String?): String =
+    (listOf(action) + parts.filterNotNull()).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+
+@Composable
+internal fun textLengthTitle(action: String, text: String?): String =
+    toolRowTitle(action, text?.let { stringResource(R.string.ex_agent_character_count, it.codePointCount(0, it.length)) })
+
 private object DefaultToolUIRenderer : ToolUIRenderer {
     override val toolName: String get() = ""
 
     @Composable
-    override fun compactTitle(context: ToolUIContext): String {
+    override fun title(context: ToolUIContext): String {
         val name = context.tool.toolName
         return ToolUIRegistry.genericTitleRes(name)?.let { stringResource(it) }
-            ?: stringResource(R.string.chat_message_tool_call_generic, ToolUIRegistry.displayToolName(name))
+            ?: stringResource(R.string.chat_message_tool_call_generic, name)
+    }
+
+    // 审批和详情保留来源，只有已完成的紧凑行可以省略 MCP 服务器或扩展前缀。
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val name = context.tool.toolName
+        return if ("__" in name) {
+            stringResource(R.string.chat_message_tool_call_generic, ToolUIRegistry.displayToolName(name))
+        } else {
+            title(context)
+        }
     }
 }
 
@@ -200,6 +216,9 @@ object ToolUIRegistry {
     @StringRes
     fun genericTitleRes(toolName: String): Int? = when (toolName) {
         ASK_USER_TOOL_NAME -> R.string.assistant_page_local_tools_ask_user_title
+        CONVERSATION_READ_TOOL_NAME -> R.string.tool_ui_conversation_read
+        "workspace_shell_output" -> R.string.tool_ui_shell_output
+        "workspace_shell_kill" -> R.string.tool_ui_shell_kill
         "eval_javascript" -> R.string.assistant_page_local_tools_javascript_engine_title
         else -> renderers[toolName]?.genericTitleRes
     }
@@ -257,6 +276,48 @@ internal fun formatGeneratingToolArguments(
     formatToolInputCharCount(inputChars),
 )
 
+@Composable
+internal fun Modifier.toolDetailSize(): Modifier =
+    fillMaxWidth().maxHeightFraction(0.8f).animateSheetContentHeight()
+
+@Composable
+internal fun ToolDetailHeader(
+    renderer: ToolUIRenderer,
+    context: ToolUIContext,
+    title: String = renderer.title(context),
+    showToolName: Boolean = true,
+    actions: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CardGroupIcon(
+            icon = renderer.icon(context),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (showToolName) {
+                Text(
+                    text = context.tool.toolName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        actions?.invoke()
+    }
+}
+
 internal fun JsonElement?.getStringContent(key: String): String? =
     this?.jsonObjectOrNull?.get(key)?.jsonPrimitiveOrNull?.contentOrNull
 
@@ -270,27 +331,16 @@ fun DefaultToolPreview(
     context: ToolUIContext,
     headerActions: (@Composable () -> Unit)? = null,
 ) {
+    val renderer = ToolUIRegistry.resolve(context.tool.toolName)
     Column(
         modifier = Modifier
-            .fillMaxHeight(0.8f)
+            .toolDetailSize()
             .padding(16.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.chat_message_tool_call_title),
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center
-            )
-            headerActions?.invoke()
-        }
+        ToolDetailHeader(renderer, context, showToolName = false, actions = headerActions)
         // 这两类工具的文件跳转和语音重播操作原来只在行内摘要中提供。
-        val renderer = ToolUIRegistry.resolve(context.tool.toolName)
         if (context.tool.isExecuted) {
             when (renderer) {
                 is MemoryFileToolUI -> renderer.FileLinks(context, showAll = true)

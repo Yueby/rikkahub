@@ -18,7 +18,6 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +66,7 @@ import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
+import me.rerere.rikkahub.enhancement.settingsagent.compactRedactedQuery
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.isExecuting
 import me.rerere.rikkahub.data.model.isStreamingArguments
@@ -75,7 +75,9 @@ import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
+import me.rerere.rikkahub.ui.components.message.tools.getStringContent
 import me.rerere.rikkahub.ui.components.message.tools.shellSucceeded
+import me.rerere.rikkahub.ui.components.message.tools.toolRowTitle
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
@@ -112,11 +114,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(
     val loading = !tool.isFinished
     val failed = tool.status == ServerToolStatus.FAILED
     val completedCard = !loading && style == ChainOfThoughtStyle.CARD
-    val title = if (tool.toolName.isBlank()) {
-        stringResource(R.string.chat_message_tool_call_title)
-    } else {
-        stringResource(R.string.chat_message_tool_call_generic, tool.toolName)
-    }
+    val title = serverToolTitle(tool)
     val canOpen = interactive && completedCard && (tool.input.hasServerToolData() || tool.output.hasServerToolData())
     var showDetails by remember(tool.toolCallId, canOpen) { mutableStateOf(false) }
     ChainOfThoughtStep(
@@ -160,6 +158,31 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(
             }
         }
     }
+}
+
+@Composable
+private fun serverToolTitle(tool: UIMessagePart.ServerTool): String {
+    val action = when (tool.toolName.lowercase()) {
+        "web_search", "google_search" -> R.string.tool_ui_search_web_default
+        "file_search" -> R.string.tool_ui_file_search
+        "url_context", "web_fetch" -> R.string.chat_message_tool_scrape_web
+        "code_execution", "code_interpreter", "bash_code_execution" -> R.string.tool_ui_code_execution
+        "image_generation" -> R.string.setting_page_built_in_tools_image_generation
+        else -> return if (tool.toolName.isBlank()) {
+            stringResource(R.string.chat_message_tool_call_title)
+        } else {
+            stringResource(R.string.chat_message_tool_call_generic, ToolUIRegistry.displayToolName(tool.toolName))
+        }
+    }
+    // 不从任意服务端工具的入参推断标题。搜索接口可能传单条 query 或 queries 数组。
+    val query = remember(action, tool.input, tool.status) {
+        if (tool.status != ServerToolStatus.COMPLETED ||
+            (action != R.string.tool_ui_search_web_default && action != R.string.tool_ui_file_search)
+        ) return@remember null
+        val queries = tool.input?.jsonObjectOrNull?.get("queries") as? JsonArray
+        compactRedactedQuery(tool.input.getStringContent("query") ?: (queries?.firstOrNull() as? JsonPrimitive)?.contentOrNull)
+    }
+    return toolRowTitle(stringResource(action), query)
 }
 
 private fun JsonElement?.hasServerToolData(): Boolean = when (this) {
@@ -555,45 +578,15 @@ private fun CompactToolEditPreview(preview: ToolCompactEditPreview) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        preview.changes.forEachIndexed { index, group ->
-            if (index > 0) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            }
-            group.name?.let { name ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = name,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    group.trailing?.let { trailing ->
-                        Text(
-                            text = trailing,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            group.lines.forEach { line ->
-                Text(
-                    text = line,
-                    modifier = Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        preview.changes.forEach { line ->
+            Text(
+                text = line,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         preview.overflow?.let { more ->
             Text(
@@ -765,7 +758,7 @@ fun ChainOfThoughtScope.ChatMessageSafeReadGroupStep(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = renderer.title(itemContext),
+                                    text = renderer.compactTitle(itemContext),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 2,

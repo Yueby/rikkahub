@@ -239,20 +239,26 @@ class SettingsPatchDisplayTest {
     }
 
     @Test
-    fun compactGroupsUseStableParentSelectorsAndPreserveFieldOrder() {
+    fun compactTitlesPreserveInterleavedSameNameTargetsAndRepeatedPaths() {
         val first = ModeInjection(name = "同名 · 试写")
         val second = ModeInjection(name = first.name)
         val source = settings.copy(modeInjections = listOf(first, second))
-        val diffs = listOf(
-            SettingDiffItem("/modeInjections/[id=${first.id}]/content", "replace", "", ""),
-            SettingDiffItem("/modeInjections/[id=${second.id}]/priority", "replace", "10", "20"),
-            SettingDiffItem("/modeInjections[id=${first.id}]/priority", "replace", "30", "40"),
-            SettingDiffItem("/modeInjections/[id=${second.id}]/content", "replace", "", ""),
+        val firstPath = "/modeInjections/[id=${first.id}]/priority"
+        val secondPath = "/modeInjections/[id=${second.id}]/priority"
+        val result = Json.parseToJsonElement(
+            """{"diff":[
+                {"op":"replace","path":"$firstPath","beforeSummary":"10","afterSummary":"20"},
+                {"op":"replace","path":"$secondPath","beforeSummary":"30","afterSummary":"40"},
+                {"op":"replace","path":"$firstPath","beforeSummary":"20","afterSummary":"50"}
+            ]}""",
+        ).jsonObject
+        val diffs = executedPatchDiffs(result, null)
+        assertEquals(listOf(firstPath, secondPath, firstPath), diffs.map { it.path })
+        assertEquals(listOf("20", "40", "50"), diffs.map { it.afterSummary })
+        assertEquals(
+            List(3) { "${first.name} · ${R.string.prompt_page_priority_label}" },
+            diffs.map { title(it.path, source) },
         )
-        val groups = compactPatchGroups(diffs, source) { it.toString() }
-        assertEquals(listOf(first.name, second.name), groups.map { it.name })
-        assertEquals(listOf(diffs[0], diffs[2]), groups[0].fields.map { it.diff })
-        assertEquals(listOf(diffs[1], diffs[3]), groups[1].fields.map { it.diff })
     }
 
     @Test

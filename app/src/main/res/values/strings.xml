@@ -2355,7 +2355,6 @@
   <string name="ex_agent_cancel">Cancel</string>
   <string name="ex_agent_capabilities">Capabilities: %1$s</string>
   <string name="ex_agent_change_settings">Change app settings</string>
-  <string name="ex_agent_change_settings_count">Change app settings (%1$d)</string>
   <string name="ex_agent_character_count">Characters: %1$d</string>
   <string name="ex_agent_clear">Clear</string>
   <string name="ex_agent_clear_change_history">Clear change history</string>
@@ -2692,4 +2691,14 @@
   <string name="ex_agent_read_lorebook">Read lorebook</string>
   <string name="ex_agent_patch_unchanged">Unchanged</string>
   <string name="ex_agent_patch_merge">Merge</string>
+  <string name="ex_agent_change_target_count">Change %1$s (%2$d)</string>
+  <string name="ex_agent_read_target">Read %1$s</string>
+  <string name="ex_agent_edit_target">Edit %1$s</string>
+  <string name="ex_agent_enable_entry">Enable lorebook entry</string>
+  <string name="ex_agent_disable_entry">Disable lorebook entry</string>
+  <string name="tool_ui_shell_output">Read background output</string>
+  <string name="tool_ui_shell_kill">Stop background command</string>
+  <string name="tool_ui_conversation_read">Read conversation</string>
+  <string name="tool_ui_file_search">Search files</string>
+  <string name="tool_ui_code_execution">Run code</string>
 </resources>

@@ -169,9 +169,11 @@ object SettingsAgentTools {
                 mutationLock, mapOf("id" to string), listOf("id"),
             ) { input ->
                 val id = input.requireText("id")
-                require(extensions.listInstalled().any { it.manifest.id == id }) { "Extension does not exist" }
+                val existing = requireNotNull(extensions.listInstalled().firstOrNull { it.manifest.id == id }) {
+                    "Extension does not exist"
+                }
                 extensions.delete(id)
-                success()
+                deletionResult(existing.manifest.name)
             },
             tool(
                 SettingsAgentToolNames.SKILL_GET, "List skills or read SKILL.md or a relative file. Use name and query for literal hits with context, then skill_edit with revision. Set limit=0 for metadata only, or paginate with offset and limit.",
@@ -241,7 +243,7 @@ object SettingsAgentTools {
                     require(file != dir.resolve("SKILL.md")) { "Omit relativePath to delete a skill's SKILL.md" }
                     require(file.isFile && file.delete()) { "Could not delete skill file" }
                 }
-                success()
+                deletionResult(skill.name)
             },
         ) + createLorebookAgentTools(settingsStore, policy, snapshots, mutationLock)
         return if (includeAssistantDelete) {
@@ -938,7 +940,10 @@ internal fun skillSummary(skill: SkillMetadata) = buildJsonObject {
     put("builtin", skill.builtin)
 }
 
-private fun success() = buildJsonObject { put("success", true) }
+internal fun deletionResult(name: String) = buildJsonObject {
+    put("success", true)
+    safeAgentLabel(name)?.let { put("name", it.take(it.safeTextBoundary(120))) }
+}
 
 private fun tool(
     name: String,

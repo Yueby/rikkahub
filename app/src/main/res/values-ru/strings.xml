@@ -2355,7 +2355,6 @@
   <string name="ex_agent_cancel">Отмена</string>
   <string name="ex_agent_capabilities">Возможности: %1$s</string>
   <string name="ex_agent_change_settings">Изменить настройки приложения</string>
-  <string name="ex_agent_change_settings_count">Изменить настройки приложения (%1$d)</string>
   <string name="ex_agent_character_count">Символов: %1$d</string>
   <string name="ex_agent_clear">Очистить</string>
   <string name="ex_agent_clear_change_history">Очистить историю изменений</string>
@@ -2692,4 +2691,14 @@
   <string name="ex_agent_read_lorebook">Чтение лорбука</string>
   <string name="ex_agent_patch_unchanged">Без изменений</string>
   <string name="ex_agent_patch_merge">Объединить</string>
+  <string name="ex_agent_change_target_count">Изменить %1$s (%2$d)</string>
+  <string name="ex_agent_read_target">Прочитать %1$s</string>
+  <string name="ex_agent_edit_target">Изменить %1$s</string>
+  <string name="ex_agent_enable_entry">Включить запись лорбука</string>
+  <string name="ex_agent_disable_entry">Отключить запись лорбука</string>
+  <string name="tool_ui_shell_output">Прочитать вывод фоновой команды</string>
+  <string name="tool_ui_shell_kill">Остановить фоновую команду</string>
+  <string name="tool_ui_conversation_read">Прочитать диалог</string>
+  <string name="tool_ui_file_search">Поиск файлов</string>
+  <string name="tool_ui_code_execution">Выполнить код</string>
 </resources>
