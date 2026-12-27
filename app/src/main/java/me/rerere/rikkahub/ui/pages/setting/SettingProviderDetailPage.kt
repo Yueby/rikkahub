@@ -2,18 +2,14 @@ package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,23 +24,18 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FloatingToolbarDefaults.ScreenOffset
 import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVerticalNestedScroll
@@ -61,8 +52,6 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -75,17 +64,19 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,6 +84,7 @@ import me.rerere.ui.toast.ToastType
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.drop
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
@@ -118,14 +110,14 @@ import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Share01
 import me.rerere.hugeicons.stroke.Tick01
+import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.account.preserveCredential
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
-import me.rerere.rikkahub.ui.components.ai.ModelAbilityTag
-import me.rerere.rikkahub.ui.components.ai.ModelModalityTag
+import me.rerere.rikkahub.ui.components.ai.ModelRow
+import me.rerere.rikkahub.ui.components.ai.ModelSearchField
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
-import me.rerere.rikkahub.ui.components.ai.ModelTypeTag
 import me.rerere.rikkahub.ui.components.ai.ProviderQuotaText
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
@@ -143,7 +135,6 @@ import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.ShareSheet
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
-import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.components.ui.rememberShareSheetState
 import me.rerere.rikkahub.ui.components.ui.switchItem
@@ -179,12 +170,15 @@ private enum class ProviderDetailTab(
 }
 
 private enum class ModelFormTab(
-    val icon: ImageVector,
-    @param:StringRes val labelRes: Int,
-) {
+    override val icon: ImageVector,
+    @param:StringRes private val labelRes: Int,
+) : PagerTab {
     BASIC(HugeIcons.Package01, R.string.setting_provider_page_basic_settings),
     ADVANCED(HugeIcons.Settings03, R.string.setting_provider_page_advanced_settings),
-    BUILT_IN_TOOLS(HugeIcons.Tools, R.string.setting_page_built_in_tools),
+    BUILT_IN_TOOLS(HugeIcons.Tools, R.string.setting_page_built_in_tools);
+
+    override val label: String
+        @Composable get() = stringResource(labelRes)
 }
 
 private const val MODEL_EDITOR_ROOT_PAGE = 0
@@ -532,16 +526,18 @@ private fun ModelList(
                     ),
                 contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 128.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                 state = lazyListState
             ) {
-                items(providerSetting.models, key = { it.id }) { item ->
+                itemsIndexed(providerSetting.models, key = { _, model -> model.id }) { index, item ->
                     ReorderableItem(
                         state = reorderableLazyListState,
                         key = item.id
                     ) { isDragging ->
                         ModelCard(
                             model = item,
+                            index = index,
+                            count = providerSetting.models.size,
                             missingFromCatalog = item.id in missingModelIds,
                             onDelete = {
                                 onUpdateProvider(providerSetting.delModel(item))
@@ -588,7 +584,7 @@ internal fun findMissingProviderModels(addedModels: List<Model>, remoteModelIds:
 }
 
 @Composable
-private fun ModelEditorSheet(
+internal fun ModelEditorSheet(
     initialModel: Model,
     isEdit: Boolean,
     parentProvider: ProviderSetting,
@@ -599,7 +595,7 @@ private fun ModelEditorSheet(
     var modelDraft by remember(initialModel.id) { mutableStateOf(initialModel) }
     val bodyDrafts = remember(initialModel.id) { CustomBodyDrafts() }
     var activePage by remember(initialModel.id) { mutableIntStateOf(MODEL_EDITOR_ROOT_PAGE) }
-    var selectedTab by remember(initialModel.id) { mutableStateOf(ModelFormTab.BASIC) }
+    val pagerState = key(initialModel.id) { rememberPagerState { ModelFormTab.entries.size } }
     var overrideDraft by remember(initialModel.id) { mutableStateOf<ProviderSetting?>(null) }
     var overrideSessionKey by remember(initialModel.id) { mutableIntStateOf(0) }
     val initialOverride = remember(initialModel.id, overrideSessionKey) { overrideDraft }
@@ -609,7 +605,6 @@ private fun ModelEditorSheet(
     var customContextLengthText by remember(initialModel.id) {
         mutableStateOf(initialModel.contextLength.toString())
     }
-    val tabBarScrollState = rememberScrollState()
     val tabScrollStates = remember(initialModel.id) {
         ModelFormTab.entries.associateWith { ScrollState(0) }
     }
@@ -684,8 +679,10 @@ private fun ModelEditorSheet(
                     confirmText = stringResource(
                         if (isEdit) R.string.confirm else R.string.setting_provider_page_add
                     ),
-                    scrollState = tabScrollStates.getValue(selectedTab),
+                    scrollState = null,
+                    dividerScrollState = tabScrollStates.getValue(ModelFormTab.entries[pagerState.settledPage]),
                 ) {
+                    PagerTabs(pagerState = pagerState, tabs = ModelFormTab.entries)
                     ModelSettingsForm(
                         model = modelDraft,
                         bodyDrafts = bodyDrafts,
@@ -696,13 +693,8 @@ private fun ModelEditorSheet(
                         },
                         isEdit = isEdit,
                         parentProvider = parentProvider,
-                        selectedTab = selectedTab,
-                        onSelectTab = { tab ->
-                            if (activePage == MODEL_EDITOR_ROOT_PAGE) {
-                                selectedTab = tab
-                            }
-                        },
-                        tabBarScrollState = tabBarScrollState,
+                        pagerState = pagerState,
+                        tabScrollStates = tabScrollStates,
                         isCustomContextLength = isCustomContextLength,
                         customContextLengthText = customContextLengthText,
                         onCustomContextLengthChange = { custom ->
@@ -751,51 +743,38 @@ private fun ModelEditorSheet(
 }
 
 @Composable
-private fun ModelFormTabBar(
-    selectedTab: ModelFormTab,
-    onSelectTab: (ModelFormTab) -> Unit,
-    scrollState: ScrollState,
-    modifier: Modifier = Modifier,
+private fun ModelFormPager(
+    pagerState: PagerState,
+    tabScrollStates: Map<ModelFormTab, ScrollState>,
+    content: @Composable (ModelFormTab) -> Unit,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(scrollState)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ModelFormTab.entries.fastForEach { tab ->
-            val selected = tab == selectedTab
-            ToggleButton(
-                checked = selected,
-                onCheckedChange = {
-                    if (!selected) onSelectTab(tab)
-                },
-                modifier = Modifier.semantics { role = Role.Tab },
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                ),
-            ) {
-                AnimatedVisibility(
-                    visible = selected,
-                    enter = expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(),
-                    exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
-                ) {
-                    Row {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(ToggleButtonDefaults.IconSize),
-                        )
-                        Spacer(Modifier.width(ToggleButtonDefaults.IconSpacing))
-                    }
-                }
-                Text(
-                    text = stringResource(tab.labelRes),
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.drop(1).collect { focusManager.clearFocus() }
+    }
+
+    // Pager 按可见页中的最高页测量。横滑期间保持原高度，停稳后由 EditorPage 平滑过渡。
+    val pagerHeight = remember(pagerState) {
+        var settledHeight: Int? = null
+        Modifier.layout { measurable, constraints ->
+            val pager = measurable.measure(constraints)
+            if (!pagerState.isScrollInProgress) settledHeight = pager.height
+            val height = constraints.constrainHeight(settledHeight ?: pager.height)
+            layout(pager.width, height) { pager.placeRelative(0, 0) }
+        }
+    }
+    HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.fillMaxWidth().clipToBounds().then(pagerHeight),
+        verticalAlignment = Alignment.Top,
+        pageSpacing = 12.dp,
+    ) { page ->
+        val tab = ModelFormTab.entries[page]
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(tabScrollStates.getValue(tab)),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            content(tab)
         }
     }
 }
@@ -807,9 +786,8 @@ private fun ModelSettingsForm(
     onModelChange: (Model) -> Unit,
     isEdit: Boolean,
     parentProvider: ProviderSetting?,
-    selectedTab: ModelFormTab,
-    onSelectTab: (ModelFormTab) -> Unit,
-    tabBarScrollState: ScrollState,
+    pagerState: PagerState,
+    tabScrollStates: Map<ModelFormTab, ScrollState>,
     isCustomContextLength: Boolean,
     customContextLengthText: String,
     onCustomContextLengthChange: (Boolean) -> Unit,
@@ -831,17 +809,8 @@ private fun ModelSettingsForm(
         )
     }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ModelFormTabBar(
-            selectedTab = selectedTab,
-            onSelectTab = onSelectTab,
-            scrollState = tabBarScrollState,
-        )
-
-        when (selectedTab) {
+    ModelFormPager(pagerState, tabScrollStates) { tab ->
+        when (tab) {
             ModelFormTab.BASIC -> {
                 // 基本设置
                 CardGroup {
@@ -1000,7 +969,7 @@ private fun ModelSettingsForm(
 }
 
 /** 提供商远端的可用模型列表，[error] 不为空时 [models] 是上次成功拿到的结果 */
-private data class RemoteModels(
+internal data class RemoteModels(
     val models: List<Model> = emptyList(),
     val loading: Boolean = false,
     val error: Throwable? = null,
@@ -1107,7 +1076,7 @@ private fun AddModelButton(
 }
 
 @Composable
-private fun ModelPicker(
+internal fun ModelPicker(
     remoteModels: RemoteModels,
     onRefresh: () -> Unit,
     selectedModels: List<Model>,
@@ -1123,6 +1092,7 @@ private fun ModelPicker(
             sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
         ) {
             var filterText by remember { mutableStateOf("") }
+            val listState = rememberLazyListState()
             val filteredModels = remoteModels.models.filterByKeywords(filterText)
             Column(
                 modifier = Modifier
@@ -1158,6 +1128,7 @@ private fun ModelPicker(
                     }
 
                     TextButton(
+                        enabled = filteredModels.isNotEmpty(),
                         onClick = {
                             if (unselectedCount > 0) {
                                 onAllModelSelected(filteredModels)
@@ -1167,13 +1138,22 @@ private fun ModelPicker(
                         },
                     ) {
                         Text(
-                            if (unselectedCount > 0) stringResource(
+                            if (unselectedCount > 0 || filteredModels.isEmpty()) stringResource(
                                 R.string.setting_provider_page_select_all,
                                 unselectedCount
                             ) else stringResource(R.string.setting_provider_page_deselect_models)
                         )
                     }
                 }
+
+                ModelSearchField(
+                    value = filterText,
+                    onValueChange = {
+                        filterText = it
+                        listState.requestScrollToItem(0)
+                    },
+                    placeholder = stringResource(R.string.setting_provider_page_filter_placeholder),
+                )
 
                 if (remoteModels.loading) {
                     LinearWavyProgressIndicator(
@@ -1203,90 +1183,59 @@ private fun ModelPicker(
                 }
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                     contentPadding = PaddingValues(8.dp),
                 ) {
-                    itemsIndexed(filteredModels) { index, it ->
-                        Surface(
-                            shape = cardGroupItemShape(index, filteredModels.size),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(
-                                    12.dp
+                    if (filteredModels.isEmpty() && !remoteModels.loading && remoteModels.error == null) {
+                        item {
+                            Text(
+                                text = stringResource(
+                                    if (filterText.isBlank()) R.string.setting_provider_page_no_models
+                                    else R.string.search_page_no_results
                                 ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(8.dp),
+                            )
+                        }
+                    }
+                    itemsIndexed(filteredModels) { index, model ->
+                        val modelMeta = remember(model) {
+                            model.copy(
+                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
+                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
+                                abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId),
+                            )
+                        }
+                        val added = selectedModels.firstOrNull { it.modelId == model.modelId }
+                        ModelRow(
+                            model = modelMeta,
+                            title = model.modelId,
+                            index = index,
+                            count = filteredModels.size,
+                        ) {
+                            FilledTonalIconToggleButton(
+                                checked = added != null,
+                                onCheckedChange = { checked ->
+                                    if (checked) {
+                                        onModelSelected(model)
+                                    } else if (added != null) {
+                                        onModelDeselected(added)
+                                    }
+                                },
                             ) {
-                                AutoAIIcon(
-                                    it.modelId,
-                                    Modifier.size(32.dp)
+                                Icon(
+                                    imageVector = if (added != null) HugeIcons.Tick02 else HugeIcons.Add01,
+                                    contentDescription = model.modelId,
                                 )
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(
-                                        4.dp
-                                    ),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(
-                                        text = it.modelId,
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        val modelMeta = remember(it) {
-                                            it.copy(
-                                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(it.modelId),
-                                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(it.modelId),
-                                                abilities = ModelRegistry.MODEL_ABILITIES.getData(it.modelId),
-                                            )
-                                        }
-                                        ModelModalityTag(
-                                            model = modelMeta,
-                                        )
-                                        ModelAbilityTag(
-                                            model = modelMeta,
-                                        )
-                                    }
-                                }
-                                val added = selectedModels.any { model -> model.modelId == it.modelId }
-                                FilledTonalIconToggleButton(
-                                    checked = added,
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            onModelSelected(it)
-                                        } else {
-                                            // 从selectedModels中计算出要删除的model，因为删除需要id匹配，而不是ModelId
-                                            onModelDeselected(selectedModels.firstOrNull { model -> model.modelId == it.modelId }
-                                                ?: it)
-                                        }
-                                    }
-                                ) {
-                                    Icon(if (added) HugeIcons.Tick01 else HugeIcons.Add01, null)
-                                }
                             }
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = filterText,
-                    onValueChange = {
-                        filterText = it
-                    },
-                    label = { Text(stringResource(R.string.setting_provider_page_filter_placeholder)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = {
-                        Text(stringResource(R.string.setting_provider_page_filter_example))
-                    },
-                )
             }
         }
     }
@@ -1304,7 +1253,7 @@ private fun ModelPicker(
                 showModal = true
             }
         ) {
-            Icon(HugeIcons.Package01, null)
+            Icon(HugeIcons.Package01, stringResource(R.string.setting_provider_page_avaliable_models))
         }
     }
 }
@@ -1451,13 +1400,15 @@ private fun ModelContextLengthSelector(
 }
 
 @Composable
-private fun ModelCard(
+internal fun ModelCard(
     model: Model,
     missingFromCatalog: Boolean,
     modifier: Modifier = Modifier,
     onDelete: () -> Unit,
     onEdit: (Model) -> Unit,
-    parentProvider: ProviderSetting
+    parentProvider: ProviderSetting,
+    index: Int = 0,
+    count: Int = 1,
 ) {
     var editingModel by remember { mutableStateOf<Model?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -1475,74 +1426,35 @@ private fun ModelCard(
         )
     }
 
-    Card(
+    ModelRow(
+        model = model,
+        index = index,
+        count = count,
         onClick = { editingModel = model.copy() },
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = CustomColors.listItemColors.containerColor
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                AutoAIIcon(
-                    name = model.modelId,
-                    modifier = Modifier.size(36.dp),
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = model.displayName,
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (model.providerOverwrite != null) {
-                        Tag(type = TagType.INFO) {
-                            Text(
-                                model.providerOverwrite?.javaClass?.simpleName ?: model.providerOverwrite?.name
-                                ?: "ProviderOverwrite"
-                            )
-                        }
-                    }
-                    ModelTypeTag(model = model)
-                    ModelModalityTag(model = model)
-                    ModelAbilityTag(model = model)
-                    if (missingFromCatalog) {
-                        Tag(type = TagType.WARNING) {
-                            Text(stringResource(R.string.setting_provider_page_model_unlisted))
-                        }
-                    }
+        extraCapabilities = {
+            model.providerOverwrite?.let { provider ->
+                Tag(type = TagType.INFO) {
+                    Text(provider.javaClass.simpleName ?: provider.name)
                 }
             }
-
-            ItemActionMenu(
-                actions = listOf(
-                    ItemAction(
-                        text = stringResource(R.string.delete),
-                        icon = HugeIcons.Delete01,
-                        destructive = true,
-                        onClick = { showDeleteDialog = true },
-                    ),
-                )
+            if (missingFromCatalog) {
+                Tag(type = TagType.WARNING) {
+                    Text(stringResource(R.string.setting_provider_page_model_unlisted))
+                }
+            }
+        },
+    ) {
+        ItemActionMenu(
+            actions = listOf(
+                ItemAction(
+                    text = stringResource(R.string.delete),
+                    icon = HugeIcons.Delete01,
+                    destructive = true,
+                    onClick = { showDeleteDialog = true },
+                ),
             )
-        }
+        )
     }
 
     RikkaConfirmDialog(

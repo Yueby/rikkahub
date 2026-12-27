@@ -3,9 +3,9 @@ package me.rerere.rikkahub.ui.components.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -28,7 +28,8 @@ private fun AIIcon(
     loading: Boolean = false,
     color: Color = MaterialTheme.colorScheme.secondaryContainer,
 ) {
-    val contentColor = LocalContentColor.current
+    // 有底色的头像按自身容器配色，避免外层选中按钮把单色标志染成低对比度的颜色。
+    val contentColor = contentColorFor(color)
     val context = LocalContext.current
     val model = remember(path, contentColor, context) {
         ImageRequest.Builder(context)
@@ -36,7 +37,7 @@ private fun AIIcon(
             .css(
                 """
                 svg {
-                  fill: ${contentColor.toCssHex()};
+                  color: ${contentColor.toCssHex()};
                 }
             """.trimIndent()
             )
