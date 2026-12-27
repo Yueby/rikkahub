@@ -85,6 +85,23 @@ class ServerToolStepTest {
     }
 
     @Test
+    fun knownServerToolsUseLocalizedActionsWithoutCopyingArbitraryInput() {
+        val search = rule.activity.getString(R.string.tool_ui_search_web_default)
+        val queries = JsonArray(listOf(JsonPrimitive("松林"), JsonPrimitive("private")))
+        tool = tool.copy(toolName = "google_search", input = JsonObject(mapOf("queries" to queries)))
+        show()
+        rule.onNodeWithText("$search · 松林").assertIsDisplayed().assertHasClickAction()
+        tool = tool.copy(toolName = "web_search", input = JsonObject(mapOf("query" to JsonPrimitive("雨声"))))
+        rule.onNodeWithText("$search · 雨声").assertIsDisplayed()
+        tool = tool.copy(input = JsonObject(mapOf("query" to JsonPrimitive("DB_PASSWORD=demo123"))))
+        rule.onNodeWithText("demo123", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText("$search · DB_PASSWORD=", substring = true).assertIsDisplayed()
+        tool = tool.copy(toolName = "code_interpreter", input = JsonObject(mapOf("query" to JsonPrimitive("private"))))
+        rule.onNodeWithText(rule.activity.getString(R.string.tool_ui_code_execution)).assertIsDisplayed()
+        rule.onNodeWithText("private", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun completedCardOpensFormattedInputAndVerbatimOutputOnlyOnClick() {
         val input = JsonObject(mapOf("query" to JsonPrimitive("snow")))
         val output = "first line\n  second line"

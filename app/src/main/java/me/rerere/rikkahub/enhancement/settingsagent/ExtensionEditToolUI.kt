@@ -58,7 +58,7 @@ internal object ExtensionEditToolUI : ToolUIRenderer {
     @Composable
     override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
         remember(context.arguments, context.content) {
-            val target = cleanCompactTargetName(extensionEditLabel(context))
+            val target = compactExtensionTarget(context)
             val diff = extractFirstCompactAgentEditDiff(context.arguments)
             ToolCompactEditPreview(
                 target = target,

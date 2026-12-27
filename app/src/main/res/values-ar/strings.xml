@@ -2353,7 +2353,6 @@
   <string name="ex_agent_cancel">إلغاء</string>
   <string name="ex_agent_capabilities">الإمكانات: %1$s</string>
   <string name="ex_agent_change_settings">تغيير إعدادات التطبيق</string>
-  <string name="ex_agent_change_settings_count">تغيير إعدادات التطبيق (%1$d)</string>
   <string name="ex_agent_character_count">عدد المحارف: %1$d</string>
   <string name="ex_agent_clear">مسح</string>
   <string name="ex_agent_clear_change_history">مسح سجلّ التغييرات</string>
@@ -2690,4 +2689,14 @@
   <string name="ex_agent_read_lorebook">قراءة كتاب المعرفة</string>
   <string name="ex_agent_patch_unchanged">بلا تغيير</string>
   <string name="ex_agent_patch_merge">دمج</string>
+  <string name="ex_agent_change_target_count">تعديل %1$s (%2$d)</string>
+  <string name="ex_agent_read_target">قراءة %1$s</string>
+  <string name="ex_agent_edit_target">تعديل %1$s</string>
+  <string name="ex_agent_enable_entry">تفعيل إدخال كتاب العالم</string>
+  <string name="ex_agent_disable_entry">تعطيل إدخال كتاب العالم</string>
+  <string name="tool_ui_shell_output">قراءة مخرجات أمر الخلفية</string>
+  <string name="tool_ui_shell_kill">إيقاف أمر الخلفية</string>
+  <string name="tool_ui_conversation_read">قراءة المحادثة</string>
+  <string name="tool_ui_file_search">البحث في الملفات</string>
+  <string name="tool_ui_code_execution">تشغيل التعليمات البرمجية</string>
 </resources>

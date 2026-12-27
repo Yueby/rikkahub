@@ -217,7 +217,10 @@ class ToolProgressUiTest {
         assertEquals(R.string.tool_ui_write_file_default, ToolUIRegistry.genericTitleRes("workspace_write_file"))
         assertEquals(R.string.tool_ui_edit_file_default, ToolUIRegistry.genericTitleRes("workspace_edit_file"))
         assertEquals(R.string.tool_ui_read_file_default, ToolUIRegistry.genericTitleRes("workspace_read_file"))
-        assertEquals(R.string.tool_ui_shell_default, ToolUIRegistry.genericTitleRes("workspace_shell"))
+        assertEquals(R.string.workspace_detail_tool_shell, ToolUIRegistry.genericTitleRes("workspace_shell"))
+        assertEquals(R.string.tool_ui_shell_output, ToolUIRegistry.genericTitleRes("workspace_shell_output"))
+        assertEquals(R.string.tool_ui_shell_kill, ToolUIRegistry.genericTitleRes("workspace_shell_kill"))
+        assertEquals(R.string.tool_ui_conversation_read, ToolUIRegistry.genericTitleRes("conversation_read"))
         assertEquals(R.string.tool_ui_search_web_default, ToolUIRegistry.genericTitleRes("search_web"))
         assertEquals(
             R.string.assistant_page_local_tools_ask_user_title,

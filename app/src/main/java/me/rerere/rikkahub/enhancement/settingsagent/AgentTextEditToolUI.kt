@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,10 +54,11 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.isStreamingArguments
 import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
+import me.rerere.rikkahub.ui.components.message.tools.ToolDetailHeader
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
+import me.rerere.rikkahub.ui.components.message.tools.toolDetailSize
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
-import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.utils.JsonInstant
@@ -69,7 +69,6 @@ import me.rerere.ui.components.FormItem
 import me.rerere.ui.richtext.DiffView
 import me.rerere.ui.richtext.parseDiffStats
 import me.rerere.ui.theme.semanticColors
-import kotlin.uuid.Uuid
 
 private const val MAX_INLINE_EDIT_HUNKS = 3
 private const val INLINE_EDIT_DIFF_MAX_LINES = 8
@@ -145,9 +144,7 @@ internal data class SettingsEditFieldLabels(
 
 @Composable
 internal fun rememberSettingsEditFieldLabels(): SettingsEditFieldLabels = SettingsEditFieldLabels(
-    prompts = promptLabels.mapValues { (_, label) ->
-        "${stringResource(label)} · ${stringResource(R.string.setting_model_page_prompt)}"
-    },
+    prompts = promptLabels.mapValues { (_, label) -> stringResource(label) },
     regexFields = mapOf(
         "findRegex" to stringResource(R.string.assistant_page_regex_find_regex),
         "replaceString" to stringResource(R.string.assistant_page_regex_replace_string),
@@ -458,14 +455,7 @@ internal fun formatCompactAgentTextEditTitle(
 }
 
 internal fun cleanCompactTargetName(raw: String?): String? {
-    val cleaned = raw
-        ?.let(::redactFreeTextSecrets)
-        ?.replace(Regex("\\s+"), " ")
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?: return null
-    if (cleaned.startsWith("/") || "[id=" in cleaned) return null
-    if (Uuid.parseOrNull(cleaned) != null) return null
+    val cleaned = safeAgentLabel(raw) ?: return null
     if (cleaned.length <= COMPACT_TARGET_MAX_CHARS) return cleaned
     val cut = cleaned.previewBoundary(COMPACT_TARGET_MAX_CHARS - 1)
     return cleaned.substring(0, cut) + "…"
@@ -524,10 +514,10 @@ internal fun resolveCompactSettingsEditTarget(
             val entryId = (segments[3] as PathSegment.Id).value
             val book = settings?.lorebooks?.firstOrNull { it.id.toString() == bookId }
             val entry = book?.entries?.firstOrNull { it.id.toString() == entryId }
-            cleanCompactTargetName(entry?.name)
-                ?: cleanCompactTargetName(content?.editStrField("entryName"))
+            cleanCompactTargetName(content.stringValue("entryName"))
+                ?: cleanCompactTargetName(entry?.name)
+                ?: cleanCompactTargetName(content.stringValue("lorebookName"))
                 ?: cleanCompactTargetName(book?.name)
-                ?: cleanCompactTargetName(content?.editStrField("lorebookName"))
         }
 
         // /assistants[id=<assistantId>]/regexes[id=<regexId>]/<field>
@@ -810,26 +800,18 @@ internal object SettingsEditToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val baseTitle = stringResource(R.string.ex_agent_edit_settings_text)
-        val rawPath = extractSettingsEditPath(context) ?: return baseTitle
-        val settings = LocalSettings.current
-        val labels = rememberSettingsEditFieldLabels()
-        val resolved = remember(rawPath, settings, labels) {
-            resolveSettingsEditTarget(rawPath, settings, labels)
+        val path = extractSettingsEditPath(context) ?: return stringResource(genericTitleRes)
+        val category = remember(path) { settingsTargetCategory(path) }
+        return when {
+            isLorebookEntryContentPath(path) -> stringResource(R.string.prompt_page_edit_lorebook)
+            category == R.string.ex_agent_path_global -> stringResource(genericTitleRes)
+            else -> stringResource(R.string.ex_agent_edit_target, stringResource(category))
         }
-        return "$baseTitle · ${resolved.displayLabel}"
     }
 
     @Composable
-    override fun compactTitle(context: ToolUIContext): String {
-        val rawPath = extractSettingsEditPath(context)
-        val action = if (isLorebookEntryContentPath(rawPath)) {
-            stringResource(R.string.prompt_page_edit_lorebook)
-        } else {
-            stringResource(R.string.ex_agent_edit_settings_text)
-        }
-        return formatCompactAgentTextEditTitle(action = action, context = context)
-    }
+    override fun compactTitle(context: ToolUIContext): String =
+        formatCompactAgentTextEditTitle(action = title(context), context = context)
 
     @Composable
     override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? {
@@ -1018,13 +1000,7 @@ internal object SkillEditToolUI : ToolUIRenderer {
     @Composable
     override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
         remember(context.arguments, context.content) {
-            val content = context.content?.jsonObjectOrNull
-            val args = context.arguments.jsonObjectOrNull
-            val name = content?.editStrField("name")?.takeIf { it.isNotBlank() }
-                ?: args?.editStrField("name")?.takeIf { it.isNotBlank() }
-            val relPath = content?.editStrField("relativePath")?.takeIf { it.isNotBlank() }
-                ?: args?.editStrField("relativePath")?.takeIf { it.isNotBlank() }
-            val target = formatCompactSkillTarget(name, relPath)
+            val target = compactSkillTarget(context)
             val diff = extractFirstCompactAgentEditDiff(context.arguments)
             ToolCompactEditPreview(
                 target = target,
@@ -1290,39 +1266,12 @@ internal fun AgentTextEditPreview(
 
     Column(
         modifier = Modifier
-            .fillMaxHeight(0.8f)
+            .toolDetailSize()
             .padding(16.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CardGroupIcon(
-                icon = renderer.icon(context),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = renderer.title(context),
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = context.tool.toolName,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        ToolDetailHeader(renderer, context)
 
         if (error != null) {
             ToolErrorBanner(redactFreeTextSecrets(error))

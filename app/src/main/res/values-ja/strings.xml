@@ -2355,7 +2355,6 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="ex_agent_cancel">キャンセル</string>
   <string name="ex_agent_capabilities">機能：%1$s</string>
   <string name="ex_agent_change_settings">アプリ設定を変更</string>
-  <string name="ex_agent_change_settings_count">アプリ設定を変更（%1$d 件）</string>
   <string name="ex_agent_character_count">%1$d 文字</string>
   <string name="ex_agent_clear">消去</string>
   <string name="ex_agent_clear_change_history">変更履歴を消去</string>
@@ -2692,4 +2691,14 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="ex_agent_read_lorebook">ロアブックを読み取る</string>
   <string name="ex_agent_patch_unchanged">変更なし</string>
   <string name="ex_agent_patch_merge">統合</string>
+  <string name="ex_agent_change_target_count">%1$sを変更（%2$d 件）</string>
+  <string name="ex_agent_read_target">%1$sを読み取る</string>
+  <string name="ex_agent_edit_target">%1$sを編集</string>
+  <string name="ex_agent_enable_entry">世界書の項目を有効化</string>
+  <string name="ex_agent_disable_entry">世界書の項目を無効化</string>
+  <string name="tool_ui_shell_output">バックグラウンドコマンドの出力を読み取る</string>
+  <string name="tool_ui_shell_kill">バックグラウンドコマンドを停止</string>
+  <string name="tool_ui_conversation_read">会話を読み取る</string>
+  <string name="tool_ui_file_search">ファイルを検索</string>
+  <string name="tool_ui_code_execution">コードを実行</string>
 </resources>

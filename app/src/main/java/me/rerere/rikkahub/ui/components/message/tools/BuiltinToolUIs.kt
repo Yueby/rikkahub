@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -74,7 +73,10 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.event.AppEvent
-import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextSecrets
+import me.rerere.rikkahub.enhancement.settingsagent.cleanCompactTargetName
+import me.rerere.rikkahub.enhancement.settingsagent.compactRedactedQuery
+import me.rerere.rikkahub.enhancement.settingsagent.extractCompactFileName
+import me.rerere.rikkahub.enhancement.settingsagent.formatCompactSkillTarget
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
@@ -120,15 +122,13 @@ class MemoryFileToolUI(override val toolName: String) : ToolUIRenderer {
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String {
-        val read = context.memoryRead ?: return title(context)
+        val action = title(context)
+        val target = extractCompactFileName(paths(context).singleOrNull())
+        val read = context.memoryRead ?: return toolRowTitle(action, target)
         val total = read.found.size + read.missing.size
-        if (total == 0) return title(context)
-        val count = "${read.found.size}/$total"
-        return if (read.missing.isEmpty()) {
-            "${title(context)} · $count"
-        } else {
-            "${title(context)} · $count · ${stringResource(R.string.ex_reliability_prefix_missed)} ${read.missing.size}"
-        }
+        val count = if (total > 1 || total == 1 && target == null) "${read.found.size}/$total" else null
+        val missed = read.missing.size.takeIf { it > 0 }?.let { "${stringResource(R.string.ex_reliability_prefix_missed)} $it" }
+        return toolRowTitle(action, count, missed, target)
     }
 
     // memory_read 的 path 是数组, 其余工具是单个路径
@@ -236,11 +236,11 @@ internal fun memoryToolTitle(toolName: String, arguments: JsonElement?): String?
 
 @Composable
 private fun compactSearchTitle(action: String, count: Int?, query: String? = null): String =
-    listOfNotNull(
+    toolRowTitle(
         action,
         count?.let { stringResource(R.string.chat_message_tool_search_results_count, it) },
-        query?.takeIf { it.isNotBlank() }?.let(::redactFreeTextSecrets),
-    ).joinToString(" · ")
+        compactRedactedQuery(query),
+    )
 
 /**
  * 网络搜索: 标题带查询词, 摘要显示 answer 与结果数, 详情为结果列表
@@ -253,14 +253,8 @@ object SearchWebToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Search01
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val query = context.arguments.getStringContent("query")?.takeIf { it.isNotBlank() }
-        return if (query != null) {
-            stringResource(R.string.chat_message_tool_search_web, query)
-        } else {
-            stringResource(R.string.tool_ui_search_web_default)
-        }
-    }
+    override fun title(context: ToolUIContext): String =
+        compactSearchTitle(stringResource(genericTitleRes), null, context.arguments.getStringContent("query"))
 
     private fun items(context: ToolUIContext): JsonArray? =
         context.content?.jsonObjectOrNull?.get("items") as? JsonArray
@@ -396,7 +390,7 @@ object ClipboardToolUI : ToolUIRenderer {
         when (context.arguments.getStringContent("action")) {
             ACTION_READ -> stringResource(R.string.chat_message_tool_clipboard_read)
             ACTION_WRITE -> stringResource(R.string.chat_message_tool_clipboard_write)
-            else -> stringResource(R.string.chat_message_tool_call_generic, toolName)
+            else -> stringResource(genericTitleRes)
         }
 }
 
@@ -411,12 +405,8 @@ object TextToSpeechToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.VolumeHigh
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val text = context.arguments.getStringContent("text")?.takeIf { it.isNotBlank() }
-            ?: return stringResource(R.string.assistant_page_local_tools_tts_title)
-        val preview = if (text.length > 24) text.take(24) + "…" else text
-        return stringResource(R.string.tool_ui_speaking, preview)
-    }
+    override fun title(context: ToolUIContext): String =
+        textLengthTitle(stringResource(genericTitleRes), context.arguments.getStringContent("text"))
 
     override fun hasSummary(context: ToolUIContext): Boolean =
         context.arguments.getStringContent("text") != null
@@ -464,12 +454,10 @@ object UseSkillToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.MagicWand01
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val skillName = context.arguments.getStringContent("name")?.takeIf { it.isNotBlank() }
-            ?: return stringResource(R.string.tool_ui_use_skill_default)
-        val path = context.arguments.getStringContent("path")?.takeIf { it.isNotBlank() }
-        return if (path != null) "Skill: $skillName / $path" else "Skill: $skillName"
-    }
+    override fun title(context: ToolUIContext): String = toolRowTitle(
+        stringResource(genericTitleRes),
+        formatCompactSkillTarget(context.arguments.getStringContent("name"), context.arguments.getStringContent("path")),
+    )
 }
 
 object SaveSkillToolUI : ToolUIRenderer {
@@ -480,14 +468,8 @@ object SaveSkillToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.MagicWand01
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val name = context.arguments.getStringContent("name")?.takeIf { it.isNotBlank() }
-        return if (name != null) {
-            stringResource(R.string.chat_message_tool_save_skill, name)
-        } else {
-            stringResource(R.string.tool_ui_save_skill_default)
-        }
-    }
+    override fun title(context: ToolUIContext): String =
+        toolRowTitle(stringResource(genericTitleRes), cleanCompactTargetName(context.arguments.getStringContent("name")))
 }
 
 object PresentWorkspaceFileToolUI : ToolUIRenderer {
@@ -555,14 +537,8 @@ object ConversationSearchToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Search01
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val query = context.arguments.getStringContent("query")?.takeIf { it.isNotBlank() }
-        return if (query != null) {
-            stringResource(R.string.chat_message_tool_conversation_search, query)
-        } else {
-            stringResource(R.string.tool_ui_conversation_search_default)
-        }
-    }
+    override fun title(context: ToolUIContext): String =
+        compactSearchTitle(stringResource(genericTitleRes), null, context.arguments.getStringContent("query"))
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String = compactSearchTitle(
@@ -749,14 +725,8 @@ object CalendarCreateToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.CalendarAdd01
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val eventTitle = context.arguments.getStringContent("title")?.takeIf { it.isNotBlank() }
-        return if (eventTitle != null) {
-            stringResource(R.string.chat_message_tool_calendar_create, eventTitle)
-        } else {
-            stringResource(R.string.tool_ui_calendar_create_default)
-        }
-    }
+    override fun title(context: ToolUIContext): String =
+        toolRowTitle(stringResource(genericTitleRes), cleanCompactTargetName(context.arguments.getStringContent("title")))
 }
 
 object ChartDisplayToolUI : ToolUIRenderer {
@@ -772,14 +742,8 @@ object ChartDisplayToolUI : ToolUIRenderer {
         }
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val chartTitle = context.arguments.getStringContent("title")
-        return if (chartTitle.isNullOrBlank()) {
-            stringResource(R.string.chat_message_tool_chart_display)
-        } else {
-            stringResource(R.string.chat_message_tool_chart_display_with_title, chartTitle)
-        }
-    }
+    override fun title(context: ToolUIContext): String =
+        toolRowTitle(stringResource(genericTitleRes), cleanCompactTargetName(context.arguments.getStringContent("title")))
 }
 
 @Composable
@@ -789,7 +753,7 @@ private fun ScreenTimePreview(content: JsonElement, apps: List<JsonElement>) {
     val maxAppMs = apps.maxOfOrNull { it.appMs() }?.takeIf { it > 0 } ?: 1L
     LazyColumn(
         modifier = Modifier
-            .fillMaxHeight(0.8f)
+            .toolDetailSize()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -815,7 +779,7 @@ private fun ScreenTimePreview(content: JsonElement, apps: List<JsonElement>) {
                 val finish = content.getStringContent("end")
                 if (begin != null && finish != null) {
                     Text(
-                        text = "${formatRangeTime(begin)} → ${formatRangeTime(finish)}",
+                        text = "${formatRangeTime(begin)} – ${formatRangeTime(finish)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                     )
@@ -905,7 +869,7 @@ private fun SearchWebPreview(
 
     LazyColumn(
         modifier = Modifier
-            .fillMaxHeight(0.8f)
+            .toolDetailSize()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1060,7 +1024,7 @@ private fun ScrapeWebPreview(content: JsonElement) {
 
     LazyColumn(
         modifier = Modifier
-            .fillMaxHeight(0.8f)
+            .toolDetailSize()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {

@@ -26,6 +26,89 @@ import kotlin.uuid.Uuid
 
 class AgentTextEditToolUITest {
     @Test
+    fun editCategoriesAndTargetsStaySeparate() {
+        val mode = PromptInjection.ModeInjection(name = "写作")
+        val quick = QuickMessage(title = "续写")
+        val settings = Settings(modeInjections = listOf(mode), quickMessages = listOf(quick))
+        val modePath = "/modeInjections[id=${mode.id}]/content"
+        val quickPath = "/quickMessages/[id=${quick.id}]/content"
+        assertEquals(R.string.ex_agent_path_mode_injections, settingsTargetCategory(modePath))
+        assertEquals(R.string.ex_agent_path_quick_messages, settingsTargetCategory(quickPath))
+        assertEquals(R.string.ex_agent_path_assistants, settingsTargetCategory("/assistants[id=a]/systemPrompt"))
+        assertEquals(R.string.setting_model_page_prompt, settingsTargetCategory("/titlePrompt"))
+        assertEquals("写作", resolveCompactSettingsEditTarget(modePath, null, settings))
+        assertEquals("续写", resolveCompactSettingsEditTarget(quickPath, null, settings))
+        assertEquals("标题生成", resolveCompactSettingsEditTarget("/titlePrompt", null, settings, knownFieldLabel = "标题生成"))
+    }
+
+    @Test
+    fun toggleUsesOnlyRequestedAndConfirmedStates() {
+        fun obj(json: String) = Json.parseToJsonElement(json) as JsonObject
+        val single = obj("""{"updatedEntries":[{"entryName":"山谷","enabled":true,"constantActive":false}]}""")
+        val enabled = resolveLorebookToggle(obj("""{"enabled":true}"""), single)
+        assertEquals(R.string.ex_agent_enable_entry, enabled.action)
+        assertEquals("山谷", enabled.entryName)
+        assertNull(enabled.constantAction)
+        val constant = resolveLorebookToggle(obj("""{"constant_active":false}"""), single)
+        assertEquals(R.string.ex_agent_path_lorebooks, constant.action)
+        assertEquals(R.string.prompt_page_unset_constant_active, constant.constantAction)
+        val disable = obj("""{"enabled":false}""")
+        val batch = resolveLorebookToggle(
+            disable,
+            obj("""{"lorebookName":"北境","updatedCount":2,"updatedEntries":[{"enabled":false},{"enabled":false}]}"""),
+        )
+        assertEquals(R.string.ex_agent_disable_entry, batch.action)
+        assertEquals("北境", batch.bookName)
+        assertEquals(2, batch.count)
+        assertNull(batch.entryName)
+        val unconfirmed = listOf(
+            single,
+            null,
+            obj("""{"updatedCount":3}"""),
+            obj("""{"updatedEntries":[{"enabled":true},{"enabled":false}]}"""),
+            obj("""{"updatedCount":2,"updatedEntries":[{"enabled":false}]}"""),
+        )
+        for (result in unconfirmed) {
+            assertEquals(R.string.ex_agent_lorebook_toggle_entry, resolveLorebookToggle(disable, result).action)
+        }
+    }
+
+    @Test
+    fun prefixedCredentialsStayOutOfSearchLabelsAndDeletionResults() {
+        for (key in listOf("DB_PASSWORD", "GITHUB_TOKEN", "OPENAI_API_KEY", "MY_APP_CLIENT_SECRET", "stage-access-key")) {
+            val input = "$key=demo123"
+            assertEquals("$key=[REDACTED]", redactFreeTextSecrets(input))
+            assertEquals(JsonPrimitive("$key=[REDACTED]"), deletionResult(input)["name"])
+            assertFalse(requireNotNull(compactRedactedQuery(input)).contains("demo123"))
+        }
+        assertEquals("token_count=20", redactFreeTextSecrets("token_count=20"))
+    }
+
+    @Test
+    fun deletionPreservesSafeNamesAndCompactTargetsPreferHistory() {
+        fun context(tool: String, input: String, output: JsonObject) = ToolUIContext(
+            tool = UIMessagePart.Tool(toolCallId = "history", toolName = tool, input = input),
+            arguments = Json.parseToJsonElement(input),
+            content = output,
+            loading = false,
+        )
+        val deleted = deletionResult("状态面板 sk-abcdefg")
+        assertEquals(JsonPrimitive(true), deleted["success"])
+        val script = context(SettingsAgentToolNames.EXTENSION_DELETE, """{"id":"hud"}""", deleted)
+        assertEquals("状态面板 [REDACTED]", compactExtensionTarget(script))
+        val skill = context(
+            SettingsAgentToolNames.SKILL_DELETE,
+            """{"name":"old","relativePath":"references/notes.md"}""",
+            deletionResult("travel"),
+        )
+        assertEquals("travel/notes.md", compactSkillTarget(skill))
+        for (unsafe in listOf("记录 ${Uuid.random()}", "/private/path", """{"token":"value"}""", """["data"]""")) {
+            assertNull(deletionResult(unsafe)["name"])
+            assertNull(compactRedactedQuery(unsafe))
+        }
+    }
+
+    @Test
     fun `compact diff keeps leading pairs of minus and plus signs inside a hunk`() {
         val diff = "--- a/file\n+++ b/file\n@@ -1 +1 @@\n--- old\n+++count"
         assertEquals(CompactDiffLines("-- old", "++count"), extractCompactDiffFromUnifiedDiff(diff))

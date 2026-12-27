@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -40,6 +39,7 @@ import me.rerere.hugeicons.stroke.FileAdd
 import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.FileView
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.enhancement.settingsagent.cleanCompactTargetName
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffFromUnifiedDiff
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffLines
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactFileName
@@ -162,7 +162,7 @@ object EditFileToolUI : ToolUIRenderer {
         val colors = MaterialTheme.semanticColors
         Column(
             modifier = Modifier
-                .fillMaxHeight(0.8f)
+                .toolDetailSize()
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -200,8 +200,7 @@ object EditFileToolUI : ToolUIRenderer {
 
 internal fun compactFileTitle(action: String, context: ToolUIContext): String {
     val path = context.content.getStringContent("path") ?: context.arguments.getStringContent("path")
-    val file = extractCompactFileName(path) ?: return action
-    return "$action · $file"
+    return toolRowTitle(action, extractCompactFileName(path))
 }
 
 /**
@@ -328,7 +327,7 @@ private fun FileContentSummary(text: String, path: String?, loading: Boolean) {
 private fun FileContentPreview(path: String?, code: String) {
     Column(
         modifier = Modifier
-            .fillMaxHeight(0.8f)
+            .toolDetailSize()
             .padding(16.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -352,37 +351,30 @@ private fun FileContentPreview(path: String?, code: String) {
  * 工作空间执行 Shell: 有 description 时标题用它, 命令放进摘要; 摘要显示退出状态与输出首部, 详情为命令 + stdout/stderr
  */
 object ShellToolUI : ToolUIRenderer {
-    private const val TITLE_MAX_CHARS = 40
     private const val SUMMARY_MAX_LINES = 8
     private const val SUMMARY_COMMAND_MAX_LINES = 3
 
     private fun descriptionOf(context: ToolUIContext): String? =
-        context.arguments.getStringContent("description")?.trim()?.takeIf { it.isNotEmpty() }
+        cleanCompactTargetName(context.arguments.getStringContent("description"))
 
     override val toolName: String = "workspace_shell"
 
-    override val genericTitleRes: Int = R.string.tool_ui_shell_default
+    override val genericTitleRes: Int = R.string.workspace_detail_tool_shell
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.ComputerTerminal01
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        descriptionOf(context)?.let { return it }
-        val command = context.arguments.getStringContent("command") ?: return stringResource(R.string.tool_ui_shell_default)
-        val preview = command.replace("\n", " ").trim()
-        val truncated = if (preview.length > TITLE_MAX_CHARS) preview.take(TITLE_MAX_CHARS) + "…" else preview
-        return stringResource(R.string.tool_ui_shell, truncated)
-    }
+    override fun title(context: ToolUIContext): String = toolRowTitle(stringResource(genericTitleRes), descriptionOf(context))
 
-    // 标题换成 description 后命令要在摘要里露出来, 等待审批时用户才看得到要执行什么
+    // 审批时始终展示待执行的命令，成功后原文只保留在详情里。
     override fun hasSummary(context: ToolUIContext): Boolean =
-        context.content != null || descriptionOf(context) != null
+        context.content != null || context.tool.isPending
 
     @Composable
     override fun Summary(context: ToolUIContext) {
         val content = context.content
         val command = context.arguments.getStringContent("command")?.trim()
-            .takeIf { descriptionOf(context) != null && !it.isNullOrEmpty() }
+            .takeIf { context.tool.isPending && !it.isNullOrEmpty() }
         val combined = remember(content) {
             listOf(content?.getStringContent("stdout"), content?.getStringContent("stderr"))
                 .filterNot { it.isNullOrBlank() }
@@ -437,7 +429,7 @@ object ShellToolUI : ToolUIRenderer {
         val stderr = content.getStringContent("stderr").orEmpty()
         Column(
             modifier = Modifier
-                .fillMaxHeight(0.8f)
+            .toolDetailSize()
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -448,7 +440,7 @@ object ShellToolUI : ToolUIRenderer {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = descriptionOf(context) ?: stringResource(R.string.tool_ui_shell_default),
+                    text = title(context),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )

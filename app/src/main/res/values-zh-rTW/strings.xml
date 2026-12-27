@@ -2353,7 +2353,6 @@
   <string name="ex_agent_cancel">取消</string>
   <string name="ex_agent_capabilities">能力：%1$s</string>
   <string name="ex_agent_change_settings">修改應用程式設定</string>
-  <string name="ex_agent_change_settings_count">修改應用程式設定（%1$d 項）</string>
   <string name="ex_agent_character_count">%1$d 字元</string>
   <string name="ex_agent_clear">清空</string>
   <string name="ex_agent_clear_change_history">清空修改記錄</string>
@@ -2690,4 +2689,14 @@
   <string name="ex_agent_read_lorebook">讀取 Lorebook</string>
   <string name="ex_agent_patch_unchanged">未變更</string>
   <string name="ex_agent_patch_merge">合併</string>
+  <string name="ex_agent_change_target_count">修改%1$s（%2$d 項）</string>
+  <string name="ex_agent_read_target">讀取%1$s</string>
+  <string name="ex_agent_edit_target">修改%1$s</string>
+  <string name="ex_agent_enable_entry">啟用世界書條目</string>
+  <string name="ex_agent_disable_entry">停用世界書條目</string>
+  <string name="tool_ui_shell_output">讀取背景命令輸出</string>
+  <string name="tool_ui_shell_kill">停止背景命令</string>
+  <string name="tool_ui_conversation_read">讀取對話</string>
+  <string name="tool_ui_file_search">搜尋檔案</string>
+  <string name="tool_ui_code_execution">執行程式碼</string>
 </resources>

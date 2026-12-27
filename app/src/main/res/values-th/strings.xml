@@ -2355,7 +2355,6 @@
   <string name="ex_agent_cancel">ยกเลิก</string>
   <string name="ex_agent_capabilities">ความสามารถ: %1$s</string>
   <string name="ex_agent_change_settings">เปลี่ยนการตั้งค่าแอป</string>
-  <string name="ex_agent_change_settings_count">เปลี่ยนการตั้งค่าแอป (%1$d)</string>
   <string name="ex_agent_character_count">อักขระ: %1$d</string>
   <string name="ex_agent_clear">ล้าง</string>
   <string name="ex_agent_clear_change_history">ล้างประวัติการเปลี่ยนแปลง</string>
@@ -2692,4 +2691,14 @@
   <string name="ex_agent_read_lorebook">อ่าน Lorebook</string>
   <string name="ex_agent_patch_unchanged">ไม่เปลี่ยนแปลง</string>
   <string name="ex_agent_patch_merge">รวม</string>
+  <string name="ex_agent_change_target_count">แก้ไข%1$s (%2$d)</string>
+  <string name="ex_agent_read_target">อ่าน%1$s</string>
+  <string name="ex_agent_edit_target">แก้ไข%1$s</string>
+  <string name="ex_agent_enable_entry">เปิดใช้งานรายการในสมุดโลก</string>
+  <string name="ex_agent_disable_entry">ปิดใช้งานรายการในสมุดโลก</string>
+  <string name="tool_ui_shell_output">อ่านผลลัพธ์คำสั่งเบื้องหลัง</string>
+  <string name="tool_ui_shell_kill">หยุดคำสั่งเบื้องหลัง</string>
+  <string name="tool_ui_conversation_read">อ่านการสนทนา</string>
+  <string name="tool_ui_file_search">ค้นหาไฟล์</string>
+  <string name="tool_ui_code_execution">เรียกใช้โค้ด</string>
 </resources>

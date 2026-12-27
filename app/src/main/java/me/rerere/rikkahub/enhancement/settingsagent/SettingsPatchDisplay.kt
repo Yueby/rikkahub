@@ -111,46 +111,6 @@ internal fun settingsPatchTargetTitle(
         ?: string(if (path.isEmpty()) R.string.ex_agent_path_global else R.string.ex_agent_change_settings)
 }
 
-internal data class CompactPatchField(
-    val diff: SettingDiffItem,
-    val label: String,
-    val fieldId: Int? = null,
-)
-
-internal data class CompactPatchGroup(val name: String?, val fields: List<CompactPatchField>)
-
-internal fun compactPatchGroups(
-    diffs: List<SettingDiffItem>,
-    settings: Settings,
-    string: (Int) -> String,
-): List<CompactPatchGroup> {
-    val groups = mutableListOf<CompactPatchGroup>()
-    val named = mutableMapOf<List<PathSegment>, MutableList<CompactPatchField>>()
-    for (diff in diffs) {
-        val path = diff.path
-        val segments = runCatching { parseSettingsPath(path) }.getOrDefault(emptyList())
-        val binding = bindingField(segments)
-        val fieldPath = if (binding == null) path else path.substringBeforeLast('/')
-        val parent = segments.dropLast(if (binding == null) 1 else 2)
-        val target = if (parent.lastOrNull() is PathSegment.Id) {
-            resolveSettingsReadTarget(fieldPath, null, null, settings)
-        } else null
-        if (target?.name == null || target.label == null) {
-            val title = settingsPatchTargetTitle(path, settings, compact = true, string = string)
-            groups += CompactPatchGroup(null, listOf(CompactPatchField(diff, title)))
-            continue
-        }
-        // Use the complete selector chain, never the displayed name or a historical list index.
-        val fields = named.getOrPut(parent) {
-            mutableListOf<CompactPatchField>().also { groups += CompactPatchGroup(target.name, it) }
-        }
-        val index = if (binding != null) path.substringAfterLast('/').toIntOrNull() else null
-        val label = string(target.label) + (index?.let { " #${it.toLong() + 1}" } ?: "")
-        fields += CompactPatchField(diff, label, target.label)
-    }
-    return groups
-}
-
 private val previewTextFields = setOf(
     R.string.ex_agent_path_content, R.string.ex_agent_path_name, R.string.prompt_page_description,
     R.string.assistant_page_quick_message_title, R.string.ex_agent_path_system_prompt,

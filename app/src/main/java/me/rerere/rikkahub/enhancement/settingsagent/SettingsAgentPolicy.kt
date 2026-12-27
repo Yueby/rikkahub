@@ -237,7 +237,7 @@ private val freeTextSecretKeys = (sensitiveKeys + setOf("proxyauthorization", "s
     .sortedByDescending { it.length }
     .joinToString("|") { it.toList().joinToString("[-_]?") }
 private val freeTextAssignment = Regex(
-    """(?<![\w?&-])(["'`]?(?:$freeTextSecretKeys)\b["'`]?[ \t]*[=:][ \t]*)[^\r\n]+""",
+    """(?<![\w?&-])(["'`]?(?:[a-z0-9_-]+[-_])?(?:$freeTextSecretKeys)\b["'`]?[ \t]*[=:][ \t]*)[^\r\n]+""",
     RegexOption.IGNORE_CASE,
 )
 

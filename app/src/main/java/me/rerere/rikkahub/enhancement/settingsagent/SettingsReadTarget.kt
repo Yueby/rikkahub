@@ -22,6 +22,15 @@ internal data class SettingsReadTarget(
 
 private val settingsReadUuid = Regex("""(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32}""")
 
+internal fun safeAgentLabel(raw: String?): String? {
+    val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if ("[id=" in text || settingsReadUuid.containsMatchIn(text) || '\\' in text ||
+        text.startsWith('/') || text.startsWith('{') || text.startsWith('[') && text.endsWith(']') ||
+        text.startsWith("../") || text.startsWith("./") || "://" in text
+    ) return null
+    return redactFreeTextSecrets(text).replace(Regex("\\s+"), " ")
+}
+
 internal val promptLabels = mapOf(
     "titlePrompt" to R.string.setting_model_page_prompt_title,
     "translatePrompt" to R.string.setting_model_page_prompt_translation,
@@ -102,6 +111,15 @@ private val settingsLabels = mapOf(
 )
 
 private val wordBoundary = Regex("(?<=[a-z])(?=[A-Z])")
+
+// Only use localized categories. A path may contain IDs, private keys or user-entered names.
+@StringRes
+internal fun settingsTargetCategory(path: String): Int {
+    val root = runCatching { parseSettingsPath(path).firstOrNull() as? PathSegment.Key }.getOrNull()?.name
+        ?: return R.string.ex_agent_path_global
+    if (root in promptLabels) return R.string.setting_model_page_prompt
+    return knownSettingsReadLabel("/$root") ?: settingsLabels[root] ?: R.string.ex_agent_path_global
+}
 
 internal fun settingsSchemaTitle(path: String, includeIds: Boolean = false, string: (Int) -> String): String? {
     val selectors = mutableMapOf<Int, String>()
@@ -191,7 +209,7 @@ internal fun resolveSettingsReadTarget(
     val obj = (value as? JsonObject)?.takeIf { item }
     fun safeText(raw: String?): String? {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        if ("[id=" in text || settingsReadUuid.containsMatchIn(text) || text == obj.stringValue("id") ||
+        if (text == obj.stringValue("id") ||
             segments.any { it is PathSegment.Id && it.value == text }
         ) return null
         return compactRedactedQuery(text)
