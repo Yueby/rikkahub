@@ -1,45 +1,50 @@
 package me.rerere.rikkahub.ui.components.ai
 
-import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.SheetValue
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -61,8 +67,7 @@ import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFilter
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
@@ -80,6 +85,7 @@ import me.rerere.hugeicons.stroke.Favourite
 import me.rerere.hugeicons.stroke.Image03
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Text
+import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
@@ -341,6 +347,7 @@ fun ModelListSheet(
             state.close()
         },
         sheetState = sheetState,
+        containerColor = BottomSheetDefaults.ContainerColor,
     ) {
         Column(
             modifier = Modifier
@@ -366,6 +373,39 @@ fun ModelListSheet(
 }
 
 @Composable
+internal fun ModelSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String = stringResource(R.string.model_list_search_placeholder),
+) {
+    val shape = RoundedCornerShape(50)
+    Surface(
+        shape = shape,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text(placeholder) },
+            shape = shape,
+            colors = TextFieldDefaults.colors(
+                unfocusedIndicatorColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+            ),
+            leadingIcon = { Icon(HugeIcons.Search01, null) },
+            singleLine = true,
+        )
+    }
+}
+
+private data class ModelGroup(val provider: ProviderSetting?, val headerIndex: Int) {
+    val key = provider?.let { "header:${it.id}" } ?: "header:favorite"
+}
+
+@Composable
 private fun ColumnScope.ModelList(
     currentModel: Uuid? = null,
     providers: List<ProviderSetting>,
@@ -378,29 +418,42 @@ private fun ColumnScope.ModelList(
     val settings = settingsStore.settingsFlow
         .collectAsStateWithLifecycle()
 
+    var searchKeywords by remember { mutableStateOf("") }
+    val searching = searchKeywords.isNotBlank()
     // 拖动排序时先改这份本地顺序，松手再写回设置。设置是异步回到界面的，拖到边缘自动滚动时拖拽库每帧都会按
     // 旧布局再算一次移动，直接改设置会让顺序被反复改回去，看起来就是来回抽搐
     var draggingFavoriteOrder by remember { mutableStateOf<List<Uuid>?>(null) }
-    val favoriteModels = (draggingFavoriteOrder ?: settings.value.favoriteModels).mapNotNull { modelId ->
+    // 搜索结果只在对应提供商下出现一次，收藏状态仍显示在模型行右侧。
+    val favoriteIds = if (searching) emptyList() else draggingFavoriteOrder ?: settings.value.favoriteModels
+    val favoriteModels = favoriteIds.mapNotNull { modelId ->
         val model = settings.value.providers.findModelById(modelId) ?: return@mapNotNull null
         if (model.type != modelType) return@mapNotNull null
         val provider = model.findProvider(providers = settings.value.providers, checkOverwrite = false) ?: return@mapNotNull null
         model to provider
     }
 
-    var searchKeywords by remember { mutableStateOf("") }
-
     // 折叠的供应商（持久化），搜索时全部展开
     var collapsedProvidersPref by rememberSharedPreferenceString("model_list_collapsed_providers", "")
     val collapsedProviders = remember(collapsedProvidersPref) {
         collapsedProvidersPref.orEmpty().split(",").filter { it.isNotBlank() }.toSet()
     }
+    // 仅本次打开时展开选中模型所在组，不改写用户保存的折叠状态。收藏优先定位。
+    var expandedOnOpen by remember {
+        val provider = if (currentModel != null && favoriteModels.none { it.first.id == currentModel }) {
+            providers.firstOrNull { provider -> provider.models.any { it.id == currentModel } }
+        } else {
+            null
+        }
+        mutableStateOf(provider?.id)
+    }
     fun isCollapsed(provider: ProviderSetting): Boolean =
-        searchKeywords.isBlank() && provider.id.toString() in collapsedProviders
+        searchKeywords.isBlank() && provider.id != expandedOnOpen && provider.id.toString() in collapsedProviders
 
     fun toggleCollapsed(provider: ProviderSetting) {
         val id = provider.id.toString()
-        collapsedProvidersPref = (if (id in collapsedProviders) collapsedProviders - id else collapsedProviders + id)
+        val collapsed = provider.id != expandedOnOpen && id in collapsedProviders
+        if (provider.id == expandedOnOpen) expandedOnOpen = null
+        collapsedProvidersPref = (if (collapsed) collapsedProviders - id else collapsedProviders + id)
             .joinToString(",")
     }
 
@@ -414,61 +467,56 @@ private fun ColumnScope.ModelList(
         typeFilteredModelsByProvider.mapValues { (_, models) -> models.filterByKeywords(searchKeywords) }
     }
 
-    val visibleModelsByProvider = remember(providers, searchFilteredModelsByProvider, collapsedProviders, searchKeywords) {
+    val visibleModelsByProvider = remember(
+        providers, searchFilteredModelsByProvider, collapsedProviders, searchKeywords, expandedOnOpen
+    ) {
         providers.associate { provider ->
             provider.id to if (isCollapsed(provider)) emptyList() else searchFilteredModelsByProvider[provider.id].orEmpty()
         }
     }
 
-    // 计算当前选中模型的位置
-    val selectedModelPosition = remember(currentModel, favoriteModels, providers, typeFilteredModelsByProvider) {
-        // 仅用于初始定位，搜索关键词此时为空
-        if (currentModel == null) return@remember 0
-
-        var position = 0
-
-        // 跳过无providers提示
-        if (providers.isEmpty()) {
-            position += 1
-        }
-
-        // 检查是否在收藏列表中
-        val favoriteIndex = favoriteModels.indexOfFirst { it.first.id == currentModel }
-        if (favoriteIndex >= 0) {
+    val groups = remember(providers, favoriteModels.size, visibleModelsByProvider, searching) {
+        buildList {
+            var index = if (providers.isEmpty()) 1 else 0
             if (favoriteModels.isNotEmpty()) {
-                position += 1 // favorite header
+                add(ModelGroup(null, index))
+                index += 1 + favoriteModels.size
             }
-            position += favoriteIndex
-            return@remember position
-        }
-
-        // 跳过收藏列表
-        if (favoriteModels.isNotEmpty()) {
-            position += 1 // favorite header
-            position += favoriteModels.size
-        }
-
-        // 在providers中查找
-        for (provider in providers) {
-            position += 1 // provider header
-            val models = typeFilteredModelsByProvider[provider.id].orEmpty()
-            val modelIndex = models.indexOfFirst { it.id == currentModel }
-            val collapsed = isCollapsed(provider)
-            if (modelIndex >= 0) {
-                // 折叠时定位到供应商标题
-                if (collapsed) return@remember position - 1
-                position += modelIndex
-                return@remember position
+            providers.fastForEach { provider ->
+                if (searching && visibleModelsByProvider[provider.id].isNullOrEmpty()) return@fastForEach
+                add(ModelGroup(provider, index))
+                index += 1 + visibleModelsByProvider[provider.id].orEmpty().size
             }
-            if (!collapsed) position += models.size
         }
-
-        0
     }
 
+    val initialSelection = remember {
+        if (currentModel == null) return@remember null
+        groups.firstNotNullOfOrNull { group ->
+            val index = if (group.provider == null) {
+                favoriteModels.indexOfFirst { it.first.id == currentModel }
+            } else {
+                visibleModelsByProvider[group.provider.id].orEmpty().indexOfFirst { it.id == currentModel }
+            }
+            if (index < 0) null else group.headerIndex to (group.headerIndex + 1 + index)
+        }
+    }
+    // 从上一行开始，长列表无需从组首滚动。吸顶时按实测高度对齐，避免标题下露出半行。
     val lazyListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = selectedModelPosition
+        initialFirstVisibleItemIndex = initialSelection?.second?.minus(1) ?: 0
     )
+    LaunchedEffect(lazyListState) {
+        val (headerIndex, modelIndex) = initialSelection ?: return@LaunchedEffect
+        val layout = snapshotFlow { lazyListState.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+        val header = layout.visibleItemsInfo.firstOrNull { it.index == headerIndex } ?: return@LaunchedEffect
+        val model = layout.visibleItemsInfo.firstOrNull { it.index == modelIndex }
+        val inset = header.size + layout.mainAxisItemSpacing
+        if (model == null || (header.offset == 0 && model.offset != inset) ||
+            model.offset + model.size > layout.viewportEndOffset
+        ) {
+            lazyListState.scrollToItem(modelIndex, -inset)
+        }
+    }
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
         // 列表里只显示当前类型的收藏，下标和完整的收藏列表对不上，按 key 找到对应的模型再移动
         val ids = (draggingFavoriteOrder ?: settings.value.favoriteModels).toMutableList()
@@ -481,65 +529,38 @@ private fun ColumnScope.ModelList(
     }
     val haptic = LocalHapticFeedback.current
 
-    val providerPositions = remember(providers, favoriteModels, visibleModelsByProvider) {
-        var currentIndex = 0
-        if (providers.isEmpty()) {
-            currentIndex = 1 // no providers item
+    fun toggleFavorite(model: Model) {
+        coroutineScope.launch {
+            // 按最新设置判断，避免连点时重复追加。
+            settingsStore.update { settings ->
+                val ids = settings.favoriteModels
+                settings.copy(favoriteModels = if (model.id in ids) ids.filter { it != model.id } else ids + model.id)
+            }
         }
-        if (favoriteModels.isNotEmpty()) {
-            currentIndex += 1 // favorite header
-            currentIndex += favoriteModels.size // favorite models
-        }
-
-        providers.map { provider ->
-            val position = currentIndex
-            currentIndex += 1 // provider header
-            currentIndex += visibleModelsByProvider[provider.id].orEmpty().size
-            provider.id to position
-        }.toMap()
     }
 
-    Surface(
-        shape = RoundedCornerShape(50),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-    ) {
-        OutlinedTextField(
-            value = searchKeywords,
-            onValueChange = { searchKeywords = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = {
-                Text(
-                    text = stringResource(R.string.model_list_search_placeholder),
-                )
-            },
-            shape = RoundedCornerShape(50),
-            colors = TextFieldDefaults.colors(
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-            ),
-            leadingIcon = {
-                Icon(HugeIcons.Search01, null)
-            },
-            maxLines = 1,
-        )
-    }
+    ModelSearchField(
+        value = searchKeywords,
+        onValueChange = {
+            searchKeywords = it
+            lazyListState.requestScrollToItem(0)
+        },
+    )
 
     LazyColumn(
         state = lazyListState,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(8.dp),
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 8.dp),
         modifier = Modifier
             .weight(1f)
             .fillMaxWidth(),
     ) {
-        if (providers.isEmpty()) {
+        if (providers.isEmpty() || groups.isEmpty()) {
             item {
                 Text(
-                    text = stringResource(R.string.model_list_no_providers),
+                    text = stringResource(
+                        if (providers.isEmpty()) R.string.model_list_no_providers else R.string.search_page_no_results
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.semanticColors.muted,
                     modifier = Modifier.padding(8.dp)
@@ -548,60 +569,46 @@ private fun ColumnScope.ModelList(
         }
 
         if (favoriteModels.isNotEmpty()) {
-            stickyHeader {
+            stickyHeader(key = groups.first().key) {
                 Text(
                     text = stringResource(R.string.model_list_favorite),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        .padding(bottom = 4.dp, top = 8.dp)
+                        .fillMaxWidth()
+                        .background(BottomSheetDefaults.ContainerColor)
+                        .padding(8.dp)
                 )
             }
 
-            items(
+            itemsIndexed(
                 items = favoriteModels,
-                key = { "favorite:" + it.first.id.toString() }
-            ) { (model, provider) ->
+                key = { _, item -> "favorite:${item.first.id}" }
+            ) { index, (model, provider) ->
                 ReorderableItem(
                     state = reorderableState,
-                    key = "favorite:" + model.id.toString()
+                    key = "favorite:${model.id}"
                 ) { isDragging ->
                     ModelItem(
                         model = model,
+                        index = index,
+                        count = favoriteModels.size,
                         onSelect = onSelect,
                         modifier = Modifier
                             .scale(if (isDragging) 0.95f else 1f)
                             .animateItem(),
                         providerSetting = provider,
-                        select = model.id == currentModel,
-                        onDismiss = {
-                            onDismiss()
-                        },
-                        tail = {
-                            IconButton(
-                                onClick = {
-                                    coroutineScope.launch {
-                                        settingsStore.update { settings ->
-                                            settings.copy(
-                                                favoriteModels = settings.favoriteModels.filter { it != model.id }
-                                            )
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    HeartIcon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        },
+                        selected = model.id == currentModel,
+                        onDismiss = onDismiss,
+                        favorite = true,
+                        onToggleFavorite = { toggleFavorite(model) },
                         dragHandle = {
-                            Icon(
-                                imageVector = HugeIcons.DragDropHorizontal,
-                                contentDescription = null,
-                                modifier = Modifier.longPressDraggableHandle(
+                            val handle = Modifier
+                                // 手柄先收到按下事件，再阻止整行的点击和长按。
+                                .pointerInput(Unit) {
+                                    awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
+                                }
+                                .longPressDraggableHandle(
                                     onDragStarted = {
                                         haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                                     },
@@ -616,6 +623,10 @@ private fun ColumnScope.ModelList(
                                         }
                                     }
                                 )
+                            Icon(
+                                imageVector = HugeIcons.DragDropHorizontal,
+                                contentDescription = stringResource(R.string.search_page_sort),
+                                modifier = handle.padding(vertical = 12.dp, horizontal = 4.dp).size(24.dp),
                             )
                         }
                     )
@@ -623,30 +634,35 @@ private fun ColumnScope.ModelList(
             }
         }
 
-        providers.fastForEach { providerSetting ->
+        groups.fastForEach { group ->
+            val providerSetting = group.provider ?: return@fastForEach
             val collapsed = isCollapsed(providerSetting)
-            stickyHeader(key = "header:${providerSetting.id}") {
+            stickyHeader(key = group.key) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(BottomSheetDefaults.ContainerColor)
                         .clip(MaterialTheme.shapes.small)
-                        .clickable { toggleCollapsed(providerSetting) }
-                        .padding(horizontal = 8.dp)
-                        .padding(bottom = 4.dp, top = 8.dp),
+                        .then(if (searching) Modifier else Modifier.clickable { toggleCollapsed(providerSetting) })
+                        .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        imageVector = if (collapsed) HugeIcons.ArrowRight01 else HugeIcons.ArrowDown01,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+                    if (!searching) {
+                        Icon(
+                            imageVector = if (collapsed) HugeIcons.ArrowRight01 else HugeIcons.ArrowDown01,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
 
                     Text(
                         text = providerSetting.name,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
 
                     Spacer(modifier = Modifier.weight(1f))
@@ -659,105 +675,84 @@ private fun ColumnScope.ModelList(
                 }
             }
 
-            items(
-                items = visibleModelsByProvider[providerSetting.id].orEmpty(),
-                key = { it.id }
-            ) { model ->
-                val favorite = settings.value.favoriteModels.contains(model.id)
+            val models = visibleModelsByProvider[providerSetting.id].orEmpty()
+            itemsIndexed(
+                items = models,
+                key = { _, model -> model.id }
+            ) { index, model ->
                 ModelItem(
                     model = model,
+                    index = index,
+                    count = models.size,
                     onSelect = onSelect,
                     modifier = Modifier.animateItem(),
                     providerSetting = providerSetting,
-                    select = currentModel == model.id,
-                    onDismiss = {
-                        onDismiss()
-                    },
-                    tail = {
-                        IconButton(
-                            onClick = {
-                                coroutineScope.launch {
-                                    // 按最新设置判断是否已收藏，连点时界面上的 favorite 还没刷新，会重复追加
-                                    settingsStore.update { settings ->
-                                        if (model.id in settings.favoriteModels) {
-                                            settings.copy(
-                                                favoriteModels = settings.favoriteModels.filter { it != model.id }
-                                            )
-                                        } else {
-                                            settings.copy(
-                                                favoriteModels = settings.favoriteModels + model.id
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        ) {
-                            if (favorite) {
-                                Icon(
-                                    HeartIcon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = HugeIcons.Favourite,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
+                    selected = currentModel == model.id,
+                    onDismiss = onDismiss,
+                    favorite = model.id in settings.value.favoriteModels,
+                    onToggleFavorite = { toggleFavorite(model) },
                 )
             }
         }
     }
 
-    // 供应商Badge行
-    val providerBadgeListState = rememberLazyListState()
-    LaunchedEffect(lazyListState) {
-        // 当LazyColumn滚动时，LazyRow也跟随滚动
-        snapshotFlow { lazyListState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .debounce(100) // 防抖处理
-            .collect { index ->
-                if (index > 0) {
-                    val currentProvider = providerPositions.entries.findLast {
-                        index > it.value
-                    }
-                    val index = providers.indexOfFirst { it.id == currentProvider?.key }
-                    if (index >= 0) {
-                        providerBadgeListState.animateScrollToItem(index)
-                    } else {
-                        providerBadgeListState.requestScrollToItem(0)
-                    }
-                } else {
-                    providerBadgeListState.requestScrollToItem(0)
-                }
-            }
+    if (groups.size > 1) {
+        ModelGroupButtons(groups, lazyListState)
     }
-    if (providers.isNotEmpty()) {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            state = providerBadgeListState
-        ) {
-            items(providers) { provider ->
-                AssistChip(
-                    onClick = {
-                        val position = providerPositions[provider.id] ?: 0
-                        coroutineScope.launch {
-                            lazyListState.animateScrollToItem(position)
-                        }
-                    },
-                    label = {
-                        Text(provider.name)
-                    },
-                    leadingIcon = {
-                        AutoAIIcon(name = provider.name, modifier = Modifier.size(16.dp))
-                    },
-                )
+}
+
+@Composable
+private fun ModelGroupButtons(groups: List<ModelGroup>, listState: LazyListState) {
+    val scope = rememberCoroutineScope()
+    // 尾部短分组无法滚到首行。保留点击目标，直到用户再次手动滚动。
+    var requested by remember(groups) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(listState, groups) {
+        listState.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) requested = null
+        }
+    }
+    val current by remember(groups, listState) {
+        derivedStateOf {
+            requested?.takeIf { index ->
+                listState.isScrollInProgress || listState.layoutInfo.visibleItemsInfo.any { it.key == groups[index].key }
+            } ?: groups.indexOfLast { it.headerIndex <= listState.firstVisibleItemIndex }.coerceAtLeast(0)
+        }
+    }
+    val buttons = rememberLazyListState(initialFirstVisibleItemIndex = current)
+    // 高亮随列表同步，纵向滚动结束后才将被遮挡的按钮移入视口。
+    LaunchedEffect(current, listState.isScrollInProgress, groups) {
+        if (listState.isScrollInProgress || buttons.isScrollInProgress) return@LaunchedEffect
+        val layout = buttons.layoutInfo
+        val button = layout.visibleItemsInfo.firstOrNull { it.key == groups[current].key }
+        if (button == null || button.offset < 0 || button.offset + button.size > layout.viewportEndOffset) {
+            buttons.animateScrollToItem(current)
+        }
+    }
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+        state = buttons
+    ) {
+        itemsIndexed(groups, key = { _, group -> group.key }) { index, group ->
+            ToggleButton(
+                checked = index == current,
+                onCheckedChange = {
+                    requested = index
+                    scope.launch { listState.animateScrollToItem(group.headerIndex) }
+                },
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ),
+            ) {
+                val provider = group.provider
+                if (provider == null) {
+                    Icon(HeartIcon, contentDescription = null, modifier = Modifier.size(ToggleButtonDefaults.IconSize))
+                } else {
+                    AutoAIIcon(name = provider.name, modifier = Modifier.size(ToggleButtonDefaults.IconSize))
+                }
+                Spacer(Modifier.width(ToggleButtonDefaults.IconSpacing))
+                Text(provider?.name ?: stringResource(R.string.model_list_favorite), maxLines = 1)
             }
         }
     }
@@ -767,172 +762,194 @@ private fun ColumnScope.ModelList(
 private fun ModelItem(
     model: Model,
     providerSetting: ProviderSetting,
-    select: Boolean,
+    index: Int,
+    count: Int,
+    selected: Boolean,
+    favorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onSelect: (Model) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    tail: @Composable RowScope.() -> Unit = {},
-    dragHandle: @Composable (RowScope.() -> Unit)? = null
+    dragHandle: @Composable (() -> Unit)? = null,
 ) {
     val navController = LocalNavController.current
-    val interactionSource = remember { MutableInteractionSource() }
-    Card(
+    ModelRow(
+        model = model,
+        index = index,
+        count = count,
         modifier = modifier,
-        colors = CardDefaults.cardColors(
-            containerColor = if (select) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-            contentColor = if (select) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-        )
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp, horizontal = 16.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .combinedClickable(
-                        enabled = true,
-                        onLongClick = {
-                            onDismiss()
-                            navController.navigate(
-                                Screen.SettingProviderDetail(
-                                    providerSetting.id.toString()
-                                )
-                            )
-                        },
-                        onClick = { onSelect(model) },
-                        interactionSource = interactionSource,
-                        indication = LocalIndication.current
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                ) {
-                    AutoAIIcon(
-                        name = model.modelId,
-                        modifier = Modifier
-                            .padding(4.dp)
-                            .size(32.dp)
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = model.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        ModelTypeTag(model = model)
-
-                        ModelModalityTag(model = model)
-
-                        ModelAbilityTag(model = model)
+        selected = selected,
+        onClick = { onSelect(model) },
+        onLongClick = {
+            onDismiss()
+            navController.navigate(Screen.SettingProviderDetail(providerSetting.id.toString()))
+        },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onToggleFavorite) {
+                    if (favorite) {
+                        Icon(
+                            HeartIcon,
+                            contentDescription = stringResource(R.string.chat_message_remove_favorite),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Icon(
+                            HugeIcons.Favourite,
+                            contentDescription = stringResource(R.string.chat_message_add_favorite),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
-                tail()
+                dragHandle?.invoke()
             }
-            dragHandle?.let { it() }
-        }
-    }
+        },
+    )
 }
 
 @Composable
-fun ModelTypeTag(model: Model) {
-    Tag(
-        type = TagType.INFO
-    ) {
+internal fun ModelRow(
+    model: Model,
+    index: Int,
+    count: Int,
+    modifier: Modifier = Modifier,
+    title: String = model.displayName,
+    selected: Boolean? = null,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    extraCapabilities: @Composable () -> Unit = {},
+    trailingContent: @Composable () -> Unit,
+) {
+    val shapes = ListItemDefaults.segmentedShapes(index = index, count = count)
+    val padding = PaddingValues(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+    val colors = ListItemDefaults.segmentedColors(
+        containerColor = MaterialTheme.colorScheme.surface,
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedSupportingContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedTrailingContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    )
+    val leading: @Composable () -> Unit = {
+        Box {
+            AutoAIIcon(name = model.modelId, modifier = Modifier.size(36.dp))
+            if (selected == true) {
+                Icon(
+                    imageVector = HugeIcons.Tick02,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                        .size(16.dp)
+                        .padding(2.dp),
+                )
+            }
+        }
+    }
+    val supporting: @Composable () -> Unit = { ModelCapabilities(model, extraCapabilities) }
+    val headline: @Composable () -> Unit = {
         Text(
-            text = stringResource(
-                when (model.type) {
-                    ModelType.CHAT -> R.string.setting_provider_page_chat_model
-                    ModelType.EMBEDDING -> R.string.setting_provider_page_embedding_model
-                    ModelType.IMAGE -> R.string.setting_provider_page_image_model
-                }
-            )
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
+    }
+    when {
+        onClick == null -> SegmentedListItem(
+            shapes = shapes,
+            modifier = modifier,
+            contentPadding = padding,
+            colors = colors,
+            leadingContent = leading,
+            supportingContent = supporting,
+            trailingContent = trailingContent,
+        ) { headline() }
+        selected == null -> SegmentedListItem(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            shapes = shapes,
+            modifier = modifier,
+            contentPadding = padding,
+            colors = colors,
+            leadingContent = leading,
+            supportingContent = supporting,
+            trailingContent = trailingContent,
+        ) { headline() }
+        else -> SegmentedListItem(
+            selected = selected,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            shapes = shapes,
+            modifier = modifier,
+            contentPadding = padding,
+            colors = colors,
+            leadingContent = leading,
+            supportingContent = supporting,
+            trailingContent = trailingContent,
+        ) { headline() }
     }
 }
 
 @Composable
-fun ModelModalityTag(model: Model) {
-    Tag(
-        type = TagType.SUCCESS
+private fun ModelCapabilities(model: Model, extraCapabilities: @Composable () -> Unit) {
+    val style = MaterialTheme.typography.labelSmall
+    val icon = Modifier.size((style.fontSize.toDp() + 3.dp).coerceAtMost(18.dp))
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        model.inputModalities.fastForEach { modality ->
-            Icon(
-                imageVector = when (modality) {
-                    Modality.TEXT -> HugeIcons.Text
-                    Modality.IMAGE -> HugeIcons.Image03
-                },
-                contentDescription = null,
-                modifier = Modifier
-                    .size(LocalTextStyle.current.lineHeight.toDp())
-                    .padding(1.dp)
-            )
+        Tag(type = TagType.INFO, modifier = Modifier.align(Alignment.CenterVertically)) {
+            Text(modelTypeLabel(model))
         }
-        Icon(
-            imageVector = HugeIcons.ArrowRight01,
-            contentDescription = null,
-            modifier = Modifier.size(LocalTextStyle.current.lineHeight.toDp())
-        )
-        model.outputModalities.fastForEach { modality ->
-            Icon(
-                imageVector = when (modality) {
-                    Modality.TEXT -> HugeIcons.Text
-                    Modality.IMAGE -> HugeIcons.Image03
-                },
-                contentDescription = null,
-                modifier = Modifier
-                    .size(LocalTextStyle.current.lineHeight.toDp())
-                    .padding(1.dp)
-            )
+        Tag(type = TagType.SUCCESS, modifier = Modifier.align(Alignment.CenterVertically)) {
+            model.inputModalities.fastForEach { ModalityIcon(it, icon) }
+            Icon(HugeIcons.ArrowRight01, contentDescription = null, modifier = icon)
+            model.outputModalities.fastForEach { ModalityIcon(it, icon) }
         }
+        if (model.abilities.isNotEmpty()) {
+            Row(
+                modifier = Modifier.align(Alignment.CenterVertically),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                model.abilities.fastForEach { ability ->
+                    when (ability) {
+                        ModelAbility.TOOL -> Tag(type = TagType.WARNING) {
+                            Icon(
+                                HugeIcons.Tools,
+                                contentDescription = stringResource(R.string.setting_provider_page_tool),
+                                modifier = icon,
+                            )
+                        }
+                        ModelAbility.REASONING -> Tag(type = TagType.INFO) {
+                            Icon(
+                                painterResource(R.drawable.deepthink),
+                                contentDescription = stringResource(R.string.setting_provider_page_reasoning),
+                                modifier = icon,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        extraCapabilities()
     }
 }
 
 @Composable
-fun ModelAbilityTag(model: Model) {
-    model.abilities.fastForEach { ability ->
-        when (ability) {
-            ModelAbility.TOOL -> {
-                Tag(
-                    type = TagType.WARNING
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Tools,
-                        contentDescription = null,
-                        modifier = Modifier.size(LocalTextStyle.current.lineHeight.toDp())
-                    )
-                }
-            }
-
-            ModelAbility.REASONING -> {
-                Tag(
-                    type = TagType.INFO
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.deepthink),
-                        contentDescription = null,
-                        modifier = Modifier.size(LocalTextStyle.current.lineHeight.toDp()),
-                    )
-                }
-            }
-        }
+private fun ModalityIcon(modality: Modality, modifier: Modifier) {
+    when (modality) {
+        Modality.TEXT -> Icon(HugeIcons.Text, stringResource(R.string.setting_provider_page_text), modifier)
+        Modality.IMAGE -> Icon(HugeIcons.Image03, stringResource(R.string.setting_provider_page_image), modifier)
     }
 }
+
+@Composable
+private fun modelTypeLabel(model: Model) = stringResource(
+    when (model.type) {
+        ModelType.CHAT -> R.string.setting_provider_page_chat_model
+        ModelType.EMBEDDING -> R.string.setting_provider_page_embedding_model
+        ModelType.IMAGE -> R.string.setting_provider_page_image_model
+    }
+)

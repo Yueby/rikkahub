@@ -562,6 +562,8 @@ internal fun EditorPage(
     isChild: Boolean = false,
     scrollState: ScrollState? = rememberScrollState(),
     cancelEnabled: Boolean = true,
+    // 分页表单由各页自行滚动，分隔线仍跟随当前页。
+    dividerScrollState: ScrollState? = scrollState,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -580,7 +582,7 @@ internal fun EditorPage(
             isChild = isChild,
             cancelEnabled = effectiveCancelEnabled,
             cancelText = cancelText,
-            showBottomDivider = scrollState?.canScrollBackward == true,
+            showBottomDivider = dividerScrollState?.canScrollBackward == true,
             onCancel = effectiveOnCancel,
             actions = actions,
         )
@@ -599,7 +601,7 @@ internal fun EditorPage(
 
         if (onConfirm != null) {
             EditorPageFooter(
-                showTopDivider = scrollState?.canScrollForward == true,
+                showTopDivider = dividerScrollState?.canScrollForward == true,
                 cancelEnabled = effectiveCancelEnabled,
                 cancelText = cancelText,
                 confirmText = confirmText,
