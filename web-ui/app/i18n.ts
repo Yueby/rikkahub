@@ -12,9 +12,29 @@ import zhCNMarkdown from "./locales/zh-CN/markdown.json";
 import zhCNMessage from "./locales/zh-CN/message.json";
 import zhCNPage from "./locales/zh-CN/page.json";
 
-const SUPPORTED_LANGUAGES = ["zh-CN", "en-US"] as const;
+export const SUPPORTED_LANGUAGES = ["zh-CN", "en-US"] as const;
+export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 
-function getInitialLanguage(): (typeof SUPPORTED_LANGUAGES)[number] {
+export function normalizeLanguage(language?: string | null): SupportedLanguage {
+  if (!language) {
+    return "zh-CN";
+  }
+
+  const normalized = language.trim().toLowerCase();
+  if (normalized.startsWith("en")) {
+    return "en-US";
+  }
+
+  return "zh-CN";
+}
+
+function syncDocumentLanguage(language?: string | null) {
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = normalizeLanguage(language);
+  }
+}
+
+function getInitialLanguage(): SupportedLanguage {
   if (typeof window === "undefined") {
     return "zh-CN";
   }
@@ -55,10 +75,14 @@ void i18n.use(initReactI18next).init({
   },
 });
 
+syncDocumentLanguage(i18n.resolvedLanguage ?? i18n.language);
+
 void i18n.on("languageChanged", (language) => {
+  const normalizedLanguage = normalizeLanguage(language);
   if (typeof window !== "undefined") {
-    window.localStorage.setItem("lang", language);
+    window.localStorage.setItem("lang", normalizedLanguage);
   }
+  syncDocumentLanguage(normalizedLanguage);
 });
 
 export default i18n;
