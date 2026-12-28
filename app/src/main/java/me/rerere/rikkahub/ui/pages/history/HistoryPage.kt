@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +49,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.CheckList
@@ -78,12 +80,20 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     // null 表示不在多选状态
     var selectedIds by remember { mutableStateOf<Set<Uuid>?>(null) }
 
-    val conversations by vm.conversations.collectAsStateWithLifecycle()
+    val assistant by vm.assistant.collectAsStateWithLifecycle()
+    val conversations = vm.conversations.collectAsLazyPagingItems()
 
-    // 列表变了（删除、切换助手）就去掉已经不在列表里的选中项
-    LaunchedEffect(conversations) {
-        val existing = conversations.mapTo(HashSet()) { it.id }
-        selectedIds = selectedIds?.filterTo(HashSet()) { it in existing }
+    // 切换助手时退出多选状态
+    LaunchedEffect(assistant?.id) {
+        selectedIds = null
+    }
+
+    // 列表刷新后去掉已经不在已加载列表里的选中项
+    LaunchedEffect(conversations.itemSnapshotList, conversations.loadState.refresh) {
+        if (conversations.loadState.refresh is LoadState.NotLoading) {
+            val existing = conversations.itemSnapshotList.items.mapTo(HashSet()) { it.id }
+            selectedIds = selectedIds?.filterTo(HashSet()) { it in existing }
+        }
     }
 
     BackHandler(enabled = selectedIds != null) {
@@ -120,7 +130,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                                 contentDescription = stringResource(R.string.history_page_search_messages)
                             )
                         }
-                        if (conversations.isNotEmpty()) {
+                        if (conversations.itemCount > 0) {
                             val selectLabel = stringResource(R.string.history_page_select)
                             Tooltip(tooltip = { Text(selectLabel) }) {
                                 IconButton(onClick = { selectedIds = emptySet() }) {
@@ -156,7 +166,11 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
             contentPadding = contentPadding + PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(conversations, key = { it.id }) { conversation ->
+            items(
+                count = conversations.itemCount,
+                key = conversations.itemKey { it.id },
+            ) { index ->
+                val conversation = conversations[index] ?: return@items
                 val selected = selectedIds
                 ConversationItem(
                     conversation = conversation,

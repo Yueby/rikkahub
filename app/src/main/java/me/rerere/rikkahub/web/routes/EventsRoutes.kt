@@ -3,6 +3,7 @@ package me.rerere.rikkahub.web.routes
 import io.ktor.server.routing.Route
 import io.ktor.server.sse.heartbeat
 import io.ktor.server.sse.sse
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.withoutChatGPTCredentials
+import me.rerere.rikkahub.data.repository.ConversationInvalidationMeta
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.service.ChatService
@@ -18,6 +20,7 @@ import me.rerere.rikkahub.web.dto.ConversationListInvalidateEvent
 import me.rerere.rikkahub.web.dto.FolderListEvent
 import me.rerere.rikkahub.web.dto.toDto
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Multiplexed server-sent events stream.
@@ -53,23 +56,13 @@ fun Route.eventsRoutes(
             .distinctUntilChanged()
             .flatMapLatest { assistantId ->
                 combine(
-                    conversationRepo.getConversationsOfAssistant(assistantId),
+                    conversationRepo.getConversationInvalidationMetaOfAssistant(assistantId),
                     chatService.getConversationJobs()
                 ) { conversations, generationJobs ->
                     // Key per conversation folds in generation state (so start/stop invalidates the
                     // sidebar even when content isn't persisted) and folderId (so moving a
                     // conversation between folders invalidates other clients' folder views).
-                    conversations.map { conversation ->
-                        buildString {
-                            append(conversation.id)
-                            append('|')
-                            append(conversation.updateAt.toEpochMilli())
-                            append('|')
-                            append(generationJobs[conversation.id] != null)
-                            append('|')
-                            append(conversation.folderId?.toString().orEmpty())
-                        }
-                    }
+                    buildConversationInvalidationKeys(conversations, generationJobs)
                 }
                     .distinctUntilChanged()
                     .map { assistantId }
@@ -107,6 +100,21 @@ fun Route.eventsRoutes(
         merge(settingsEvents, conversationListEvents, folderEvents).collect { payload ->
             send(data = payload.json, event = payload.event)
         }
+    }
+}
+
+internal fun buildConversationInvalidationKeys(
+    conversations: List<ConversationInvalidationMeta>,
+    generationJobs: Map<Uuid, Job?>,
+): List<String> = conversations.map { conversation ->
+    buildString {
+        append(conversation.id)
+        append('|')
+        append(conversation.updateAt)
+        append('|')
+        append(generationJobs[conversation.id] != null)
+        append('|')
+        append(conversation.folderId?.toString().orEmpty())
     }
 }
 

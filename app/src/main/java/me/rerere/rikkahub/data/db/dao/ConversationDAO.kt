@@ -16,12 +16,30 @@ interface ConversationDAO {
     fun getAll(): Flow<List<ConversationEntity>>
 
     @Query(
-        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, preview FROM conversationentity ORDER BY is_pinned DESC, CASE WHEN :sortByCreateTime THEN create_at ELSE update_at END DESC"
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, preview FROM conversationentity ORDER BY is_pinned DESC, update_at DESC"
     )
-    fun getAllPaging(sortByCreateTime: Boolean): PagingSource<Int, LightConversationEntity>
+    fun getAllPaging(): PagingSource<Int, LightConversationEntity>
+
+    @Query(
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, preview FROM conversationentity ORDER BY is_pinned DESC, create_at DESC"
+    )
+    fun getAllPagingByCreateTime(): PagingSource<Int, LightConversationEntity>
 
     @Query("SELECT * FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, update_at DESC")
     fun getConversationsOfAssistant(assistantId: String): Flow<List<ConversationEntity>>
+
+    @Query(
+        "SELECT id, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, update_at DESC"
+    )
+    fun getInvalidationMetaOfAssistant(assistantId: String): Flow<List<ConversationInvalidationMetaEntity>>
+
+    @Query(
+        "SELECT id FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, update_at DESC LIMIT 1"
+    )
+    suspend fun getLatestConversationIdOfAssistant(assistantId: String): String?
+
+    @Query("SELECT id FROM conversationentity WHERE assistant_id = :assistantId")
+    suspend fun getIdsOfAssistant(assistantId: String): List<String>
 
     @Query("SELECT title FROM conversationentity WHERE assistant_id = :assistantId")
     suspend fun getTitlesOfAssistant(assistantId: String): List<String>
@@ -32,19 +50,31 @@ interface ConversationDAO {
     fun getConversationsOfAssistantPaging(assistantId: String): PagingSource<Int, LightConversationEntity>
 
     @Query(
-        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, preview FROM conversationentity WHERE assistant_id = :assistantId AND folder_id = '' ORDER BY is_pinned DESC, CASE WHEN :sortByCreateTime THEN create_at ELSE update_at END DESC"
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, preview FROM conversationentity WHERE assistant_id = :assistantId AND folder_id = '' ORDER BY is_pinned DESC, update_at DESC"
     )
     fun getUnfiledConversationsOfAssistantPaging(
         assistantId: String,
-        sortByCreateTime: Boolean,
     ): PagingSource<Int, LightConversationEntity>
 
     @Query(
-        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, preview FROM conversationentity WHERE folder_id = :folderId ORDER BY is_pinned DESC, CASE WHEN :sortByCreateTime THEN create_at ELSE update_at END DESC"
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, preview FROM conversationentity WHERE assistant_id = :assistantId AND folder_id = '' ORDER BY is_pinned DESC, create_at DESC"
+    )
+    fun getUnfiledConversationsOfAssistantPagingByCreateTime(
+        assistantId: String,
+    ): PagingSource<Int, LightConversationEntity>
+
+    @Query(
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, preview FROM conversationentity WHERE folder_id = :folderId ORDER BY is_pinned DESC, update_at DESC"
     )
     fun getConversationsOfFolderPaging(
         folderId: String,
-        sortByCreateTime: Boolean,
+    ): PagingSource<Int, LightConversationEntity>
+
+    @Query(
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, preview FROM conversationentity WHERE folder_id = :folderId ORDER BY is_pinned DESC, create_at DESC"
+    )
+    fun getConversationsOfFolderPagingByCreateTime(
+        folderId: String,
     ): PagingSource<Int, LightConversationEntity>
 
     @Query(
@@ -143,6 +173,9 @@ interface ConversationDAO {
     @Query("SELECT COUNT(*) FROM conversationentity")
     suspend fun countAll(): Int
 
+    @Query("SELECT COUNT(*) FROM conversationentity WHERE assistant_id = :assistantId")
+    suspend fun countOfAssistant(assistantId: String): Int
+
     @Query("SELECT assistant_id AS assistantId, COUNT(*) AS count FROM conversationentity GROUP BY assistant_id")
     suspend fun countByAssistant(): List<AssistantConversationCount>
 
@@ -155,6 +188,12 @@ interface ConversationDAO {
     )
     suspend fun getConversationCountPerDay(startMillis: Long): List<ConversationDayCount>
 }
+
+data class ConversationInvalidationMetaEntity(
+    val id: String,
+    val updateAt: Long,
+    val folderId: String = "",
+)
 
 data class ConversationDayCount(val day: String, val count: Int)
 
