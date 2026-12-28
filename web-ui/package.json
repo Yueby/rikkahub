@@ -8,7 +8,7 @@
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc",
     "test": "node --import tsx --test \"app/**/*.test.ts\"",
-    "lint": "oxlint app --fix",
+    "lint": "oxlint --jsx-a11y-plugin app --fix",
     "fmt": "oxfmt app",
     "fmt:check": "oxfmt app --check"
   },

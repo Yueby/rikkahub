@@ -14,12 +14,8 @@ import api from "~/services/api";
 import type { BuiltInTool, ConversationDto, ProviderModel, SearchServiceOption } from "~/types";
 import { AIIcon } from "~/components/ui/ai-icon";
 import { Button } from "~/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTitle,
-  PopoverTrigger,
-} from "~/components/ui/popover";
+import { Field, FieldControl, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Switch } from "~/components/ui/switch";
 
 import { PickerErrorAlert } from "./picker-error-alert";
@@ -209,53 +205,71 @@ export function SearchPickerButton({
         </Button>
       </PopoverTrigger>
 
-      <PopoverContent side="top" align="end" sideOffset={8} className="w-[min(92vw,20rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto space-y-3 p-4">
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={8}
+        className="w-[min(92vw,20rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto space-y-3 p-4"
+      >
         <PopoverTitle className="text-sm">{t("search.title")}</PopoverTitle>
 
         <div className="space-y-3">
           <PickerErrorAlert error={error} />
 
           {isGeminiModel(currentModel) ? (
-            <div className="flex items-center gap-3 py-1">
+            <Field className="flex items-center gap-3 py-1">
               <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
-                <Search className="size-4" />
+                <Search className="size-4" aria-hidden="true" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">{t("search.builtin_title")}</div>
-                <div className="text-muted-foreground text-xs">{t("search.builtin_desc")}</div>
+                <FieldLabel className="block cursor-pointer text-sm font-medium">
+                  {t("search.builtin_title")}
+                </FieldLabel>
+                <FieldDescription className="text-muted-foreground text-xs">
+                  {t("search.builtin_desc")}
+                </FieldDescription>
               </div>
-              <Switch
-                checked={builtInSearchEnabled}
-                disabled={disabled || loading}
-                onCheckedChange={(nextChecked) => {
-                  if (!canUse || !currentModel) return;
-                  toggleBuiltInSearchMutation.mutate({ modelId: currentModel.id, enabled: nextChecked });
-                }}
-              />
-            </div>
+              <FieldControl>
+                <Switch
+                  checked={builtInSearchEnabled}
+                  disabled={disabled || loading}
+                  onCheckedChange={(nextChecked) => {
+                    if (!canUse || !currentModel) return;
+                    toggleBuiltInSearchMutation.mutate({
+                      modelId: currentModel.id,
+                      enabled: nextChecked,
+                    });
+                  }}
+                />
+              </FieldControl>
+            </Field>
           ) : null}
 
           {!builtInSearchEnabled ? (
             <>
-              <div className="flex items-center gap-3 py-1">
+              <Field className="flex items-center gap-3 py-1">
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
-                  <Earth className="size-4" />
+                  <Earth className="size-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium">{t("search.web_title")}</div>
-                  <div className="text-muted-foreground text-xs">
+                  <FieldLabel className="block cursor-pointer text-sm font-medium">
+                    {t("search.web_title")}
+                  </FieldLabel>
+                  <FieldDescription className="text-muted-foreground text-xs">
                     {searchEnabled ? t("search.status_enabled") : t("search.status_disabled")}
-                  </div>
+                  </FieldDescription>
                 </div>
-                <Switch
-                  checked={searchEnabled}
-                  disabled={disabled || loading}
-                  onCheckedChange={(nextChecked) => {
-                    if (!canUse) return;
-                    toggleSearchEnabledMutation.mutate({ enabled: nextChecked });
-                  }}
-                />
-              </div>
+                <FieldControl>
+                  <Switch
+                    checked={searchEnabled}
+                    disabled={disabled || loading}
+                    onCheckedChange={(nextChecked) => {
+                      if (!canUse) return;
+                      toggleSearchEnabledMutation.mutate({ enabled: nextChecked });
+                    }}
+                  />
+                </FieldControl>
+              </Field>
 
               <div className="max-h-64 overflow-y-auto">
                 {settings?.searchServices?.length ? (
@@ -295,7 +309,11 @@ export function SearchPickerButton({
                               {getServiceType(service) ?? t("search.unknown")}
                             </div>
                           </div>
-                          {switching ? <LoaderCircle className="size-3.5 animate-spin" /> : selected ? <Check className="size-3.5 text-primary" /> : null}
+                          {switching ? (
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                          ) : selected ? (
+                            <Check className="size-3.5 text-primary" />
+                          ) : null}
                         </button>
                       );
                     })}
