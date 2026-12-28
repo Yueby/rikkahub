@@ -22,7 +22,7 @@ import {
 import { ChatInput } from "~/components/input/chat-input";
 import { ChatMessage } from "~/components/message/chat-message";
 import { Button } from "~/components/ui/button";
-import { Drawer, DrawerContent } from "~/components/ui/drawer";
+import { Drawer, DrawerContent, DrawerTitle } from "~/components/ui/drawer";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "~/components/ui/resizable";
 import { TypingIndicator } from "~/components/ui/typing-indicator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "~/components/ui/sidebar";
@@ -1183,6 +1183,19 @@ function ConversationsPageInner() {
 
   return (
     <SidebarProvider defaultOpen className="h-svh overflow-hidden">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(event) => {
+          const mainContent = document.getElementById("main-content");
+          if (mainContent) {
+            event.preventDefault();
+            mainContent.focus();
+          }
+        }}
+      >
+        {t("conversations.skip_to_main_content")}
+      </a>
       <ConversationSidebar
         conversations={conversations}
         activeId={activeId}
@@ -1214,22 +1227,24 @@ function ConversationsPageInner() {
         onDeleteFolder={handleDeleteFolder}
         onMoveToFolder={handleMoveConversationToFolder}
       />
-      <SidebarInset className="flex min-h-svh flex-col overflow-hidden">
-        <div className="flex items-center gap-2 border-b px-4 py-3">
+      <SidebarInset
+        id="main-content"
+        tabIndex={-1}
+        className="flex min-h-svh flex-col overflow-hidden"
+      >
+        <header className="flex items-center gap-2 border-b px-4 py-3">
           <SidebarTrigger />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm text-muted-foreground">
-              {activeConversation
-                ? activeConversation.title
-                : t("conversations.header.select_conversation")}
-            </div>
+            <h1 className="truncate text-sm font-normal text-muted-foreground">
+              {activeConversation?.title?.trim() || t("conversations.header.select_conversation")}
+            </h1>
             {currentModel && currentProvider ? (
               <div className="truncate text-xs text-muted-foreground/80">
                 {`${getAssistantDisplayName(currentAssistant?.name)} / ${getModelDisplayName(currentModel.displayName, currentModel.modelId)} (${currentProvider.name})`}
               </div>
             ) : null}
           </div>
-        </div>
+        </header>
 
         {!isMobile ? (
           <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
@@ -1270,6 +1285,7 @@ function ConversationsPageInner() {
             direction="bottom"
           >
             <DrawerContent className="h-[85vh] max-h-[85vh]">
+              <DrawerTitle className="sr-only">{panel.title.trim() || panel.type}</DrawerTitle>
               <WorkbenchHost panel={panel} onClose={closePanel} className="border-l-0" />
             </DrawerContent>
           </Drawer>
