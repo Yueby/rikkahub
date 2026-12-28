@@ -9,7 +9,6 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.BoundWorkspace
-import me.rerere.rikkahub.data.ai.tools.readyWorkspacesOf
 import me.rerere.rikkahub.data.model.SandboxWorkspaceSettings
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceManager
@@ -37,7 +36,7 @@ class WorkspaceReminderTransformer(
         ctx: TransformerContext,
         messages: List<UIMessage>,
     ): List<UIMessage> {
-        val workspaces = workspaceRepository.readyWorkspacesOf(ctx.assistant, ctx.workspaceCwd)
+        val workspaces = ctx.workspaces
         if (workspaces.isEmpty()) return messages
         // 远程工作区首次探测要等连接, 并行进行
         val prompts = coroutineScope {

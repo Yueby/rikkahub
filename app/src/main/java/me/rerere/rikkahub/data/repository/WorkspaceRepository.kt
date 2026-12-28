@@ -69,6 +69,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
 
+private const val MAX_READ_FILE_BYTES = 8L * 1024 * 1024
+
 class WorkspaceRepository(
     private val dao: WorkspaceDAO,
     private val manager: WorkspaceManager,
@@ -518,25 +520,56 @@ class WorkspaceRepository(
     /** 执行命令实际使用的 shell 路径 */
     suspend fun shell(id: String): String = readFromBackend(id) { it.shell() }
 
+    internal suspend fun readAbsoluteFileBuffer(id: String, path: String): ByteArrayOutputStream =
+        readFromBackend(id) { it.readAbsoluteFileBuffer(path) }
+
+    /** 读取和记录来源共用会话锁。即使首次读取创建了沙箱，也记录实际读取的实例。 */
+    internal suspend fun readAbsoluteTextForEdit(id: String, path: String): Pair<String, String> =
+        withAbsoluteFileSource(id) { it.readAbsoluteFileBuffer(path).toString(Charsets.UTF_8.name()) }
+
+    private fun WorkspaceBackend.readAbsoluteFileBuffer(path: String): ByteArrayOutputStream {
+        val size = absoluteFileSize(path)
+        require(size <= MAX_READ_FILE_BYTES) {
+            "File is too large to read: $path (${size / 1024 / 1024}MB, max ${MAX_READ_FILE_BYTES / 1024 / 1024}MB). Use shell commands like head, tail, or grep to read parts of it."
+        }
+        return ByteArrayOutputStream(size.toInt()).also { exportAbsoluteFile(path, it) }
+    }
+
     /** 按环境内绝对路径写入文本; 本地工作区在 Rootfs 内执行 shell 写入, 因此和命令一样支持取消 */
     internal suspend fun writeAbsoluteTextWithSource(
         id: String,
         path: String,
         text: String,
         overwrite: Boolean,
-    ): Pair<WorkspaceFileEntry, String> {
+        expectedSourceKey: String? = null,
+    ): Pair<WorkspaceFileEntry, String> = withAbsoluteFileSource(id, expectedSourceKey) {
+        it.writeAbsoluteText(path, text, overwrite)
+    }
+
+    private suspend fun <T> withAbsoluteFileSource(
+        id: String,
+        expectedSourceKey: String? = null,
+        block: (WorkspaceBackend) -> T,
+    ): Pair<T, String> {
         val workspace = requireWorkspace(id)
         return runInterruptible(Dispatchers.IO) {
-            fun write() = backendOf(workspace).writeAbsoluteText(path, text, overwrite)
-            if (!workspace.isSandbox()) return@runInterruptible write() to workspace.sourceKey()
-            // 首次写入可能创建实例，在释放重置锁前记录实际写入的实例。
+            fun checkSource() {
+                check(expectedSourceKey == null || expectedSourceKey == workspace.sourceKey()) {
+                    "Workspace source changed since the file was read. Read it again before editing."
+                }
+            }
+            if (!workspace.isSandbox()) {
+                checkSource()
+                return@runInterruptible block(backendOf(workspace)) to workspace.sourceKey()
+            }
             sandboxSessions.exclusive(id) {
                 check(dao.getSandboxConfig(id) == workspace.sandboxConfig && dao.getSandboxId(id) == workspace.sandboxId) {
-                    "Sandbox changed before writing. Try again."
+                    "Sandbox changed before the file operation. Try again."
                 }
-                val entry = write()
+                checkSource()
+                val result = block(backendOf(workspace))
                 val instance = checkNotNull(dao.getSandboxId(id))
-                entry to workspace.copy(sandboxId = instance).sourceKey()
+                result to workspace.copy(sandboxId = instance).sourceKey()
             }
         }
     }

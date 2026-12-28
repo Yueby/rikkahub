@@ -6,6 +6,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.ToolApprovalState
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.workspace.WorkspaceLayout
 import me.rerere.workspace.WorkspaceType
@@ -41,13 +45,60 @@ class WorkspaceTargetsTest {
         put("command", "ls")
     }
 
-    @Test
-    fun `single workspace needs no parameter`() {
-        val targets = WorkspaceTargets(listOf(prod), selectable = false)
+    private fun shellCall(id: String, workspace: String? = null) = UIMessagePart.Tool(
+        toolCallId = id,
+        toolName = "workspace_shell",
+        input = input(workspace).toString(),
+    )
 
-        assertSame(prod, targets.resolve(input()))
+    @Test
+    fun `single workspace calls are bound before approval without changing the schema`() {
+        val targets = WorkspaceTargets(listOf(prod), selectable = false)
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(shellCall("new")))
+        val call = message.bindImplicitWorkspaceCalls(listOf(prod), newPartsFrom = 0).getTools().single()
+
         assertEquals(listOf("command"), targets.required("command"))
         assertTrue(buildJsonObject { targets.putWorkspaceProperty(this) }.isEmpty())
+        assertEquals(input(prod.label), call.inputAsJson())
+        assertSame(prod, targets.resolve(call.inputAsJson()))
+        assertTrue(targets.needsApproval(call.toolName, call.inputAsJson()))
+    }
+
+    @Test
+    fun `only ready remote at generation cannot be replaced by local at approval`() {
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(shellCall("remote")))
+        val call = message.bindImplicitWorkspaceCalls(listOf(prod), newPartsFrom = 0).getTools().single()
+            .copy(approvalState = ToolApprovalState.Approved)
+
+        val resumed = WorkspaceTargets(listOf(local), selectable = false)
+        assertThrows(IllegalStateException::class.java) { resumed.resolve(call.inputAsJson()) }
+    }
+
+    @Test
+    fun `resuming with one workspace never binds a legacy or incomplete call`() {
+        val legacy = shellCall("legacy").copy(approvalState = ToolApprovalState.Approved)
+        val complete = shellCall("complete", prod.label)
+        val incomplete = shellCall("incomplete")
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(legacy, complete, incomplete))
+        val calls = message.bindImplicitWorkspaceCalls(listOf(local, prod), newPartsFrom = 1)
+            .bindImplicitWorkspaceCalls(listOf(prod), newPartsFrom = 3).getTools()
+        val resumed = WorkspaceTargets(listOf(prod), selectable = false)
+
+        assertEquals(listOf(legacy, complete, incomplete), calls)
+        assertThrows(IllegalStateException::class.java) { resumed.resolve(calls[0].inputAsJson()) }
+        assertSame(prod, resumed.resolve(calls[1].inputAsJson()))
+        assertThrows(IllegalStateException::class.java) { resumed.resolve(calls[2].inputAsJson()) }
+    }
+
+    @Test
+    fun `workspace identity includes the entire id`() {
+        val original = prod.copy(entity = prod.entity.copy(id = "abcd1234-0000-0000-0000-000000000000"))
+        val replacement = original.copy(entity = original.entity.copy(id = "abcd1234-0000-0000-0000-000000000001"))
+        val targets = WorkspaceTargets(listOf(replacement), selectable = false)
+
+        assertThrows(IllegalStateException::class.java) { targets.resolve(input(original.label)) }
+        assertThrows(IllegalStateException::class.java) { targets.resolve(input("prod#abcd1234")) }
+        assertSame(replacement, targets.resolve(input(replacement.label)))
     }
 
     @Test
@@ -101,6 +152,7 @@ class WorkspaceTargetsTest {
     @Test
     fun `display name drops only the id suffix`() {
         assertEquals("prod", workspaceNameOfLabel(prod.label))
+        assertEquals("prod", workspaceNameOfLabel("prod#abcd1234"))
         assertEquals("issue #42", workspaceNameOfLabel("issue #42"))
     }
 }

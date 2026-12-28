@@ -1,7 +1,9 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import android.webkit.MimeTypeMap
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -12,6 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -23,11 +26,9 @@ import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceLayout
 import me.rerere.workspace.WorkspaceManager
 import org.koin.java.KoinJavaComponent.getKoin
-import java.io.ByteArrayOutputStream
 import kotlin.uuid.Uuid
 
 private const val SHELL_TIMEOUT_MAX_SECONDS = 600L
-private const val MAX_READ_FILE_BYTES = 8L * 1024 * 1024
 internal const val WORKSPACE_PRESENT_FILE_TOOL_NAME = "workspace_present_file"
 
 val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
@@ -43,6 +44,22 @@ val WorkspaceFileWriteToolNames: Set<String> = setOf("workspace_write_file", "wo
 
 fun resolveWorkspaceToolApproval(name: String, overrides: Map<String, Boolean>): Boolean =
     overrides[name] ?: WorkspaceToolDefaultApprovals[name] ?: false
+
+/** 只为本步骤新生成的单工作区调用补上目标, 审批恢复时必须按已保存的标识解析。 */
+internal fun UIMessage.bindImplicitWorkspaceCalls(workspaces: List<BoundWorkspace>, newPartsFrom: Int): UIMessage {
+    val workspace = workspaces.singleOrNull() ?: return this
+    return copy(parts = parts.mapIndexed { index, part ->
+        if (index < newPartsFrom || part !is UIMessagePart.Tool || part.toolName !in WorkspaceToolDefaultApprovals) {
+            return@mapIndexed part
+        }
+        val arguments = runCatching { Json.parseToJsonElement(part.input.ifBlank { "{}" }) }.getOrNull() as? JsonObject
+        if (arguments == null || "workspace" in arguments) return@mapIndexed part
+        part.copy(input = buildJsonObject {
+            arguments.forEach { (key, value) -> put(key, value) }
+            put("workspace", workspace.label)
+        }.toString())
+    })
+}
 
 /** 有多个工作区时，工具多一个必填的 workspace 参数，由模型指明在哪个里执行 */
 fun createWorkspaceTools(
@@ -133,10 +150,7 @@ internal class WorkspaceTargets(val workspaces: List<BoundWorkspace>, val select
      */
     fun resolve(input: JsonElement): BoundWorkspace {
         val label = input.jsonObject.string("workspace")?.takeIf { it.isNotBlank() }
-        if (label == null) {
-            if (!selectable) return workspaces.single()
-            error("workspace is required. Available workspaces for this tool: $labels")
-        }
+            ?: error("workspace is required. Available workspaces for this tool: $labels")
         return workspaces.find { it.label == label }
             ?: error("Workspace \"$label\" is not available for this tool. Available workspaces: $labels")
     }
@@ -230,7 +244,7 @@ private fun createReadFileTool(
         } else {
             val window = TextWindow.from(it.jsonObject)
             val query = it.jsonObject.string("query")
-            val text = workspaceRepository.readTextInRootfs(workspaceId, path)
+            val text = workspaceRepository.readAbsoluteFileBuffer(workspaceId, path).toString(Charsets.UTF_8.name())
             listOf(UIMessagePart.Text(workspaceTextPage(path, text, window, query)))
         }
     },
@@ -358,7 +372,7 @@ private fun createEditFileTool(
         val replaceAll = params["replace_all"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
         require(oldText.isNotEmpty()) { "old_text must not be empty" }
 
-        val original = workspaceRepository.readTextInRootfs(workspaceId, path)
+        val (original, originalSourceKey) = workspaceRepository.readAbsoluteTextForEdit(workspaceId, path)
         // 逐级尝试 exact -> line_trimmed -> block_anchor 替换器, 见 TextReplacers.kt
         val result = try {
             replaceText(original, oldText, newText, replaceAll)
@@ -366,7 +380,7 @@ private fun createEditFileTool(
             error("${e.message} (path: $path)")
         }
         val (entry, sourceKey) = workspaceRepository.writeAbsoluteTextWithSource(
-            workspaceId, path, result.updated, overwrite = true,
+            workspaceId, path, result.updated, overwrite = true, expectedSourceKey = originalSourceKey,
         )
         val diff = generateUnifiedDiff(original, result.updated, entry.path)
         listOf(
@@ -590,31 +604,11 @@ private fun BackgroundShellTask.toJson(extra: JsonObjectBuilder.() -> Unit = {})
 private fun kotlinx.serialization.json.JsonObject.string(name: String): String? =
     this[name]?.jsonPrimitive?.contentOrNull
 
-private suspend fun WorkspaceRepository.readTextInRootfs(
-    workspaceId: String,
-    path: String,
-): String = readRootfsBuffer(workspaceId, path).toString(Charsets.UTF_8.name())
-
-/**
- * 按环境内绝对路径读入内存。路径映射交给工作区后端, 本地工作区由它统一处理
- * /workspace、bind mount 与 Rootfs 内部路径。
- */
-private suspend fun WorkspaceRepository.readRootfsBuffer(
-    workspaceId: String,
-    path: String,
-): ByteArrayOutputStream {
-    val size = absoluteFileSize(workspaceId, path)
-    require(size <= MAX_READ_FILE_BYTES) {
-        "File is too large to read: $path (${size / 1024 / 1024}MB, max ${MAX_READ_FILE_BYTES / 1024 / 1024}MB). Use shell commands like head, tail, or grep to read parts of it."
-    }
-    return ByteArrayOutputStream(size.toInt()).also { exportAbsoluteFile(workspaceId, path, it) }
-}
-
 private suspend fun WorkspaceRepository.readImageInRootfs(
     workspaceId: String,
     path: String,
 ): List<UIMessagePart> {
-    val bytes = readRootfsBuffer(workspaceId, path).toByteArray()
+    val bytes = readAbsoluteFileBuffer(workspaceId, path).toByteArray()
 
     val filesManager = getKoin().get<FilesManager>()
     val uris = filesManager.createChatFilesByByteArrays(listOf(bytes))

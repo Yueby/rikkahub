@@ -31,7 +31,10 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.formatMcpServerInstructions
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
+import me.rerere.rikkahub.data.ai.tools.BoundWorkspace
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.bindImplicitWorkspaceCalls
+import me.rerere.rikkahub.data.ai.tools.readyWorkspacesOf
 import me.rerere.rikkahub.data.ai.tools.withExplicitSkillInvocations
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
@@ -93,7 +96,7 @@ class ChatTurnContext(
     val providerSetting: ProviderSetting,
     val conversationId: Uuid,
     val conversationSystemPrompt: String?,
-    val workspaceCwd: String?,
+    val workspaces: List<BoundWorkspace>,
     val memories: List<MemoryFile>,
     val tools: List<Tool>,
     internal val eligibleHistoryMessageIds: AtomicReference<Set<Uuid>> = AtomicReference(emptySet()),
@@ -108,7 +111,7 @@ class ChatRequestFactory(
     private val chatToolFactory: ChatToolFactory,
     private val memoryRepository: MemoryRepository,
     templateTransformer: TemplateTransformer,
-    workspaceRepository: WorkspaceRepository,
+    private val workspaceRepository: WorkspaceRepository,
 ) : KoinComponent {
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
@@ -157,6 +160,7 @@ class ChatRequestFactory(
     ): ChatTurnContext {
         val assistant = settings.getAssistantOf(conversation)
         val eligibleHistoryMessageIds = AtomicReference<Set<Uuid>>(emptySet())
+        val workspaces = workspaceRepository.readyWorkspacesOf(assistant, conversation.workspaceCwd)
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -164,14 +168,14 @@ class ChatRequestFactory(
             providerSetting = provider,
             conversationId = conversation.id,
             conversationSystemPrompt = conversation.customSystemPrompt,
-            workspaceCwd = conversation.workspaceCwd,
+            workspaces = workspaces,
             memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
             tools = chatToolFactory.createTools(
                 settings = settings,
                 assistant = assistant,
                 model = model,
                 conversationId = conversation.id,
-                workspaceCwd = conversation.workspaceCwd,
+                workspaces = workspaces,
                 eligibleMessageIds = eligibleHistoryMessageIds::get,
             ),
             eligibleHistoryMessageIds = eligibleHistoryMessageIds,
@@ -247,7 +251,7 @@ class ChatRequestFactory(
                             turn.settings,
                             conversationMessageCount,
                         )
-                }
+                }.bindImplicitWorkspaceCalls(turn.workspaces, newPartsFrom)
 
             override suspend fun pendingParts() = takePendingParts()
 
@@ -421,7 +425,7 @@ class ChatRequestFactory(
             assistant = assistant,
             settings = turn.settings,
             processingStatus = processingStatus,
-            workspaceCwd = turn.workspaceCwd,
+            workspaces = turn.workspaces,
             conversationId = turn.conversationId,
             memories = currentMemories,
             anchorStore = anchorStore,

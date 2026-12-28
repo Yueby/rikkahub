@@ -82,7 +82,7 @@ class WorkspacePresentFileTest {
                     assertTrue(tool.description.contains("SSH"))
                     assertTrue(tool.description.contains("/new"))
                     assertFalse("run_in_background" in schema.properties)
-                    assertTrue(tool.needsApproval(buildJsonObject {}))
+                    assertTrue(tool.needsApproval(buildJsonObject { put("workspace", target.label) }))
                 }
             }
         }
@@ -96,7 +96,10 @@ class WorkspacePresentFileTest {
             val read = tools.single { it.name == "workspace_read_file" }
             assertTrue(read.description.contains("Rootfs"))
             assertTrue((read.parameters() as InputSchema.Obj).properties.keys.containsAll(listOf("offset", "limit", "query")))
-            val args = buildJsonObject { put("path", "/workspace/report.txt") }
+            val args = buildJsonObject {
+                put("workspace", target.label)
+                put("path", "/workspace/report.txt")
+            }
             assertFalse(read.needsApproval(args))
             val part = read.execute(args).single() as UIMessagePart.Text
             assertEquals("""{"path":"/workspace/report.txt","text":"original"}""", part.text)
@@ -169,6 +172,32 @@ class WorkspacePresentFileTest {
                     repository.exportAbsoluteFileToCache(sandbox.id, "/home/user/report.txt", temp.newFolder(), key)
                 }.exceptionOrNull()
                 assertEquals("Workspace source changed since this file card was created", error?.message)
+            }
+        }
+    }
+
+    @Test
+    fun `sandbox edit cannot write text based on a reset instance`() = runBlocking {
+        val reset = sandbox.copy(sandboxId = null)
+        val recreated = sandbox.copy(sandboxId = "instance-two")
+        for ((snapshot, current) in listOf(reset to reset, recreated to recreated, sandbox to reset)) {
+            val dao = SwitchingDao(snapshot, current)
+            withRepository(dao) { repository ->
+                val error = runCatching {
+                    repository.writeAbsoluteTextWithSource(
+                        sandbox.id,
+                        "/home/user/report.txt",
+                        "updated text from the original instance",
+                        overwrite = true,
+                        expectedSourceKey = sandbox.sourceKey(),
+                    )
+                }.exceptionOrNull()
+                val expectedMessage = if (snapshot == current) {
+                    "Workspace source changed since the file was read. Read it again before editing."
+                } else {
+                    "Sandbox changed before the file operation. Try again."
+                }
+                assertEquals(expectedMessage, error?.message)
             }
         }
     }

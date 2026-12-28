@@ -51,6 +51,8 @@ class SandboxSessionsTest {
     private var beforeCreate: () -> Unit = {}
     private var beforeCommand: () -> Unit = {}
     private var beforeUpload: () -> Unit = {}
+    private var afterUpload: () -> Unit = {}
+    private var afterMakeDir: () -> Unit = {}
     private var onCommand: (String) -> Unit = {}
 
     private var pausedCode = 502
@@ -217,6 +219,37 @@ class SandboxSessionsTest {
             assertEquals(1, uploads)
             beforeUpload = {}
         }
+    }
+
+    @Test
+    fun `an upload is not repeated when its follow up stat returns 502`() {
+        val backend = backend()
+        var uploads = 0
+        afterUpload = {
+            uploads++
+            sandboxes["sbx1"] = false
+        }
+
+        assertThrows(SandboxException::class.java) {
+            backend.importFile(WorkspaceStorageArea.FILES, "", "a.txt", "text".byteInputStream())
+        }
+
+        assertEquals(1, uploads)
+        assertEquals(0, count("POST /v2/sandboxes/sbx1/connect"))
+    }
+
+    @Test
+    fun `a directory is not created twice when its follow up stat returns 502`() {
+        var creations = 0
+        afterMakeDir = {
+            creations++
+            sandboxes["sbx1"] = false
+        }
+        assertThrows(SandboxException::class.java) {
+            backend().createDirectory(WorkspaceStorageArea.FILES, "docs")
+        }
+        assertEquals(1, creations)
+        assertEquals(0, count("POST /v2/sandboxes/sbx1/connect"))
     }
 
     @Test
@@ -478,6 +511,8 @@ class SandboxSessionsTest {
             if (path == "/files") beforeUpload()
             if (sandboxes[id] != true) return MockResponse(code = pausedCode, body = """{"message":"not found"}""")
             commandError?.let { return MockResponse(code = it) }
+            if (path == "/files" && request.method == "POST") return MockResponse(code = 200).also { afterUpload() }
+            if (path.endsWith("/MakeDir")) return MockResponse(code = 200, body = "{}").also { afterMakeDir() }
             if (path.endsWith("/Start")) onCommand(request.body?.utf8().orEmpty())
             if (path.endsWith("/ListDir") || path.endsWith("/Stat")) {
                 return MockResponse(code = 404, body = """{"code":"not_found","message":"no such dir"}""")

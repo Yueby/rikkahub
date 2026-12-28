@@ -85,13 +85,10 @@ class SandboxWorkspaceBackend(
         return inputStream.use { input ->
             use(TRANSFER_TIMEOUT_MS) { envd ->
                 val target = envd.resolveConflict(file)
-                try {
+                withoutReplay {
                     envd.upload(target, StreamBody(input))
-                } catch (e: SandboxException) {
-                    // 输入流已经读过一部分, 不能重新连接后再传一次
-                    throw if (e.mayBePaused()) SandboxException(e.message.orEmpty(), e) else e
+                    envd.stat(target).toEntry(relativePath(area, target))
                 }
-                envd.stat(target).toEntry(relativePath(area, target))
             }
         }
     }
@@ -101,8 +98,15 @@ class SandboxWorkspaceBackend(
         return use { envd ->
             if (envd.statOrNull(dir) != null) throw WorkspacePathExistsException(path)
             envd.makeDir(dir)
-            envd.stat(dir).toEntry(relativePath(area, dir))
+            withoutReplay { envd.stat(dir).toEntry(relativePath(area, dir)) }
         }
+    }
+
+    // 已开始消费输入流或已成功创建目录，后续查询失败时不能让会话重放整个操作。
+    private inline fun <T> withoutReplay(block: () -> T): T = try {
+        block()
+    } catch (e: SandboxException) {
+        throw if (e.mayBePaused()) SandboxException(e.message.orEmpty(), e) else e
     }
 
     override fun fileSize(area: WorkspaceStorageArea, path: String): Long {

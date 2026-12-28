@@ -22,11 +22,10 @@ data class BoundWorkspace(
      * 模型用来指代这个工作区的标识。带上 ID 是因为名称在改名或删除后可以被别的工作区使用，
      * 只用名称的话，历史消息和等待审批的调用会落到另一台机器上。
      */
-    val label: String get() = "${entity.name}#${entity.id.take(LABEL_ID_LENGTH)}"
+    val label: String get() = "${entity.name}#$id"
 }
 
-private const val LABEL_ID_LENGTH = 8
-private val LABEL_ID_SUFFIX = Regex("#[0-9a-f]{$LABEL_ID_LENGTH}$")
+private val LABEL_ID_SUFFIX = Regex("#[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$")
 
 fun workspaceNameOfLabel(label: String): String = label.replace(LABEL_ID_SUFFIX, "")
 

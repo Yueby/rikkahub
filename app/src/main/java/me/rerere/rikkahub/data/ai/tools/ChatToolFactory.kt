@@ -75,10 +75,9 @@ class ChatToolFactory(
         assistant: Assistant,
         model: Model,
         conversationId: Uuid,
-        workspaceCwd: String? = null,
+        workspaces: List<BoundWorkspace>,
         eligibleMessageIds: () -> Set<Uuid>,
     ): List<Tool> {
-        val workspaces = workspaceRepository.readyWorkspacesOf(assistant, workspaceCwd)
         val local = workspaces.find { it.entity.capabilities().rootfs }
         val tools = buildList {
             if (assistant.enableMemory) {
