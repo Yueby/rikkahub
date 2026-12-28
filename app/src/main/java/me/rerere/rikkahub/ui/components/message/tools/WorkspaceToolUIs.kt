@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -29,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,16 +53,20 @@ import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.FileView
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.workspaceNameOfLabel
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.enhancement.settingsagent.CollapsibleRawCallDetails
+import me.rerere.rikkahub.enhancement.settingsagent.CompactDiffLines
 import me.rerere.rikkahub.enhancement.settingsagent.DiffStatsRow
-import me.rerere.rikkahub.enhancement.settingsagent.MonospaceChip
 import me.rerere.rikkahub.enhancement.settingsagent.StatusPill
+import me.rerere.rikkahub.enhancement.settingsagent.InlineDiffPreview
 import me.rerere.rikkahub.enhancement.settingsagent.ToolErrorBanner
-import me.rerere.rikkahub.enhancement.settingsagent.cleanCompactTargetName
+import me.rerere.rikkahub.enhancement.settingsagent.buildExpandableTextDiff
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffFromUnifiedDiff
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffLines
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactFileName
+import me.rerere.rikkahub.enhancement.settingsagent.isFastSyncDiff
 import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextSecrets
+import me.rerere.rikkahub.enhancement.settingsagent.rememberDiffCalculation
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.ui.components.ai.BackgroundTaskLog
@@ -71,6 +74,7 @@ import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.generateUnifiedDiff
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
+import me.rerere.ui.richtext.DiffStats
 import me.rerere.ui.richtext.DiffView
 import me.rerere.ui.richtext.parseDiffStats
 import me.rerere.ui.theme.semanticColors
@@ -81,9 +85,21 @@ internal fun JsonElement.workspaceDisplayName(): String? = getStringContent("wor
     ?.let(::workspaceNameOfLabel)
     ?.let(::redactFreeTextSecrets)
 
+internal fun JsonElement.workspaceContextScope(): ToolContextScope.Workspace? {
+    val raw = getStringContent("workspace")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val displayName = redactFreeTextSecrets(workspaceNameOfLabel(raw)).takeIf { it.isNotBlank() } ?: return null
+    return ToolContextScope.Workspace(key = raw, displayName = displayName)
+}
+
 /** 放在最前面: 标题过长会省略末尾, 而审批时必须看得到要在哪个工作区执行 */
-internal fun ToolUIContext.withWorkspaceName(title: String): String =
-    arguments.workspaceDisplayName()?.let { "$it · $title" } ?: title
+internal fun ToolUIContext.withWorkspaceName(
+    title: String,
+    inheritedContext: ToolContextScope? = null,
+): String {
+    val scope = arguments.workspaceContextScope() ?: return title
+    if (inheritedContext == scope) return title
+    return "${scope.displayName} · $title"
+}
 
 internal data class WorkspaceToolFailure(
     val message: String?,
@@ -153,7 +169,6 @@ private fun WorkspaceInlineFailureSummary(
     ToolErrorBanner(detail ?: headline)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkspaceToolFailurePreview(
     renderer: ToolUIRenderer,
@@ -161,6 +176,7 @@ private fun WorkspaceToolFailurePreview(
     failure: WorkspaceToolFailure,
     defaultActionFailed: String,
 ) {
+    val workspaceName = context.arguments.workspaceDisplayName()
     val path = context.arguments.getStringContent("path")?.let(::redactFreeTextSecrets)?.takeIf { it.isNotBlank() }
     val headline = workspaceFailureHeadline(failure, defaultActionFailed)
     val detail = workspaceFailureDetail(failure)
@@ -177,24 +193,14 @@ private fun WorkspaceToolFailurePreview(
             renderer = renderer,
             context = context,
             title = renderer.title(context),
-            showToolName = true,
+            showToolName = false,
         )
 
-        if (path != null || failure.code != null) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                path?.let { MonospaceChip(text = it) }
-                failure.code?.let { code ->
-                    StatusPill(
-                        text = code,
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-            }
-        }
+        ToolWorkspaceTargetLine(
+            workspaceName = workspaceName,
+            path = path,
+            isPending = true,
+        )
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -243,27 +249,31 @@ private fun WorkspaceToolFailurePreview(
  * 工作空间编辑文件: 摘要显示增删统计与精简 diff, 详情为完整 diff view
  */
 object EditFileToolUI : ToolUIRenderer {
-    private const val SUMMARY_MAX_LINES = 10
-
     override val toolName: String = "workspace_edit_file"
 
     override val genericTitleRes: Int = R.string.tool_ui_edit_file_default
 
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? =
+        context.arguments.workspaceContextScope()
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileEdit
 
+    private fun pathOf(context: ToolUIContext): String? =
+        (context.arguments.getStringContent("path") ?: context.content.getStringContent("path"))
+            ?.let(::redactFreeTextSecrets)
+            ?.takeIf { it.isNotBlank() }
+
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val path = context.arguments.getStringContent("path")
-        return context.withWorkspaceName(
-            if (path != null) stringResource(R.string.tool_ui_edit_file, path) else stringResource(R.string.tool_ui_edit_file_default)
-        )
-    }
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
+
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        title(context)
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String {
         val action = context.withWorkspaceName(stringResource(genericTitleRes))
-        val count = context.content?.jsonObjectOrNull?.get("replacements")?.jsonPrimitiveOrNull
-            ?.intOrNull?.takeIf { it >= 0 }
+        val count = replacements(context)
         return if (count != null) {
             "$action · ${stringResource(R.string.ex_agent_edit_hunk_count, count)}"
         } else {
@@ -272,27 +282,41 @@ object EditFileToolUI : ToolUIRenderer {
     }
 
     @Composable
-    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
-        remember(context.arguments, context.content, context.tool.output, context.tool.approvalState) {
-            if (workspaceToolFailure(context) != null) return@remember null
-            val rawPath = context.arguments.getStringContent("path") ?: context.content.getStringContent("path")
-            val target = extractCompactFileName(rawPath)
-            val oldText = context.arguments.getStringContent("old_text")
-            val newText = context.arguments.getStringContent("new_text")
-            val actualDiff = context.tool.output.firstOrNull()?.metadataAs<DiffMetadata>()?.diff
-            val diff = when {
-                actualDiff != null -> extractCompactDiffFromUnifiedDiff(actualDiff)
-                // 非精确匹配时请求中的旧文本不一定是文件里实际删除的内容。
-                context.content.getStringContent("matchStrategy") != null -> null
-                oldText != null && newText != null -> extractCompactDiffLines(oldText, newText)
-                else -> null
+    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? {
+        if (workspaceToolFailure(context) != null) return null
+        val rawPath = context.arguments.getStringContent("path") ?: context.content.getStringContent("path")
+        val preview = rememberSummaryDiff(context)?.preview
+        return ToolCompactEditPreview(
+            target = extractCompactFileName(rawPath),
+            removedLine = preview?.removedLine,
+            addedLine = preview?.addedLine,
+        ).takeUnless { it.isEmpty }
+    }
+
+    private data class SummaryDiff(val stats: DiffStats, val preview: CompactDiffLines?)
+
+    private fun recordedDiff(context: ToolUIContext): String? =
+        context.tool.output.firstOrNull()?.metadataAs<DiffMetadata>()?.diff
+
+    @Composable
+    private fun rememberSummaryDiff(context: ToolUIContext): SummaryDiff? {
+        if (context.tool.isExecuted) {
+            val diff = remember(context.tool.output) { recordedDiff(context) } ?: return null
+            return rememberDiffCalculation(diff, isFastSyncDiff(diff, null)) {
+                SummaryDiff(parseDiffStats(it), extractCompactDiffFromUnifiedDiff(it))
             }
-            ToolCompactEditPreview(
-                target = target,
-                removedLine = diff?.removedLine,
-                addedLine = diff?.addedLine,
-            ).takeUnless { it.isEmpty }
         }
+        val oldText = context.arguments.getStringContent("old_text") ?: return null
+        val newText = context.arguments.getStringContent("new_text") ?: return null
+        return rememberDiffCalculation(oldText to newText, isFastSyncDiff(oldText, newText)) { (old, new) ->
+            buildExpandableTextDiff(old.ifEmpty { null }, new.ifEmpty { null })?.let { document ->
+                if (document.hasApproximateChanges) null else SummaryDiff(
+                    DiffStats(document.additions, document.deletions),
+                    extractCompactDiffLines(document),
+                )
+            }
+        }
+    }
 
     /**
      * 执行后读取输出部件 metadata 中的全文件 diff;
@@ -301,7 +325,7 @@ object EditFileToolUI : ToolUIRenderer {
     private fun diffOf(context: ToolUIContext): String? {
         if (workspaceToolFailure(context) != null) return null
         if (context.tool.isExecuted) {
-            return context.tool.output.firstOrNull()?.metadataAs<DiffMetadata>()?.diff
+            return recordedDiff(context)
         }
         val path = context.arguments.getStringContent("path") ?: return null
         val oldText = context.arguments.getStringContent("old_text") ?: return null
@@ -309,33 +333,53 @@ object EditFileToolUI : ToolUIRenderer {
         return generateUnifiedDiff(oldText, newText, path)
     }
 
+    private fun replacements(context: ToolUIContext): Int? =
+        context.content?.jsonObjectOrNull?.get("replacements")?.jsonPrimitiveOrNull
+            ?.intOrNull?.takeIf { it >= 0 }
+
     override fun hasSummary(context: ToolUIContext): Boolean {
         val failure = workspaceToolFailure(context)
-        if (failure != null) return failure.hasExplicitError
-        return diffOf(context) != null
+        if (failure != null) {
+            return failure.hasExplicitError || pathOf(context) != null || context.arguments.workspaceDisplayName() != null
+        }
+        return pathOf(context) != null ||
+            context.arguments.workspaceDisplayName() != null ||
+            (replacements(context)?.let { it > 1 } == true) ||
+            context.tool.isExecuted && recordedDiff(context) != null
     }
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        ToolWorkspaceTargetLine(
+            workspaceName = context.arguments.workspaceDisplayName(),
+            path = pathOf(context),
+            isPending = context.tool.isPending,
+        )
         val failure = remember(context) { workspaceToolFailure(context) }
         if (failure != null) {
             WorkspaceInlineFailureSummary(failure = failure, defaultActionFailed = "编辑文件未完成")
             return
         }
-        val diff = remember(context) { diffOf(context) } ?: return
-        val stats = remember(diff) { parseDiffStats(diff) }
-        DiffStatsRow(
-            additions = stats.additions,
-            deletions = stats.deletions,
-        )
-        DiffView(
-            diff = diff,
-            modifier = Modifier.fillMaxWidth(),
-            maxLines = SUMMARY_MAX_LINES,
-            showFileHeader = false,
-            showHunkHeader = false,
-            softWrap = true,
-        )
+        val diff = rememberSummaryDiff(context)
+        if (diff == null) {
+            replacements(context)?.takeIf { it > 1 }?.let { count ->
+                Text(
+                    text = stringResource(R.string.ex_agent_edit_hunk_count, count),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return
+        }
+        val shownRemoved = if (diff.preview?.removedLine != null) 1 else 0
+        val shownAdded = if (diff.preview?.addedLine != null) 1 else 0
+        if (diff.stats.deletions > shownRemoved || diff.stats.additions > shownAdded) {
+            DiffStatsRow(
+                additions = diff.stats.additions,
+                deletions = diff.stats.deletions,
+            )
+        }
+        diff.preview?.let { InlineDiffPreview(it) }
     }
 
     @Composable
@@ -356,6 +400,7 @@ object EditFileToolUI : ToolUIRenderer {
             return
         }
         val stats = remember(diff) { parseDiffStats(diff) }
+        val workspaceName = context.arguments.workspaceDisplayName()
         val path = context.arguments.getStringContent("path") ?: toolName
         var showRawDetails by remember(context.tool.toolCallId) { mutableStateOf(false) }
         Column(
@@ -368,9 +413,16 @@ object EditFileToolUI : ToolUIRenderer {
             ToolDetailHeader(
                 renderer = EditFileToolUI,
                 context = context,
-                title = if (context.tool.isExecuted) compactTitle(context) else title(context),
+                title = title(context),
                 showToolName = false,
             )
+            if (workspaceName != null) {
+                StatusPill(
+                    text = workspaceName,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -422,9 +474,16 @@ object EditFileToolUI : ToolUIRenderer {
     }
 }
 
-internal fun compactFileTitle(action: String, context: ToolUIContext): String {
+internal fun compactFileTitle(
+    action: String,
+    context: ToolUIContext,
+    inheritedContext: ToolContextScope? = null,
+): String {
     val path = context.content.getStringContent("path") ?: context.arguments.getStringContent("path")
-    return context.withWorkspaceName(toolRowTitle(action, extractCompactFileName(path)))
+    return context.withWorkspaceName(
+        title = toolRowTitle(action, extractCompactFileName(path)),
+        inheritedContext = inheritedContext,
+    )
 }
 
 /**
@@ -435,15 +494,22 @@ object ReadFileToolUI : ToolUIRenderer {
 
     override val genericTitleRes: Int = R.string.tool_ui_read_file_default
 
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? =
+        context.arguments.workspaceContextScope()
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileView
 
+    private fun pathOf(context: ToolUIContext): String? =
+        (context.arguments.getStringContent("path") ?: context.content.getStringContent("path"))
+            ?.let(::redactFreeTextSecrets)
+            ?.takeIf { it.isNotBlank() }
+
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val path = context.arguments.getStringContent("path")
-        return context.withWorkspaceName(
-            if (path != null) stringResource(R.string.tool_ui_read_file, path) else stringResource(R.string.tool_ui_read_file_default)
-        )
-    }
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
+
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        title(context)
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String =
@@ -455,12 +521,21 @@ object ReadFileToolUI : ToolUIRenderer {
 
     override fun hasSummary(context: ToolUIContext): Boolean {
         val failure = workspaceToolFailure(context)
-        if (failure != null) return failure.hasExplicitError
-        return textOf(context) != null
+        if (failure != null) {
+            return failure.hasExplicitError || pathOf(context) != null || context.arguments.workspaceDisplayName() != null
+        }
+        return pathOf(context) != null ||
+            context.arguments.workspaceDisplayName() != null ||
+            textOf(context) != null
     }
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        ToolWorkspaceTargetLine(
+            workspaceName = context.arguments.workspaceDisplayName(),
+            path = pathOf(context),
+            isPending = context.tool.isPending,
+        )
         val failure = remember(context) { workspaceToolFailure(context) }
         if (failure != null) {
             WorkspaceInlineFailureSummary(failure = failure, defaultActionFailed = "读取文件未完成")
@@ -491,7 +566,13 @@ object ReadFileToolUI : ToolUIRenderer {
             DefaultToolPreview(context = context)
             return
         }
-        FileContentPreview(path = context.arguments.getStringContent("path"), code = text)
+        FileContentPreview(
+            renderer = this,
+            context = context,
+            workspaceName = context.arguments.workspaceDisplayName(),
+            path = context.arguments.getStringContent("path"),
+            code = text,
+        )
     }
 }
 
@@ -503,15 +584,22 @@ object WriteFileToolUI : ToolUIRenderer {
 
     override val genericTitleRes: Int = R.string.tool_ui_write_file_default
 
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? =
+        context.arguments.workspaceContextScope()
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileAdd
 
+    private fun pathOf(context: ToolUIContext): String? =
+        (context.arguments.getStringContent("path") ?: context.content.getStringContent("path"))
+            ?.let(::redactFreeTextSecrets)
+            ?.takeIf { it.isNotBlank() }
+
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val path = context.arguments.getStringContent("path")
-        return context.withWorkspaceName(
-            if (path != null) stringResource(R.string.tool_ui_write_file, path) else stringResource(R.string.tool_ui_write_file_default)
-        )
-    }
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
+
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        title(context)
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String =
@@ -522,12 +610,21 @@ object WriteFileToolUI : ToolUIRenderer {
 
     override fun hasSummary(context: ToolUIContext): Boolean {
         val failure = workspaceToolFailure(context)
-        if (failure != null) return failure.hasExplicitError
-        return textOf(context) != null
+        if (failure != null) {
+            return failure.hasExplicitError || pathOf(context) != null || context.arguments.workspaceDisplayName() != null
+        }
+        return pathOf(context) != null ||
+            context.arguments.workspaceDisplayName() != null ||
+            textOf(context) != null
     }
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        ToolWorkspaceTargetLine(
+            workspaceName = context.arguments.workspaceDisplayName(),
+            path = pathOf(context),
+            isPending = context.tool.isPending,
+        )
         val failure = remember(context) { workspaceToolFailure(context) }
         if (failure != null) {
             WorkspaceInlineFailureSummary(failure = failure, defaultActionFailed = "写入文件未完成")
@@ -558,7 +655,13 @@ object WriteFileToolUI : ToolUIRenderer {
             DefaultToolPreview(context = context)
             return
         }
-        FileContentPreview(path = context.arguments.getStringContent("path"), code = text)
+        FileContentPreview(
+            renderer = this,
+            context = context,
+            workspaceName = context.arguments.workspaceDisplayName(),
+            path = context.arguments.getStringContent("path"),
+            code = text,
+        )
     }
 }
 
@@ -566,7 +669,7 @@ object WriteFileToolUI : ToolUIRenderer {
 @Composable
 private fun FileContentSummary(text: String, path: String?, loading: Boolean) {
     val preview = remember(text) {
-        text.lineSequence().take(FILE_SUMMARY_MAX_LINES).joinToString("\n")
+        redactFreeTextSecrets(text.lineSequence().take(FILE_SUMMARY_MAX_LINES).joinToString("\n"))
     }
     Box(
         modifier = Modifier
@@ -588,84 +691,162 @@ private fun FileContentSummary(text: String, path: String?, loading: Boolean) {
     }
 }
 
-/** BottomSheet 详情: 文件路径 + 按扩展名语法高亮的完整内容 */
+/** BottomSheet 详情: 统一动作头 + 工作区/路径 + 按扩展名语法高亮的完整内容 */
 @Composable
-private fun FileContentPreview(path: String?, code: String) {
+private fun FileContentPreview(
+    renderer: ToolUIRenderer,
+    context: ToolUIContext,
+    workspaceName: String?,
+    path: String?,
+    code: String,
+) {
+    val safePath = path?.let(::redactFreeTextSecrets)?.takeIf { it.isNotBlank() }
     Column(
         modifier = Modifier
             .toolDetailSize()
             .padding(16.dp)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = path ?: stringResource(R.string.tool_ui_file),
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
+        ToolDetailHeader(
+            renderer = renderer,
+            context = context,
+            title = renderer.title(context),
+            showToolName = false,
         )
-        HighlightCodeBlock(
-            code = code,
-            language = languageOf(path),
+        if (!workspaceName.isNullOrBlank()) {
+            StatusPill(
+                text = workspaceName,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-        )
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = safePath ?: stringResource(R.string.tool_ui_file),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                ) {
+                    HighlightCodeBlock(
+                        code = code,
+                        language = languageOf(path),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
     }
 }
 
 /**
- * 工作空间执行 Shell: 有 description 时标题用它, 命令放进摘要; 摘要显示退出状态与输出首部, 详情为命令 + stdout/stderr
+ * 工作空间执行 Shell: 标题固定为执行命令, 工作区/描述/命令/退出状态与输出首部均放在内容区
  */
 object ShellToolUI : ToolUIRenderer {
-    private const val SUMMARY_MAX_LINES = 8
+    private const val SUMMARY_MAX_LINES = 4
     private const val SUMMARY_COMMAND_MAX_LINES = 3
 
     private fun descriptionOf(context: ToolUIContext): String? =
-        cleanCompactTargetName(context.arguments.getStringContent("description"))
+        context.arguments.getStringContent("description")?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let(::redactFreeTextSecrets)
 
     override val toolName: String = "workspace_shell"
 
     override val genericTitleRes: Int = R.string.workspace_detail_tool_shell
 
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? =
+        context.arguments.workspaceContextScope()
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.ComputerTerminal01
 
     @Composable
-    override fun title(context: ToolUIContext): String =
-        context.withWorkspaceName(toolRowTitle(stringResource(genericTitleRes), descriptionOf(context)))
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
 
-    // 审批时始终展示待执行的命令，成功后原文只保留在详情里。
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        title(context)
+
+    private fun summaryCommandOf(context: ToolUIContext): String? =
+        context.arguments.getStringContent("command")?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let(::redactFreeTextSecrets)
+
     override fun hasSummary(context: ToolUIContext): Boolean =
-        context.content != null || context.tool.isPending
+        context.arguments.workspaceDisplayName() != null ||
+            descriptionOf(context) != null ||
+            summaryCommandOf(context) != null ||
+            workspaceToolFailure(context)?.hasExplicitError == true ||
+            (context.content != null && (
+                shellSucceeded(context.content) != true ||
+                    !context.content.getStringContent("stdout").isNullOrBlank() ||
+                    !context.content.getStringContent("stderr").isNullOrBlank()
+                ))
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        val workspaceName = remember(context) { context.arguments.workspaceDisplayName() }
+        val description = remember(context) { descriptionOf(context) }
+        val command = remember(context) { summaryCommandOf(context) }
         val failure = remember(context) { workspaceToolFailure(context) }
-        if (failure != null) {
-            WorkspaceInlineFailureSummary(failure, stringResource(R.string.error_title_operation))
-            return
-        }
-        val content = context.content
-        val command = context.arguments.getStringContent("command")?.trim()
-            .takeIf { context.tool.isPending && !it.isNullOrEmpty() }
-        val combined = remember(content) {
-            listOf(content?.getStringContent("stdout"), content?.getStringContent("stderr"))
-                .filterNot { it.isNullOrBlank() }
-                .joinToString("\n")
-                .trim()
-        }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (workspaceName != null || description != null) {
+                ToolTargetLine(
+                    target = ToolTargetLabel(
+                        primary = workspaceName ?: description!!,
+                        secondary = if (workspaceName != null) description else null,
+                    ),
+                    maxLines = if (context.tool.isPending) Int.MAX_VALUE else 2,
+                )
+            }
             if (command != null) {
                 Text(
                     text = command,
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (workspaceName == null && description == null) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
-                    maxLines = SUMMARY_COMMAND_MAX_LINES,
+                    maxLines = if (context.tool.isPending) 6 else SUMMARY_COMMAND_MAX_LINES,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (content != null) ShellExitStatus(content, MaterialTheme.typography.labelSmall)
+            if (failure != null) {
+                WorkspaceInlineFailureSummary(failure, stringResource(R.string.error_title_operation))
+                return@Column
+            }
+            val content = context.content ?: return@Column
+            if (shellSucceeded(content) != true) {
+                ShellExitStatus(content, MaterialTheme.typography.labelSmall)
+            }
+            val combined = remember(content) {
+                listOfNotNull(content.getStringContent("stdout"), content.getStringContent("stderr"))
+                    .filterNot { it.isBlank() }
+                    .joinToString("\n")
+                    .trim()
+                    .lineSequence()
+                    .take(SUMMARY_MAX_LINES)
+                    .joinToString("\n")
+                    .let(::redactFreeTextSecrets)
+            }
             if (combined.isNotEmpty()) {
                 Box(
                     modifier = Modifier
@@ -676,7 +857,7 @@ object ShellToolUI : ToolUIRenderer {
                         .shimmer(isLoading = context.loading),
                 ) {
                     Text(
-                        text = combined.lineSequence().take(SUMMARY_MAX_LINES).joinToString("\n"),
+                        text = combined,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         fontSize = 11.sp,
                         lineHeight = 14.sp,
@@ -700,6 +881,8 @@ object ShellToolUI : ToolUIRenderer {
             DefaultToolPreview(context = context)
             return
         }
+        val workspaceName = context.arguments.workspaceDisplayName()
+        val description = descriptionOf(context)
         val command = context.arguments.getStringContent("command").orEmpty()
         val cwd = context.arguments.getStringContent("cwd")
         val stdout = content.getStringContent("stdout").orEmpty()
@@ -709,23 +892,36 @@ object ShellToolUI : ToolUIRenderer {
                 .toolDetailSize()
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = title(context),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                ShellExitStatus(content, MaterialTheme.typography.labelMedium)
+            ToolDetailHeader(
+                renderer = ShellToolUI,
+                context = context,
+                title = title(context),
+                showToolName = false,
+                actions = { ShellExitStatus(content, MaterialTheme.typography.labelMedium) },
+            )
+            if (workspaceName != null || description != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (workspaceName != null) {
+                        StatusPill(
+                            text = workspaceName,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (description != null) {
+                        Text(
+                            text = description,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             }
             HighlightCodeBlock(
                 code = buildString {
-                    context.arguments.workspaceDisplayName()?.let { appendLine("# workspace: $it") }
+                    workspaceName?.let { appendLine("# workspace: $it") }
                     if (!cwd.isNullOrBlank()) appendLine("# cwd: $cwd")
                     append(command)
                 },
@@ -836,10 +1032,10 @@ private fun JsonElement?.int(key: String): Int? =
 private fun JsonElement?.long(key: String): Long? =
     this?.jsonObjectOrNull?.get(key)?.jsonPrimitiveOrNull?.longOrNull
 
-private const val FILE_SUMMARY_MAX_LINES = 10
+private const val FILE_SUMMARY_MAX_LINES = 4
 
 /** 由文件扩展名推断语法高亮语言 */
-private fun languageOf(path: String?): String = when (
+internal fun languageOf(path: String?): String = when (
     path?.substringAfterLast('.', "")?.lowercase().orEmpty()
 ) {
     "kt", "kts" -> "kotlin"

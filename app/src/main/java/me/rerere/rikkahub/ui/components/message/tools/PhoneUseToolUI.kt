@@ -56,23 +56,9 @@ object PhoneUseToolUI : ToolUIRenderer {
         return when (args.getStringContent("action")) {
             "observe" -> stringResource(R.string.chat_message_tool_phone_use_observe)
             "screenshot" -> stringResource(R.string.chat_message_tool_phone_use_screenshot)
-            "tap" -> target(context)
-                ?.let { stringResource(R.string.chat_message_tool_phone_use_tap_target, it) }
-                ?: stringResource(R.string.chat_message_tool_phone_use_tap)
-
-            "long_press" -> target(context)
-                ?.let { stringResource(R.string.chat_message_tool_phone_use_long_press_target, it) }
-                ?: stringResource(R.string.chat_message_tool_phone_use_long_press)
-
-            "swipe" -> {
-                val from = point(context, "x", "y")
-                val to = point(context, "to_x", "to_y")
-                if (from != null && to != null) {
-                    stringResource(R.string.chat_message_tool_phone_use_swipe_path, from, to)
-                } else {
-                    stringResource(R.string.chat_message_tool_phone_use_swipe)
-                }
-            }
+            "tap" -> stringResource(R.string.chat_message_tool_phone_use_tap)
+            "long_press" -> stringResource(R.string.chat_message_tool_phone_use_long_press)
+            "swipe" -> stringResource(R.string.chat_message_tool_phone_use_swipe)
 
             // 不传 direction 时工具按 down 执行
             "scroll" -> when (args.getStringContent("direction") ?: "down") {
@@ -83,7 +69,7 @@ object PhoneUseToolUI : ToolUIRenderer {
                 else -> generic
             }
 
-            "type" -> textLengthTitle(stringResource(R.string.chat_message_tool_phone_use_type), args.getStringContent("text"))
+            "type" -> stringResource(R.string.chat_message_tool_phone_use_type)
 
             "press" -> when (args.getStringContent("key")?.lowercase()) {
                 "back" -> stringResource(R.string.chat_message_tool_phone_use_press_back)
@@ -94,11 +80,7 @@ object PhoneUseToolUI : ToolUIRenderer {
                 else -> generic
             }
 
-            "open_app" -> toolRowTitle(
-                stringResource(R.string.chat_message_tool_phone_use_open_app),
-                cleanCompactTargetName(args.getStringContent("app")),
-            )
-
+            "open_app" -> stringResource(R.string.chat_message_tool_phone_use_open_app)
             "list_apps" -> stringResource(R.string.chat_message_tool_phone_use_list_apps)
             // 不传 seconds 时工具等 2 秒
             "wait" -> stringResource(
@@ -110,20 +92,63 @@ object PhoneUseToolUI : ToolUIRenderer {
         }
     }
 
-    override fun hasSummary(context: ToolUIContext): Boolean =
-        context.tool.isPending && context.arguments.getStringContent("action") == "type" &&
-            !context.arguments.getStringContent("text").isNullOrBlank()
+    private fun swipePath(context: ToolUIContext): String? {
+        val from = point(context, "x", "y") ?: return null
+        val to = point(context, "to_x", "to_y") ?: return null
+        return "$from → $to"
+    }
+
+    private fun appName(context: ToolUIContext): String? =
+        cleanCompactTargetName(context.arguments.getStringContent("app"))
+
+    override fun hasSummary(context: ToolUIContext): Boolean = when (context.arguments.getStringContent("action")) {
+        "tap", "long_press" -> target(context) != null
+        "swipe" -> swipePath(context) != null
+        "open_app" -> appName(context) != null
+        "type" -> {
+            val text = context.arguments.getStringContent("text")
+            if (context.tool.isPending) !text.isNullOrBlank() else text != null
+        }
+
+        else -> false
+    }
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        if (!hasSummary(context)) return
-        Text(
-            text = redactFreeTextSecrets(context.arguments.getStringContent("text").orEmpty()),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-        )
+        when (context.arguments.getStringContent("action")) {
+            "tap", "long_press" -> target(context)?.let {
+                ToolTargetLine(target = ToolTargetLabel(primary = it, monospacePrimary = true), maxLines = 1)
+            }
+
+            "swipe" -> swipePath(context)?.let {
+                ToolTargetLine(target = ToolTargetLabel(primary = it, monospacePrimary = true), maxLines = 1)
+            }
+
+            "open_app" -> appName(context)?.let {
+                ToolTargetLine(target = ToolTargetLabel(primary = it), maxLines = 1)
+            }
+
+            "type" -> {
+                val text = context.arguments.getStringContent("text") ?: return
+                if (context.tool.isPending) {
+                    if (text.isBlank()) return
+                    Text(
+                        text = redactFreeTextSecrets(text),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.ex_agent_character_count, text.codePointCount(0, text.length)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 
     /** 点击目标: 优先元素编号, 否则网格坐标 */

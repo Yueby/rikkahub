@@ -73,6 +73,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -90,6 +91,7 @@ import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.transformers.quotedText
@@ -547,12 +549,15 @@ private fun MessagePartsBlock(
                         ChainOfThoughtStyle.CARD -> maxOf(COLLAPSED_VISIBLE_STEPS, pendingStepCount)
                         ChainOfThoughtStyle.TEXT -> if (isSingleStep) 1 else pendingStepCount
                     }
+                    var cotExpanded by remember { mutableStateOf(false) }
                     ChainOfThought(
                         modifier = Modifier.animateContentSize(),
                         steps = displayItems,
                         collapsedVisibleCount = collapsedVisibleCount,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
                         style = chainOfThoughtStyle,
+                        expanded = cotExpanded,
+                        onExpandedChange = { cotExpanded = it },
                         collapsedSummary = if (isSingleStep) {
                             null
                         } else {

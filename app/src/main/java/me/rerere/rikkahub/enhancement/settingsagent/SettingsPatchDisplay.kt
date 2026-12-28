@@ -19,7 +19,7 @@ private val modelPaths = setOf(
     "/imageGenerationModelId", "/translateModeId", "/ocrModelId",
 )
 private val reasoningPaths = setOf("/fastModelReasoningLevel", "/memoryModelReasoningLevel", "/autoMemoryModelReasoningLevel")
-private val reasoningLabels = mapOf(
+internal val reasoningLabels = mapOf(
     "off" to R.string.reasoning_off,
     "auto" to R.string.reasoning_auto,
     "low" to R.string.reasoning_light,

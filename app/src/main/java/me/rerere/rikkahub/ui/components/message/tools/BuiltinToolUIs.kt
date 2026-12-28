@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -32,6 +34,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,17 +77,20 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.SKILL_SERVER_ARGUMENT
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.enhancement.settingsagent.cleanCompactTargetName
 import me.rerere.rikkahub.enhancement.settingsagent.compactRedactedQuery
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactFileName
 import me.rerere.rikkahub.enhancement.settingsagent.formatCompactSkillTarget
+import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextSecrets
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.Favicon
 import me.rerere.rikkahub.ui.components.ui.FaviconRow
+import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.JsonInstantPretty
@@ -143,6 +150,16 @@ class MemoryFileToolUI(override val toolName: String) : ToolUIRenderer {
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        context.memoryRead?.let { read ->
+            val total = read.found.size + read.missing.size
+            if (total > 1) {
+                Text(
+                    text = "${read.found.size}/$total",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         FileLinks(context, showAll = false)
     }
 
@@ -244,7 +261,7 @@ private fun compactSearchTitle(action: String, count: Int?, query: String? = nul
     )
 
 /**
- * 网络搜索: 标题带查询词, 摘要显示 answer 与结果数, 详情为结果列表
+ * 网络搜索: 标题固定为动作, 摘要显示查询词、answer 与结果数, 详情为结果列表
  */
 object SearchWebToolUI : ToolUIRenderer {
     override val toolName: String = "search_web"
@@ -253,9 +270,13 @@ object SearchWebToolUI : ToolUIRenderer {
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Search01
 
+    private fun queryOf(context: ToolUIContext): String? =
+        context.arguments.getStringContent("query")
+            ?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
+
     @Composable
     override fun title(context: ToolUIContext): String =
-        compactSearchTitle(stringResource(genericTitleRes), null, context.arguments.getStringContent("query"))
+        stringResource(genericTitleRes)
 
     private fun items(context: ToolUIContext): JsonArray? =
         context.content?.jsonObjectOrNull?.get("items") as? JsonArray
@@ -268,34 +289,38 @@ object SearchWebToolUI : ToolUIRenderer {
     )
 
     override fun hasSummary(context: ToolUIContext): Boolean =
-        context.content.getStringContent("answer") != null || !items(context).isNullOrEmpty()
+        queryOf(context) != null ||
+            context.content.getStringContent("answer") != null ||
+            items(context) != null
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        queryOf(context)?.let { query ->
+            ToolQueryLine(query = query)
+        }
         context.content.getStringContent("answer")?.let { answer ->
             Text(
                 text = answer,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.shimmer(isLoading = context.loading),
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val items = items(context).orEmpty()
-        if (items.isNotEmpty()) {
+        items(context)?.let { items ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                FaviconRow(
+                if (items.isNotEmpty()) FaviconRow(
                     urls = items.mapNotNull { it.getStringContent("url") },
                     size = 18.dp,
                 )
                 Text(
                     text = stringResource(R.string.chat_message_tool_search_results_count, items.size),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -308,7 +333,7 @@ object SearchWebToolUI : ToolUIRenderer {
             DefaultToolPreview(context = context)
             return
         }
-        SearchWebPreview(arguments = context.arguments, content = content)
+        SearchWebPreview(toolContext = context, arguments = context.arguments, content = content)
     }
 }
 
@@ -335,15 +360,32 @@ object ScrapeWebToolUI : ToolUIRenderer {
         return compactSearchTitle(title(context), pages?.size?.takeUnless { it == 1 && host != null }, host)
     }
 
+    private fun summaryUrls(context: ToolUIContext): List<String> {
+        val fromContent = (context.content?.jsonObjectOrNull?.get("urls") as? JsonArray)
+            ?.mapNotNull { it.getStringContent("url")?.trim()?.takeIf(String::isNotEmpty) }
+            .orEmpty()
+        if (fromContent.isNotEmpty()) return fromContent
+        val fromArgArray = (context.arguments.jsonObjectOrNull?.get("urls") as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
+            .orEmpty()
+        if (fromArgArray.isNotEmpty()) return fromArgArray
+        return listOfNotNull(context.arguments.getStringContent("url")?.trim()?.takeIf(String::isNotEmpty))
+    }
+
     override fun hasSummary(context: ToolUIContext): Boolean =
-        context.arguments.getStringContent("url") != null
+        summaryUrls(context).isNotEmpty()
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        val urls = summaryUrls(context)
+        val firstUrl = urls.firstOrNull()?.let(::redactFreeTextSecrets) ?: return
+        val label = if (urls.size > 1) "$firstUrl (+${urls.size - 1})" else firstUrl
         Text(
-            text = context.arguments.getStringContent("url") ?: "",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 
@@ -354,7 +396,7 @@ object ScrapeWebToolUI : ToolUIRenderer {
             DefaultToolPreview(context = context)
             return
         }
-        ScrapeWebPreview(content = content)
+        ScrapeWebPreview(toolContext = context, content = content)
     }
 }
 
@@ -407,7 +449,7 @@ object TextToSpeechToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String =
-        textLengthTitle(stringResource(genericTitleRes), context.arguments.getStringContent("text"))
+        stringResource(genericTitleRes)
 
     override fun hasSummary(context: ToolUIContext): Boolean =
         context.arguments.getStringContent("text") != null
@@ -417,13 +459,14 @@ object TextToSpeechToolUI : ToolUIRenderer {
         val eventBus: AppEventBus = koinInject()
         val scope = rememberCoroutineScope()
         val text = context.arguments.getStringContent("text") ?: ""
+        val displayText = remember(text) { redactFreeTextSecrets(text) }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = text,
+                text = displayText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 2,
@@ -444,22 +487,84 @@ object TextToSpeechToolUI : ToolUIRenderer {
     }
 }
 
+internal fun resolveSkillContextScope(
+    rawName: String?,
+    rawRelativePath: String?,
+    rawServer: String? = null,
+): ToolContextScope.Skill? {
+    val skillName = cleanCompactTargetName(rawName) ?: return null
+    val fileName = rawRelativePath
+        ?.let(::redactFreeTextSecrets)
+        ?.trim()
+        ?.trim('/', '\\')
+        ?.takeIf { it.isNotEmpty() && it != "SKILL.md" }
+        ?.let(::extractCompactFileName)
+        ?.takeUnless { it == "SKILL.md" }
+    val server = cleanCompactTargetName(rawServer)
+    return ToolContextScope.Skill(
+        skillName = skillName,
+        fileName = fileName,
+        server = server,
+    )
+}
+
+internal fun formatSkillTitleParts(
+    scope: ToolContextScope.Skill?,
+    inheritedContext: ToolContextScope?,
+): Pair<String?, String?> {
+    if (scope == null) return null to null
+    val prev = inheritedContext as? ToolContextScope.Skill
+    val sameSkill = prev != null && prev.skillName == scope.skillName && prev.server == scope.server
+    val target = when {
+        sameSkill && prev.fileName == scope.fileName -> null
+        sameSkill && scope.fileName != null -> scope.fileName
+        else -> formatCompactSkillTarget(scope.skillName, scope.fileName)
+    }
+    val server = scope.server.takeUnless { sameSkill }
+    return target to server
+}
+
 /**
- * 技能调用: 标题显示技能名与路径
+ * 技能调用: 标题固定为动作, 摘要显示技能名与来源
  */
 object UseSkillToolUI : ToolUIRenderer {
     override val toolName: String = "use_skill"
 
     override val genericTitleRes: Int = R.string.tool_ui_use_skill_default
 
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? =
+        resolveSkillContextScope(
+            rawName = context.arguments.getStringContent("name"),
+            rawRelativePath = context.arguments.getStringContent("path"),
+            rawServer = context.arguments.getStringContent(SKILL_SERVER_ARGUMENT),
+        )
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.MagicWand01
 
+    private fun targetLabel(context: ToolUIContext): ToolTargetLabel? {
+        val scope = contextScope(context, settings = null) as? ToolContextScope.Skill
+        val target = scope?.let { formatCompactSkillTarget(it.skillName, it.fileName) }
+        val server = scope?.server ?: cleanCompactTargetName(context.arguments.getStringContent(SKILL_SERVER_ARGUMENT))
+        return when {
+            target != null -> ToolTargetLabel(primary = target, secondary = server)
+            server != null -> ToolTargetLabel(primary = server)
+            else -> null
+        }
+    }
+
     @Composable
-    override fun title(context: ToolUIContext): String = toolRowTitle(
-        stringResource(genericTitleRes),
-        formatCompactSkillTarget(context.arguments.getStringContent("name"), context.arguments.getStringContent("path")),
-        cleanCompactTargetName(context.arguments.getStringContent(SKILL_SERVER_ARGUMENT)),
-    )
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
+
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        title(context)
+
+    override fun hasSummary(context: ToolUIContext): Boolean = targetLabel(context) != null
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        targetLabel(context)?.let { ToolTargetLine(target = it) }
+    }
 }
 
 object SaveSkillToolUI : ToolUIRenderer {
@@ -467,11 +572,30 @@ object SaveSkillToolUI : ToolUIRenderer {
 
     override val genericTitleRes: Int = R.string.tool_ui_save_skill_default
 
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? =
+        resolveSkillContextScope(
+            rawName = context.arguments.getStringContent("name"),
+            rawRelativePath = null,
+        )
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.MagicWand01
 
+    private fun targetName(context: ToolUIContext): String? =
+        cleanCompactTargetName(context.arguments.getStringContent("name"))
+
     @Composable
-    override fun title(context: ToolUIContext): String =
-        toolRowTitle(stringResource(genericTitleRes), cleanCompactTargetName(context.arguments.getStringContent("name")))
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
+
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        title(context)
+
+    override fun hasSummary(context: ToolUIContext): Boolean = targetName(context) != null
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        targetName(context)?.let { ToolTargetLine(target = ToolTargetLabel(primary = it)) }
+    }
 }
 
 object PresentWorkspaceFileToolUI : ToolUIRenderer {
@@ -479,15 +603,38 @@ object PresentWorkspaceFileToolUI : ToolUIRenderer {
 
     override val genericTitleRes: Int = R.string.chat_message_tool_present_file
 
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? =
+        context.arguments.workspaceContextScope()
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.File02
 
+    private fun fileName(context: ToolUIContext): String? {
+        val path = context.content.getStringContent("path") ?: context.arguments.getStringContent("path")
+        return extractCompactFileName(path)
+    }
+
     @Composable
-    override fun title(context: ToolUIContext): String =
-        context.withWorkspaceName(stringResource(genericTitleRes))
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
+
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        title(context)
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String =
         compactFileTitle(stringResource(genericTitleRes), context)
+
+    override fun hasSummary(context: ToolUIContext): Boolean =
+        context.arguments.workspaceDisplayName() != null || fileName(context) != null
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        ToolWorkspaceTargetLine(
+            workspaceName = context.arguments.workspaceDisplayName(),
+            path = fileName(context),
+            isPending = context.tool.isPending,
+        )
+    }
 }
 
 /**
@@ -511,11 +658,17 @@ object RecentChatsToolUI : ToolUIRenderer {
     private fun chats(context: ToolUIContext): List<JsonElement> =
         (context.content as? JsonArray) ?: emptyList()
 
-    override fun hasSummary(context: ToolUIContext): Boolean = chats(context).isNotEmpty()
+    override fun hasSummary(context: ToolUIContext): Boolean = context.content is JsonArray
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        val titles = chats(context).mapNotNull { it.getStringContent("title") }
+        val chats = chats(context)
+        Text(
+            text = stringResource(R.string.chat_message_tool_search_results_count, chats.size),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val titles = chats.mapNotNull { it.getStringContent("title") }
         if (titles.isEmpty()) return
         Text(
             text = titles.joinToString(", "),
@@ -529,7 +682,7 @@ object RecentChatsToolUI : ToolUIRenderer {
 }
 
 /**
- * 对话历史搜索: 标题带查询词, 摘要显示命中数
+ * 对话历史搜索: 标题固定为动作, 摘要显示查询词与命中数
  */
 object ConversationSearchToolUI : ToolUIRenderer {
     override val toolName: String = "conversation_search"
@@ -538,9 +691,13 @@ object ConversationSearchToolUI : ToolUIRenderer {
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Search01
 
+    private fun queryOf(context: ToolUIContext): String? =
+        context.arguments.getStringContent("query")
+            ?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
+
     @Composable
     override fun title(context: ToolUIContext): String =
-        compactSearchTitle(stringResource(genericTitleRes), null, context.arguments.getStringContent("query"))
+        stringResource(genericTitleRes)
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String = compactSearchTitle(
@@ -549,19 +706,19 @@ object ConversationSearchToolUI : ToolUIRenderer {
         context.arguments.getStringContent("query"),
     )
 
-    private fun results(context: ToolUIContext): List<JsonElement> =
-        (context.content as? JsonArray) ?: emptyList()
-
-    override fun hasSummary(context: ToolUIContext): Boolean = results(context).isNotEmpty()
+    override fun hasSummary(context: ToolUIContext): Boolean =
+        queryOf(context) != null || context.content is JsonArray
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        val results = results(context)
-        if (results.isEmpty()) return
+        queryOf(context)?.let { query ->
+            ToolQueryLine(query = query)
+        }
+        val results = context.content as? JsonArray ?: return
         Text(
             text = stringResource(R.string.chat_message_tool_search_results_count, results.size),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -664,7 +821,7 @@ object GetScreenTimeToolUI : ToolUIRenderer {
             DefaultToolPreview(context = context)
             return
         }
-        ScreenTimePreview(content = context.content!!, apps = apps)
+        ScreenTimePreview(toolContext = context, content = context.content!!, apps = apps)
     }
 }
 
@@ -680,28 +837,30 @@ object CalendarQueryToolUI : ToolUIRenderer {
         stringResource(R.string.chat_message_tool_calendar_query)
 
     @Composable
-    override fun compactTitle(context: ToolUIContext): String {
+    override fun compactTitle(context: ToolUIContext): String =
+        compactSearchTitle(stringResource(genericTitleRes), eventCount(context))
+
+    private fun eventCount(context: ToolUIContext): Int? {
         val result = context.content?.jsonObjectOrNull
-        val count = (result?.get("events") as? JsonArray)?.size
+        return (result?.get("events") as? JsonArray)?.size
             ?: result?.get("count")?.jsonPrimitiveOrNull?.intOrNull?.takeIf { it >= 0 }
-        return compactSearchTitle(stringResource(genericTitleRes), count)
     }
 
     private fun events(context: ToolUIContext): List<JsonElement> =
         context.content?.jsonObjectOrNull?.get("events")?.let { it as? JsonArray } ?: emptyList()
 
-    override fun hasSummary(context: ToolUIContext): Boolean = events(context).isNotEmpty()
+    override fun hasSummary(context: ToolUIContext): Boolean = eventCount(context) != null
 
     @Composable
     override fun Summary(context: ToolUIContext) {
         val events = events(context)
-        if (events.isEmpty()) return
+        val count = eventCount(context) ?: return
         Column(
             verticalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier.shimmer(isLoading = context.loading),
         ) {
             Text(
-                text = stringResource(R.string.chat_message_tool_search_results_count, events.size),
+                text = stringResource(R.string.chat_message_tool_search_results_count, count),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
             )
@@ -726,9 +885,19 @@ object CalendarCreateToolUI : ToolUIRenderer {
 
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.CalendarAdd01
 
+    private fun eventTitle(context: ToolUIContext): String? =
+        cleanCompactTargetName(context.arguments.getStringContent("title"))
+
     @Composable
     override fun title(context: ToolUIContext): String =
-        toolRowTitle(stringResource(genericTitleRes), cleanCompactTargetName(context.arguments.getStringContent("title")))
+        stringResource(genericTitleRes)
+
+    override fun hasSummary(context: ToolUIContext): Boolean = eventTitle(context) != null
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        eventTitle(context)?.let { ToolTargetLine(target = ToolTargetLabel(primary = it)) }
+    }
 }
 
 object ChartDisplayToolUI : ToolUIRenderer {
@@ -743,76 +912,132 @@ object ChartDisplayToolUI : ToolUIRenderer {
             else -> HugeIcons.ChartLineData01
         }
 
+    private fun chartTitle(context: ToolUIContext): String? =
+        cleanCompactTargetName(context.arguments.getStringContent("title"))
+
     @Composable
     override fun title(context: ToolUIContext): String =
-        toolRowTitle(stringResource(genericTitleRes), cleanCompactTargetName(context.arguments.getStringContent("title")))
+        stringResource(genericTitleRes)
+
+    override fun hasSummary(context: ToolUIContext): Boolean = chartTitle(context) != null
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        chartTitle(context)?.let { ToolTargetLine(target = ToolTargetLabel(primary = it)) }
+    }
 }
 
 @Composable
-private fun ScreenTimePreview(content: JsonElement, apps: List<JsonElement>) {
+private fun ScreenTimePreview(
+    toolContext: ToolUIContext,
+    content: JsonElement,
+    apps: List<JsonElement>,
+) {
     val totalMinutes = content.jsonObjectOrNull?.get("total_minutes")
         ?.jsonPrimitiveOrNull?.longOrNull ?: 0
     val maxAppMs = apps.maxOfOrNull { it.appMs() }?.takeIf { it > 0 } ?: 1L
+    val visibleApps = remember(apps) {
+        apps.filter { (it.getStringContent("app_name") ?: it.getStringContent("package")) != null }
+    }
     LazyColumn(
         modifier = Modifier
             .toolDetailSize()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ToolDetailHeader(
+                renderer = GetScreenTimeToolUI,
+                context = toolContext,
+                title = GetScreenTimeToolUI.title(toolContext),
+                showToolName = false,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.tool_ui_screen_time_total),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = formatMinutes(totalMinutes),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                val begin = content.getStringContent("start")
-                val finish = content.getStringContent("end")
-                if (begin != null && finish != null) {
-                    Text(
-                        text = "${formatRangeTime(begin)} – ${formatRangeTime(finish)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tool_ui_screen_time_total),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = formatMinutes(totalMinutes),
+                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    val begin = content.getStringContent("start")
+                    val finish = content.getStringContent("end")
+                    if (begin != null && finish != null) {
+                        Text(
+                            text = "${formatRangeTime(begin)} – ${formatRangeTime(finish)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
+            if (visibleApps.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+            }
         }
-        items(apps) { app ->
+        itemsIndexed(visibleApps) { index, app ->
             val name = app.getStringContent("app_name")
-                ?: app.getStringContent("package") ?: return@items
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ?: app.getStringContent("package") ?: return@itemsIndexed
+            if (index > 0) {
+                Spacer(modifier = Modifier.height(2.dp))
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = cardGroupItemShape(index = index, count = visibleApps.size),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = formatMinutes(app.appMinutes()),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = formatMinutes(app.appMinutes()),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { (app.appMs().toFloat() / maxAppMs).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                LinearProgressIndicator(
-                    progress = { (app.appMs().toFloat() / maxAppMs).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
         }
     }
@@ -856,13 +1081,21 @@ private fun formatMinutes(minutes: Long): String {
 
 @Composable
 private fun SearchWebPreview(
+    toolContext: ToolUIContext,
     arguments: JsonElement,
     content: JsonElement,
 ) {
     val context = LocalContext.current
-    val items = content.jsonObject["items"]?.jsonArray ?: emptyList()
+    val rawItems = content.jsonObject["items"]?.jsonArray ?: emptyList()
+    val visibleItems = remember(rawItems) {
+        rawItems.filter {
+            it.getStringContent("url") != null &&
+                it.getStringContent("title") != null &&
+                it.getStringContent("text") != null
+        }
+    }
     val answer = content.getStringContent("answer")
-    val query = arguments.getStringContent("query") ?: ""
+    val query = arguments.getStringContent("query")?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
     val parameters = arguments.jsonObjectOrNull?.entries?.filter { it.key != "query" }.orEmpty()
     val images = content.jsonObject["images"]?.jsonArray
         ?.mapNotNull { it.jsonPrimitive.contentOrNull }
@@ -873,44 +1106,73 @@ private fun SearchWebPreview(
         modifier = Modifier
             .toolDetailSize()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Text(stringResource(R.string.chat_message_tool_search_prefix, query))
+            ToolDetailHeader(
+                renderer = SearchWebToolUI,
+                context = toolContext,
+                title = SearchWebToolUI.title(toolContext),
+                showToolName = false,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
         }
 
-        if (parameters.isNotEmpty()) {
+        if (query != null || parameters.isNotEmpty()) {
             item {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    parameters.forEach { (name, value) ->
-                        val displayValue = when (value) {
-                            is JsonArray -> value.joinToString(", ") {
-                                it.jsonPrimitiveOrNull?.contentOrNull ?: it.toString()
-                            }
-                            else -> value.jsonPrimitiveOrNull?.contentOrNull ?: value.toString()
-                        }
+                    if (query != null) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                         ) {
-                            Text(
-                                text = "$name: $displayValue",
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelSmall,
+                            ToolQueryLine(
+                                query = query,
+                                maxLines = Int.MAX_VALUE,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             )
                         }
                     }
+
+                    if (parameters.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            parameters.forEach { (name, value) ->
+                                val displayValue = when (value) {
+                                    is JsonArray -> value.joinToString(", ") {
+                                        it.jsonPrimitiveOrNull?.contentOrNull ?: it.toString()
+                                    }
+                                    else -> value.jsonPrimitiveOrNull?.contentOrNull ?: value.toString()
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ) {
+                                    Text(
+                                        text = "$name: ${redactFreeTextSecrets(displayValue)}",
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
 
         if (answer != null) {
             item {
                 Card(
+                    shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer
                     )
@@ -918,11 +1180,12 @@ private fun SearchWebPreview(
                     MarkdownBlock(
                         content = answer,
                         modifier = Modifier
-                            .padding(16.dp)
+                            .padding(14.dp)
                             .fillMaxWidth(),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
 
@@ -945,14 +1208,15 @@ private fun SearchWebPreview(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
 
-        if (items.isNotEmpty()) {
-            items(items) { item ->
-                val url = item.getStringContent("url") ?: return@items
-                val title = item.getStringContent("title") ?: return@items
-                val text = item.getStringContent("text") ?: return@items
+        if (visibleItems.isNotEmpty()) {
+            itemsIndexed(visibleItems) { index, item ->
+                val url = item.getStringContent("url") ?: return@itemsIndexed
+                val title = item.getStringContent("title") ?: return@itemsIndexed
+                val text = item.getStringContent("text") ?: return@itemsIndexed
                 val publishedDate = item.getStringContent("publishedDate")?.takeIf { it.isNotBlank() }
                 val dateLabel = remember(publishedDate) {
                     publishedDate?.let { value ->
@@ -964,25 +1228,34 @@ private fun SearchWebPreview(
                     }
                 }
 
-                Card(
+                if (index > 0) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                }
+                Surface(
                     onClick = { context.openUrl(url) },
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    )
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = cardGroupItemShape(index = index, count = visibleItems.size),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp, horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(vertical = 10.dp, horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Favicon(
                             url = url,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
-                        Column {
-                            Text(text = title, maxLines = 1)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             if (dateLabel != null) {
                                 Text(
                                     text = dateLabel,
@@ -996,13 +1269,15 @@ private fun SearchWebPreview(
                                 text = text,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
                                 text = url,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                             )
                         }
                     }
@@ -1021,42 +1296,64 @@ private fun SearchWebPreview(
 }
 
 @Composable
-private fun ScrapeWebPreview(content: JsonElement) {
+private fun ScrapeWebPreview(
+    toolContext: ToolUIContext,
+    content: JsonElement,
+) {
     val urls = content.jsonObject["urls"]?.jsonArray ?: emptyList()
 
     LazyColumn(
         modifier = Modifier
             .toolDetailSize()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Text(
-                text = stringResource(
-                    R.string.chat_message_tool_scrape_prefix,
-                    urls.joinToString(", ") { it.getStringContent("url") ?: "" }
-                )
+            ToolDetailHeader(
+                renderer = ScrapeWebToolUI,
+                context = toolContext,
+                title = ScrapeWebToolUI.title(toolContext),
+                showToolName = false,
             )
+            if (urls.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+            }
         }
 
-        items(urls) { url ->
+        itemsIndexed(urls) { index, url ->
             val urlObject = url.jsonObject
-            Column(
+            val pageUrl = (urlObject["url"]?.jsonPrimitive?.content ?: "").let(::redactFreeTextSecrets)
+            val pageContent = urlObject["content"]?.jsonPrimitive?.content ?: ""
+            if (index > 0) {
+                Spacer(modifier = Modifier.height(2.dp))
+            }
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                shape = cardGroupItemShape(index = index, count = urls.size),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
-                Text(
-                    text = urlObject["url"]?.jsonPrimitive?.content ?: "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Card {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (pageUrl.isNotBlank()) {
+                        Text(
+                            text = pageUrl,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     MarkdownBlock(
-                        content = urlObject["content"]?.jsonPrimitive?.content ?: "",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp)
+                        content = pageContent,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

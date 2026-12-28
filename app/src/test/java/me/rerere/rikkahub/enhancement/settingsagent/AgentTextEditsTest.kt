@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.enhancement.settingsagent
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.normalized
 import me.rerere.rikkahub.data.model.Assistant
@@ -121,6 +123,93 @@ class AgentTextEditsTest {
         assertEquals(JsonPrimitive("revision"), compact["revision"])
         assertFalse("inverseEdits" in compact)
         assertSame(compact, boundedSettingsResult(compact))
+    }
+
+    @Test
+    fun exactMatchTakesPriorityAndCrLfBoundariesCannotBeSplit() {
+        val source = "甲\r\n乙 | 甲\n乙"
+        val edit = applyAgentTextEdits(source, edits("甲\n乙" to "已更新"), "settings_get")
+        assertEquals("甲\r\n乙 | 已更新", edit.text)
+        assertEquals(JsonPrimitive(source.lastIndexOf('\n')), textPage(source, 0, null, "\n")["matchOffset"])
+
+        val crlfOnly = "甲\r\n乙"
+        assertEquals(JsonPrimitive("\r\n"), textPage(crlfOnly, 2, 1, null)["text"])
+        val hit = textPage(crlfOnly, 0, 2, "甲").getValue("hits").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("甲\r\n"), hit["text"])
+        val fallback = applyAgentTextEdits(crlfOnly, edits("\n乙" to "\n丙\n丁"), "settings_get")
+        assertEquals("甲\r\n丙\r\n丁", fallback.text)
+        assertEquals("\r\n乙", fallback.changes.single().old)
+        val inverse = fallback.result("settings_edit", "revision", buildJsonObject {}).getValue("inverseEdits")
+        assertEquals(crlfOnly, applyAgentTextEdits(fallback.text, inverse, "settings_get").text)
+        val offsetAtLf = Json.parseToJsonElement("""[{"oldText":"\n乙","newText":"已更新","matchOffset":2}]""")
+        val error = assertThrows(AgentTextEditFailure::class.java) {
+            applyAgentTextEdits(crlfOnly, offsetAtLf, "settings_get")
+        }.result
+        assertEquals(JsonPrimitive("OFFSET_MISMATCH"), error["errorCode"])
+        val candidate = error.getValue("candidates").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(1), candidate["matchOffset"])
+        assertEquals(JsonPrimitive("newline"), candidate["matchKind"])
+
+        val crlfPart = assertThrows(AgentTextEditFailure::class.java) {
+            applyAgentTextEdits(crlfOnly, edits("甲\r" to "新"), "settings_get")
+        }.result
+        assertEquals(JsonPrimitive("NO_MATCH"), crlfPart["errorCode"])
+    }
+
+    @Test
+    fun reportsBoundedNewlineCandidatesAndKeepsMixedLineEndingsOnUndo() {
+        val source = "甲\r\n乙\n😀丙"
+        val patch = edits("甲\n乙\r\n😀丙" to "新甲\n新乙\n新丙\n新丁")
+        val edit = applyAgentTextEdits(source, patch, "settings_get")
+        assertEquals("新甲\r\n新乙\n新丙\n新丁", edit.text)
+        val inverse = edit.result("settings_edit", "revision", buildJsonObject {}).getValue("inverseEdits")
+        assertEquals(source, applyAgentTextEdits(edit.text, inverse, "settings_get").text)
+        val repeated = ("!$source|").repeat(20)
+        val failure = assertThrows(AgentTextEditFailure::class.java) {
+            applyAgentTextEdits(repeated, patch, "settings_get")
+        }.result
+        assertEquals(JsonPrimitive("AMBIGUOUS_MATCH"), failure["errorCode"])
+        assertEquals(JsonPrimitive(true), failure["hasMoreCandidates"])
+        val candidates = failure.getValue("candidates").jsonArray.map { it.jsonObject }
+        assertEquals(listOf(1, 1 + source.length + 2, 1 + 2 * (source.length + 2), 1 + 3 * (source.length + 2)),
+            candidates.map { it.getValue("matchOffset").jsonPrimitive.int })
+        assertTrue(candidates.all { it["matchKind"] == JsonPrimitive("newline") })
+        assertFalse("新丙" in failure.toString())
+    }
+
+    @Test
+    fun skillToolRejectsWrongOffsetAndUndoesANewlineFallback() = runBlocking {
+        val root = folder.newFolder()
+        val skill = SkillMetadata("demo", "test", skillDir = root.resolve("demo").apply { mkdir() })
+        skill.skillFile.writeText("---\nname: demo\ndescription: test\n---\nHello")
+        val source = "上文🙂\r\n标题\r\n正文\r\n"
+        val file = skill.skillDir.resolve("notes.txt").apply { writeText(source) }
+        val tool = createSkillEditTool({ name -> skill.also { check(name == it.name) } }, { root })
+        val read = readAgentSkill(root, skill, file.name, buildJsonObject { put("query", "标题") })
+        val offset = read.getValue("content").jsonObject.getValue("hits").jsonArray.single().jsonObject
+            .getValue("matchOffsets").jsonArray.single()
+        assertEquals(JsonPrimitive(source.indexOf("标题")), offset)
+        suspend fun call(revision: JsonElement, changes: JsonElement): JsonObject {
+            val input = buildJsonObject {
+                put("name", skill.name)
+                put("relativePath", file.name)
+                put("revision", revision)
+                put("edits", changes)
+            }
+            return Json.parseToJsonElement((tool.execute(input).single() as UIMessagePart.Text).text).jsonObject
+        }
+        val revision = read.getValue("revision")
+        val diff = edits("标题\n正文" to "章节\n新正文")
+        val anchored = JsonArray(listOf(JsonObject(diff.single().jsonObject + ("matchOffset" to offset))))
+        val mismatch = call(revision, anchored)
+        assertEquals(JsonPrimitive("OFFSET_MISMATCH"), mismatch["errorCode"])
+        assertEquals(offset, mismatch.getValue("candidates").jsonArray.single().jsonObject["matchOffset"])
+        assertEquals(source, file.readText())
+        val result = call(revision, diff)
+        assertEquals("上文🙂\r\n章节\r\n新正文\r\n", file.readText())
+        assertEquals(JsonPrimitive("STALE_REVISION"), call(revision, diff)["errorCode"])
+        assertFalse("error" in call(result.getValue("revision"), result.getValue("inverseEdits")))
+        assertEquals(source, file.readText())
     }
 
     @Test

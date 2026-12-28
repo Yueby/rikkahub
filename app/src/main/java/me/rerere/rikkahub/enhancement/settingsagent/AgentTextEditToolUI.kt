@@ -22,9 +22,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,7 +60,10 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.isStreamingArguments
 import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
+import me.rerere.rikkahub.ui.components.message.tools.ToolContextScope
 import me.rerere.rikkahub.ui.components.message.tools.ToolDetailHeader
+import me.rerere.rikkahub.ui.components.message.tools.ToolTargetLabel
+import me.rerere.rikkahub.ui.components.message.tools.ToolTargetLine
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.ui.components.message.tools.toolDetailSize
@@ -73,11 +76,12 @@ import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.components.DotLoading
 import me.rerere.ui.components.FormItem
+import me.rerere.ui.richtext.DiffDisplayRow
+import me.rerere.ui.richtext.DiffRowKind
 import me.rerere.ui.richtext.ExpandableDiffView
 import me.rerere.ui.theme.semanticColors
 
 private const val MAX_INLINE_EDIT_HUNKS = 3
-private const val INLINE_EDIT_DIFF_MAX_LINES = 8
 private const val DEFAULT_EXPANDED_PREVIEW_HUNKS = 3
 private const val COMPACT_TARGET_MAX_CHARS = 48
 private const val COMPACT_DIFF_LINE_MAX_CHARS = 48
@@ -96,6 +100,7 @@ internal data class AgentEditHunk(
     val index: Int,
     val oldText: String,
     val newText: String,
+    val matchOffset: Int? = null,
 ) {
     val kind: EditHunkKind = when {
         oldText == newText -> EditHunkKind.NO_OP
@@ -194,6 +199,7 @@ internal fun parseAgentTextEdits(context: ToolUIContext): ParsedAgentTextEdits? 
             index = idx,
             oldText = redactFreeTextSecrets(rawOld),
             newText = redactFreeTextSecrets(rawNew),
+            matchOffset = obj["matchOffset"].agentMatchOffset(),
         )
     }
 
@@ -424,7 +430,6 @@ private fun String.cleanTargetName(): String? =
     redactFreeTextSecrets(this)
         .replace(Regex("\\s+"), " ")
         .trim()
-        .take(64)
         .takeIf { it.isNotEmpty() }
 
 internal fun isLorebookEntryContentPath(rawPath: String?): Boolean {
@@ -490,18 +495,28 @@ internal fun formatCompactSkillTarget(name: String?, relativePath: String?): Str
     return combined.substring(0, cut) + "…"
 }
 
-internal fun resolveCompactSettingsEditTarget(
+internal data class ResolvedSettingsEditTitleParts(
+    val scope: ToolContextScope?,
+    val targetLabel: String?,
+    val fieldLabel: String?,
+) {
+    fun fullTargetLabel(): String? =
+        listOfNotNull(targetLabel, fieldLabel).joinToString(" · ").ifBlank { null }
+}
+
+internal fun resolveSettingsEditTitleParts(
     rawPath: String,
     content: JsonObject?,
     settings: Settings?,
     labels: SettingsEditFieldLabels = SettingsEditFieldLabels(),
     knownFieldLabel: String? = null,
-): String? {
-    if (isSensitiveSettingsPath(rawPath)) return null
-    val segments = runCatching { parseSettingsPath(rawPath.trim()) }.getOrNull() ?: return null
-    if (segments.isEmpty()) return null
+): ResolvedSettingsEditTitleParts {
+    val empty = ResolvedSettingsEditTitleParts(scope = null, targetLabel = null, fieldLabel = null)
+    if (isSensitiveSettingsPath(rawPath)) return empty
+    val segments = runCatching { parseSettingsPath(rawPath.trim()) }.getOrNull() ?: return empty
+    if (segments.isEmpty()) return empty
 
-    val rootKey = (segments[0] as? PathSegment.Key)?.name ?: return null
+    val rootKey = (segments[0] as? PathSegment.Key)?.name ?: return empty
     return when {
         // /lorebooks[id=<bookId>]/entries[id=<entryId>]/<field>：优先条目名，缺失时退回世界书名，绝不暴露原始路径/UUID
         rootKey == "lorebooks" &&
@@ -514,10 +529,32 @@ internal fun resolveCompactSettingsEditTarget(
             val entryId = (segments[3] as PathSegment.Id).value
             val book = settings?.lorebooks?.firstOrNull { it.id.toString() == bookId }
             val entry = book?.entries?.firstOrNull { it.id.toString() == entryId }
-            cleanCompactTargetName(content.stringValue("entryName"))
+            val entryLabel = cleanCompactTargetName(content.stringValue("entryName"))
                 ?: cleanCompactTargetName(entry?.name)
-                ?: cleanCompactTargetName(content.stringValue("lorebookName"))
+            val bookLabel = cleanCompactTargetName(content.stringValue("lorebookName"))
                 ?: cleanCompactTargetName(book?.name)
+            when {
+                entryLabel != null -> ResolvedSettingsEditTitleParts(
+                    scope = ToolContextScope.LorebookEntry(
+                        bookKey = "id:$bookId",
+                        entryKey = "id:$entryId",
+                        entryName = entryLabel,
+                    ),
+                    targetLabel = entryLabel,
+                    fieldLabel = null,
+                )
+
+                bookLabel != null -> ResolvedSettingsEditTitleParts(
+                    scope = ToolContextScope.LorebookBook(
+                        bookKey = "id:$bookId",
+                        bookName = bookLabel,
+                    ),
+                    targetLabel = bookLabel,
+                    fieldLabel = null,
+                )
+
+                else -> empty
+            }
         }
 
         // /assistants[id=<assistantId>]/regexes[id=<regexId>]/<field>
@@ -531,9 +568,29 @@ internal fun resolveCompactSettingsEditTarget(
             val regexId = (segments[3] as PathSegment.Id).value
             val assistant = settings?.assistants?.firstOrNull { it.id.toString() == assistantId }
             val regex = assistant?.regexes?.firstOrNull { it.id.toString() == regexId }
-            val name = cleanCompactTargetName(regex?.name) ?: cleanCompactTargetName(assistant?.name)
+            val regexName = cleanCompactTargetName(regex?.name)
+            val assistantName = cleanCompactTargetName(assistant?.name)
             val field = labels.regexFields[(segments[4] as PathSegment.Key).name]
-            listOfNotNull(name, field).joinToString(" · ").ifBlank { null }
+            val scope = when {
+                regexName != null -> ToolContextScope.SettingsEntity(
+                    collection = "regexes",
+                    entityKey = "id:$assistantId/id:$regexId",
+                    displayName = regexName,
+                )
+
+                assistantName != null -> ToolContextScope.SettingsEntity(
+                    collection = "assistants",
+                    entityKey = "id:$assistantId",
+                    displayName = assistantName,
+                )
+
+                else -> null
+            }
+            ResolvedSettingsEditTitleParts(
+                scope = scope,
+                targetLabel = regexName ?: assistantName,
+                fieldLabel = field,
+            )
         }
 
         // /assistants[id=<assistantId>]/(systemPrompt|messageTemplate|compressPrompt)
@@ -551,9 +608,17 @@ internal fun resolveCompactSettingsEditTarget(
             }
             val assistant = settings?.assistants?.firstOrNull { it.id.toString() == assistantId }
             val assistantName = cleanCompactTargetName(assistant?.name)
-            listOfNotNull(assistantName, fieldLabel)
-                .takeIf { it.isNotEmpty() }
-                ?.joinToString(" · ")
+            ResolvedSettingsEditTitleParts(
+                scope = assistantName?.let {
+                    ToolContextScope.SettingsEntity(
+                        collection = "assistants",
+                        entityKey = "id:$assistantId",
+                        displayName = it,
+                    )
+                },
+                targetLabel = assistantName,
+                fieldLabel = fieldLabel,
+            )
         }
 
         // /modeInjections[id=<modeId>]/<field>
@@ -563,7 +628,18 @@ internal fun resolveCompactSettingsEditTarget(
             segments[2] is PathSegment.Key -> {
             val modeId = (segments[1] as PathSegment.Id).value
             val mode = settings?.modeInjections?.firstOrNull { it.id.toString() == modeId }
-            cleanCompactTargetName(mode?.name)
+            val modeName = cleanCompactTargetName(mode?.name)
+            ResolvedSettingsEditTitleParts(
+                scope = modeName?.let {
+                    ToolContextScope.SettingsEntity(
+                        collection = "modeInjections",
+                        entityKey = "id:$modeId",
+                        displayName = it,
+                    )
+                },
+                targetLabel = modeName,
+                fieldLabel = null,
+            )
         }
 
         // /quickMessages[id=<qmId>]/<field>
@@ -573,79 +649,97 @@ internal fun resolveCompactSettingsEditTarget(
             segments[2] is PathSegment.Key -> {
             val qmId = (segments[1] as PathSegment.Id).value
             val qm = settings?.quickMessages?.firstOrNull { it.id.toString() == qmId }
-            cleanCompactTargetName(qm?.title)
+            val qmTitle = cleanCompactTargetName(qm?.title)
+            ResolvedSettingsEditTitleParts(
+                scope = qmTitle?.let {
+                    ToolContextScope.SettingsEntity(
+                        collection = "quickMessages",
+                        entityKey = "id:$qmId",
+                        displayName = it,
+                    )
+                },
+                targetLabel = qmTitle,
+                fieldLabel = null,
+            )
         }
 
-        else -> cleanCompactTargetName(knownFieldLabel)
+        else -> ResolvedSettingsEditTitleParts(
+            scope = null,
+            targetLabel = null,
+            fieldLabel = cleanCompactTargetName(knownFieldLabel),
+        )
     }
 }
 
-internal fun extractFirstCompactAgentEditDiff(arguments: JsonElement): CompactDiffLines? {
-    val edits = arguments.jsonObjectOrNull?.get("edits") as? JsonArray ?: return null
-    val limit = minOf(edits.size, MAX_EXTENSION_EDITS)
-    for (i in 0 until limit) {
-        val obj = edits[i].jsonObjectOrNull ?: continue
-        val rawOld = obj.editStrictString("oldText") ?: continue
-        val rawNew = obj.editStrictString("newText") ?: continue
-        val snippet = extractCompactDiffLines(rawOld, rawNew)
-        if (snippet != null) return snippet
+internal fun resolveCompactSettingsEditTarget(
+    rawPath: String,
+    content: JsonObject?,
+    settings: Settings?,
+    labels: SettingsEditFieldLabels = SettingsEditFieldLabels(),
+    knownFieldLabel: String? = null,
+): String? = resolveSettingsEditTitleParts(
+    rawPath = rawPath,
+    content = content,
+    settings = settings,
+    labels = labels,
+    knownFieldLabel = knownFieldLabel,
+).fullTargetLabel()
+
+internal fun extractFirstCompactAgentEditDiff(arguments: JsonElement): CompactDiffLines? =
+    firstCompactAgentEditDiff(compactAgentEditTexts(arguments))
+
+private fun firstCompactAgentEditDiff(edits: List<Pair<String, String>>): CompactDiffLines? =
+    edits.firstNotNullOfOrNull { (oldText, newText) -> extractCompactDiffLines(oldText, newText) }
+
+private fun compactAgentEditTexts(arguments: JsonElement): List<Pair<String, String>> {
+    val edits = arguments.jsonObjectOrNull?.get("edits") as? JsonArray ?: return emptyList()
+    return edits.take(MAX_EXTENSION_EDITS).mapNotNull { edit ->
+        val obj = edit.jsonObjectOrNull ?: return@mapNotNull null
+        val oldText = obj.editStrictString("oldText") ?: return@mapNotNull null
+        val newText = obj.editStrictString("newText") ?: return@mapNotNull null
+        oldText to newText
     }
-    return null
+}
+
+@Composable
+internal fun rememberFirstCompactAgentEditDiff(arguments: JsonElement): CompactDiffLines? {
+    val edits = remember(arguments) { compactAgentEditTexts(arguments) }
+    val fastSync = edits.sumOf { (old, new) -> old.length.toLong() + new.length } <= SYNC_DIFF_MAX_CHARS
+    return rememberDiffCalculation(edits, fastSync, ::firstCompactAgentEditDiff)
 }
 
 /**
- * 提取聊天行紧凑对比的首处变化（最多一行旧、一行新）：
- * 先对完整候选行脱敏再定位与截断，去除共同上下文并跳过全量 diff 计算。
+ * 仅从差异文档的首个变更块取至多一行旧值和一行新值，候选行先脱敏再截取。
  */
 internal fun extractCompactDiffLines(
     rawOldText: String,
     rawNewText: String,
-): CompactDiffLines? {
-    if (rawOldText == rawNewText) return null
-    val oldLines = splitComparableLines(rawOldText)
-    val newLines = splitComparableLines(rawNewText)
+): CompactDiffLines? = extractCompactDiffLines(
+    buildExpandableTextDiff(rawOldText.ifEmpty { null }, rawNewText.ifEmpty { null }),
+)
 
-    var prefix = 0
-    while (prefix < oldLines.size && prefix < newLines.size && oldLines[prefix] == newLines[prefix]) {
-        prefix++
-    }
-    var oldEnd = oldLines.size
-    var newEnd = newLines.size
-    while (oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] == newLines[newEnd - 1]) {
-        oldEnd--
-        newEnd--
-    }
-    if (prefix == oldEnd && prefix == newEnd) return null
+internal fun extractCompactDiffLines(document: TextDiffDocument?): CompactDiffLines? {
+    val firstChange = document?.blocks?.firstOrNull { it is TextDiffBlock.Change } as? TextDiffBlock.Change
+        ?: return null
+    // 超出精确对齐预算的双侧变更块可能包含原样保留的行。
+    if (firstChange.isApproximate) return null
+    return compactChangeLines(firstChange.removed, firstChange.added)
+}
 
-    if (prefix == newEnd) {
-        val removed = firstNonBlankRedactedLine(oldLines, prefix, oldEnd) ?: return null
-        return CompactDiffLines(removedLine = truncateCompactDiffLine(removed))
+private fun compactChangeLines(removed: List<String>, added: List<String>): CompactDiffLines? {
+    if (removed.isEmpty()) {
+        return firstNonBlankRedactedLine(added)?.let { CompactDiffLines(addedLine = truncateCompactDiffLine(it)) }
+    }
+    if (added.isEmpty()) {
+        return firstNonBlankRedactedLine(removed)?.let { CompactDiffLines(removedLine = truncateCompactDiffLine(it)) }
     }
 
-    if (prefix == oldEnd) {
-        val added = firstNonBlankRedactedLine(newLines, prefix, newEnd) ?: return null
-        return CompactDiffLines(addedLine = truncateCompactDiffLine(added))
-    }
-
-    val pairCount = minOf(oldEnd - prefix, newEnd - prefix, COMPACT_DIFF_MAX_SCAN_LINES)
-    for (offset in 0 until pairCount) {
-        val redactedOld = redactFreeTextSecrets(oldLines[prefix + offset])
-        val redactedNew = redactFreeTextSecrets(newLines[prefix + offset])
+    val pairCount = minOf(removed.size, added.size, COMPACT_DIFF_MAX_SCAN_LINES)
+    for (index in 0 until pairCount) {
+        val redactedOld = redactFreeTextSecrets(removed[index])
+        val redactedNew = redactFreeTextSecrets(added[index])
         if (redactedOld == redactedNew) continue
         focusCompactDiffPair(redactedOld, redactedNew)?.let { return it }
-    }
-
-    // 扫描上限以外的配对行并不代表单侧新增或删除。
-    if (pairCount == COMPACT_DIFF_MAX_SCAN_LINES) return null
-    if (oldEnd - prefix > pairCount) {
-        firstNonBlankRedactedLine(oldLines, prefix + pairCount, oldEnd)?.let {
-            return CompactDiffLines(removedLine = truncateCompactDiffLine(it))
-        }
-    }
-    if (newEnd - prefix > pairCount) {
-        firstNonBlankRedactedLine(newLines, prefix + pairCount, newEnd)?.let {
-            return CompactDiffLines(addedLine = truncateCompactDiffLine(it))
-        }
     }
     return null
 }
@@ -671,28 +765,18 @@ internal fun extractCompactDiffFromUnifiedDiff(diff: String): CompactDiffLines? 
                 if (added.size < COMPACT_DIFF_MAX_SCAN_LINES) added += line.drop(1)
             }
 
+            line.startsWith("\\ No newline") -> Unit
+
             else -> {
                 if (inChange) break
             }
         }
     }
-    if (removed.isEmpty() && added.isEmpty()) return null
-    return extractCompactDiffLines(
-        rawOldText = removed.joinToString("\n"),
-        rawNewText = added.joinToString("\n"),
-    )
+    return compactChangeLines(removed, added)
 }
 
-private fun splitComparableLines(text: String): List<String> {
-    if (text.isEmpty()) return emptyList()
-    val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
-    val trimmedEnd = if (normalized.endsWith('\n')) normalized.dropLast(1) else normalized
-    return if (trimmedEnd.isEmpty()) emptyList() else trimmedEnd.split('\n')
-}
-
-private fun firstNonBlankRedactedLine(lines: List<String>, start: Int, end: Int): String? {
-    val limit = minOf(end, start + COMPACT_DIFF_MAX_SCAN_LINES)
-    for (i in start until limit) {
+private fun firstNonBlankRedactedLine(lines: List<String>): String? {
+    for (i in 0 until minOf(lines.size, COMPACT_DIFF_MAX_SCAN_LINES)) {
         val cleaned = redactFreeTextSecrets(lines[i]).normalizeCompactWhitespace()
         if (cleaned.isNotEmpty()) return cleaned
     }
@@ -732,6 +816,7 @@ private fun focusCompactDiffPair(redactedOld: String, redactedNew: String): Comp
 
     val oldLine = if (trimmedOld != trimmedNew) trimmedOld else redactedOld.replace('\t', ' ')
     val newLine = if (trimmedOld != trimmedNew) trimmedNew else redactedNew.replace('\t', ' ')
+    if (oldLine == newLine) return null
 
     var commonPrefix = 0
     val minLen = minOf(oldLine.length, newLine.length)
@@ -796,10 +881,24 @@ internal object SettingsEditToolUI : ToolUIRenderer {
 
     override val genericTitleRes: Int = R.string.ex_agent_edit_settings_text
 
+    override fun needsOutputForContextScope(arguments: JsonElement): Boolean {
+        val rawPath = arguments.jsonObjectOrNull?.editStrField("path")?.trim()
+        return rawPath.isNullOrEmpty() || rawPath.startsWith("/lorebooks")
+    }
+
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? {
+        val rawPath = extractSettingsEditPath(context) ?: return null
+        return resolveSettingsEditTitleParts(
+            rawPath = rawPath,
+            content = context.content?.jsonObjectOrNull,
+            settings = settings,
+        ).scope
+    }
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileEdit
 
     @Composable
-    override fun title(context: ToolUIContext): String {
+    private fun actionTitle(context: ToolUIContext): String {
         val path = extractSettingsEditPath(context) ?: return stringResource(genericTitleRes)
         val category = remember(path) { settingsTargetCategory(path) }
         return when {
@@ -810,8 +909,45 @@ internal object SettingsEditToolUI : ToolUIRenderer {
     }
 
     @Composable
+    override fun title(context: ToolUIContext): String = actionTitle(context)
+
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        actionTitle(context)
+
+    @Composable
+    private fun targetLabel(context: ToolUIContext): ToolTargetLabel? {
+        val rawPath = extractSettingsEditPath(context) ?: return null
+        if (isSensitiveSettingsPath(rawPath)) return null
+        val settings = LocalSettings.current
+        val labels = rememberSettingsEditFieldLabels()
+        val knownFieldLabel = labels.prompts[rawPath.removePrefix("/")]
+            ?: remember(rawPath) { knownSettingsReadLabel(rawPath) }?.let { stringResource(it) }
+        val parts = remember(rawPath, context.content, settings, labels, knownFieldLabel) {
+            resolveSettingsEditTitleParts(
+                rawPath = rawPath,
+                content = context.content?.jsonObjectOrNull,
+                settings = settings,
+                labels = labels,
+                knownFieldLabel = knownFieldLabel,
+            )
+        }
+        return when {
+            parts.targetLabel != null -> ToolTargetLabel(
+                primary = parts.targetLabel,
+                secondary = if (isLorebookEntryContentPath(rawPath)) {
+                    stringResource(R.string.ex_agent_path_content)
+                } else parts.fieldLabel,
+            )
+
+            parts.fieldLabel != null -> ToolTargetLabel(primary = parts.fieldLabel)
+            else -> null
+        }
+    }
+
+    @Composable
     override fun compactTitle(context: ToolUIContext): String =
-        formatCompactAgentTextEditTitle(action = title(context), context = context)
+        formatCompactAgentTextEditTitle(action = actionTitle(context), context = context)
 
     @Composable
     override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? {
@@ -821,43 +957,42 @@ internal object SettingsEditToolUI : ToolUIRenderer {
         val labels = rememberSettingsEditFieldLabels()
         val knownFieldLabel = labels.prompts[rawPath.removePrefix("/")]
             ?: remember(rawPath) { knownSettingsReadLabel(rawPath) }?.let { stringResource(it) }
-        return remember(rawPath, context.arguments, context.content, settings, labels, knownFieldLabel) {
-            val target = resolveCompactSettingsEditTarget(
+        val target = remember(rawPath, context.content, settings, labels, knownFieldLabel) {
+            resolveCompactSettingsEditTarget(
                 rawPath = rawPath,
                 content = context.content?.jsonObjectOrNull,
                 settings = settings,
                 labels = labels,
                 knownFieldLabel = knownFieldLabel,
             )
-            val diff = extractFirstCompactAgentEditDiff(context.arguments)
-            ToolCompactEditPreview(
-                target = target,
-                removedLine = diff?.removedLine,
-                addedLine = diff?.addedLine,
-            ).takeUnless { it.isEmpty }
         }
+        val diff = rememberFirstCompactAgentEditDiff(context.arguments)
+        return ToolCompactEditPreview(
+            target = target,
+            removedLine = diff?.removedLine,
+            addedLine = diff?.addedLine,
+        ).takeUnless { it.isEmpty }
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean {
         if (context.content.editErrorText() != null) return true
+        val rawPath = extractSettingsEditPath(context)
+        if (rawPath != null && isSensitiveSettingsPath(rawPath)) return false
         if (context.tool.isPending) return true
         if (isStreamingIncompleteEditArgs(context)) return false
         val args = context.arguments.jsonObjectOrNull
         val content = context.content?.jsonObjectOrNull
         return !args?.editStrField("path").isNullOrBlank() ||
             !content?.editStrField("path").isNullOrBlank() ||
-            (args?.get("edits") as? JsonArray)?.isNotEmpty() == true ||
-            !content?.editStrField("snapshotId").isNullOrBlank()
+            (args?.get("edits") as? JsonArray)?.isNotEmpty() == true
     }
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        val navController = LocalNavController.current
-        val settings = LocalSettings.current
-        val labels = rememberSettingsEditFieldLabels()
         val rawPath = extractSettingsEditPath(context)
-        val resolved = remember(rawPath, settings, labels) {
-            rawPath?.let { resolveSettingsEditTarget(it, settings, labels) }
+        if (rawPath != null && isSensitiveSettingsPath(rawPath)) {
+            context.content.editErrorText()?.let { ToolErrorBanner(it) }
+            return
         }
         val parsed = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
             parseAgentTextEdits(context)
@@ -865,23 +1000,26 @@ internal object SettingsEditToolUI : ToolUIRenderer {
         val noteText = remember(context.arguments, context.content, context.tool.isExecuted) {
             extractSettingsEditNote(context)
         }
-        val snapshotId = remember(context.content, context.tool.isExecuted) {
-            if (context.tool.isExecuted) {
-                context.content?.jsonObjectOrNull?.editStrField("snapshotId")?.takeIf { it.isNotBlank() }
-            } else {
-                null
-            }
+        val target = if (context.tool.isPending) {
+            friendlyTarget(context)?.let { ToolTargetLabel(primary = it.displayLabel) } ?: targetLabel(context)
+        } else {
+            targetLabel(context)
         }
         AgentTextEditSummary(
             context = context,
             parsed = parsed,
+            targetHeader = target?.let { label ->
+                { ToolTargetLine(target = label, maxLines = if (context.tool.isPending) Int.MAX_VALUE else 2) }
+            },
             metaHeader = {
-                SettingsEditMetaHeader(
-                    resolved = resolved,
+                AgentTextEditMetaHeader(
+                    targetChip = null,
                     parsed = parsed,
+                    inline = true,
+                    isPending = context.tool.isPending,
                 )
             },
-            extraHeader = noteText?.let { note ->
+            extraHeader = noteText?.takeIf { !context.tool.isExecuted || target == null || parsed == null }?.let { note ->
                 {
                     Text(
                         text = note,
@@ -892,32 +1030,33 @@ internal object SettingsEditToolUI : ToolUIRenderer {
                     )
                 }
             },
-            footer = snapshotId?.let { id ->
-                {
-                    SnapshotJumpChip(
-                        snapshotId = id,
-                        label = stringResource(R.string.ex_agent_snapshot),
-                        actionLabel = stringResource(R.string.ex_agent_open_restore),
-                        onClick = {
-                            navController.navigate(Screen.SettingsAgent(highlightSnapshotId = id))
-                        },
-                    )
-                }
-            },
         )
+    }
+
+    @Composable
+    private fun friendlyTarget(context: ToolUIContext): ResolvedSettingsEditTarget? {
+        val rawPath = extractSettingsEditPath(context) ?: return null
+        if (isSensitiveSettingsPath(rawPath)) return null
+        val settings = LocalSettings.current
+        val labels = rememberSettingsEditFieldLabels()
+        return remember(rawPath, settings, labels) {
+            resolveSettingsEditTarget(rawPath, settings, labels).takeIf { it.isFriendly }
+        }
     }
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
         val navController = LocalNavController.current
-        val settings = LocalSettings.current
-        val labels = rememberSettingsEditFieldLabels()
         val rawPath = extractSettingsEditPath(context)
-        val resolved = remember(rawPath, settings, labels) {
-            rawPath?.let { resolveSettingsEditTarget(it, settings, labels) }
+        val sensitive = rawPath != null && isSensitiveSettingsPath(rawPath)
+        val resolved = friendlyTarget(context)
+        val fallbackTarget = if (resolved == null && !sensitive) targetLabel(context) else null
+        val effectiveResolved = resolved ?: fallbackTarget?.let { label ->
+            val display = listOfNotNull(label.primary, label.secondary).joinToString(" · ")
+            ResolvedSettingsEditTarget(displayLabel = display, stablePath = display, isFriendly = true)
         }
-        val parsed = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
-            parseAgentTextEdits(context)
+        val parsed = remember(sensitive, context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
+            if (sensitive) null else parseAgentTextEdits(context)
         }
         val noteText = remember(context.arguments, context.content, context.tool.isExecuted) {
             extractSettingsEditNote(context)
@@ -935,7 +1074,7 @@ internal object SettingsEditToolUI : ToolUIRenderer {
             parsed = parsed,
             metaHeader = {
                 SettingsEditMetaHeader(
-                    resolved = resolved,
+                    resolved = effectiveResolved,
                     parsed = parsed,
                 )
             },
@@ -970,14 +1109,20 @@ internal object SkillEditToolUI : ToolUIRenderer {
 
     override val genericTitleRes: Int = R.string.ex_agent_edit_skill_text
 
+    override fun needsOutputForContextScope(arguments: JsonElement): Boolean =
+        arguments.jsonObjectOrNull?.editStrField("name").isNullOrBlank()
+
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? =
+        resolveAgentSkillContextScope(context)
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileEdit
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val baseTitle = stringResource(R.string.ex_agent_edit_skill_text)
-        val fileTarget = extractSkillEditFileTarget(context) ?: return baseTitle
-        return "$baseTitle · $fileTarget"
-    }
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
+
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        title(context)
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String = formatCompactAgentTextEditTitle(
@@ -986,16 +1131,15 @@ internal object SkillEditToolUI : ToolUIRenderer {
     )
 
     @Composable
-    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
-        remember(context.arguments, context.content) {
-            val target = compactSkillTarget(context)
-            val diff = extractFirstCompactAgentEditDiff(context.arguments)
-            ToolCompactEditPreview(
-                target = target,
-                removedLine = diff?.removedLine,
-                addedLine = diff?.addedLine,
-            ).takeUnless { it.isEmpty }
-        }
+    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? {
+        val target = remember(context.arguments, context.content) { compactSkillTarget(context) }
+        val diff = rememberFirstCompactAgentEditDiff(context.arguments)
+        return ToolCompactEditPreview(
+            target = target,
+            removedLine = diff?.removedLine,
+            addedLine = diff?.addedLine,
+        ).takeUnless { it.isEmpty }
+    }
 
     override fun hasSummary(context: ToolUIContext): Boolean {
         if (context.content.editErrorText() != null) return true
@@ -1010,9 +1154,7 @@ internal object SkillEditToolUI : ToolUIRenderer {
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        val fileTarget = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
-            extractSkillEditFileTarget(context)
-        }
+        val target = remember(context.arguments, context.content) { compactSkillTarget(context) }
         val parsed = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
             parseAgentTextEdits(context)
         }
@@ -1020,10 +1162,17 @@ internal object SkillEditToolUI : ToolUIRenderer {
         AgentTextEditSummary(
             context = context,
             parsed = parsed,
+            targetHeader = target?.let { label ->
+                { ToolTargetLine(target = ToolTargetLabel(primary = label)) }
+            },
             metaHeader = {
                 AgentTextEditMetaHeader(
-                    targetChip = fileTarget,
+                    targetChip = if (context.tool.isPending) {
+                        extractSkillEditFileTarget(context)?.takeUnless { it == target }
+                    } else null,
                     parsed = parsed,
+                    inline = true,
+                    isPending = context.tool.isPending,
                 )
             },
         )
@@ -1031,8 +1180,9 @@ internal object SkillEditToolUI : ToolUIRenderer {
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        val target = remember(context.arguments, context.content) { compactSkillTarget(context) }
         val fileTarget = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
-            extractSkillEditFileTarget(context)
+            extractSkillEditFileTarget(context) ?: target
         }
         val parsed = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
             parseAgentTextEdits(context)
@@ -1094,41 +1244,56 @@ private fun SettingsEditMetaHeader(
     parsed: ParsedAgentTextEdits?,
 ) {
     val editCount = parsed?.editCount ?: parsed?.edits?.size ?: 0
-    val hasItems = resolved != null || editCount > 0 || parsed?.revision != null || parsed?.resultLength != null
-    if (!hasItems) return
+    val hasExpandAllBar = (parsed?.edits?.size ?: 0) > DEFAULT_EXPANDED_PREVIEW_HUNKS
+    val showCount = !hasExpandAllBar && editCount > 1
+    val resultLength = parsed?.resultLength
+    if (resolved == null && !showCount && resultLength == null) return
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (resolved != null) {
-                if (resolved.isFriendly) {
-                    StatusPill(
-                        text = resolved.displayLabel,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
+        if (resolved != null) {
+            if (resolved.isFriendly) {
+                val label = if (" · " in resolved.displayLabel) {
+                    ToolTargetLabel(
+                        primary = resolved.displayLabel.substringBeforeLast(" · "),
+                        secondary = resolved.displayLabel.substringAfterLast(" · "),
                     )
                 } else {
-                    MonospaceChip(text = resolved.stablePath)
+                    ToolTargetLabel(primary = resolved.displayLabel)
                 }
-            }
-            if (editCount > 0) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_edit_hunk_count, editCount),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ToolTargetLine(
+                    target = label,
+                    maxLines = Int.MAX_VALUE,
                 )
+            } else {
+                MonospaceChip(text = resolved.stablePath)
             }
-            parsed?.resultLength?.let { length ->
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_character_count, length),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            parsed?.revision?.let { rev ->
-                MonospaceChip(text = "rev ${shortEditRevision(rev)}")
+        }
+        if (showCount || resultLength != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (showCount) {
+                    Text(
+                        text = stringResource(R.string.ex_agent_edit_hunk_count, editCount),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (showCount && resultLength != null) {
+                    Text(
+                        text = "·",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                resultLength?.let { length ->
+                    Text(
+                        text = stringResource(R.string.ex_agent_character_count, length),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -1141,32 +1306,49 @@ private fun SettingsEditMetaHeader(
 internal fun AgentTextEditMetaHeader(
     targetChip: String?,
     parsed: ParsedAgentTextEdits?,
+    inline: Boolean = false,
+    isPending: Boolean = false,
 ) {
     val editCount = parsed?.editCount ?: parsed?.edits?.size ?: 0
-    val hasItems = targetChip != null || editCount > 0 || parsed?.revision != null || parsed?.resultLength != null
-    if (!hasItems) return
+    val hasExpandAllBar = !inline && (parsed?.edits?.size ?: 0) > DEFAULT_EXPANDED_PREVIEW_HUNKS
+    val showCount = when {
+        inline && isPending -> editCount > MAX_INLINE_EDIT_HUNKS
+        inline -> false
+        else -> !hasExpandAllBar && editCount > 1
+    }
+    val resultLength = if (inline) null else parsed?.resultLength
+    if (targetChip == null && !showCount && resultLength == null) return
 
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         targetChip?.let { MonospaceChip(text = it) }
-        if (editCount > 0) {
-            StatusPill(
+        if (showCount) {
+            Text(
                 text = stringResource(R.string.ex_agent_edit_hunk_count, editCount),
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = if (inline && isPending) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
-        parsed?.resultLength?.let { length ->
-            StatusPill(
+        if (showCount && resultLength != null) {
+            Text(
+                text = "·",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        resultLength?.let { length ->
+            Text(
                 text = stringResource(R.string.ex_agent_character_count, length),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        parsed?.revision?.let { rev ->
-            MonospaceChip(text = "rev ${shortEditRevision(rev)}")
         }
     }
 }
@@ -1176,16 +1358,22 @@ internal fun AgentTextEditSummary(
     context: ToolUIContext,
     parsed: ParsedAgentTextEdits?,
     metaHeader: @Composable () -> Unit,
+    targetHeader: (@Composable () -> Unit)? = null,
     extraHeader: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
+    errorText: String? = context.content.editErrorText(),
 ) {
-    val error = context.content.editErrorText()
+    val error = errorText
     if (error != null) {
-        ToolErrorBanner(redactFreeTextSecrets(error))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            targetHeader?.invoke()
+            ToolErrorBanner(error)
+        }
         return
     }
     if (parsed == null) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            targetHeader?.invoke()
             extraHeader?.invoke()
             Text(
                 text = stringResource(R.string.ex_agent_edit_preview_unavailable),
@@ -1200,17 +1388,26 @@ internal fun AgentTextEditSummary(
     val visibleEdits = remember(parsed.edits) {
         parsed.edits.take(MAX_INLINE_EDIT_HUNKS)
     }
-    val overflowCount = (parsed.edits.size - visibleEdits.size).coerceAtLeast(0)
+    val overflowCount = (maxOf(parsed.edits.size, parsed.editCount ?: 0) - visibleEdits.size).coerceAtLeast(0)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        targetHeader?.invoke()
         metaHeader()
         extraHeader?.invoke()
 
-        visibleEdits.fastForEach { hunk ->
-            InlineEditHunkCard(
-                hunk = hunk,
-                showIndex = parsed.edits.size > 1,
-            )
+        if (visibleEdits.size > 1) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                visibleEdits.fastForEachIndexed { position, hunk ->
+                    InlineEditHunkCard(
+                        hunk = hunk,
+                        shape = cardGroupItemShape(index = position, count = visibleEdits.size),
+                    )
+                }
+            }
+        } else {
+            visibleEdits.fastForEach { hunk ->
+                InlineEditHunkCard(hunk = hunk)
+            }
         }
 
         if (overflowCount > 0) {
@@ -1219,6 +1416,18 @@ internal fun AgentTextEditSummary(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
+            if (context.tool.isPending) {
+                val positions = parsed.edits.drop(visibleEdits.size).mapNotNull { hunk ->
+                    hunk.matchOffset?.let { "第 ${hunk.index + 1} 处原文位置 $it" }
+                }
+                if (positions.isNotEmpty()) {
+                    Text(
+                        text = positions.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         footer?.invoke()
@@ -1233,11 +1442,14 @@ internal fun AgentTextEditPreview(
     metaHeader: @Composable () -> Unit,
     extraHeader: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
+    errorText: String? = context.content.editErrorText(),
 ) {
-    val error = context.content.editErrorText()
-    val editCount = parsed?.edits?.size ?: 0
-    var expandedIndices by remember(context.tool.toolCallId, editCount) {
-        mutableStateOf((0 until minOf(editCount, DEFAULT_EXPANDED_PREVIEW_HUNKS)).toSet())
+    val error = errorText
+    val expandableIndices = remember(parsed?.edits) {
+        parsed?.edits.orEmpty().filter { it.kind != EditHunkKind.NO_OP }.map { it.index }
+    }
+    var expandedIndices by remember(context.tool.toolCallId, expandableIndices) {
+        mutableStateOf(expandableIndices.take(DEFAULT_EXPANDED_PREVIEW_HUNKS).toSet())
     }
     var showRawDetails by remember(context.tool.toolCallId) { mutableStateOf(false) }
 
@@ -1251,7 +1463,7 @@ internal fun AgentTextEditPreview(
         ToolDetailHeader(renderer, context)
 
         if (error != null) {
-            ToolErrorBanner(redactFreeTextSecrets(error))
+            ToolErrorBanner(error)
         }
 
         if (parsed != null) {
@@ -1260,7 +1472,7 @@ internal fun AgentTextEditPreview(
 
             if (parsed.edits.isNotEmpty()) {
                 if (parsed.edits.size > DEFAULT_EXPANDED_PREVIEW_HUNKS) {
-                    val allExpanded = expandedIndices.size == parsed.edits.size
+                    val allExpanded = expandableIndices.isNotEmpty() && expandableIndices.all { it in expandedIndices }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1273,25 +1485,27 @@ internal fun AgentTextEditPreview(
                             ),
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        TextButton(
-                            onClick = {
-                                expandedIndices = if (allExpanded) {
-                                    emptySet()
-                                } else {
-                                    (0 until parsed.edits.size).toSet()
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (allExpanded) {
-                                        R.string.ex_agent_edit_collapse_all
+                        if (expandableIndices.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    expandedIndices = if (allExpanded) {
+                                        emptySet()
                                     } else {
-                                        R.string.ex_agent_edit_expand_all
-                                    },
-                                ),
-                            )
+                                        expandableIndices.toSet()
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (allExpanded) {
+                                            R.string.ex_agent_edit_collapse_all
+                                        } else {
+                                            R.string.ex_agent_edit_expand_all
+                                        },
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -1355,66 +1569,115 @@ private sealed interface EditHunkDiffState {
     data class Ready(val document: TextDiffDocument?) : EditHunkDiffState
 }
 
+@Composable
+internal fun <Input, Result> rememberDiffCalculation(
+    input: Input,
+    fastSync: Boolean,
+    calculate: (Input) -> Result,
+): Result? {
+    if (fastSync) return remember(input) { calculate(input) }
+    val result = remember(input) { mutableStateOf<Result?>(null) }
+    LaunchedEffect(input) {
+        result.value = withContext(Dispatchers.Default) { calculate(input) }
+    }
+    return result.value
+}
+
 internal fun buildEditHunkDiff(hunk: AgentEditHunk): TextDiffDocument? =
     buildExpandableTextDiff(
         before = hunk.oldText.ifEmpty { null },
         after = hunk.newText.ifEmpty { null },
     )
 
+// 聊天只展示第一处实际差异，详情仍用完整文档。不要把截取后的摘要再当作 unified diff 解析。
+@Composable
+internal fun InlineDiffPreview(preview: CompactDiffLines) {
+    val rows = remember(preview) {
+        buildList {
+            preview.removedLine?.let { add(DiffDisplayRow.Line(DiffRowKind.REMOVED, it)) }
+            preview.addedLine?.let { add(DiffDisplayRow.Line(DiffRowKind.ADDED, it)) }
+        }
+    }
+    ExpandableDiffView(rows = rows, onExpandContext = {}, modifier = Modifier.fillMaxWidth())
+}
+
+internal fun hasHiddenCompactDiff(
+    document: TextDiffDocument,
+    preview: CompactDiffLines?,
+): Boolean {
+    if (document.hasApproximateChanges) return false
+    val shownRemoved = if (preview?.removedLine != null) 1 else 0
+    val shownAdded = if (preview?.addedLine != null) 1 else 0
+    return document.deletions > shownRemoved || document.additions > shownAdded
+}
+
 @Composable
 private fun InlineEditHunkCard(
     hunk: AgentEditHunk,
-    showIndex: Boolean,
+    shape: Shape = RoundedCornerShape(12.dp),
 ) {
-    val doc = remember(hunk) { buildEditHunkDiff(hunk) }
-    var expandedIds by remember(hunk) { mutableStateOf(emptySet<Int>()) }
-    val allRows = remember(doc, expandedIds) {
-        doc?.toDisplayRows(expandedIds, contextLines = 2).orEmpty()
+    val diff = rememberDiffCalculation(hunk, isFastSyncDiff(hunk.oldText, hunk.newText)) {
+        val document = buildEditHunkDiff(it)
+        document to extractCompactDiffLines(document)
     }
-    val visibleRows = remember(allRows, expandedIds) {
-        if (expandedIds.isEmpty()) allRows.take(INLINE_EDIT_DIFF_MAX_LINES) else allRows
-    }
-    val truncated = (allRows.size - visibleRows.size).coerceAtLeast(0)
+    val document = diff?.first
+    val preview = diff?.second
+    val showDeleteBadge = hunk.kind == EditHunkKind.DELETE
+    val showNoOp = diff != null && (hunk.kind == EditHunkKind.NO_OP || document == null)
+    val showExactStats = document != null && !showNoOp && hasHiddenCompactDiff(document, preview)
+    val showApproxLines = document != null && document.hasApproximateChanges
+    val showLoading = diff == null
+    val hasHeader = showLoading || showDeleteBadge || showNoOp || showExactStats || showApproxLines
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (showIndex) {
-                DiffIndexChip(index = hunk.index)
+        hunk.matchOffset?.let { EditHunkPosition(it) }
+        if (hasHeader) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (showDeleteBadge) {
+                    EditHunkKindBadge(kind = EditHunkKind.DELETE)
+                } else if (showNoOp) {
+                    EditHunkKindBadge(kind = EditHunkKind.NO_OP)
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                when {
+                    showLoading -> DotLoading(size = 8.dp)
+                    showExactStats && document != null -> DiffStatsRow(
+                        additions = document.additions,
+                        deletions = document.deletions,
+                    )
+
+                    showApproxLines -> Text(
+                        text = stringResource(
+                            R.string.ex_agent_edit_hunk_lines,
+                            hunk.oldLineCount,
+                            hunk.newLineCount,
+                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
             }
-
-            EditHunkKindBadge(kind = hunk.kind)
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            DiffStatsRow(
-                additions = doc?.additions ?: 0,
-                deletions = doc?.deletions ?: 0,
-                showZeroAdditions = hunk.kind != EditHunkKind.DELETE,
-            )
         }
 
-        if (visibleRows.isNotEmpty()) {
-            ExpandableDiffView(
-                rows = visibleRows,
-                onExpandContext = { id -> expandedIds = expandedIds + id },
-                modifier = Modifier.fillMaxWidth(),
-                softWrap = true,
-                footerText = if (truncated > 0) "… +$truncated lines" else null,
-            )
-        } else {
+        if (preview != null) {
+            InlineDiffPreview(preview)
+        } else if (diff != null && !showNoOp) {
             Text(
-                text = stringResource(R.string.ex_agent_edit_no_visual_diff),
+                text = stringResource(R.string.ex_agent_edit_preview_unavailable),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -1424,7 +1687,7 @@ private fun InlineEditHunkCard(
 }
 
 @Composable
-private fun PreviewEditHunkCard(
+internal fun PreviewEditHunkCard(
     toolCallId: String,
     hunk: AgentEditHunk,
     showIndex: Boolean,
@@ -1432,27 +1695,49 @@ private fun PreviewEditHunkCard(
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    // 折叠态不触发 diff 计算；短文本同步计算，大段局部修改放到后台线程，复用批量补丁的可展开差异视图。
-    val fastSync = remember(hunk) {
-        hunk.oldText == hunk.newText ||
-            hunk.newText.isEmpty() ||
-            isFastSyncDiff(hunk.oldText, hunk.newText)
-    }
-    val diffState: EditHunkDiffState? = if (!expanded) {
-        null
-    } else if (fastSync) {
-        EditHunkDiffState.Ready(remember(hunk) { buildEditHunkDiff(hunk) })
-    } else {
-        val asyncState by produceState<EditHunkDiffState>(
-            initialValue = EditHunkDiffState.Loading,
-            hunk,
+    if (hunk.kind == EditHunkKind.NO_OP) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
-            val computed = withContext(Dispatchers.Default) {
-                buildEditHunkDiff(hunk)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (showIndex) {
+                    DiffIndexChip(index = hunk.index)
+                }
+                hunk.matchOffset?.let { EditHunkPosition(it) }
+                if (hunk.previewAnchor.isNotEmpty()) {
+                    Text(
+                        text = hunk.previewAnchor,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+                EditHunkKindBadge(kind = EditHunkKind.NO_OP)
             }
-            value = EditHunkDiffState.Ready(computed)
         }
-        asyncState
+        return
+    }
+
+    // 折叠态不触发 diff 计算；短文本同步计算，大段局部修改放到后台线程，复用批量补丁的可展开差异视图。
+    val diffState = if (expanded) {
+        rememberDiffCalculation(hunk, isFastSyncDiff(hunk.oldText, hunk.newText)) {
+            EditHunkDiffState.Ready(buildEditHunkDiff(it))
+        } ?: EditHunkDiffState.Loading
+    } else {
+        null
     }
 
     var expandedContextIds by remember(toolCallId, hunk) {
@@ -1479,8 +1764,11 @@ private fun PreviewEditHunkCard(
                     DiffIndexChip(index = hunk.index)
                 }
 
-                EditHunkKindBadge(kind = hunk.kind)
+                if (hunk.kind == EditHunkKind.DELETE) {
+                    EditHunkKindBadge(kind = EditHunkKind.DELETE)
+                }
 
+                hunk.matchOffset?.let { EditHunkPosition(it) }
                 if (!expanded && hunk.previewAnchor.isNotEmpty()) {
                     Text(
                         text = hunk.previewAnchor,
@@ -1494,13 +1782,12 @@ private fun PreviewEditHunkCard(
                     Spacer(modifier = Modifier.weight(1f))
                 }
 
-                if (readyDoc != null) {
+                if (readyDoc != null && !readyDoc.hasApproximateChanges) {
                     DiffStatsRow(
                         additions = readyDoc.additions,
                         deletions = readyDoc.deletions,
-                        showZeroAdditions = hunk.kind != EditHunkKind.DELETE,
                     )
-                } else {
+                } else if (diffState !is EditHunkDiffState.Ready || readyDoc != null) {
                     Text(
                         text = stringResource(
                             R.string.ex_agent_edit_hunk_lines,
@@ -1596,17 +1883,13 @@ private fun EditHunkKindBadge(kind: EditHunkKind) {
             colors.error.foreground,
         )
 
-        EditHunkKind.REPLACE -> Triple(
-            R.string.ex_agent_edit_op_replace,
-            colors.warning.container,
-            colors.warning.foreground,
-        )
-
         EditHunkKind.NO_OP -> Triple(
             R.string.ex_agent_edit_no_visual_diff,
             MaterialTheme.colorScheme.surfaceContainerHighest,
             MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        EditHunkKind.REPLACE -> return
     }
     Surface(
         shape = CircleShape,
@@ -1622,6 +1905,7 @@ private fun EditHunkKindBadge(kind: EditHunkKind) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CollapsibleRawCallDetails(
     context: ToolUIContext,
@@ -1664,6 +1948,10 @@ internal fun CollapsibleRawCallDetails(
 
             // 仅在展开后按需脱敏并格式化原始 JSON，避免折叠时产生不必要开销。
             if (expanded) {
+                val rawRevision = remember(context.content, context.arguments) {
+                    context.content?.jsonObjectOrNull?.editPrimitiveText("revision")?.takeIf { it.isNotBlank() }
+                        ?: context.arguments.jsonObjectOrNull?.editPrimitiveText("revision")?.takeIf { it.isNotBlank() }
+                }
                 val redactedArgsText = remember(context.tool.toolName, context.arguments) {
                     JsonInstantPretty.encodeToString(
                         redactToolArguments(context.tool.toolName, context.arguments),
@@ -1675,6 +1963,20 @@ internal fun CollapsibleRawCallDetails(
                         .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (context.tool.toolName.isNotBlank() || rawRevision != null) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (context.tool.toolName.isNotBlank()) {
+                                MonospaceChip(text = context.tool.toolName)
+                            }
+                            rawRevision?.let { rev ->
+                                MonospaceChip(text = "rev ${shortEditRevision(redactFreeTextSecrets(rev))}")
+                            }
+                        }
+                    }
+
                     FormItem(
                         label = { Text(stringResource(R.string.ex_agent_redacted_arguments)) },
                     ) {
@@ -1720,5 +2022,38 @@ internal fun JsonElement?.editStrField(key: String): String? =
 internal fun JsonObject.editPrimitiveText(key: String): String? =
     get(key)?.jsonPrimitiveOrNull?.contentOrNull
 
-internal fun JsonElement?.editErrorText(): String? =
-    editStrField("error")?.takeIf { it.isNotBlank() }
+@Composable
+private fun EditHunkPosition(offset: Int) {
+    Text(
+        text = "原文位置 $offset",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+    )
+}
+
+private val legacyEditMatchError = Regex("""^(No match for|Ambiguous) edits\[(\d{1,9})]""")
+
+internal fun JsonElement?.editErrorText(): String? {
+    if (editStrField("code") == STALE_TOOL_APPROVAL_CODE) {
+        return STALE_TOOL_APPROVAL_MESSAGE
+    }
+    val error = editStrField("error")?.takeIf { it.isNotBlank() } ?: return null
+    val legacyMatch = legacyEditMatchError.find(error)
+    val index = this?.jsonObjectOrNull?.get("editIndex").agentMatchOffset()
+        ?: legacyMatch?.groupValues?.get(2)?.toIntOrNull()
+    val edit = index?.let { "第 ${it.toLong() + 1} 处" } ?: "该处"
+    val code = editStrField("errorCode") ?: when (legacyMatch?.groupValues?.get(1)) {
+        "No match for" -> AgentTextEditErrorCode.NO_MATCH.name
+        "Ambiguous" -> AgentTextEditErrorCode.AMBIGUOUS_MATCH.name
+        else -> null
+    }
+    return when (code) {
+        AgentTextEditErrorCode.NO_MATCH.name -> "${edit}未找到匹配的原文，本次未修改"
+        AgentTextEditErrorCode.AMBIGUOUS_MATCH.name -> "${edit}匹配到多段原文，本次未修改"
+        AgentTextEditErrorCode.OFFSET_MISMATCH.name -> "${edit}指定位置与原文不符，本次未修改"
+        AgentTextEditErrorCode.INVALID_MATCH_OFFSET.name -> "${edit}指定位置无效，本次未修改"
+        AgentTextEditErrorCode.STALE_REVISION.name -> "原文已更新，请重新读取，本次未修改"
+        else -> redactFreeTextSecrets(error)
+    }
+}

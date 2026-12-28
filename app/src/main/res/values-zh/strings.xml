@@ -2678,7 +2678,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_agent_edit_preview_unavailable">无法预览修改，请核对原始参数。</string>
   <string name="ex_agent_edit_settings_text">修改设置文本</string>
   <string name="ex_agent_edit_skill_text">修改技能文件</string>
-  <string name="ex_agent_read_group">%1$s · 读取 %2$d 次</string>
+  <string name="ex_agent_read_group">%1$s（%2$d 次）</string>
   <string name="ex_agent_match_count">已显示 %1$d 处匹配</string>
   <string name="ex_reliability_tool_declaration_stats">%1$d 个工具 · %2$d 字节 · 约 %3$d 个 Token · 重复描述 %4$d 条</string>
   <string name="sheet_discard_title">要放弃未保存的修改吗？</string>
@@ -2761,4 +2761,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="workspace_sandbox_public_access_desc">AI 可以给出沙箱内网页的链接。知道链接的人都能打开，沙箱暂停后链接失效</string>
   <string name="workspace_sandbox_locked">如需更换服务商、模板、暂停方式或公网访问，请先在详情页重置沙箱</string>
   <string name="workspace_rootfs_architecture_mismatch">该 Linux 镜像适用于 %1$s，请选择与本设备匹配的 %2$s 镜像。</string>
+  <string name="ex_agent_path_secondary_keywords">辅助关键词</string>
+  <string name="ex_agent_path_selective_logic">关键词匹配逻辑</string>
+  <string name="tool_status_argument_progress">正在生成参数</string>
 </resources>

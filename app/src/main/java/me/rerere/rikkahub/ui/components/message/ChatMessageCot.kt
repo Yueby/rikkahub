@@ -31,7 +31,6 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.ai.mcp.toolDisplayName
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.transformers.quotedText
@@ -159,8 +158,7 @@ fun ThinkingStepsSummary(
                     )
 
                     tool.isExecuting -> {
-                        val mcpTitle = rememberMcpServer(tool.toolName, assistant)?.toolDisplayName(tool.toolName)
-                        val toolTitle = mcpTitle ?: if (tool.toolName == ASK_USER_TOOL_NAME) {
+                        val toolTitle = if (tool.toolName == ASK_USER_TOOL_NAME) {
                             ToolUIRegistry.genericTitle(tool.toolName)
                         } else {
                             val arguments = remember(tool.toolCallId, tool.input) { tool.inputAsJson() }
@@ -185,7 +183,7 @@ fun ThinkingStepsSummary(
             }
 
             is ThinkingStep.ServerToolStep -> SummaryText(
-                text = stringResource(R.string.chat_message_tool_call_generic, step.tool.toolName),
+                text = serverToolActionTitle(step.tool),
                 loading = true,
             )
 
@@ -406,16 +404,13 @@ internal fun isGroupableSafeSettingsRead(tool: UIMessagePart.Tool): Boolean {
 
 /**
  * 按思考链展示样式生成展示节点：
- * - [ChainOfThoughtStyle.CARD]：每次工具调用独立成行，不合并连续安全只读分组。
- * - [ChainOfThoughtStyle.TEXT]：保持连续成功安全只读分组与折叠摘要行为。
+ * 卡片样式与文本样式统一合并连续且成功完成的同一安全设置只读工具；
+ * 卡片样式默认展开分组展示分段子项，文本样式默认折叠并保留原有折叠交互。
  */
 internal fun groupThinkingDisplayItems(
     steps: List<ThinkingStep>,
     style: ChainOfThoughtStyle,
-): List<ThinkingDisplayItem> = when (style) {
-    ChainOfThoughtStyle.CARD -> steps.map { ThinkingDisplayItem.Single(it) }
-    ChainOfThoughtStyle.TEXT -> groupThinkingDisplayItems(steps)
-}
+): List<ThinkingDisplayItem> = groupThinkingDisplayItems(steps)
 
 /**
  * 将连续且成功完成的同一安全设置只读工具合并为单个可展开展示分组；

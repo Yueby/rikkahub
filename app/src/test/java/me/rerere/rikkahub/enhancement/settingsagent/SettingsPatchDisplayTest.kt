@@ -11,7 +11,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.normalized
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection.ModeInjection
+import me.rerere.rikkahub.data.model.PromptInjection.RegexInjection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -39,6 +41,31 @@ class SettingsPatchDisplayTest {
         settingsPatchTargetTitle(path, source, compact) { it.toString() }
 
     @Test
+    fun lorebookEntryDepthPatchKeepsTheNamedTargetAndNumericComparison() {
+        val entry = RegexInjection(name = "山谷气候", injectDepth = 4)
+        val book = Lorebook(name = "地理", entries = listOf(entry))
+        val source = settings.copy(lorebooks = listOf(book)).normalized()
+        val path = "/lorebooks/[id=${book.id}]/entries/[id=${entry.id}]/injectDepth"
+        val expectedTitle = "${entry.name} · ${R.string.prompt_page_inject_depth}"
+        assertEquals(expectedTitle, title(path, source, compact = true))
+        assertEquals(expectedTitle, title(path, source, compact = false))
+
+        val patch = SettingsPathEngine.applyPatch(
+            source,
+            listOf(SettingsPatchOperation("replace", path, JsonPrimitive(2))),
+            allowSensitiveWrites = false,
+        )
+        val diff = patch.diff.single()
+        assertEquals(2, patch.settings.lorebooks.single().entries.single().injectDepth)
+        assertEquals("4", diff.beforeSummary)
+        assertEquals("2", diff.afterSummary)
+        assertEquals(
+            PatchComparison("4", "2"),
+            compactPatchComparison(path, diff.beforeSummary, diff.afterSummary) { display(path, it, source) },
+        )
+    }
+
+    @Test
     fun listTargetsUseRecordedPositionsAndOnlySchemaFields() {
         val mode = ModeInjection(name = "current-name")
         val source = settings.copy(modeInjections = listOf(mode))
@@ -54,8 +81,11 @@ class SettingsPatchDisplayTest {
             val nested = title("/lorebooks/0/entries/1/content", source, compact)
             assertTrue(nested, "#1" in nested && "#2" in nested)
             for (path in listOf(
-                "/providers[id=private]/baseUrl", "/private/token", "/assistants/0/customBodies/0/value/private/987",
-                "/providers/0/customHeaders/private", "/providers/0/private/987",
+                "/providers[id=private]/baseUrl",
+                "/private/token",
+                "/assistants/0/customBodies/0/value/private/987",
+                "/providers/0/customHeaders/private",
+                "/providers/0/private/987",
             )) {
                 val label = title(path, source, compact)
                 assertFalse(label, "private" in label || "#988" in label)
@@ -76,7 +106,11 @@ class SettingsPatchDisplayTest {
         for (value in listOf("sk-abcdefg", "ghp_abcdefg", "https://example.org", "Bearer secret", "../private")) {
             assertEquals("__REDACTED__", display(path, quoted(value)))
         }
-        for (other in listOf("/assistants/0/customHeaders/0/value", "/private/enabledExtensionIds/-", "$path/private")) {
+        for (other in listOf(
+            "/assistants/0/customHeaders/0/value",
+            "/private/enabledExtensionIds/-",
+            "$path/private"
+        )) {
             assertEquals("__REDACTED__", display(other, quoted("status-hud")))
         }
         for (binding in listOf("lorebookIds", "modeInjectionIds", "quickMessageIds")) {
@@ -93,10 +127,12 @@ class SettingsPatchDisplayTest {
         val source = settings.copy(modeInjections = listOf(first, second)).normalized()
         val path = "/modeInjections/0/priority"
         val patch = SettingsPathEngine.applyPatch(
-            source, listOf(
+            source,
+            listOf(
                 SettingsPatchOperation("remove", "/modeInjections/0"),
                 SettingsPatchOperation("replace", path, JsonPrimitive(10)),
-            ), allowSensitiveWrites = false,
+            ),
+            allowSensitiveWrites = false,
         )
         assertEquals(second.copy(priority = 10), patch.settings.modeInjections.single())
         assertFalse(patch.diff.last().hasSummaries)
@@ -116,10 +152,12 @@ class SettingsPatchDisplayTest {
         val source = settings.copy(modeInjections = modes).normalized()
         val path = "/modeInjections/2/priority"
         val patch = SettingsPathEngine.applyPatch(
-            source, listOf(
+            source,
+            listOf(
                 SettingsPatchOperation("replace", "/modeInjections/1/id", JsonPrimitive(modes.first().id.toString())),
                 SettingsPatchOperation("replace", path, JsonPrimitive(10)),
-            ), allowSensitiveWrites = false,
+            ),
+            allowSensitiveWrites = false,
         )
         assertEquals(listOf(modes[0], modes[2].copy(priority = 10), modes[3]), patch.settings.modeInjections)
         assertFalse(patch.diff.last().hasSummaries)
@@ -133,7 +171,8 @@ class SettingsPatchDisplayTest {
     @Test
     fun shiftsIncludeLaterInsertionsNestedListsAndMixedSelectorsButKeepStableComparisons() {
         fun keeps(path: String, op: String, other: String) = listOf(
-            SettingDiffItem(path, "replace", "10", "20"), SettingDiffItem(other, op, "", ""),
+            SettingDiffItem(path, "replace", "10", "20"),
+            SettingDiffItem(other, op, "", ""),
         ).withoutShiftedComparisons().first().hasSummaries
         val path = "/modeInjections/1/priority"
         assertFalse(keeps(path, "add", "/modeInjections/0"))
@@ -166,7 +205,9 @@ class SettingsPatchDisplayTest {
         assertTrue(recovered.all { !it.unchanged && !it.hasSummaries })
         assertFalse("123456" in recovered.toString())
         for (json in listOf(
-            """{"truncated":true}""", """{"snapshotId":"x"}""", """{"truncated":false,"snapshotId":"x"}""",
+            """{"truncated":true}""",
+            """{"snapshotId":"x"}""",
+            """{"truncated":false,"snapshotId":"x"}""",
             """{"truncated":true,"snapshotId":"x","error":"failed"}""",
             """{"truncated":true,"snapshotId":"x","diff":[]}""",
             """{"truncated":"true","snapshotId":"x"}""",
@@ -269,14 +310,20 @@ class SettingsPatchDisplayTest {
         val prefix = "这是一个很长的相同开头，天气 · 晴 → "
         val before = prefix + "小雨"
         val after = prefix + "大雪"
-        assertEquals(PatchComparison("…" + before.takeLast(14), "…" + after.takeLast(14)), compare(path, quoted(before), quoted(after)))
+        assertEquals(
+            PatchComparison("…" + before.takeLast(14), "…" + after.takeLast(14)),
+            compare(path, quoted(before), quoted(after))
+        )
         val longPrefix = "保留上下文".repeat(20)
         val change = compare(path, quoted(longPrefix + "小雨"), quoted(longPrefix + "大雪"))!!
         assertTrue(change.before.endsWith("小雨"))
         assertTrue(change.after.endsWith("大雪"))
         assertTrue(change.before.length <= 16 && change.after.length <= 16)
         assertEquals(PatchComparison("10", "20"), compare("/modeInjections/0/priority", "10", "20"))
-        assertEquals(PatchComparison("Old Model", "current-model"), compare(modelPath, quoted(past.id), quoted(current.id)))
+        assertEquals(
+            PatchComparison("Old Model", "current-model"),
+            compare(modelPath, quoted(past.id), quoted(current.id))
+        )
         for (incomplete in listOf("", "(missing)", "Array (3 items)", quoted("sk-abcdefg"), quoted("x".repeat(158)))) {
             assertEquals(null, compare(path, incomplete, quoted("next")))
         }

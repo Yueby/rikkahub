@@ -26,6 +26,25 @@ import kotlin.uuid.Uuid
 
 class AgentTextEditToolUITest {
     @Test
+    fun explainsCurrentAndLegacyMatchErrorsInChinese() {
+        val failures = mapOf(
+            """{"error":"No match for edits[0]. Use extension_get with query and copy exact text."}""" to
+                "第 1 处未找到匹配的原文，本次未修改",
+            """{"error":"Ambiguous edits[1] at 103370 and 110461. Include surrounding text from extension_get."}""" to
+                "第 2 处匹配到多段原文，本次未修改",
+            """{"error":"Technical message","errorCode":"OFFSET_MISMATCH","editIndex":1}""" to
+                "第 2 处指定位置与原文不符，本次未修改",
+            """{"error":"Technical message","errorCode":"INVALID_MATCH_OFFSET","editIndex":0}""" to
+                "第 1 处指定位置无效，本次未修改",
+            """{"error":"Technical message","errorCode":"STALE_REVISION"}""" to
+                "原文已更新，请重新读取，本次未修改",
+        )
+        for ((output, message) in failures) {
+            assertEquals(message, Json.parseToJsonElement(output).editErrorText())
+        }
+    }
+
+    @Test
     fun editCategoriesAndTargetsStaySeparate() {
         val mode = PromptInjection.ModeInjection(name = "写作")
         val quick = QuickMessage(title = "续写")
@@ -75,7 +94,13 @@ class AgentTextEditToolUITest {
 
     @Test
     fun prefixedCredentialsStayOutOfSearchLabelsAndDeletionResults() {
-        for (key in listOf("DB_PASSWORD", "GITHUB_TOKEN", "OPENAI_API_KEY", "MY_APP_CLIENT_SECRET", "stage-access-key")) {
+        for (key in listOf(
+            "DB_PASSWORD",
+            "GITHUB_TOKEN",
+            "OPENAI_API_KEY",
+            "MY_APP_CLIENT_SECRET",
+            "stage-access-key"
+        )) {
             val input = "$key=demo123"
             assertEquals("$key=[REDACTED]", redactFreeTextSecrets(input))
             assertEquals(JsonPrimitive("$key=[REDACTED]"), deletionResult(input)["name"])
@@ -383,6 +408,58 @@ class AgentTextEditToolUITest {
     }
 
     @Test
+    fun `compact diff only describes the first actual change block`() {
+        val oldText = "A\nB"
+        val newText = "X\nA\nB\nY"
+        val document = buildEditHunkDiff(AgentEditHunk(0, oldText, newText))
+        assertEquals(2, document?.additions)
+        assertEquals(0, document?.deletions)
+        assertEquals(CompactDiffLines(addedLine = "X"), extractCompactDiffLines(document))
+        assertEquals(CompactDiffLines(addedLine = "X"), extractCompactDiffLines(oldText, newText))
+        assertEquals(CompactDiffLines(removedLine = "X"), extractCompactDiffLines(newText, oldText))
+
+        assertNull(extractCompactDiffLines("A\nB", "\nA\nB\nY"))
+        assertNull(
+            extractCompactDiffLines(
+                "Bearer old_secret_value_123456\nA\nB",
+                "Bearer new_secret_value_654321\nA\nB\nY",
+            ),
+        )
+    }
+
+    @Test
+    fun `compact diff omits a coarse block that may contain unchanged lines`() {
+        val oldText = (1..350).joinToString("\n") { "line $it" }
+        val newText = "X\n$oldText\nY"
+        assertNull(extractCompactDiffLines(oldText, newText))
+    }
+
+    @Test
+    fun `unified compact diff respects context and no newline markers`() {
+        val diff = listOf(
+            "--- a/file",
+            "+++ b/file",
+            "@@ -1,2 +1,4 @@",
+            "+X",
+            " A",
+            " B",
+            "+Y",
+        ).joinToString("\n")
+        assertEquals(CompactDiffLines(addedLine = "X"), extractCompactDiffFromUnifiedDiff(diff))
+
+        val noNewline = listOf(
+            "@@ -1 +1 @@",
+            "-old",
+            "\\ No newline at end of file",
+            "+new",
+        ).joinToString("\n")
+        assertEquals(
+            CompactDiffLines(removedLine = "old", addedLine = "new"),
+            extractCompactDiffFromUnifiedDiff(noNewline),
+        )
+    }
+
+    @Test
     fun `extractCompactDiffLines handles replace, pure add or delete, long focus, and redacts before truncating`() {
         val simple = extractCompactDiffLines("ctx\n山中深秋\ntail", "ctx\n山中初冬\ntail")
         assertEquals(CompactDiffLines(removedLine = "山中深秋", addedLine = "山中初冬"), simple)
@@ -504,7 +581,9 @@ class AgentTextEditToolUITest {
         assertEquals(
             "山谷气候",
             resolveCompactLorebookUpsertTarget(
-                arguments = Json.parseToJsonElement("""{"lorebook_id":"$bookId","entry_id":"$entryId"}""") as JsonObject,
+                arguments = Json.parseToJsonElement(
+                    """{"lorebook_id":"$bookId","entry_id":"$entryId"}"""
+                ) as JsonObject,
                 content = null,
                 settings = settings,
             ),

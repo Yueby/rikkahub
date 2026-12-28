@@ -11,6 +11,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -73,7 +76,7 @@ class ServerToolStepTest {
         }
     }
 
-    private fun title() = rule.activity.getString(R.string.chat_message_tool_call_generic, tool.toolName)
+    private fun title() = rule.activity.getString(R.string.chat_message_tool_call_title)
 
     private fun assertDetails(input: String, output: String) {
         val copies = rule.onAllNodesWithContentDescription(rule.activity.getString(R.string.code_block_copy))
@@ -90,12 +93,16 @@ class ServerToolStepTest {
         val queries = JsonArray(listOf(JsonPrimitive("松林"), JsonPrimitive("private")))
         tool = tool.copy(toolName = "google_search", input = JsonObject(mapOf("queries" to queries)))
         show()
-        rule.onNodeWithText("$search · 松林").assertIsDisplayed().assertHasClickAction()
+        rule.onNodeWithText(search).assertIsDisplayed().assertHasClickAction()
+        rule.onNodeWithText("松林", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("private", substring = true, useUnmergedTree = true).assertDoesNotExist()
         tool = tool.copy(toolName = "web_search", input = JsonObject(mapOf("query" to JsonPrimitive("雨声"))))
-        rule.onNodeWithText("$search · 雨声").assertIsDisplayed()
+        rule.onNodeWithText(search, useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("雨声", useUnmergedTree = true).assertIsDisplayed()
         tool = tool.copy(input = JsonObject(mapOf("query" to JsonPrimitive("DB_PASSWORD=demo123"))))
         rule.onNodeWithText("demo123", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        rule.onNodeWithText("$search · DB_PASSWORD=", substring = true).assertIsDisplayed()
+        rule.onNodeWithText(search, useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("DB_PASSWORD=[REDACTED]", useUnmergedTree = true).assertIsDisplayed()
         tool = tool.copy(toolName = "code_interpreter", input = JsonObject(mapOf("query" to JsonPrimitive("private"))))
         rule.onNodeWithText(rule.activity.getString(R.string.tool_ui_code_execution)).assertIsDisplayed()
         rule.onNodeWithText("private", substring = true, useUnmergedTree = true).assertDoesNotExist()
@@ -107,19 +114,29 @@ class ServerToolStepTest {
         val output = "first line\n  second line"
         tool = tool.copy(toolName = "remote_search_".repeat(30), input = input, output = JsonPrimitive(output))
         show()
-        val layouts = mutableListOf<TextLayoutResult>()
-        rule.onNodeWithText(title(), useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertEquals(1, layouts.single().lineCount)
+        rule.onNodeWithText(title(), useUnmergedTree = true).assertIsDisplayed()
+        val nameLayouts = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText(tool.toolName, useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(nameLayouts) }
+        val nameLayout = nameLayouts.single()
+        assertEquals(2, nameLayout.layoutInput.maxLines)
+        assertEquals(2, nameLayout.lineCount)
+        check(nameLayout.isLineEllipsized(1))
         rule.onNodeWithContentDescription(rule.activity.getString(R.string.media_creation_status_succeeded))
             .assertDoesNotExist()
         rule.onNodeWithTag(EDITOR_SHEET_CONTAINER_TAG).assertDoesNotExist()
+        rule.onNodeWithText(JsonInstantPretty.encodeToString(input), useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText(output, useUnmergedTree = true).assertDoesNotExist()
         rule.onNodeWithText(title()).assertHasClickAction().performClick()
         rule.onNodeWithTag(EDITOR_SHEET_CONTAINER_TAG).assertIsDisplayed()
+        val inSheet = hasAnyAncestor(hasTestTag(EDITOR_SHEET_CONTAINER_TAG))
+        rule.onNode(hasText(title()) and inSheet, useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasText(tool.toolName) and inSheet, useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText(rule.activity.getString(R.string.chat_message_usage_input)).assertIsDisplayed()
         rule.onNodeWithText(rule.activity.getString(R.string.chat_message_tool_call_result)).performScrollTo()
             .assertIsDisplayed()
         assertDetails(JsonInstantPretty.encodeToString(input), output)
+        rule.onNodeWithText("hidden metadata", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

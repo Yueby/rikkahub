@@ -6,6 +6,7 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
+import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.components.message.tools.formatToolInputCharCount
@@ -274,20 +275,17 @@ class ToolProgressUiTest {
             safeRead("5", SettingsAgentToolNames.SETTINGS_GET),
             safeRead("6", SettingsAgentToolNames.SETTINGS_GET),
         )
-        val grouped = groupThinkingDisplayItems(steps)
-        assertEquals(3, grouped.size)
-        val firstGroup = grouped[0] as ThinkingDisplayItem.SafeReadGroup
-        assertEquals(SettingsAgentToolNames.EXTENSION_GET, firstGroup.toolName)
-        assertEquals(3, firstGroup.tools.size)
-        assertEquals(3, firstGroup.actualStepCount)
-
-        val middleSingle = grouped[1] as ThinkingDisplayItem.Single
-        assertEquals("4", (middleSingle.step as ThinkingStep.ToolStep).tool.toolCallId)
-
-        val lastGroup = grouped[2] as ThinkingDisplayItem.SafeReadGroup
-        assertEquals(SettingsAgentToolNames.SETTINGS_GET, lastGroup.toolName)
-        assertEquals(2, lastGroup.tools.size)
-        assertEquals(steps.size, grouped.sumOf { it.actualStepCount })
+        val expected = listOf(
+            ThinkingDisplayItem.SafeReadGroup(SettingsAgentToolNames.EXTENSION_GET, steps.take(3).map { it.tool }),
+            ThinkingDisplayItem.Single(steps[3]),
+            ThinkingDisplayItem.SafeReadGroup(SettingsAgentToolNames.SETTINGS_GET, steps.takeLast(2).map { it.tool }),
+        )
+        for (style in ChainOfThoughtStyle.entries) {
+            val grouped = groupThinkingDisplayItems(steps, style)
+            assertEquals(style.name, expected, grouped)
+            assertEquals(listOf(3, 1, 2), grouped.map { it.actualStepCount })
+            assertEquals(steps.size, grouped.sumOf { it.actualStepCount })
+        }
     }
 
     @Test
@@ -340,8 +338,8 @@ class ToolProgressUiTest {
         val writeStep = ThinkingStep.ToolStep(
             UIMessagePart.Tool(
                 toolCallId = "edit",
-                toolName = SettingsAgentToolNames.SETTINGS_EDIT,
-                input = """{"path":"/titlePrompt"}""",
+                toolName = SettingsAgentToolNames.SETTINGS_PATCH,
+                input = """{"operations":[{"op":"replace","path":"/titlePrompt","value":"new"}]}""",
                 approvalState = ToolApprovalState.Pending,
             )
         )
@@ -354,21 +352,69 @@ class ToolProgressUiTest {
             )
         )
         val workspaceRead2 = workspaceRead1.copy(tool = workspaceRead1.tool.copy(toolCallId = "ws2"))
+        val pendingRead = okRead("pending").let {
+            it.copy(tool = it.tool.copy(output = emptyList(), approvalState = ToolApprovalState.Pending))
+        }
+        val deniedRead = okRead("denied").let {
+            it.copy(tool = it.tool.copy(approvalState = ToolApprovalState.Denied("declined")))
+        }
+        val secondWrite = writeStep.copy(tool = writeStep.tool.copy(toolCallId = "second-edit"))
+        val completedWrite = writeStep.copy(tool = writeStep.tool.copy(
+            toolCallId = "completed-edit", output = listOf(UIMessagePart.Text("{}")), approvalState = ToolApprovalState.Approved,
+        ))
+        val secondCompletedWrite = completedWrite.copy(tool = completedWrite.tool.copy(toolCallId = "completed-edit-2"))
 
         val steps = listOf(
             okRead("a"),
             failedRead,
             okRead("b"),
             unparsableRead,
+            pendingRead,
+            deniedRead,
             streamingRead,
             executingRead,
             writeStep,
+            secondWrite,
+            completedWrite,
+            secondCompletedWrite,
             workspaceRead1,
             workspaceRead2,
         )
-        val grouped = groupThinkingDisplayItems(steps)
-        assertEquals(steps.size, grouped.size)
-        assertEquals(steps.size, grouped.sumOf { it.actualStepCount })
+        val expected = steps.map { ThinkingDisplayItem.Single(it) }
+        for (style in ChainOfThoughtStyle.entries) {
+            val grouped = groupThinkingDisplayItems(steps, style)
+            assertEquals(style.name, expected, grouped)
+            assertEquals(steps.size, grouped.sumOf { it.actualStepCount })
+        }
         assertEquals(executingRead, selectActiveThinkingStep(steps, loading = true))
+    }
+
+    @Test
+    fun `reasoning and server tools break runs of otherwise identical successful reads`() {
+        val read = UIMessagePart.Tool(
+            toolCallId = "read",
+            toolName = SettingsAgentToolNames.SETTINGS_GET,
+            input = """{"path":"/titlePrompt"}""",
+            output = listOf(UIMessagePart.Text("""{"path":"/titlePrompt","value":"hello"}""")),
+        )
+        val reasoning = ThinkingStep.ReasoningStep(UIMessagePart.Reasoning(reasoning = "Review settings"))
+        val server = ThinkingStep.ServerToolStep(
+            UIMessagePart.ServerTool("server", "web_search", status = ServerToolStatus.COMPLETED)
+        )
+        val groups = List(3) { run ->
+            List(2) { index -> read.copy(toolCallId = "$run-$index") }
+        }
+        val steps = groups[0].map(ThinkingStep::ToolStep) + reasoning +
+            groups[1].map(ThinkingStep::ToolStep) + server + groups[2].map(ThinkingStep::ToolStep)
+        val expected = listOf(
+            ThinkingDisplayItem.SafeReadGroup(read.toolName, groups[0]),
+            ThinkingDisplayItem.Single(reasoning),
+            ThinkingDisplayItem.SafeReadGroup(read.toolName, groups[1]),
+            ThinkingDisplayItem.Single(server),
+            ThinkingDisplayItem.SafeReadGroup(read.toolName, groups[2]),
+        )
+        for (style in ChainOfThoughtStyle.entries) {
+            assertEquals(style.name, expected, groupThinkingDisplayItems(steps, style))
+        }
     }
 }
