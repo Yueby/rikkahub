@@ -140,6 +140,10 @@ class MessageNodeReferenceScanTest {
 
         override suspend fun deleteById(nodeId: String) = Unit
 
+        override suspend fun deleteByIds(nodeIds: List<String>) = Unit
+
+        override suspend fun updateNodePosition(nodeId: String, nodeIndex: Int, selectIndex: Int) = Unit
+
         override suspend fun countAll(): Int = rows.size
     }
 }

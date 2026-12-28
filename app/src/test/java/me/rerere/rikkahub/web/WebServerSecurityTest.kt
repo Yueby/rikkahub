@@ -150,7 +150,7 @@ class WebServerSecurityTest {
             val port = findFreePort()
             val server = startWebServer(port = port, host = "127.0.0.1") {
                 configureWebApi(
-                    context = allocateInstance<ContextWrapper>(),
+                    context = createStubContext(),
                     chatService = createStubChatService(),
                     conversationRepo = createStubConversationRepo(),
                     folderRepo = createStubFolderRepo(),
@@ -251,7 +251,7 @@ class WebServerSecurityTest {
         val port = findFreePort()
         val server = startWebServer(port = port, host = "0.0.0.0") {
             configureWebApi(
-                context = allocateInstance<ContextWrapper>(),
+                context = createStubContext(),
                 chatService = createStubChatService(),
                 conversationRepo = createStubConversationRepo(),
                 folderRepo = createStubFolderRepo(),
@@ -492,6 +492,17 @@ class WebServerSecurityTest {
         ) { _, _, _ -> null } as ConversationDAO
         return FolderRepository(folderDao, conversationDao)
     }
+
+    private class StubContextWrapper : ContextWrapper(null) {
+        lateinit var stubFilesDir: File
+
+        override fun getFilesDir(): File = stubFilesDir
+    }
+
+    private fun createStubContext(): ContextWrapper =
+        allocateInstance<StubContextWrapper>().apply {
+            stubFilesDir = temp.root
+        }
 
     @Suppress("UNCHECKED_CAST")
     private inline fun <reified T> allocateInstance(): T {
