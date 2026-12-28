@@ -376,7 +376,7 @@ export function CodeBlockLanguageSelectorItem(props: CodeBlockLanguageSelectorIt
   return <SelectItem {...props} />;
 }
 
-export function CodeBlock({
+export const CodeBlock = React.memo(function CodeBlock({
   className,
   code,
   language,
@@ -416,4 +416,6 @@ export function CodeBlock({
       </CodeBlockContainer>
     </CodeBlockContext.Provider>
   );
-}
+});
+
+CodeBlock.displayName = "CodeBlock";
