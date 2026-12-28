@@ -120,6 +120,7 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
+import me.rerere.rikkahub.ui.pages.chat.LocalChatRecompositionObserver
 import me.rerere.rikkahub.ui.theme.LocalChatBubbleColors
 import me.rerere.rikkahub.ui.theme.effectiveBubbleContainerColor
 import me.rerere.rikkahub.ui.theme.readableBubbleContentColor
@@ -231,6 +232,7 @@ fun ChatMessage(
     messageDepth: Int = 0,
     onQuoteText: ((String) -> Unit)? = null,
 ) {
+    LocalChatRecompositionObserver.current?.invoke("ChatMessage:${node.id}")
     val message = node.messages[node.selectIndex]
     // 文件选择器属于消息节点，切换回复分支时仍需接收原来的保存结果。
     val saveWorkspaceFile = if (node.messages.any { branch ->
@@ -674,13 +676,16 @@ private fun MessagePartsBlock(
                                             )
                                         }
                                         if (part.text.isNotBlank()) {
-                                            MarkdownBlock(
-                                                content = part.text.replaceRegexes(
+                                            val regexedText = remember(part.text, assistant?.regexes, messageDepth) {
+                                                part.text.replaceRegexes(
                                                     assistant = assistant,
                                                     scope = AssistantAffectScope.USER,
                                                     visual = true,
                                                     messageDepth = messageDepth,
-                                                ),
+                                                )
+                                            }
+                                            MarkdownBlock(
+                                                content = regexedText,
                                                 onClickCitation = handleClickCitation,
                                                 cardMessageKey = cardKey,
                                                 cardRenderConfig = renderConfig,
@@ -692,12 +697,14 @@ private fun MessagePartsBlock(
                                     }
                                 }
                             } else {
-                                val regexedText = part.text.replaceRegexes(
-                                    assistant = assistant,
-                                    scope = AssistantAffectScope.ASSISTANT,
-                                    visual = true,
-                                    messageDepth = messageDepth,
-                                )
+                                val regexedText = remember(part.text, assistant?.regexes, messageDepth) {
+                                    part.text.replaceRegexes(
+                                        assistant = assistant,
+                                        scope = AssistantAffectScope.ASSISTANT,
+                                        visual = true,
+                                        messageDepth = messageDepth,
+                                    )
+                                }
                                 val extensionIds = assistant?.enabledExtensionIds.orEmpty()
                                 val extensionsEnabled = role == MessageRole.ASSISTANT && extensionIds.isNotEmpty()
                                 val renderResult = if (extensionsEnabled) {

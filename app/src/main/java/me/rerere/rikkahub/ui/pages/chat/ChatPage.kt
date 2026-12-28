@@ -246,7 +246,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                 drawerContent = {
                     ChatDrawerContent(
                         navController = navController,
-                        current = conversation,
+                        currentConversationId = id,
                         vm = vm,
                         settings = setting
                     )
@@ -280,7 +280,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                 drawerContent = {
                     ChatDrawerContent(
                         navController = navController,
-                        current = conversation,
+                        currentConversationId = id,
                         vm = vm,
                         settings = setting
                     )
@@ -485,6 +485,13 @@ private fun ChatPageContent(
         previewMode = false
     }
 
+    val hasMessages = remember(conversation.messageNodes) {
+        conversation.messageNodes.isNotEmpty()
+    }
+    val branchCount = remember(conversation.messageNodes) {
+        conversation.messageNodes.count { it.messages.size > 1 }
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier.fillMaxSize()
@@ -496,7 +503,9 @@ private fun ChatPageContent(
                     settings = setting,
                     assistant = assistant,
                     chatModel = currentChatModel,
-                    conversation = conversation,
+                    conversationTitle = conversation.title,
+                    hasMessages = hasMessages,
+                    branchCount = branchCount,
                     bigScreen = bigScreen,
                     drawerState = drawerState,
                     onBack = if (imMode && !bigScreen) navController::popBackStack else null,
@@ -516,7 +525,7 @@ private fun ChatPageContent(
                     onExport = {
                         // 跟消息上的分享一样进入多选，默认全选，用户可以再挑
                         previewMode = false
-                        selectionState.start(conversation.messageNodes.map { it.id })
+                        selectionState.start(vm.conversation.value.messageNodes.map { it.id })
                     },
                     onShowPromptDebug = if (setting.enhancementSetting.enablePromptCacheDiagnostics) {
                         { showPromptDebugSheet = true }
@@ -869,11 +878,13 @@ private fun ChatFilesPickerSheet(
 }
 
 @Composable
-private fun TopBar(
+internal fun TopBar(
     settings: Settings,
     assistant: Assistant,
     chatModel: Model?,
-    conversation: Conversation,
+    conversationTitle: String,
+    hasMessages: Boolean,
+    branchCount: Int,
     drawerState: DrawerState,
     bigScreen: Boolean,
     onBack: (() -> Unit)?,
@@ -888,6 +899,7 @@ private fun TopBar(
     onDelete: () -> Unit,
     onUpdateTitle: (String) -> Unit
 ) {
+    LocalChatRecompositionObserver.current?.invoke("TopBar")
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val titleState = useEditState<String> {
@@ -929,8 +941,8 @@ private fun TopBar(
             val editTitleWarning = stringResource(R.string.chat_page_edit_title_warning)
             Surface(
                 onClick = {
-                    if (conversation.messageNodes.isNotEmpty()) {
-                        titleState.open(conversation.title)
+                    if (hasMessages) {
+                        titleState.open(conversationTitle)
                     } else {
                         toaster.show(editTitleWarning, type = ToastType.Warning)
                     }
@@ -940,7 +952,7 @@ private fun TopBar(
                 Column {
                     val provider = chatModel?.findProvider(providers = settings.providers, checkOverwrite = false)
                     Text(
-                        text = conversation.title.ifBlank { stringResource(R.string.chat_page_new_chat) },
+                        text = conversationTitle.ifBlank { stringResource(R.string.chat_page_new_chat) },
                         maxLines = 1,
                         style = MaterialTheme.typography.bodyMedium,
                         overflow = TextOverflow.Ellipsis,
@@ -974,12 +986,12 @@ private fun TopBar(
                     Icon(HugeIcons.MessageAdd01, stringResource(R.string.chat_page_new_conversation))
                 }
                 ChatPageMenu(
-                    enabled = conversation.messageNodes.isNotEmpty(),
+                    enabled = hasMessages,
                     onShowOverview = onShowOverview,
                     onSelectMessages = onSelectMessages,
                     onExport = onExport,
                     onShowPromptDebug = onShowPromptDebug,
-                    branchCount = conversation.messageNodes.count { it.messages.size > 1 },
+                    branchCount = branchCount,
                     onShowBranchTree = onShowBranchTree,
                     onDelete = onDelete,
                 )
