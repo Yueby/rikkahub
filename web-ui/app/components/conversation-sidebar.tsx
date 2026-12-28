@@ -27,7 +27,9 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { InfiniteScrollArea } from "~/components/extended/infinite-scroll-area";
+import { useLiveAnnouncer } from "~/components/live-announcer";
 import { useHorizontalWheelScroll } from "~/hooks/use-horizontal-wheel-scroll";
+import { Alert } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -786,6 +788,7 @@ export const ConversationSidebar = React.memo(
     onMoveToFolder,
   }: ConversationSidebarProps) => {
     const { t, i18n } = useTranslation();
+    const { announce } = useLiveAnnouncer();
     const { theme, setTheme, colorTheme, setColorTheme, customThemeCss, setCustomThemeCss } =
       useTheme();
 
@@ -795,6 +798,24 @@ export const ConversationSidebar = React.memo(
     const [switchingAssistantId, setSwitchingAssistantId] = React.useState<string | null>(null);
     const [switchError, setSwitchError] = React.useState<string | null>(null);
     const [showBackToTop, setShowBackToTop] = React.useState(false);
+    const prevSidebarStatusRef = React.useRef<"idle" | "loading" | "empty">("idle");
+
+    React.useEffect(() => {
+      const nextStatus: "idle" | "loading" | "empty" = loading
+        ? "loading"
+        : !error && conversations.length === 0
+          ? "empty"
+          : "idle";
+
+      if (nextStatus !== prevSidebarStatusRef.current) {
+        prevSidebarStatusRef.current = nextStatus;
+        if (nextStatus === "loading") {
+          announce(t("conversation_sidebar.loading"), "polite");
+        } else if (nextStatus === "empty") {
+          announce(t("conversation_sidebar.no_conversations"), "polite");
+        }
+      }
+    }, [announce, conversations.length, error, loading, t]);
 
     const currentTheme = theme;
     const currentThemeOption =
@@ -954,7 +975,13 @@ export const ConversationSidebar = React.memo(
                 )}
                 {error && (
                   <SidebarMenuItem>
-                    <div className="px-2 py-2 text-xs text-destructive">{error}</div>
+                    <Alert
+                      variant="destructive"
+                      size="compact"
+                      className="border-0 bg-transparent px-2 py-2 text-xs text-destructive"
+                    >
+                      {error}
+                    </Alert>
                   </SidebarMenuItem>
                 )}
                 {!loading && !error && conversations.length === 0 && (
@@ -1079,9 +1106,9 @@ export const ConversationSidebar = React.memo(
                 )}
 
                 {switchError && (
-                  <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  <Alert variant="destructive" size="compact">
                     {switchError}
-                  </div>
+                  </Alert>
                 )}
 
                 <ScrollArea className="h-[380px]">

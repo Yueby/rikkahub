@@ -20,6 +20,8 @@ import {
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 
+import { PickerErrorAlert } from "./picker-error-alert";
+
 export interface ModelListProps {
   disabled?: boolean;
   className?: string;
@@ -369,11 +371,7 @@ export function ModelList({
             />
           </div>
 
-          {error ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
-              {error}
-            </div>
-          ) : null}
+          <PickerErrorAlert error={error} className="px-2.5 py-1.5 text-[11px]" />
 
           <div>
             {sections.length === 0 && favoriteModels.length === 0 ? (

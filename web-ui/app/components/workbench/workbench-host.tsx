@@ -72,13 +72,13 @@ function CodePreviewPanel({ panel }: { panel: WorkbenchPanel }) {
         box-sizing: border-box;
         padding: 16px;
         display: flex;
-        justify-content: center;
+        flex-direction: column;
+        align-items: center;
       }
       #diagram {
         width: 100%;
       }
       #error {
-        display: none;
         width: 100%;
         white-space: pre-wrap;
         color: #b91c1c;
@@ -88,12 +88,23 @@ function CodePreviewPanel({ panel }: { panel: WorkbenchPanel }) {
         padding: 12px;
         font-size: 12px;
       }
+      #error:empty {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
     </style>
   </head>
   <body>
     <div id="container">
       <div id="diagram"></div>
-      <pre id="error"></pre>
+      <pre id="error" role="alert" aria-live="assertive" aria-atomic="true"></pre>
     </div>
     <script type="module">
       import mermaid from "https://esm.sh/mermaid@11";
@@ -115,7 +126,6 @@ function CodePreviewPanel({ panel }: { panel: WorkbenchPanel }) {
         }
       } catch (error) {
         if (errorEl) {
-          errorEl.style.display = "block";
           errorEl.textContent = error instanceof Error ? error.message : String(error);
         }
       }

@@ -30,7 +30,11 @@ function InfiniteScrollArea({
   const { t } = useTranslation();
   const containerRef = React.useRef<HTMLDivElement>(null);
   const defaultLoader = (
-    <div className="px-2 py-2 text-center text-xs text-muted-foreground">
+    <div
+      role="status"
+      aria-live="polite"
+      className="px-2 py-2 text-center text-xs text-muted-foreground"
+    >
       {t("infinite_scroll.load_more")}
     </div>
   );

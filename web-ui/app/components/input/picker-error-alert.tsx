@@ -1,8 +1,16 @@
-export function PickerErrorAlert({ error }: { error: string | null }) {
+import { Alert } from "~/components/ui/alert";
+
+export function PickerErrorAlert({
+  error,
+  className,
+}: {
+  error: string | null;
+  className?: string;
+}) {
   if (!error) return null;
   return (
-    <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+    <Alert variant="destructive" size="compact" className={className}>
       {error}
-    </div>
+    </Alert>
   );
 }

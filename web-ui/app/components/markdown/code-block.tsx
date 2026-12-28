@@ -4,6 +4,7 @@ import type { ComponentProps, HTMLAttributes } from "react";
 import { Check, Copy, Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { useLiveAnnouncer } from "~/components/live-announcer";
 import { getCodePreviewLanguage } from "~/components/workbench/code-preview-language";
 import { Button } from "~/components/ui/button";
 import {
@@ -199,15 +200,14 @@ export function CodeBlockCopyButton({
   const [isCopied, setIsCopied] = React.useState(false);
   const timeoutRef = React.useRef<number>(0);
   const { code } = React.useContext(CodeBlockContext);
+  const { announce } = useLiveAnnouncer();
 
   const copyToClipboard = React.useCallback(async () => {
-    if (isCopied) {
-      return;
-    }
-
     try {
       await copyTextToClipboard(code);
+      window.clearTimeout(timeoutRef.current);
       setIsCopied(true);
+      announce(t("code_block.copied"), "polite");
       onCopy?.();
       timeoutRef.current = window.setTimeout(() => {
         setIsCopied(false);
@@ -215,7 +215,7 @@ export function CodeBlockCopyButton({
     } catch (error) {
       onError?.(error as Error);
     }
-  }, [code, isCopied, onCopy, onError, timeout]);
+  }, [announce, code, onCopy, onError, t, timeout]);
 
   React.useEffect(
     () => () => {
@@ -226,7 +226,7 @@ export function CodeBlockCopyButton({
 
   return (
     <Button
-      aria-label={t("code_block.copy_code")}
+      aria-label={isCopied ? t("code_block.copied") : t("code_block.copy_code")}
       className={cn("code-block-copy h-6 px-1.5", className)}
       onClick={copyToClipboard}
       size="xs"
@@ -237,12 +237,12 @@ export function CodeBlockCopyButton({
       {children ??
         (isCopied ? (
           <>
-            <Check className="size-3" />
+            <Check className="size-3" aria-hidden="true" />
             <span>{t("code_block.copied")}</span>
           </>
         ) : (
           <>
-            <Copy className="size-3" />
+            <Copy className="size-3" aria-hidden="true" />
             <span>{t("code_block.copy")}</span>
           </>
         ))}

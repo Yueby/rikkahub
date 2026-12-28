@@ -18,8 +18,12 @@ export function VideoPart({ url }: VideoPartProps) {
 
   if (error) {
     return (
-      <div className="flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-        <VideoOff className="h-4 w-4" />
+      <div
+        role="alert"
+        aria-atomic="true"
+        className="flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+      >
+        <VideoOff className="h-4 w-4" aria-hidden="true" />
         <span>{t("media_part.video_load_failed", { url: videoUrl })}</span>
       </div>
     );
