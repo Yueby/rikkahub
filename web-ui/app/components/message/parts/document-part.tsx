@@ -1,4 +1,5 @@
 import { File, FileText } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { resolveFileUrl } from "~/lib/files";
 
@@ -10,18 +11,21 @@ interface DocumentPartProps {
 
 function getDocumentIcon(mime: string) {
   if (mime === "application/pdf") {
-    return <FileText className="h-4 w-4" />;
+    return <FileText aria-hidden="true" className="h-4 w-4" />;
   }
   if (mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-    return <FileText className="h-4 w-4" />;
+    return <FileText aria-hidden="true" className="h-4 w-4" />;
   }
-  return <File className="h-4 w-4" />;
+  return <File aria-hidden="true" className="h-4 w-4" />;
 }
 
 export function DocumentPart({ url, fileName, mime }: DocumentPartProps) {
+  const { t } = useTranslation("message");
+
   if (!url) return null;
 
   const documentUrl = resolveFileUrl(url);
+  const displayName = fileName?.trim() || t("media_part.unnamed_document");
 
   return (
     <a
@@ -31,7 +35,7 @@ export function DocumentPart({ url, fileName, mime }: DocumentPartProps) {
       target="_blank"
     >
       {getDocumentIcon(mime)}
-      <span className="max-w-[320px] truncate">{fileName}</span>
+      <span className="max-w-[320px] truncate">{displayName}</span>
     </a>
   );
 }

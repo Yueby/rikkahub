@@ -92,6 +92,29 @@ class ConversationRepository(
             }
     }
 
+    fun getConversationInvalidationMetaOfAssistant(assistantId: Uuid): Flow<List<ConversationInvalidationMeta>> {
+        return conversationDAO
+            .getInvalidationMetaOfAssistant(assistantId.toString())
+            .map { entities ->
+                entities.map { entity ->
+                    ConversationInvalidationMeta(
+                        id = Uuid.parse(entity.id),
+                        updateAt = entity.updateAt,
+                        folderId = entity.folderId.ifEmpty { null }?.let(Uuid::parse),
+                    )
+                }
+            }
+    }
+
+    suspend fun getLatestConversationIdOfAssistant(assistantId: Uuid): Uuid? =
+        conversationDAO.getLatestConversationIdOfAssistant(assistantId.toString())?.let(Uuid::parse)
+
+    suspend fun getConversationIdsOfAssistant(assistantId: Uuid): List<Uuid> =
+        conversationDAO.getIdsOfAssistant(assistantId.toString()).map(Uuid::parse)
+
+    suspend fun countConversationsOfAssistant(assistantId: Uuid): Int =
+        conversationDAO.countOfAssistant(assistantId.toString())
+
     suspend fun getTitlesOfAssistant(assistantId: Uuid): Set<String> =
         conversationDAO.getTitlesOfAssistant(assistantId.toString()).toSet()
 
@@ -118,7 +141,11 @@ class ConversationRepository(
             enablePlaceholders = false
         ),
         pagingSourceFactory = {
-            conversationDAO.getAllPaging(sortByCreateTime = sortOrder == ConversationSortOrder.CREATE_TIME)
+            if (sortOrder == ConversationSortOrder.CREATE_TIME) {
+                conversationDAO.getAllPagingByCreateTime()
+            } else {
+                conversationDAO.getAllPaging()
+            }
         }
     ).flow.map { pagingData ->
         pagingData.map { entity ->
@@ -136,10 +163,11 @@ class ConversationRepository(
             enablePlaceholders = false
         ),
         pagingSourceFactory = {
-            conversationDAO.getUnfiledConversationsOfAssistantPaging(
-                assistantId = assistantId.toString(),
-                sortByCreateTime = sortOrder == ConversationSortOrder.CREATE_TIME,
-            )
+            if (sortOrder == ConversationSortOrder.CREATE_TIME) {
+                conversationDAO.getUnfiledConversationsOfAssistantPagingByCreateTime(assistantId.toString())
+            } else {
+                conversationDAO.getUnfiledConversationsOfAssistantPaging(assistantId.toString())
+            }
         }
     ).flow.map { pagingData ->
         pagingData.map { entity ->
@@ -157,10 +185,11 @@ class ConversationRepository(
             enablePlaceholders = false
         ),
         pagingSourceFactory = {
-            conversationDAO.getConversationsOfFolderPaging(
-                folderId = folderId.toString(),
-                sortByCreateTime = sortOrder == ConversationSortOrder.CREATE_TIME,
-            )
+            if (sortOrder == ConversationSortOrder.CREATE_TIME) {
+                conversationDAO.getConversationsOfFolderPagingByCreateTime(folderId.toString())
+            } else {
+                conversationDAO.getConversationsOfFolderPaging(folderId.toString())
+            }
         }
     ).flow.map { pagingData ->
         pagingData.map { entity ->
@@ -239,7 +268,7 @@ class ConversationRepository(
         offset: Int,
         limit: Int,
     ): ConversationPageResult = loadConversationPage(
-        conversationDAO.getUnfiledConversationsOfAssistantPaging(assistantId.toString(), sortByCreateTime = false),
+        conversationDAO.getUnfiledConversationsOfAssistantPaging(assistantId.toString()),
         offset,
         limit,
     )
@@ -249,7 +278,7 @@ class ConversationRepository(
         offset: Int,
         limit: Int,
     ): ConversationPageResult = loadConversationPage(
-        conversationDAO.getConversationsOfFolderPaging(folderId.toString(), sortByCreateTime = false),
+        conversationDAO.getConversationsOfFolderPaging(folderId.toString()),
         offset,
         limit,
     )
@@ -671,6 +700,12 @@ class ConversationRepository(
         messageNodeDAO.insertAll(entities)
     }
 }
+
+data class ConversationInvalidationMeta(
+    val id: Uuid,
+    val updateAt: Long,
+    val folderId: Uuid?,
+)
 
 private const val NODE_DELETE_CHUNK_SIZE = 500
 
