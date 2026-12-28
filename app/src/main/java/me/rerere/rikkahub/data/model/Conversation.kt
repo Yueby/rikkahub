@@ -250,8 +250,8 @@ internal fun List<UIMessagePart>.localFileUrls(): Set<String> = buildSet {
 }
 
 /** 替换本地附件的地址，覆盖范围与 [localFileUrls] 一致，包含工具结果中的嵌套附件。 */
-internal fun UIMessagePart.mapLocalFileUrls(transform: (String) -> String): UIMessagePart {
-    fun String.mapped() = if (startsWith("file://")) transform(this) else this
+internal suspend fun UIMessagePart.mapLocalFileUrls(transform: suspend (String) -> String): UIMessagePart {
+    suspend fun String.mapped() = if (startsWith("file://")) transform(this) else this
     return when (this) {
         is UIMessagePart.Image -> copy(url = url.mapped())
         is UIMessagePart.Document -> copy(url = url.mapped())

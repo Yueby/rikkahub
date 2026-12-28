@@ -117,8 +117,10 @@ describe("Markdown sanitization and link protocol validation", () => {
     assert.ok(html.includes('href="https://example.com/docs"'));
     assert.ok(html.includes('href="mailto:support@example.com"'));
     assert.ok(
-      html.includes('<span class="citation-badge" title="example.com">example.com</span>'),
-      `Expected 6-char citation ID to render as interactive badge span, got: ${html}`,
+      html.includes(
+        '<button type="button" class="citation-badge" title="example.com">example.com</button>',
+      ),
+      `Expected 6-char citation ID to render as interactive badge button, got: ${html}`,
     );
     assert.ok(
       html.includes('class="citation-badge" href="https://docs.example.com/guide"'),

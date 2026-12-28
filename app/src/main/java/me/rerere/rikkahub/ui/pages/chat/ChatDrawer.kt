@@ -115,8 +115,9 @@ fun ChatDrawerContent(
     navController: Navigator,
     vm: ChatVM,
     settings: Settings,
-    current: Conversation,
+    currentConversationId: Uuid,
 ) {
+    LocalChatRecompositionObserver.current?.invoke("ChatDrawerContent")
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val toaster = LocalToaster.current
@@ -313,7 +314,7 @@ fun ChatDrawerContent(
             }
 
             ConversationList(
-                current = current,
+                currentConversationId = currentConversationId,
                 conversations = conversations,
                 conversationJobs = conversationJobs.keys,
                 listState = conversationListState,
@@ -331,7 +332,7 @@ fun ChatDrawerContent(
                     scope.launch {
                         vm.deleteConversation(it).join()
                         conversations.refresh()
-                        if (it.id == current.id) {
+                        if (it.id == currentConversationId) {
                             navigateToChatPage(navController)
                         }
                     }

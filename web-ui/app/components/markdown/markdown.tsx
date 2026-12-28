@@ -308,9 +308,14 @@ const MarkdownLink: StreamdownComponents["a"] = ({ href, children, ...props }) =
 
     if (id.length === 6) {
       return (
-        <span className="citation-badge" onClick={() => onClickCitation?.(id)} title={domain}>
+        <button
+          type="button"
+          className="citation-badge"
+          onClick={() => onClickCitation?.(id)}
+          title={domain}
+        >
           {domain}
-        </span>
+        </button>
       );
     }
 

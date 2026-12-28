@@ -196,6 +196,33 @@ export function ExtensionPickerButton({
   const isUpdating =
     updateAssistantExtensionsMutation.isPending || updateConversationInjectionsMutation.isPending;
 
+  const checkboxRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingFocusKeyRef = React.useRef<string | null>(null);
+  const wasUpdatingRef = React.useRef(false);
+
+  const setCheckboxRef = React.useCallback(
+    (key: string) => (node: HTMLButtonElement | null) => {
+      if (node) {
+        checkboxRefs.current.set(key, node);
+      } else {
+        checkboxRefs.current.delete(key);
+      }
+    },
+    [],
+  );
+
+  React.useEffect(() => {
+    if (wasUpdatingRef.current && !isUpdating && pendingFocusKeyRef.current) {
+      const targetKey = pendingFocusKeyRef.current;
+      pendingFocusKeyRef.current = null;
+      const checkbox = checkboxRefs.current.get(targetKey);
+      if (checkbox && !checkbox.disabled) {
+        checkbox.focus();
+      }
+    }
+    wasUpdatingRef.current = isUpdating;
+  }, [isUpdating]);
+
   const buildAssistantPayload = React.useCallback(
     (overrides: {
       modeInjectionIds?: string[];
@@ -251,6 +278,7 @@ export function ExtensionPickerButton({
   const handleToggleModeInjection = React.useCallback(
     (id: string, checked: boolean) => {
       if (!canUse || !currentAssistant) return;
+      pendingFocusKeyRef.current = `mode:${id}`;
       const nextIds = new Set(
         selectedModeInjectionIds.filter((item) => modeInjectionIdSet.has(item)),
       );
@@ -276,6 +304,7 @@ export function ExtensionPickerButton({
   const handleToggleLorebook = React.useCallback(
     (id: string, checked: boolean) => {
       if (!canUse || !currentAssistant) return;
+      pendingFocusKeyRef.current = `lorebook:${id}`;
       const nextIds = new Set(selectedLorebookIds.filter((item) => lorebookIdSet.has(item)));
       if (checked) nextIds.add(id);
       else nextIds.delete(id);
@@ -299,6 +328,7 @@ export function ExtensionPickerButton({
   const handleToggleQuickMessage = React.useCallback(
     (id: string, checked: boolean) => {
       if (!canUse || !currentAssistant) return;
+      pendingFocusKeyRef.current = `quickmessage:${id}`;
       const nextIds = new Set(
         selectedQuickMessageIds.filter((item) => quickMessageIdSet.has(item)),
       );
@@ -426,18 +456,16 @@ export function ExtensionPickerButton({
                           checked && "bg-primary/5",
                         )}
                       >
-                        {switching ? (
-                          <LoaderCircle className="size-4 animate-spin" />
-                        ) : (
-                          <Checkbox
-                            checked={checked}
-                            disabled={disabled || isUpdating}
-                            onCheckedChange={(nextChecked) => {
-                              handleToggleQuickMessage(item.id, Boolean(nextChecked));
-                            }}
-                          />
-                        )}
-                        <div className="min-w-0">
+                        <Checkbox
+                          ref={setCheckboxRef(`quickmessage:${item.id}`)}
+                          checked={checked}
+                          disabled={disabled || isUpdating}
+                          aria-busy={switching}
+                          onCheckedChange={(nextChecked) => {
+                            handleToggleQuickMessage(item.id, Boolean(nextChecked));
+                          }}
+                        />
+                        <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">
                             {getDisplayName(item.title, t("injection.unnamed_quickmessage"))}
                           </div>
@@ -445,6 +473,12 @@ export function ExtensionPickerButton({
                             {item.content}
                           </div>
                         </div>
+                        {switching ? (
+                          <LoaderCircle
+                            aria-hidden="true"
+                            className="text-muted-foreground size-4 shrink-0 animate-spin"
+                          />
+                        ) : null}
                       </label>
                     );
                   })}
@@ -474,18 +508,16 @@ export function ExtensionPickerButton({
                           checked && "bg-primary/5",
                         )}
                       >
-                        {switching ? (
-                          <LoaderCircle className="size-4 animate-spin" />
-                        ) : (
-                          <Checkbox
-                            checked={checked}
-                            disabled={disabled || isUpdating}
-                            onCheckedChange={(nextChecked) => {
-                              handleToggleModeInjection(item.id, Boolean(nextChecked));
-                            }}
-                          />
-                        )}
-                        <div className="min-w-0">
+                        <Checkbox
+                          ref={setCheckboxRef(`mode:${item.id}`)}
+                          checked={checked}
+                          disabled={disabled || isUpdating}
+                          aria-busy={switching}
+                          onCheckedChange={(nextChecked) => {
+                            handleToggleModeInjection(item.id, Boolean(nextChecked));
+                          }}
+                        />
+                        <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">
                             {getDisplayName(item.name, t("injection.unnamed_mode"))}
                           </div>
@@ -495,6 +527,12 @@ export function ExtensionPickerButton({
                             </div>
                           ) : null}
                         </div>
+                        {switching ? (
+                          <LoaderCircle
+                            aria-hidden="true"
+                            className="text-muted-foreground size-4 shrink-0 animate-spin"
+                          />
+                        ) : null}
                       </label>
                     );
                   })}
@@ -524,18 +562,16 @@ export function ExtensionPickerButton({
                         checked && "bg-primary/5",
                       )}
                     >
-                      {switching ? (
-                        <LoaderCircle className="size-4 animate-spin" />
-                      ) : (
-                        <Checkbox
-                          checked={checked}
-                          disabled={disabled || isUpdating}
-                          onCheckedChange={(nextChecked) => {
-                            handleToggleLorebook(item.id, Boolean(nextChecked));
-                          }}
-                        />
-                      )}
-                      <div className="min-w-0">
+                      <Checkbox
+                        ref={setCheckboxRef(`lorebook:${item.id}`)}
+                        checked={checked}
+                        disabled={disabled || isUpdating}
+                        aria-busy={switching}
+                        onCheckedChange={(nextChecked) => {
+                          handleToggleLorebook(item.id, Boolean(nextChecked));
+                        }}
+                      />
+                      <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium">
                           {getDisplayName(item.name, t("injection.unnamed_lorebook"))}
                         </div>
@@ -551,6 +587,12 @@ export function ExtensionPickerButton({
                           </div>
                         ) : null}
                       </div>
+                      {switching ? (
+                        <LoaderCircle
+                          aria-hidden="true"
+                          className="text-muted-foreground size-4 shrink-0 animate-spin"
+                        />
+                      ) : null}
                     </label>
                   );
                 })}

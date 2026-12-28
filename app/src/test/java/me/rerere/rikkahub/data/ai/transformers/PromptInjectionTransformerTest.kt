@@ -975,6 +975,321 @@ class PromptInjectionTransformerTest {
         assertEquals(1, result.size)
         assertEquals(id1, result[0].id)
     }
+
+    @Test
+    fun `collectInjections handles mixed disabled, constantActive, shared depth, oversized depth, and negative depth in order`() {
+        val lorebookId = Uuid.random()
+        val disabledConstant = createRegexInjection(
+            enabled = false,
+            constantActive = true,
+            keywords = listOf("potion"),
+            scanDepth = 2,
+            content = "disabled"
+        )
+        val constantNegativeDepth = createRegexInjection(
+            enabled = true,
+            constantActive = true,
+            keywords = emptyList(),
+            scanDepth = -3,
+            content = "constant"
+        )
+        val negativeDepthKeyword = createRegexInjection(
+            enabled = true,
+            keywords = listOf("potion"),
+            scanDepth = -5,
+            content = "neg-depth"
+        )
+        val zeroDepthKeyword = createRegexInjection(
+            enabled = true,
+            keywords = listOf("potion"),
+            scanDepth = 0,
+            content = "zero-depth"
+        )
+        val sharedDepthMatch1 = createRegexInjection(
+            enabled = true,
+            keywords = listOf("magic"),
+            scanDepth = 2,
+            content = "shared-2-match"
+        )
+        val sharedDepthMiss = createRegexInjection(
+            enabled = true,
+            keywords = listOf("phoenix"),
+            scanDepth = 2,
+            content = "shared-2-miss"
+        )
+        val sharedDepthMatch2 = createRegexInjection(
+            enabled = true,
+            keywords = listOf("potion"),
+            scanDepth = 2,
+            content = "shared-2-potion"
+        )
+        val oversizedDepth1 = createRegexInjection(
+            enabled = true,
+            keywords = listOf("dragon"),
+            scanDepth = 10,
+            content = "oversized-10"
+        )
+        val oversizedDepth2 = createRegexInjection(
+            enabled = true,
+            keywords = listOf("phoenix"),
+            scanDepth = 100,
+            content = "oversized-100"
+        )
+        val emptyKeywords = createRegexInjection(
+            enabled = true,
+            keywords = emptyList(),
+            scanDepth = 2,
+            content = "empty-kw"
+        )
+
+        val lorebook = createLorebook(
+            id = lorebookId,
+            entries = listOf(
+                disabledConstant,
+                constantNegativeDepth,
+                negativeDepthKeyword,
+                zeroDepthKeyword,
+                sharedDepthMatch1,
+                sharedDepthMiss,
+                sharedDepthMatch2,
+                oversizedDepth1,
+                oversizedDepth2,
+                emptyKeywords
+            )
+        )
+
+        val messages = listOf(
+            UIMessage.system("System prompt with dragon, phoenix, magic, potion"),
+            UIMessage.user("Oldest message mentions dragon"),
+            UIMessage.assistant("Second message mentions phoenix"),
+            UIMessage.user("Third message mentions magic"),
+            UIMessage.assistant("Latest message mentions potion")
+        )
+
+        val result = collectInjections(
+            messages = messages,
+            assistant = createAssistant(lorebookIds = setOf(lorebookId)),
+            modeInjections = emptyList(),
+            lorebooks = listOf(lorebook)
+        )
+
+        assertEquals(
+            listOf("constant", "shared-2-match", "shared-2-potion", "oversized-10", "oversized-100"),
+            result.map { it.content }
+        )
+    }
+
+    @Test
+    fun `collectInjections with only disabled and constantActive entries returns only enabled constants`() {
+        val lorebookId = Uuid.random()
+        val disabled = createRegexInjection(enabled = false, constantActive = true, content = "disabled")
+        val constant1 = createRegexInjection(enabled = true, constantActive = true, content = "constant-1")
+        val disabledKeyword = createRegexInjection(enabled = false, keywords = listOf("hello"), content = "disabled-kw")
+        val constant2 = createRegexInjection(enabled = true, constantActive = true, content = "constant-2")
+
+        val lorebook = createLorebook(
+            id = lorebookId,
+            entries = listOf(disabled, constant1, disabledKeyword, constant2)
+        )
+
+        val result = collectInjections(
+            messages = listOf(UIMessage.system("System"), UIMessage.user("hello")),
+            assistant = createAssistant(lorebookIds = setOf(lorebookId)),
+            modeInjections = emptyList(),
+            lorebooks = listOf(lorebook)
+        )
+
+        assertEquals(listOf("constant-1", "constant-2"), result.map { it.content })
+    }
+
+    @Test
+    fun `collectInjections isolates regex cache keys for same pattern with opposite caseSensitive flags`() {
+        val lorebookId = Uuid.random()
+        val pattern = "\\bDRAGON\\s+LORD\\b"
+        val caseSensitiveFirst = createRegexInjection(
+            keywords = listOf(pattern),
+            useRegex = true,
+            caseSensitive = true,
+            scanDepth = 4,
+            content = "sensitive-1"
+        )
+        val caseInsensitiveSecond = createRegexInjection(
+            keywords = listOf(pattern),
+            useRegex = true,
+            caseSensitive = false,
+            scanDepth = 4,
+            content = "insensitive-2"
+        )
+        val caseSensitiveThird = createRegexInjection(
+            keywords = listOf(pattern),
+            useRegex = true,
+            caseSensitive = true,
+            scanDepth = 4,
+            content = "sensitive-3"
+        )
+
+        val lorebook = createLorebook(
+            id = lorebookId,
+            entries = listOf(caseSensitiveFirst, caseInsensitiveSecond, caseSensitiveThird)
+        )
+        val assistant = createAssistant(lorebookIds = setOf(lorebookId))
+
+        val lowercaseResult = collectInjections(
+            messages = listOf(UIMessage.user("A dragon lord appeared in the valley")),
+            assistant = assistant,
+            modeInjections = emptyList(),
+            lorebooks = listOf(lorebook)
+        )
+        assertEquals(listOf("insensitive-2"), lowercaseResult.map { it.content })
+
+        val uppercaseResult = collectInjections(
+            messages = listOf(UIMessage.user("A DRAGON LORD appeared in the valley")),
+            assistant = assistant,
+            modeInjections = emptyList(),
+            lorebooks = listOf(lorebook)
+        )
+        assertEquals(
+            listOf("sensitive-1", "insensitive-2", "sensitive-3"),
+            uppercaseResult.map { it.content }
+        )
+    }
+
+    @Test
+    fun `collectInjections handles invalid regex entries repeatedly without crashing`() {
+        val lorebookId = Uuid.random()
+        val invalidOnly = createRegexInjection(
+            keywords = listOf("[unclosed", "(broken"),
+            useRegex = true,
+            caseSensitive = false,
+            content = "invalid-only"
+        )
+        val invalidAndValid = createRegexInjection(
+            keywords = listOf("[unclosed", "crystal\\s+tower"),
+            useRegex = true,
+            caseSensitive = false,
+            content = "invalid-and-valid"
+        )
+        val lorebook = createLorebook(
+            id = lorebookId,
+            entries = listOf(invalidOnly, invalidAndValid)
+        )
+        val assistant = createAssistant(lorebookIds = setOf(lorebookId))
+        val messages = listOf(UIMessage.user("We reached the CRYSTAL tower at dusk."))
+
+        repeat(3) {
+            val result = collectInjections(
+                messages = messages,
+                assistant = assistant,
+                modeInjections = emptyList(),
+                lorebooks = listOf(lorebook)
+            )
+            assertEquals(listOf("invalid-and-valid"), result.map { it.content })
+        }
+    }
+
+    @Test
+    fun `collectInjections microbenchmark on large lorebook with 100 entries over 50 messages`() {
+        val lorebookId = Uuid.random()
+        val messages = buildList {
+            add(UIMessage.system("System prompt for a long roleplay session."))
+            for (i in 1..49) {
+                val body = buildString {
+                    append("Turn $i: The travelers discuss the kingdom history, alchemy, and ancient runes. ")
+                    append("Additional context sentence to approximate realistic message length in chat logs. ")
+                    if (i == 47) append("A glowing dragon sigil appears above the citadel.")
+                    if (i == 49) append("The mage whispers the astral_gate incantation.")
+                }
+                add(if (i % 2 == 1) UIMessage.user(body) else UIMessage.assistant(body))
+            }
+        }
+
+        val entries = buildList {
+            // 20 disabled entries
+            repeat(20) { i ->
+                add(
+                    createRegexInjection(
+                        enabled = false,
+                        keywords = listOf("dragon.*sigil", "disabled_$i"),
+                        useRegex = true,
+                        scanDepth = 8,
+                        content = "disabled-$i"
+                    )
+                )
+            }
+            // 10 constantActive entries
+            repeat(10) { i ->
+                add(
+                    createRegexInjection(
+                        enabled = true,
+                        constantActive = true,
+                        scanDepth = 4,
+                        content = "constant-$i"
+                    )
+                )
+            }
+            // 50 regex entries sharing depths (4, 8, 100, -1), including 2 invalid regexes
+            repeat(50) { i ->
+                val depth = when (i % 4) {
+                    0 -> 4
+                    1 -> 8
+                    2 -> 100
+                    else -> -1
+                }
+                val keyword = when {
+                    i < 2 -> "[invalid_regex_$i"
+                    i == 10 || i == 11 -> "dragon\\s+sigil"
+                    i == 20 -> "ASTRAL_GATE"
+                    else -> "unmatched_pattern_${i}_[0-9]+"
+                }
+                add(
+                    createRegexInjection(
+                        enabled = true,
+                        keywords = listOf(keyword),
+                        useRegex = true,
+                        caseSensitive = i == 20, // won't match lowercase astral_gate
+                        scanDepth = depth,
+                        content = "regex-$i"
+                    )
+                )
+            }
+            // 20 plain keyword entries sharing depths (4, 8)
+            repeat(20) { i ->
+                add(
+                    createRegexInjection(
+                        enabled = true,
+                        keywords = listOf(if (i == 0) "astral_gate" else "plain_miss_$i"),
+                        useRegex = false,
+                        scanDepth = if (i % 2 == 0) 4 else 8,
+                        content = "plain-$i"
+                    )
+                )
+            }
+        }
+
+        val lorebook = createLorebook(id = lorebookId, entries = entries)
+        val assistant = createAssistant(lorebookIds = setOf(lorebookId))
+
+        // Expected: 10 constant + 1 regex (i=10, depth=100; i=11 has depth=-1 so 0) + 1 plain (i=0) = 12
+        val expectedCount = 12
+        repeat(20) {
+            val warmup = collectInjections(messages, assistant, emptyList(), listOf(lorebook))
+            assertEquals(expectedCount, warmup.size)
+        }
+
+        val iterations = 200
+        val startNs = System.nanoTime()
+        var totalCollected = 0
+        repeat(iterations) {
+            val triggered = collectInjections(messages, assistant, emptyList(), listOf(lorebook))
+            totalCollected += triggered.size
+        }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+        println(
+            "[LorebookBenchmark] 100 entries x 50 messages x $iterations iters = " +
+                "${"%.2f".format(elapsedMs)} ms (${"%.3f".format(elapsedMs / iterations)} ms/call)"
+        )
+        assertEquals(expectedCount * iterations, totalCollected)
+    }
     // endregion
 
     // region applyInjections tests

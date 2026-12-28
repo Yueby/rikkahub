@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import me.rerere.ai.agent.AgentHooks
 import me.rerere.ai.agent.AgentRequest
 import me.rerere.ai.agent.RetryPolicy
@@ -157,11 +158,11 @@ class ChatRequestFactory(
         conversation: Conversation,
         model: Model,
         provider: ProviderSetting,
-    ): ChatTurnContext {
+    ): ChatTurnContext = withContext(Dispatchers.IO) {
         val assistant = settings.getAssistantOf(conversation)
         val eligibleHistoryMessageIds = AtomicReference<Set<Uuid>>(emptySet())
         val workspaces = workspaceRepository.readyWorkspacesOf(assistant, conversation.workspaceCwd)
-        return ChatTurnContext(
+        ChatTurnContext(
             settings = settings,
             assistant = assistant,
             model = model,

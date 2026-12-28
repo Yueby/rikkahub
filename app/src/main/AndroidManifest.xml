@@ -50,7 +50,7 @@
   <application
     android:name=".RikkaHubApp"
     android:largeHeap="true"
-    android:allowBackup="true"
+    android:allowBackup="false"
     android:appCategory="productivity"
     android:dataExtractionRules="@xml/data_extraction_rules"
     android:enableOnBackInvokedCallback="true"
@@ -60,7 +60,7 @@
     android:networkSecurityConfig="@xml/network_security_config"
     android:supportsRtl="true"
     android:theme="@style/Theme.Rikkahub"
-    android:usesCleartextTraffic="true"
+    android:usesCleartextTraffic="false"
     tools:targetApi="33">
     <activity
       android:name=".ui.activity.SafeModeActivity"

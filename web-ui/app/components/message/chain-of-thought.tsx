@@ -164,13 +164,6 @@ function ChainOfThoughtStepContent({
     }
   };
 
-  const rowClassName = cn(
-    "flex items-center gap-2 px-1 py-2 text-left",
-    shouldFillMaxWidth ? "w-full" : "w-fit max-w-full",
-    clickable && "cursor-pointer outline-none",
-    className,
-  );
-
   const stepClassName = cn(
     "flex gap-2 rounded-md",
     shouldFillMaxWidth ? "w-full" : "w-fit max-w-full",
@@ -205,19 +198,38 @@ function ChainOfThoughtStepContent({
       </div>
 
       <div className={cn("min-w-0", shouldFillMaxWidth && "flex-1")}>
-        {clickable ? (
-          <button type="button" className={rowClassName} onClick={handleActivate}>
-            <span className={cn("min-w-0", shouldFillMaxWidth && "flex-1")}>{label}</span>
-            {extra}
-            {indicator}
-          </button>
-        ) : (
-          <div className={rowClassName}>
-            <span className={cn("min-w-0", shouldFillMaxWidth && "flex-1")}>{label}</span>
-            {extra}
-            {indicator}
-          </div>
-        )}
+        <div
+          className={cn(
+            "flex items-center gap-2 px-1 py-2",
+            shouldFillMaxWidth ? "w-full" : "w-fit max-w-full",
+            className,
+          )}
+        >
+          {clickable ? (
+            <button
+              type="button"
+              className={cn(
+                "focus-visible:ring-ring/50 flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-[3px]",
+                shouldFillMaxWidth ? "flex-1" : "w-fit max-w-full",
+              )}
+              onClick={handleActivate}
+            >
+              <span className={cn("min-w-0", shouldFillMaxWidth && "flex-1")}>{label}</span>
+              {indicator}
+            </button>
+          ) : (
+            <div
+              className={cn(
+                "flex min-w-0 items-center gap-2 text-left",
+                shouldFillMaxWidth ? "flex-1" : "w-fit max-w-full",
+              )}
+            >
+              <span className={cn("min-w-0", shouldFillMaxWidth && "flex-1")}>{label}</span>
+              {indicator}
+            </div>
+          )}
+          {extra && <div className="flex shrink-0 items-center">{extra}</div>}
+        </div>
 
         {hasContent && !(collapsedAdaptiveWidth && !contentVisible) && (
           <div
