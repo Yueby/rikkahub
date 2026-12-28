@@ -181,13 +181,14 @@ export default function Markdown({
 
               if (id.length === 6) {
                 return (
-                  <span
+                  <button
+                    type="button"
                     className="citation-badge"
                     onClick={() => onClickCitation?.(id)}
                     title={domain}
                   >
                     {domain}
-                  </span>
+                  </button>
                 );
               }
 
