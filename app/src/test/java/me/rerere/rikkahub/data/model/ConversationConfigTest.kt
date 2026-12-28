@@ -238,6 +238,19 @@ class ConversationConfigTest {
     }
 
     @Test
+    fun `extra workspaces stay on the conversation and keep the working directory`() {
+        val bound = conversation().bindConfig(settings()).copy(workspaceCwd = "/workspace/project")
+        val extra = Uuid.random()
+        val updated = settings().getAssistantOf(bound).copy(extraWorkspaceIds = setOf(extra))
+
+        val conversation = bound.withAssistantUpdate(updated, settings())
+
+        assertEquals(setOf(extra), settings().getAssistantOf(conversation).extraWorkspaceIds)
+        assertEquals("/workspace/project", conversation.workspaceCwd)
+        assertEquals(assistant, updated.withoutConversationFields(bound, assistant))
+    }
+
+    @Test
     fun `conversation bound before per-conversation config keeps its own injections`() {
         val conversationInjection = Uuid.random()
         val conversation = conversation().copy(modeInjectionIds = setOf(conversationInjection))

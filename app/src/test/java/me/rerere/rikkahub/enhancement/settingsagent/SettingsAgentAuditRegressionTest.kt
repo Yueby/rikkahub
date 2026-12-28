@@ -14,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.ChatGPTRegistration
 import me.rerere.ai.provider.CustomBody
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Model
@@ -323,6 +324,17 @@ class SettingsAgentAuditRegressionTest {
     }
 
     @Test
+    fun chatGPTRegistrationsAreProtectedInAccountHistoryAndProviders() {
+        val registration = ChatGPTRegistration(clientId = "client-private", email = "private@example.com")
+        val settings = Settings(providers = listOf(ProviderSetting.ChatGPT(registration = registration))).normalized()
+        assertEquals(marker, SettingsPathEngine.readPath(settings, "/chatGPTRegistrations")["value"])
+        assertEquals(marker, SettingsPathEngine.readPath(settings, "/providers/0/registration")["value"])
+        assertThrows(IllegalArgumentException::class.java) {
+            patch(settings, "/chatGPTRegistrations/0/planUsageGranted", JsonPrimitive(false))
+        }
+    }
+
+    @Test
     fun assistantGrantsAreProtectedWhileOrdinaryEditsAndToolRemovalWork() {
         val server = McpServerConfig.StreamableHTTPServer()
         val assistant = Assistant(localTools = listOf(LocalToolOption.AppSettings))
@@ -341,6 +353,7 @@ class SettingsAgentAuditRegressionTest {
         val grants = mapOf(
             "mcpServers" to JsonArray(listOf(JsonPrimitive(server.id.toString()))),
             "workspaceId" to JsonPrimitive(Uuid.random().toString()),
+            "extraWorkspaceIds" to JsonArray(listOf(JsonPrimitive(Uuid.random().toString()))),
         )
         grants.forEach { (field, value) ->
             assertThrows(IllegalArgumentException::class.java) { patch(settings, "/assistants/0/$field", value) }

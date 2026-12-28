@@ -34,9 +34,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.File02
@@ -46,10 +45,35 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.export.createExportShareIntent
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.ui.components.message.tools.getStringContent
+import me.rerere.rikkahub.ui.components.message.tools.workspaceDisplayName
+import me.rerere.rikkahub.utils.JsonInstant
 import org.koin.compose.koinInject
 
 private const val DEFAULT_VISIBLE_COUNT = 3
 private val WORKSPACE_FILE_TOOL_NAMES = setOf("workspace_write_file", "workspace_edit_file")
+
+private data class EditedFile(
+    val workspaceId: String,
+    val path: String,
+    val workspaceName: String?,
+    val sourceKey: String?,
+) {
+    val fileName: String get() = path.substringAfterLast('/')
+    val label: String get() = workspaceName?.let { "$it · $fileName" } ?: fileName
+}
+
+private fun UIMessagePart.Tool.editedFile(primaryWorkspaceId: String?): EditedFile? {
+    if (toolName !in WORKSPACE_FILE_TOOL_NAMES || !isExecuted || approvalState is ToolApprovalState.Denied) return null
+    val part = output.firstOrNull() as? UIMessagePart.Text ?: return null
+    val result = runCatching { JsonInstant.parseToJsonElement(part.text) as? JsonObject }.getOrNull() ?: return null
+    if ("error" in result) return null
+    // 旧版写入、编辑结果只有路径，按当时的单工作区逻辑回退到主工作区。
+    val workspaceId = result.getStringContent("workspaceId") ?: primaryWorkspaceId ?: return null
+    val arguments = inputAsJson()
+    val path = result.getStringContent("path") ?: arguments.getStringContent("path") ?: return null
+    return EditedFile(workspaceId, path, arguments.workspaceDisplayName(), part.metadata.getStringContent("sourceKey"))
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -57,14 +81,11 @@ internal fun EditedFilesList(
     parts: List<UIMessagePart>,
     assistant: Assistant?,
 ) {
-    val workspaceId = assistant?.workspaceId?.toString() ?: return
-    val editedFiles = remember(parts) {
+    val primaryWorkspaceId = assistant?.workspaceId?.toString()
+    val editedFiles = remember(parts, primaryWorkspaceId) {
         parts.filterIsInstance<UIMessagePart.Tool>()
-            .filter { it.toolName in WORKSPACE_FILE_TOOL_NAMES && it.isExecuted }
-            .mapNotNull { tool ->
-                (tool.inputAsJson() as? JsonObject)?.get("path")?.jsonPrimitive?.contentOrNull
-            }
-            .distinct()
+            .mapNotNull { it.editedFile(primaryWorkspaceId) }
+            .distinctBy { Triple(it.workspaceId, it.sourceKey, it.path) }
     }
     if (editedFiles.isEmpty()) return
 
@@ -72,7 +93,7 @@ internal fun EditedFilesList(
     val scope = rememberCoroutineScope()
     val workspaceRepository: WorkspaceRepository = koinInject()
 
-    var selectedPath by remember { mutableStateOf<String?>(null) }
+    var selectedFile by remember { mutableStateOf<EditedFile?>(null) }
     var expanded by remember { mutableStateOf(false) }
     val visibleFiles = if (expanded) editedFiles else editedFiles.take(DEFAULT_VISIBLE_COUNT)
     val hasMore = editedFiles.size > DEFAULT_VISIBLE_COUNT
@@ -80,13 +101,16 @@ internal fun EditedFilesList(
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*"),
     ) { uri ->
-        val path = selectedPath.also { selectedPath = null } ?: return@rememberLauncherForActivityResult
+        val file = selectedFile.also { selectedFile = null } ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    val cached = workspaceRepository.exportAbsoluteFileToCache(
+                        file.workspaceId, file.path, context.cacheDir, file.sourceKey,
+                    )
                     requireNotNull(context.contentResolver.openOutputStream(uri)).use { output ->
-                        workspaceRepository.exportAbsoluteFile(workspaceId, path, output)
+                        cached.inputStream().use { it.copyTo(output) }
                     }
                 }
             } catch (error: CancellationException) {
@@ -101,11 +125,10 @@ internal fun EditedFilesList(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        visibleFiles.forEach { path ->
-            val fileName = remember(path) { path.substringAfterLast('/') }
+        visibleFiles.forEach { file ->
             ChatMessageFileChip(
-                text = fileName,
-                onClick = { selectedPath = path },
+                text = file.label,
+                onClick = { selectedFile = file },
                 icon = {
                     Icon(
                         imageVector = HugeIcons.File02,
@@ -124,11 +147,9 @@ internal fun EditedFilesList(
         }
     }
 
-    if (selectedPath != null) {
-        val path = selectedPath!!
-        val fileName = remember(path) { path.substringAfterLast('/') }
+    selectedFile?.let { selected ->
         ModalBottomSheet(
-            onDismissRequest = { selectedPath = null },
+            onDismissRequest = { selectedFile = null },
             sheetState = rememberBottomSheetState(
                 initialValue = SheetValue.Hidden,
                 enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -142,7 +163,7 @@ internal fun EditedFilesList(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = fileName,
+                    text = selected.label,
                     style = MaterialTheme.typography.titleMediumEmphasized,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -153,8 +174,7 @@ internal fun EditedFilesList(
                 ) {
                     SegmentedListItem(
                         onClick = {
-                            val p = selectedPath ?: return@SegmentedListItem
-                            exportLauncher.launch(p.substringAfterLast('/'))
+                            exportLauncher.launch(selected.fileName)
                         },
                         shapes = ListItemDefaults.segmentedShapes(index = 0, count = 2),
                         leadingContent = {
@@ -168,11 +188,15 @@ internal fun EditedFilesList(
                     }
                     SegmentedListItem(
                         onClick = {
-                            val p = selectedPath ?: return@SegmentedListItem
-                            selectedPath = null
+                            selectedFile = null
                             scope.launch {
                                 try {
-                                    val file = workspaceRepository.exportAbsoluteFileToCache(workspaceId, p, context.cacheDir)
+                                    val file = workspaceRepository.exportAbsoluteFileToCache(
+                                        selected.workspaceId,
+                                        selected.path,
+                                        context.cacheDir,
+                                        selected.sourceKey,
+                                    )
                                     val intent = createExportShareIntent(context, file, "application/octet-stream")
                                     context.startActivity(Intent.createChooser(intent, null))
                                 } catch (error: CancellationException) {

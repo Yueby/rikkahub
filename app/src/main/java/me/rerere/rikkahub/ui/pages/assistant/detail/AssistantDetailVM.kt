@@ -218,7 +218,7 @@ class AssistantDetailVM(
                 exportedAt = Instant.now().toString(),
                 sourceScope = if (source.isGlobal) MemoryScope.GLOBAL else MemoryScope.ASSISTANT,
                 sourceAssistantName = source.assistantName,
-                files = files.map { ExportedMemoryEntry(it.path, it.content) },
+                files = files.map { ExportedMemoryEntry(it.path, it.content, it.updatedAt) },
             )
             val bytes = encodeMemoryBundle(bundle)
             checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }

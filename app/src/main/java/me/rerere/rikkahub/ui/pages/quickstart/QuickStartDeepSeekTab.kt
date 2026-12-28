@@ -39,6 +39,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.openUrl
+import me.rerere.ui.theme.semanticColors
 
 private const val DEEPSEEK_WEB_URL = "https://chat.deepseek.com"
 private const val DEEPSEEK_API_KEYS_URL = "https://platform.deepseek.com/api_keys"
@@ -112,13 +113,13 @@ internal fun QuickStartDeepSeekTab(vm: QuickStartVM) {
                             state.data.missingAttachments,
                         ),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.semanticColors.success.foreground,
                     )
 
                     is UiState.Error -> Text(
                         text = stringResource(R.string.backup_page_restore_failed, state.error.message ?: ""),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                        color = MaterialTheme.semanticColors.error.foreground,
                     )
 
                     else -> Unit

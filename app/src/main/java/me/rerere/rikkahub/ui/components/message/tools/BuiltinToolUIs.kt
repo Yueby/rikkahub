@@ -71,6 +71,7 @@ import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.ai.tools.SKILL_SERVER_ARGUMENT
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.enhancement.settingsagent.cleanCompactTargetName
@@ -457,6 +458,7 @@ object UseSkillToolUI : ToolUIRenderer {
     override fun title(context: ToolUIContext): String = toolRowTitle(
         stringResource(genericTitleRes),
         formatCompactSkillTarget(context.arguments.getStringContent("name"), context.arguments.getStringContent("path")),
+        cleanCompactTargetName(context.arguments.getStringContent(SKILL_SERVER_ARGUMENT)),
     )
 }
 
@@ -481,11 +483,11 @@ object PresentWorkspaceFileToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String =
-        stringResource(R.string.chat_message_tool_present_file)
+        context.withWorkspaceName(stringResource(genericTitleRes))
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String =
-        compactFileTitle(title(context), context)
+        compactFileTitle(stringResource(genericTitleRes), context)
 }
 
 /**

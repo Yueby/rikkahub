@@ -4,7 +4,11 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Required
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToStream
+import kotlinx.serialization.json.jsonObject
+import me.rerere.rikkahub.data.export.ExportData
+import me.rerere.rikkahub.data.export.MemorySerializer
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.repository.MemoryBatchWrite
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -27,13 +31,21 @@ internal enum class MemoryScope {
 }
 
 @Serializable
-internal data class ExportedMemoryEntry(val path: String, val content: String)
+internal data class ExportedMemoryEntry(val path: String, val content: String, val updatedAt: Long = 0)
+
+// 上游读取 data.files，Ex 额外保留记忆库来源。流式编码避免为整份记忆再构造一棵 JSON 树。
+@Serializable
+private data class MemoryEnvelope(
+    @Required val type: String = MemorySerializer.type,
+    @Required val version: Int = 1,
+    val data: MemoryExportBundle,
+)
 
 @Serializable
 internal data class MemoryExportBundle(
     @Required val schemaVersion: Int = SCHEMA_VERSION,
     val exportedAt: String,
-    val sourceScope: MemoryScope,
+    val sourceScope: MemoryScope?,
     val sourceAssistantName: String,
     val files: List<ExportedMemoryEntry>,
 )
@@ -48,6 +60,7 @@ internal data class MemoryImportResult(
 internal data class PlannedMemoryWrite(
     val path: String,
     val content: String,
+    val updatedAt: Long,
     val expectedVersion: String,
     val isUpdate: Boolean,
 )
@@ -78,7 +91,7 @@ internal fun encodeMemoryBundle(bundle: MemoryExportBundle): ByteArray {
             super.write(bytes, offset, length)
         }
     }
-    memoryJson.encodeToStream(bundle, output)
+    memoryJson.encodeToStream(MemoryEnvelope(data = bundle), output)
     return output.toByteArray()
 }
 
@@ -93,7 +106,25 @@ internal fun readMemoryBundle(input: InputStream): MemoryExportBundle {
         output.write(buffer, 0, count)
     }
     val json = output.toByteArray().decodeToString(throwOnInvalidSequence = true)
-    return memoryJson.decodeFromString<MemoryExportBundle>(json).also(::validateBundle)
+    val root = memoryJson.parseToJsonElement(json).jsonObject
+    val bundle = if ("type" !in root) {
+        // 旧版 Ex 直接把记忆库放在根节点。
+        memoryJson.decodeFromJsonElement<MemoryExportBundle>(root)
+    } else {
+        val archive = memoryJson.decodeFromJsonElement<ExportData>(root)
+        require(archive.type == MemorySerializer.type && archive.version == 1) { "Unsupported memory archive" }
+        if ("schemaVersion" in archive.data.jsonObject) {
+            memoryJson.decodeFromJsonElement<MemoryExportBundle>(archive.data)
+        } else {
+            MemoryExportBundle(
+                exportedAt = "",
+                sourceScope = null,
+                sourceAssistantName = "",
+                files = MemorySerializer.decode(archive).map { ExportedMemoryEntry(it.path, it.content, it.updatedAt) },
+            )
+        }
+    }
+    return bundle.also(::validateBundle)
 }
 
 private fun validateBundle(bundle: MemoryExportBundle) {
@@ -141,6 +172,7 @@ internal suspend fun importMemories(
                 path = it.path,
                 content = it.content,
                 ifVersion = it.expectedVersion,
+                updatedAt = it.updatedAt,
             )
         },
     )
@@ -165,8 +197,8 @@ private fun planImport(existing: List<MemoryFile>, bundle: MemoryExportBundle): 
     var skipped = 0
     for (entry in bundle.files) {
         val path = MemoryFile.normalizePath(entry.path)
-        if (path == null || entry.content.length > MemoryFile.MAX_BYTES ||
-            entry.content.encodeToByteArray().size > MemoryFile.MAX_BYTES || !seen.add(path)
+        if (path == null || entry.content.length > MemoryRepository.MAX_IMPORT_BYTES ||
+            entry.content.encodeToByteArray().size > MemoryRepository.MAX_IMPORT_BYTES || !seen.add(path)
         ) {
             skipped++
             continue
@@ -176,6 +208,7 @@ private fun planImport(existing: List<MemoryFile>, bundle: MemoryExportBundle): 
             current == null -> additions += PlannedMemoryWrite(
                 path = path,
                 content = entry.content,
+                updatedAt = entry.updatedAt,
                 expectedVersion = MemoryRepository.NEW_FILE_VERSION,
                 isUpdate = false,
             )
@@ -183,6 +216,7 @@ private fun planImport(existing: List<MemoryFile>, bundle: MemoryExportBundle): 
             else -> updates += PlannedMemoryWrite(
                 path = path,
                 content = entry.content,
+                updatedAt = entry.updatedAt,
                 expectedVersion = current.version,
                 isUpdate = true,
             )

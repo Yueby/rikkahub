@@ -1,12 +1,12 @@
 package me.rerere.rikkahub.data.ai.mcp
 
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
-import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mcp4k.types.CallToolResult
+import mcp4k.types.TextContent
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.validateMcpToolNames
 import org.junit.Assert.assertEquals
@@ -33,6 +33,32 @@ class McpToolCallTest {
             assertFalse(error.content.contains("private.stack"))
             if (text.startsWith("Bad")) assertEquals("Bad path", error.content)
         }
+    }
+
+    @Test
+    fun `structured errors take precedence and non-object details fall back to text`() {
+        fun errorMessage(details: String): String {
+            val result = call {
+                CallToolResult(
+                    content = listOf(TextContent("fallback")),
+                    structuredContent = Json.parseToJsonElement(details),
+                    isError = true,
+                )
+            }
+            val json = Json.parseToJsonElement(result).jsonObject
+            assertEquals("mcp_tool_error", json.getValue("code").jsonPrimitive.content)
+            return json.getValue("error").jsonPrimitive.content
+        }
+
+        assertEquals("Bad path", errorMessage("""{"error":"Bad path"}"""))
+        assertEquals("fallback", errorMessage("[]"))
+    }
+
+    @Test
+    fun `unexpected call failures do not expose exception details`() {
+        val result = call { error("private token") }
+        assertEquals("mcp_call_failed", Json.parseToJsonElement(result).jsonObject.getValue("code").jsonPrimitive.content)
+        assertFalse(result.contains("private token"))
     }
 
     @Test

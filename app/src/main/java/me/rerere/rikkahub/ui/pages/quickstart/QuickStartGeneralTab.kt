@@ -38,6 +38,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.tts.provider.TTSProviderSetting
+import me.rerere.ui.theme.semanticColors
 import androidx.compose.ui.res.stringResource
 
 // 必要步骤只有提供商和默认模型，搜索和语音都有不用配置就能用的默认服务
@@ -120,7 +121,7 @@ internal fun QuickStartGeneralTab(vm: QuickStartVM) {
                             readyProviders.sumOf { it.models.size },
                         ),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.semanticColors.success.foreground,
                     )
                 }
                 StepActionButton(

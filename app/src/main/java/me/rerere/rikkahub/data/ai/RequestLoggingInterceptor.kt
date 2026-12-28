@@ -3,8 +3,15 @@ package me.rerere.rikkahub.data.ai
 import me.rerere.common.android.LogEntry
 import me.rerere.common.android.Logging
 import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import okhttp3.Response
+import okhttp3.logging.HttpLoggingInterceptor
 import okio.Buffer
+
+internal fun OkHttpClient.withoutRequestLogging(): OkHttpClient = newBuilder().apply {
+    interceptors().removeAll { it is RequestLoggingInterceptor || it is HttpLoggingInterceptor }
+    networkInterceptors().removeAll { it is RequestLoggingInterceptor || it is HttpLoggingInterceptor }
+}.build()
 
 class RequestLoggingInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {

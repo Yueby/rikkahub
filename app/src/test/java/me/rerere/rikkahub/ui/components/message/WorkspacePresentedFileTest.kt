@@ -33,6 +33,18 @@ class WorkspacePresentedFileTest {
     }
 
     @Test
+    fun `same relative path in a sandbox retains its own workspace and source`() {
+        val file = checkNotNull(WorkspacePresentedFile.fromToolOutput(output(
+            workspaceId = "sandbox-workspace",
+            root = "/home/user",
+            sourceKey = "sandbox:instance-key",
+        )))
+        assertEquals("sandbox-workspace", file.workspaceId)
+        assertEquals("sandbox:instance-key", file.sourceKey)
+        assertEquals("out/report.csv", file.relativePath)
+    }
+
+    @Test
     fun `rejects failed tool output traversal mismatched names and invalid sizes`() {
         assertNull(WorkspacePresentedFile.fromToolOutput(listOf(UIMessagePart.Text("""{"error":"File not found"}"""))))
         assertNull(WorkspacePresentedFile.fromToolOutput(output(relativePath = "../report.csv")))
@@ -80,10 +92,12 @@ class WorkspacePresentedFileTest {
         name: String = "report.csv",
         size: Long = 1536L,
         sourceKey: String? = null,
+        workspaceId: String = "workspace-id",
+        root: String = "/workspace",
     ) = listOf(UIMessagePart.Text(buildJsonObject {
-        put("workspaceId", "workspace-id")
+        put("workspaceId", workspaceId)
         sourceKey?.let { put("sourceKey", it) }
-        put("path", "/workspace/$relativePath")
+        put("path", "$root/$relativePath")
         put("relativePath", relativePath)
         put("name", name)
         put("size", size)

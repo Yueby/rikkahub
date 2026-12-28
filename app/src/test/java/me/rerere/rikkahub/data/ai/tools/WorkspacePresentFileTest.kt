@@ -18,17 +18,24 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.model.SandboxService
+import me.rerere.rikkahub.data.model.SandboxWorkspaceSettings
 import me.rerere.rikkahub.data.model.SshWorkspaceSettings
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.presentedFileRelativePath
+import me.rerere.rikkahub.data.repository.sourceKey
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceLayout
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.WorkspaceType
+import me.rerere.workspace.sandbox.SandboxIdStore
+import me.rerere.workspace.sandbox.SandboxSessions
 import me.rerere.workspace.ssh.SshConnectionPool
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -45,11 +52,27 @@ class WorkspacePresentFileTest {
         type = WorkspaceType.SSH.name,
         sshConfig = JsonInstant.encodeToString(SshWorkspaceSettings(host = "new.example", username = "user", remoteDir = "/new")),
     )
+    private val sandboxConfig = SandboxWorkspaceSettings(
+        service = SandboxService.E2B,
+        apiUrl = "https://api.example",
+        domain = "example",
+        template = "base",
+        workspaceDir = "/home/user",
+    )
+    private val sandbox = local.copy(
+        id = "sandbox-workspace",
+        name = "Cloud",
+        type = WorkspaceType.SANDBOX.name,
+        sandboxConfig = JsonInstant.encodeToString(sandboxConfig),
+        sandboxId = "instance-one",
+        toolApprovals = """{"workspace_present_file":true}""",
+    )
 
     @Test
     fun `workspace tools describe the actual environment and preserve short reads and approvals`() = runBlocking {
         withRepository(SwitchingDao(ssh, ssh)) { repository ->
-            val tools = createWorkspaceTools(ssh.id, repository)
+            val target = BoundWorkspace(ssh, checkNotNull(repository.layout(ssh.id)))
+            val tools = createWorkspaceTools(listOf(target), repository)
             assertFalse(tools.any { it.name in WorkspaceFileWriteToolNames })
             for (tool in tools) {
                 assertFalse(tool.description.contains("Rootfs"))
@@ -59,17 +82,123 @@ class WorkspacePresentFileTest {
                     assertTrue(tool.description.contains("SSH"))
                     assertTrue(tool.description.contains("/new"))
                     assertFalse("run_in_background" in schema.properties)
-                    assertTrue(tool.needsApproval(buildJsonObject {}))
+                    assertTrue(tool.needsApproval(buildJsonObject { put("workspace", target.label) }))
                 }
             }
         }
         withRepository(SwitchingDao(local, local)) { repository ->
-            val read = createWorkspaceTools(local.id, repository).single { it.name == "workspace_read_file" }
+            val target = BoundWorkspace(local, checkNotNull(repository.layout(local.id)))
+            val tools = createWorkspaceTools(listOf(target), repository)
+            val present = tools.single { it.name == WORKSPACE_PRESENT_FILE_TOOL_NAME }
+            val schema = present.parameters() as InputSchema.Obj
+            assertFalse("workspace" in schema.properties)
+            assertEquals(listOf("path"), schema.required)
+            val read = tools.single { it.name == "workspace_read_file" }
             assertTrue(read.description.contains("Rootfs"))
-            val args = buildJsonObject { put("path", "/workspace/report.txt") }
+            assertTrue((read.parameters() as InputSchema.Obj).properties.keys.containsAll(listOf("offset", "limit", "query")))
+            val args = buildJsonObject {
+                put("workspace", target.label)
+                put("path", "/workspace/report.txt")
+            }
             assertFalse(read.needsApproval(args))
             val part = read.execute(args).single() as UIMessagePart.Text
             assertEquals("""{"path":"/workspace/report.txt","text":"original"}""", part.text)
+        }
+    }
+
+    @Test
+    fun `present file requires a bound target and uses that target's approval`() = runBlocking {
+        val dao = SwitchingDao(local, local)
+        withRepository(dao) { repository ->
+            val onDevice = BoundWorkspace(local, WorkspaceLayout("/workspace", listOf("/workspace")))
+            val cloud = BoundWorkspace(sandbox, WorkspaceLayout("/home/user", listOf("/home/user")))
+            val tools = createWorkspaceTools(listOf(onDevice, cloud), repository)
+            val present = tools.single { it.name == WORKSPACE_PRESENT_FILE_TOOL_NAME }
+            val schema = present.parameters() as InputSchema.Obj
+            assertTrue("workspace" in schema.properties)
+            assertEquals(listOf("workspace", "path"), schema.required)
+            fun input(label: String?) = buildJsonObject {
+                label?.let { put("workspace", it) }
+                put("path", "/workspace/report.txt")
+            }
+            assertFalse(present.needsApproval(input(onDevice.label)))
+            assertTrue(present.needsApproval(input(cloud.label)))
+            for (label in listOf(null, "unbound", cloud.id)) {
+                val error = runCatching { present.execute(input(label)) }.exceptionOrNull()
+                assertTrue(error is IllegalStateException)
+            }
+            val single = createWorkspaceTools(listOf(onDevice), repository)
+                .single { it.name == WORKSPACE_PRESENT_FILE_TOOL_NAME }
+            assertTrue(runCatching { single.execute(input(cloud.label)) }.exceptionOrNull() is IllegalStateException)
+            assertEquals(0, dao.reads)
+        }
+    }
+
+    @Test
+    fun `sandbox file source follows the instance and directory without exposing credentials`() {
+        val key = sandbox.sourceKey()
+        assertTrue(key.startsWith("sandbox:"))
+        assertNotEquals(key, sandbox.copy(sandboxId = "instance-two").sourceKey())
+        fun source(config: SandboxWorkspaceSettings) = sandbox.copy(sandboxConfig = JsonInstant.encodeToString(config)).sourceKey()
+        assertNotEquals(key, source(sandboxConfig.copy(workspaceDir = "/elsewhere")))
+        assertNotEquals(key, source(sandboxConfig.copy(apiUrl = "https://other.example")))
+        assertEquals(key, source(sandboxConfig.copy(encryptedApiKey = "changed")))
+    }
+
+    @Test
+    fun `sandbox reset before or during export rejects the old card before backend access`() = runBlocking {
+        val replacement = sandbox.copy(sandboxId = "instance-two")
+        for (before in listOf(sandbox, replacement)) {
+            withRepository(SwitchingDao(before, replacement)) { repository ->
+                val error = runCatching {
+                    repository.exportFileToIsolatedCache(sandbox.id, "report.txt", temp.newFolder(), sandbox.sourceKey())
+                }.exceptionOrNull()
+                assertEquals("Workspace source changed since this file card was created", error?.message)
+            }
+        }
+    }
+
+    @Test
+    fun `edited files refuse missing or stale sandbox sources without creating an instance`() = runBlocking {
+        val replacement = sandbox.copy(sandboxId = "instance-two")
+        for ((initial, current, key) in listOf(
+            Triple(sandbox, sandbox, null),
+            Triple(replacement, replacement, sandbox.sourceKey()),
+            Triple(sandbox, replacement, sandbox.sourceKey()),
+            Triple(sandbox, sandbox.copy(sandboxId = null), sandbox.sourceKey()),
+        )) {
+            withRepository(SwitchingDao(initial, current)) { repository ->
+                val error = runCatching {
+                    repository.exportAbsoluteFileToCache(sandbox.id, "/home/user/report.txt", temp.newFolder(), key)
+                }.exceptionOrNull()
+                assertEquals("Workspace source changed since this file card was created", error?.message)
+            }
+        }
+    }
+
+    @Test
+    fun `sandbox edit cannot write text based on a reset instance`() = runBlocking {
+        val reset = sandbox.copy(sandboxId = null)
+        val recreated = sandbox.copy(sandboxId = "instance-two")
+        for ((snapshot, current) in listOf(reset to reset, recreated to recreated, sandbox to reset)) {
+            val dao = SwitchingDao(snapshot, current)
+            withRepository(dao) { repository ->
+                val error = runCatching {
+                    repository.writeAbsoluteTextWithSource(
+                        sandbox.id,
+                        "/home/user/report.txt",
+                        "updated text from the original instance",
+                        overwrite = true,
+                        expectedSourceKey = sandbox.sourceKey(),
+                    )
+                }.exceptionOrNull()
+                val expectedMessage = if (snapshot == current) {
+                    "Workspace source changed since the file was read. Read it again before editing."
+                } else {
+                    "Sandbox changed before the file operation. Try again."
+                }
+                assertEquals(expectedMessage, error?.message)
+            }
         }
     }
 
@@ -179,7 +308,12 @@ class WorkspacePresentFileTest {
         val dataStore = PreferenceDataStoreFactory.create(scope = scope) { File(temp.root, "settings.preferences_pb") }
         try {
             SshConnectionPool().use { pool ->
-                test(WorkspaceRepository(dao, manager, RootfsInstaller(manager), SettingsStore(dataStore, scope), pool))
+                val sessions = SandboxSessions(OkHttpClient(), object : SandboxIdStore {
+                    override fun load(workspaceId: String) = dao.getSandboxId(workspaceId)
+                    override fun save(workspaceId: String, sandboxId: String?) = error("Unexpected sandbox creation")
+                    override fun revision(workspaceId: String) = dao.getSandboxConfig(workspaceId)
+                })
+                test(WorkspaceRepository(dao, manager, RootfsInstaller(manager), SettingsStore(dataStore, scope), pool, sessions))
             }
         } finally {
             job.cancelAndJoin()
@@ -197,9 +331,18 @@ class WorkspacePresentFileTest {
 
         override fun listFlow() = flowOf(listOf(workspace))
         override suspend fun getAll() = listOf(workspace)
-        override suspend fun upsert(workspace: WorkspaceEntity) = error("Unexpected upsert")
+        override suspend fun insert(workspace: WorkspaceEntity) = error("Unexpected insert")
+        override suspend fun updateName(id: String, name: String, updatedAt: Long) = error("Unexpected update")
+        override suspend fun updateSsh(id: String, name: String, config: String, updatedAt: Long) = error("Unexpected update")
+        override suspend fun updateStorageMounts(id: String, mounts: String, updatedAt: Long) = error("Unexpected update")
+        override suspend fun updateToolApprovals(id: String, approvals: String, updatedAt: Long) = error("Unexpected update")
         override suspend fun updateShellStatus(id: String, shellStatus: String, updatedAt: Long) = error("Unexpected update")
         override suspend fun setShellCompatibilityMode(id: String, enabled: Boolean, updatedAt: Long) = error("Unexpected update")
+        override fun getSandboxId(id: String) = workspace.sandboxId
+        override fun setSandboxId(id: String, sandboxId: String?) = error("Unexpected update")
+        override fun getSandboxConfig(id: String) = workspace.sandboxConfig
+        override fun updateSandbox(id: String, name: String, config: String, updatedAt: Long) = error("Unexpected update")
+        override fun deleteByIdBlocking(id: String) = error("Unexpected delete")
         override suspend fun deleteById(id: String) = error("Unexpected delete")
     }
 }

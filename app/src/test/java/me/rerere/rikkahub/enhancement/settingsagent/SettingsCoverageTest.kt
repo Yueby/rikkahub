@@ -106,7 +106,7 @@ class SettingsCoverageTest {
         val all = paths(original)
         val visible = paths(redactJson(original).jsonObject)
         val sensitiveSections = setOf(
-            "providers", "networkSetting", "webDavConfig", "s3Config", "uploadS3Config", "mcpServers",
+            "providers", "chatGPTRegistrations", "networkSetting", "webDavConfig", "s3Config", "uploadS3Config", "mcpServers",
             "searchServices", "searchCommonOptions", "searchServiceSelected", "ttsProviders", "asrProviders",
             "selectedTTSProviderId", "selectedASRProviderId", "mediaGenerationProviders", "webServerEnabled",
             "webServerPort", "webServerJwtEnabled", "webServerAccessPassword", "webServerLocalhostOnly",
@@ -132,7 +132,8 @@ class SettingsCoverageTest {
             assertFalse(path, secret in formatReadableSnapshotPath(path))
             val section = path.drop(1).substringBefore('/')
             val sensitive = section in sensitiveSections || path == "/displaySetting/allowHtmlCardExternalResources" ||
-                path == "/assistants/0/workspaceId" || path.startsWith("/assistants/0/mcpServers")
+                path == "/assistants/0/workspaceId" || path.startsWith("/assistants/0/extraWorkspaceIds") ||
+                path.startsWith("/assistants/0/mcpServers")
             val rejection = when {
                 sensitive -> sensitiveWriteError().message
                 path == "/displaySetting/chatCustomFontPath" -> "自定义字体路径"

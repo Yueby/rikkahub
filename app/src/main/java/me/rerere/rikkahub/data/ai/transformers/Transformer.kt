@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.ai.tools.BoundWorkspace
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -16,7 +17,7 @@ class TransformerContext(
     val assistant: Assistant,
     val settings: Settings,
     val processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
-    val workspaceCwd: String? = null,
+    val workspaces: List<BoundWorkspace> = emptyList(),
     val conversationMessageCount: Int? = null,
     val conversationId: Uuid? = null,
     val memories: List<MemoryFile> = emptyList(),
@@ -72,7 +73,7 @@ suspend fun List<UIMessage>.transforms(
     assistant: Assistant,
     settings: Settings,
     processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
-    workspaceCwd: String? = null,
+    workspaces: List<BoundWorkspace> = emptyList(),
     conversationId: Uuid? = null,
     memories: List<MemoryFile> = emptyList(),
     anchorStore: ConversationAnchorStore? = null,
@@ -83,7 +84,7 @@ suspend fun List<UIMessage>.transforms(
         assistant = assistant,
         settings = settings,
         processingStatus = processingStatus,
-        workspaceCwd = workspaceCwd,
+        workspaces = workspaces,
         conversationId = conversationId,
         memories = memories,
         anchorStore = anchorStore,

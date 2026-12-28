@@ -22,6 +22,7 @@ import me.rerere.rikkahub.ui.hooks.rememberAmoledDarkMode
 import me.rerere.rikkahub.ui.hooks.rememberCurrentColorMode
 import me.rerere.rikkahub.ui.hooks.rememberUserSettingsState
 import me.rerere.rikkahub.utils.getActivity
+import me.rerere.ui.theme.ProvideSemanticColors
 
 val LocalChatBubbleColors = compositionLocalOf { ChatBubbleColors() }
 
@@ -109,8 +110,9 @@ fun RikkahubTheme(
         MaterialExpressiveTheme(
             colorScheme = colorSchemeConverted,
             typography = Typography,
-            content = content,
             motionScheme = MotionScheme.expressive()
-        )
+        ) {
+            ProvideSemanticColors(content)
+        }
     }
 }

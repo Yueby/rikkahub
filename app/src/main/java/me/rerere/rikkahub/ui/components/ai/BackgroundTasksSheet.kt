@@ -52,6 +52,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.EditorPage
 import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.modifier.maxHeightFraction
+import me.rerere.ui.theme.semanticColors
 import org.koin.compose.koinInject
 import java.io.IOException
 
@@ -212,17 +213,18 @@ private fun TaskDetail(
 @Composable
 private fun TaskStatusIcon(task: BackgroundShellTask) {
     val colors = MaterialTheme.colorScheme
+    val semantic = MaterialTheme.semanticColors
     val (icon, container, content) = when {
         task.status == BackgroundShellStatus.RUNNING ->
-            Triple(HugeIcons.ComputerTerminal01, colors.primaryContainer, colors.onPrimaryContainer)
+            Triple(HugeIcons.ComputerTerminal01, semantic.info.container, semantic.info.foreground)
 
         task.status == BackgroundShellStatus.KILLED ->
             Triple(HugeIcons.Cancel01, colors.surfaceContainerHighest, colors.onSurfaceVariant)
 
         task.exitCode == 0 ->
-            Triple(HugeIcons.Tick01, colors.secondaryContainer, colors.onSecondaryContainer)
+            Triple(HugeIcons.Tick01, semantic.success.container, semantic.success.foreground)
 
-        else -> Triple(HugeIcons.Alert01, colors.errorContainer, colors.onErrorContainer)
+        else -> Triple(HugeIcons.Alert01, semantic.error.container, semantic.error.foreground)
     }
     CardGroupIcon(icon = icon, containerColor = container, contentColor = content)
 }

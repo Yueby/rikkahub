@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialShapes
@@ -75,6 +74,7 @@ import me.rerere.rikkahub.ui.theme.ColorMode
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
+import me.rerere.ui.theme.semanticColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
@@ -332,12 +332,13 @@ private fun ColorMode.icon(): ImageVector = when (this) {
 
 @Composable
 private fun ProviderConfigWarningCard(onClick: () -> Unit) {
+    val warning = MaterialTheme.semanticColors.warning
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        color = warning.container,
+        contentColor = warning.foreground,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -350,14 +351,14 @@ private fun ProviderConfigWarningCard(onClick: () -> Unit) {
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .background(MaterialTheme.colorScheme.error, MaterialShapes.Cookie9Sided.toShape()),
+                        .background(warning.foreground.copy(alpha = 0.12f), MaterialShapes.Cookie9Sided.toShape()),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = HugeIcons.Alert01,
                         contentDescription = null,
                         modifier = Modifier.size(28.dp),
-                        tint = MaterialTheme.colorScheme.onError,
+                        tint = warning.foreground,
                     )
                 }
                 Column(
@@ -377,10 +378,6 @@ private fun ProviderConfigWarningCard(onClick: () -> Unit) {
             Button(
                 onClick = onClick,
                 modifier = Modifier.align(Alignment.End),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
             ) {
                 Text(stringResource(R.string.setting_page_config))
             }

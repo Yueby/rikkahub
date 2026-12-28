@@ -72,10 +72,10 @@ private val sensitiveKeys = setOf(
     "secretaccesskey", "password", "passwd", "proxypassword", "webserveraccesspassword",
     "token", "accesstoken", "refreshtoken", "oauthtoken", "bearertoken", "idtoken",
     "sessiontoken", "authtoken", "privatekey", "clientsecret", "cookie", "authorization",
-    "credential", "credentials",
+    "credential", "credentials", "chatgptregistrations", "registration",
 )
 private val sensitiveSections = setOf(
-    "providers", "networksetting", "webdavconfig", "s3config", "uploads3config", "mcpservers",
+    "providers", "chatgptregistrations", "networksetting", "webdavconfig", "s3config", "uploads3config", "mcpservers",
     "searchservices", "searchcommonoptions", "searchserviceselected", "ttsproviders",
     "asrproviders", "selectedttsproviderid", "selectedasrproviderid", "mediagenerationproviders",
     "webserverenabled", "webserverport", "webserverjwtenabled", "webserveraccesspassword",
@@ -367,7 +367,7 @@ private fun containsSensitiveFields(value: JsonElement, container: String): Bool
 }
 
 private const val htmlResources = "allowHtmlCardExternalResources"
-private val assistantGrantFields = setOf("mcpServers", "workspaceId")
+private val assistantGrantFields = setOf("mcpServers", "workspaceId", "extraWorkspaceIds")
 private val privilegedTools = setOf("app_settings", "phone_use")
 
 internal fun isSensitiveSettingsPath(path: String): Boolean {

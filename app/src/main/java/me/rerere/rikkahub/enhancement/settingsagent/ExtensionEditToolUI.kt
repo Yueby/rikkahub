@@ -31,6 +31,7 @@ import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
+import me.rerere.ui.theme.semanticColors
 
 internal object ExtensionEditToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.EXTENSION_EDIT
@@ -223,8 +224,8 @@ private fun ExtensionEditGrants(grants: ExtensionEditGrantDeclaration) {
             if (permissions.kv == true) {
                 StatusPill(
                     text = stringResource(R.string.ex_agent_kv_permission),
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    containerColor = MaterialTheme.semanticColors.warning.container,
+                    contentColor = MaterialTheme.semanticColors.warning.foreground,
                 )
             }
 

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
+import me.rerere.ui.theme.semanticColors
 
 internal enum class StepState { DONE, TODO, OPTIONAL }
 
@@ -87,14 +88,14 @@ internal fun QuickStartHeroCard(
 private fun StepBadge(index: Int, state: StepState) {
     val containerColor by animateColorAsState(
         targetValue = when (state) {
-            StepState.DONE -> MaterialTheme.colorScheme.primary
+            StepState.DONE -> MaterialTheme.semanticColors.success.container
             StepState.TODO -> MaterialTheme.colorScheme.tertiaryContainer
             StepState.OPTIONAL -> MaterialTheme.colorScheme.surfaceContainerHighest
         },
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
     )
     val contentColor = when (state) {
-        StepState.DONE -> MaterialTheme.colorScheme.onPrimary
+        StepState.DONE -> MaterialTheme.semanticColors.success.foreground
         StepState.TODO -> MaterialTheme.colorScheme.onTertiaryContainer
         StepState.OPTIONAL -> MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -132,8 +133,8 @@ private fun StepStatusLabel(state: StepState) {
     val (text, container, content) = when (state) {
         StepState.DONE -> Triple(
             stringResource(R.string.quick_start_page_step_done),
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.onPrimaryContainer,
+            MaterialTheme.semanticColors.success.container,
+            MaterialTheme.semanticColors.success.foreground,
         )
 
         StepState.TODO -> Triple(

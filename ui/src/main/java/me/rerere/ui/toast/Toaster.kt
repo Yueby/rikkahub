@@ -56,6 +56,7 @@ import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.AlertCircle
 import me.rerere.hugeicons.stroke.CheckmarkCircle02
 import me.rerere.hugeicons.stroke.InformationCircle
+import me.rerere.ui.theme.semanticColors
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -186,22 +187,41 @@ private data class ToastColors(
 @Composable
 private fun toastColors(type: ToastType): ToastColors {
     val scheme = MaterialTheme.colorScheme
+    val semantic = MaterialTheme.semanticColors
     return when (type) {
-        ToastType.Normal -> ToastColors(scheme.inverseSurface, scheme.inverseOnSurface, null, Color.Unspecified)
+        ToastType.Normal -> ToastColors(
+            container = scheme.inverseSurface,
+            content = scheme.inverseOnSurface,
+            icon = null,
+            iconTint = Color.Unspecified,
+        )
+
         ToastType.Success -> ToastColors(
-            scheme.primaryContainer, scheme.onPrimaryContainer, HugeIcons.CheckmarkCircle02, scheme.primary
+            container = semantic.success.container,
+            content = semantic.success.foreground,
+            icon = HugeIcons.CheckmarkCircle02,
+            iconTint = semantic.success.foreground,
         )
 
         ToastType.Info -> ToastColors(
-            scheme.secondaryContainer, scheme.onSecondaryContainer, HugeIcons.InformationCircle, scheme.secondary
+            container = semantic.info.container,
+            content = semantic.info.foreground,
+            icon = HugeIcons.InformationCircle,
+            iconTint = semantic.info.foreground,
         )
 
         ToastType.Warning -> ToastColors(
-            scheme.tertiaryContainer, scheme.onTertiaryContainer, HugeIcons.Alert02, scheme.tertiary
+            container = semantic.warning.container,
+            content = semantic.warning.foreground,
+            icon = HugeIcons.Alert02,
+            iconTint = semantic.warning.foreground,
         )
 
         ToastType.Error -> ToastColors(
-            scheme.errorContainer, scheme.onErrorContainer, HugeIcons.AlertCircle, scheme.error
+            container = semantic.error.container,
+            content = semantic.error.foreground,
+            icon = HugeIcons.AlertCircle,
+            iconTint = semantic.error.foreground,
         )
     }
 }

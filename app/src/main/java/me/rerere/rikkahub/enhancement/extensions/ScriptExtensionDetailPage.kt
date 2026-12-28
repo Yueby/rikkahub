@@ -1647,6 +1647,8 @@ private fun ExtensionLogsTab(
                     key = { index, entry -> "log:${index}_${entry.timestampMs}" },
                 ) { index, entry ->
                     val isError = entry.level == ExtensionLogLevel.ERROR
+                    val colors = MaterialTheme.semanticColors
+                    val levelColor = if (isError) colors.error else colors.info
                     val formattedTime = remember(entry.timestampMs) {
                         timeFormatter.format(Date(entry.timestampMs))
                     }
@@ -1670,16 +1672,8 @@ private fun ExtensionLogsTab(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (isError) {
-                                        MaterialTheme.colorScheme.errorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    },
-                                    contentColor = if (isError) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    },
+                                    color = levelColor.container,
+                                    contentColor = levelColor.foreground,
                                 ) {
                                     Text(
                                         text = if (isError) "ERROR" else "INFO",
@@ -1722,7 +1716,7 @@ private fun ExtensionLogsTab(
                                         fontFamily = FontFamily.Monospace,
                                     ),
                                     color = if (isError) {
-                                        MaterialTheme.colorScheme.error
+                                        levelColor.foreground
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
                                     },

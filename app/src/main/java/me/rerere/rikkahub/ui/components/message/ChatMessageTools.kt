@@ -61,23 +61,30 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.BubbleChatQuestion
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.ExclamationMark
+import me.rerere.hugeicons.stroke.McpServer
 import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.mcp.findByMcpToolName
+import me.rerere.rikkahub.data.ai.mcp.toolDisplayName
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.enhancement.settingsagent.compactRedactedQuery
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.isExecuting
 import me.rerere.rikkahub.data.model.isStreamingArguments
+import me.rerere.rikkahub.ui.components.ai.McpServerIcon
 import me.rerere.rikkahub.ui.components.message.tools.DefaultToolPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
+import me.rerere.rikkahub.ui.components.message.tools.formatToolInputCharCount
 import me.rerere.rikkahub.ui.components.message.tools.getStringContent
 import me.rerere.rikkahub.ui.components.message.tools.shellSucceeded
 import me.rerere.rikkahub.ui.components.message.tools.toolRowTitle
+import me.rerere.rikkahub.ui.components.message.tools.truncateToolProgressLabel
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
@@ -93,6 +100,7 @@ import me.rerere.rikkahub.ui.components.ui.stepIconTint
 import me.rerere.rikkahub.ui.components.ui.stepLabelColor
 import me.rerere.rikkahub.ui.components.ui.stepLabelMaxLines
 import me.rerere.rikkahub.ui.components.ui.stepLabelTextStyle
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
@@ -260,14 +268,27 @@ internal fun resolveToolStepVisualState(
 }
 
 @Composable
+internal fun streamingToolArgumentsLabel(
+    tool: UIMessagePart.Tool,
+    assistant: Assistant?,
+    truncateLabel: Boolean,
+): String {
+    val inputChars = tool.streamingInputChars ?: 0
+    val title = rememberMcpServer(tool.toolName, assistant)?.toolDisplayName(tool.toolName)
+        ?: return formatGeneratingToolArguments(tool.toolName, inputChars, truncateLabel)
+    return stringResource(
+        R.string.tool_status_generating_arguments,
+        if (truncateLabel) truncateToolProgressLabel(title) else title,
+        formatToolInputCharCount(inputChars),
+    )
+}
+
+@Composable
 private fun ChainOfThoughtScope.StreamingToolArgumentsStep(
     tool: UIMessagePart.Tool,
+    assistant: Assistant?,
 ) {
-    val label = formatGeneratingToolArguments(
-        toolName = tool.toolName,
-        inputChars = tool.streamingInputChars ?: 0,
-        truncateLabel = style == ChainOfThoughtStyle.TEXT,
-    )
+    val label = streamingToolArgumentsLabel(tool, assistant, truncateLabel = style == ChainOfThoughtStyle.TEXT)
     ChainOfThoughtStep(
         icon = { DotLoading(size = 10.dp) },
         label = {
@@ -295,7 +316,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
     // 入参仍在流式生成时：绝不解析不完整 JSON、不计算 diff、不渲染占位摘要或详情页（包括 ask_user）
     if (visualState == ToolStepVisualState.STREAMING_ARGUMENTS) {
-        StreamingToolArgumentsStep(tool = tool)
+        StreamingToolArgumentsStep(tool = tool, assistant = assistant)
         return
     }
 
@@ -337,6 +358,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         )
     }
 
+    val mcpServer = rememberMcpServer(tool.toolName, assistant)
+
     var showResult by remember { mutableStateOf(false) }
     var showDenyDialog by remember { mutableStateOf(false) }
     // 文本样式的步骤内容默认收起
@@ -352,10 +375,13 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
     // 后台命令尚无退出状态，继续显示实时进度。已成功的卡片仅按需展示轻量编辑预览，全量差异在详情中计算。
     val isCompactCompletedCardRow = style == ChainOfThoughtStyle.CARD && isCompleted && !hasToolError && shellResult == true
-    val baseTitle = if (isCompactCompletedCardRow) {
-        renderer.compactTitle(context)
-    } else {
-        renderer.title(context)
+    // 审批必须显示实际调用的连接器和工具名，不能由服务器自定义的标题代替。
+    val pendingMcp = isPending && tool.toolName.startsWith("mcp__")
+    val baseTitle = when {
+        pendingMcp -> renderer.title(context)
+        mcpServer != null -> mcpServer.toolDisplayName(tool.toolName)
+        isCompactCompletedCardRow -> renderer.compactTitle(context)
+        else -> renderer.title(context)
     }
     val compactEditPreview = if (isCompactCompletedCardRow) {
         renderer.compactEditPreview(context)?.let { preview ->
@@ -384,16 +410,29 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             } else if (style == ChainOfThoughtStyle.TEXT && (isDenied || failed)) {
                 ToolStatusIcon(if (isDenied) ToolCompletionStatus.DENIED else ToolCompletionStatus.FAILED)
             } else {
-                Icon(
-                    imageVector = renderer.icon(context),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = if (isQueued) {
-                        stepIconTint().copy(alpha = 0.6f)
-                    } else {
-                        stepIconTint(failed = failed && !isDenied)
-                    },
-                )
+                val stepIcon = @Composable {
+                    Icon(
+                        imageVector = if (mcpServer != null) HugeIcons.McpServer else renderer.icon(context),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (isQueued) {
+                            stepIconTint().copy(alpha = 0.6f)
+                        } else {
+                            stepIconTint(failed = failed && !isDenied)
+                        },
+                    )
+                }
+                if (mcpServer != null) {
+                    McpServerIcon(
+                        server = mcpServer,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        fallback = stepIcon,
+                    )
+                } else {
+                    stepIcon()
+                }
             }
         },
         label = {
@@ -411,7 +450,11 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                     stepLabelColor(failed = failed && !isDenied)
                 },
                 modifier = Modifier.shimmer(isLoading = isExecuting),
-                maxLines = if (isCompactCompletedCardRow) 1 else stepLabelMaxLines,
+                maxLines = when {
+                    pendingMcp -> Int.MAX_VALUE
+                    isCompactCompletedCardRow -> 1
+                    else -> stepLabelMaxLines
+                },
                 overflow = TextOverflow.Ellipsis,
             )
         },
@@ -811,6 +854,13 @@ fun ChainOfThoughtScope.ChatMessageSafeReadGroupStep(
     }
 }
 
+@Composable
+internal fun rememberMcpServer(toolName: String, assistant: Assistant?): McpServerConfig? {
+    val servers = LocalSettings.current.mcpServers
+    val preferredIds = assistant?.mcpServers.orEmpty()
+    return remember(servers, toolName, preferredIds) { servers.findByMcpToolName(toolName, preferredIds) }
+}
+
 /**
  * 工具执行耗时；执行中随时间刷新，没有计时（拒绝、问答、旧消息）时为 null
  */
@@ -1047,7 +1097,7 @@ private fun ToolStatusIcon(
         }
     )
     val tint = when (status) {
-        ToolCompletionStatus.FAILED -> MaterialTheme.colorScheme.error
+        ToolCompletionStatus.FAILED -> MaterialTheme.semanticColors.error.foreground
         ToolCompletionStatus.DENIED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Icon(

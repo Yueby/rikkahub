@@ -556,7 +556,7 @@ private fun MessagePartsBlock(
                         collapsedSummary = if (isSingleStep) {
                             null
                         } else {
-                            { ThinkingStepsSummary(steps = block.steps, loading = loading) }
+                            { ThinkingStepsSummary(steps = block.steps, loading = loading, assistant = assistant) }
                         },
                         cardColors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
