@@ -562,10 +562,13 @@ function resolveLanguage(language: string): (typeof LANGUAGE_OPTIONS)[number]["v
 }
 
 function LanguageSwitcher() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const currentLanguage = resolveLanguage(i18n.resolvedLanguage ?? i18n.language);
   const currentOption =
     LANGUAGE_OPTIONS.find((option) => option.value === currentLanguage) ?? LANGUAGE_OPTIONS[0];
+  const languageLabel = t("conversation_sidebar.language_label", {
+    label: currentOption.label,
+  });
 
   return (
     <DropdownMenu>
@@ -575,14 +578,14 @@ function LanguageSwitcher() {
           size="icon-sm"
           className="text-foreground"
           type="button"
-          aria-label={`Language: ${currentOption.label}`}
-          title={`Language: ${currentOption.label}`}
+          aria-label={languageLabel}
+          title={languageLabel}
         >
           <Languages className="size-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-40" side="top" align="end">
-        <DropdownMenuLabel>Language</DropdownMenuLabel>
+        <DropdownMenuLabel>{t("conversation_sidebar.language")}</DropdownMenuLabel>
         {LANGUAGE_OPTIONS.map((option) => {
           const selected = option.value === currentLanguage;
           return (
@@ -592,7 +595,9 @@ function LanguageSwitcher() {
                 void i18n.changeLanguage(option.value);
               }}
             >
-              <span className="flex-1">{option.label}</span>
+              <span lang={option.value} className="flex-1">
+                {option.label}
+              </span>
               <Check className={selected ? "size-4" : "size-4 opacity-0"} />
             </DropdownMenuItem>
           );
@@ -683,11 +688,12 @@ function FolderBar({
 
       {folders.map((folder) => {
         const selected = folder.id === selectedFolderId;
+        const hasActions = Boolean(onRename || onDelete);
         return (
           <DropdownMenu key={folder.id}>
             <div
               onContextMenu={(event) => {
-                if (!onRename && !onDelete) return;
+                if (!hasActions) return;
                 event.preventDefault();
               }}
               className={cn(
@@ -701,14 +707,14 @@ function FolderBar({
                 type="button"
                 onClick={() => onSelect(folder.id)}
                 className={cn(
-                  "inline-flex min-h-6 items-center gap-1 rounded-full py-1 pl-3 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  onRename || onDelete ? "pr-1" : "pr-3",
+                  "inline-flex min-h-6 cursor-pointer items-center gap-1 py-1 pl-3 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  hasActions ? "rounded-l-full pr-1" : "rounded-full pr-3",
                 )}
               >
                 <Folder className="size-3 shrink-0" />
                 <span className="max-w-[8rem] truncate">{folder.name}</span>
               </button>
-              {(onRename || onDelete) && (
+              {hasActions && (
                 <DropdownMenuTrigger asChild>
                   <Button
                     type="button"
@@ -716,7 +722,7 @@ function FolderBar({
                     size="icon-xs"
                     aria-label={t("conversation_sidebar.folder_actions")}
                     className={cn(
-                      "rounded-full opacity-70 hover:opacity-100",
+                      "cursor-pointer rounded-full opacity-70 hover:opacity-100 focus-visible:opacity-100",
                       selected
                         ? "text-primary-foreground hover:bg-primary-foreground/15 hover:text-primary-foreground"
                         : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
@@ -897,7 +903,11 @@ export const ConversationSidebar = React.memo(
     }, [conversations.length]);
 
     return (
-      <Sidebar collapsible="offcanvas" variant="sidebar">
+      <Sidebar
+        collapsible="offcanvas"
+        variant="sidebar"
+        aria-label={t("page:conversations.sidebar.nav_label")}
+      >
         <SidebarHeader>
           <div className="flex items-center gap-3 rounded-lg px-2.5 py-2.5">
             <UIAvatar
@@ -1145,8 +1155,8 @@ export const ConversationSidebar = React.memo(
                 className="text-foreground"
                 type="button"
                 onClick={handleWebLogout}
-                aria-label="Clear web session"
-                title="Clear web session"
+                aria-label={t("conversation_sidebar.clear_web_session")}
+                title={t("conversation_sidebar.clear_web_session")}
               >
                 <LogOut className="size-4" />
               </Button>

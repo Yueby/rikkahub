@@ -160,7 +160,10 @@ function getToolTitle(toolName: string, args: unknown, t: TFunction): string {
 
 function JsonBlock({ value }: { value: unknown }) {
   return (
-    <pre className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs">
+    <pre
+      tabIndex={0}
+      className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
       {toJsonString(value)}
     </pre>
   );
@@ -530,10 +533,22 @@ export function ToolPart({
         extra={
           isPending && onToolApproval ? (
             <div className="flex items-center gap-1">
-              <Button onClick={handleDeny} size="icon-xs" type="button" variant="secondary">
+              <Button
+                aria-label={t("tool_part.deny")}
+                onClick={handleDeny}
+                size="icon-xs"
+                type="button"
+                variant="secondary"
+              >
                 <X className="h-3.5 w-3.5" />
               </Button>
-              <Button onClick={handleApprove} size="icon-xs" type="button" variant="secondary">
+              <Button
+                aria-label={t("tool_part.approve")}
+                onClick={handleApprove}
+                size="icon-xs"
+                type="button"
+                variant="secondary"
+              >
                 <Check className="h-3.5 w-3.5" />
               </Button>
             </div>

@@ -38,12 +38,16 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
 
     private fun dao(): WorkspaceDAO = GlobalContext.get().get()
 
+    private val paths = WorkspaceDocumentPaths(
+        manager = ::manager,
+        allWorkspaces = ::allWorkspaces,
+    )
+
     // 文件不在本机的工作区 (如远程) 暂不通过系统文件选择器暴露
     private fun allWorkspaces(): List<WorkspaceEntity> =
         runBlocking { dao().getAll() }.filter { it.capabilities().localFiles }
 
-    private fun workspaceName(root: String): String =
-        allWorkspaces().firstOrNull { it.root == root }?.name ?: root
+    private fun workspaceName(root: String): String = paths.workspaceName(root)
 
     override fun onCreate(): Boolean = true
 
@@ -129,7 +133,7 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     ): String {
         val parent = parseDocId(parentDocumentId)
         require(!parent.isRoot) { "Cannot create document at root" }
-        manager().ensureWorkspace(parent.root)
+        paths.ensureRegisteredWorkspace(parent.root)
         val parentDir = resolveFile(parent.root, parent.relPath)
         require(parentDir.isDirectory) { "Parent is not a directory" }
         val target = uniqueChild(parentDir, displayName)
@@ -215,15 +219,8 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         return mimeOf(resolveFile(target.root, target.relPath))
     }
 
-    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
-        val parent = parseDocId(parentDocumentId)
-        val child = parseDocId(documentId)
-        if (child.isRoot) return false
-        if (parent.isRoot) return true
-        if (parent.root != child.root) return false
-        if (parent.relPath.isEmpty()) return true
-        return child.relPath == parent.relPath || child.relPath.startsWith(parent.relPath + "/")
-    }
+    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
+        paths.isChildDocument(parentDocumentId, documentId)
 
     // --- helpers ---
 
@@ -273,39 +270,14 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     }
 
     /** 将 workspace files 目录下的文件解析为相对路径（root 自身返回空串） */
-    private fun relPathOf(root: String, file: File): String {
-        val base = manager().filesDir(root).canonicalFile
-        return file.canonicalFile.relativeTo(base).path.replace(File.separatorChar, '/')
-    }
+    private fun relPathOf(root: String, file: File): String = paths.relPathOf(root, file)
 
     /** 解析 documentId 指向的实际文件，并校验路径不逃逸 workspace files 目录 */
-    private fun resolveFile(root: String, relPath: String): File {
-        val base = manager().filesDir(root).canonicalFile
-        base.mkdirs()
-        val normalized = relPath.trim().trimStart('/')
-        require(!normalized.contains('\u0000')) { "Path contains invalid character" }
-        if (normalized.isEmpty()) return base
-        val target = File(base, normalized).canonicalFile
-        require(target.path == base.path || target.path.startsWith(base.path + File.separator)) {
-            "Path escapes workspace root: $relPath"
-        }
-        return target
-    }
+    private fun resolveFile(root: String, relPath: String): File = paths.resolveFile(root, relPath)
 
-    private fun parseDocId(documentId: String): DocId {
-        if (documentId == ROOT_DOC_ID) return DocId(isRoot = true, root = "", relPath = "")
-        require(documentId.startsWith(DOC_PREFIX)) { "Invalid documentId: $documentId" }
-        val rest = documentId.removePrefix(DOC_PREFIX)
-        val idx = rest.indexOf('/')
-        return if (idx < 0) {
-            DocId(isRoot = false, root = rest, relPath = "")
-        } else {
-            DocId(isRoot = false, root = rest.substring(0, idx), relPath = rest.substring(idx + 1))
-        }
-    }
+    private fun parseDocId(documentId: String): WorkspaceDocumentPaths.DocId = paths.parseDocId(documentId)
 
-    private fun buildDocId(root: String, relPath: String): String =
-        if (relPath.isEmpty()) "$DOC_PREFIX$root" else "$DOC_PREFIX$root/$relPath"
+    private fun buildDocId(root: String, relPath: String): String = paths.buildDocId(root, relPath)
 
     private fun notifyChange(parentDocumentId: String) {
         val ctx = context ?: return
@@ -316,16 +288,10 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         ctx.contentResolver.notifyChange(uri, null)
     }
 
-    private data class DocId(
-        val isRoot: Boolean,
-        val root: String,
-        val relPath: String,
-    )
-
     companion object {
         private const val ROOT_ID = "rikkahub_workspaces"
-        private const val ROOT_DOC_ID = "root"
-        private const val DOC_PREFIX = "ws/"
+        internal const val ROOT_DOC_ID = "root"
+        internal const val DOC_PREFIX = "ws/"
 
         private val DEFAULT_ROOT_PROJECTION = arrayOf(
             Root.COLUMN_ROOT_ID,
@@ -345,4 +311,90 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
             Document.COLUMN_LAST_MODIFIED,
         )
     }
+}
+
+internal class WorkspaceDocumentPaths(
+    private val manager: () -> WorkspaceManager,
+    private val allWorkspaces: () -> List<WorkspaceEntity>,
+) {
+    private fun localWorkspaces(): List<WorkspaceEntity> =
+        allWorkspaces().filter { it.capabilities().localFiles }
+
+    fun isRegisteredRoot(root: String): Boolean =
+        localWorkspaces().any { it.root == root }
+
+    fun requireRegisteredRoot(root: String): String {
+        require(isRegisteredRoot(root)) { "Unknown workspace root: $root" }
+        return root
+    }
+
+    fun workspaceName(root: String): String =
+        localWorkspaces().firstOrNull { it.root == root }?.name ?: root
+
+    fun ensureRegisteredWorkspace(root: String): File {
+        requireRegisteredRoot(root)
+        return manager().ensureWorkspace(root)
+    }
+
+    /** 将 workspace files 目录下的文件解析为相对路径（root 自身返回空串） */
+    fun relPathOf(root: String, file: File): String {
+        requireRegisteredRoot(root)
+        val base = manager().filesDir(root).canonicalFile
+        return file.canonicalFile.relativeTo(base).path.replace(File.separatorChar, '/')
+    }
+
+    /** 解析 documentId 指向的实际文件，并校验路径不逃逸 workspace files 目录 */
+    fun resolveFile(root: String, relPath: String): File {
+        requireRegisteredRoot(root)
+        val base = manager().filesDir(root).canonicalFile
+        base.mkdirs()
+        val normalized = relPath.trim().trimStart('/')
+        require(!normalized.contains('\u0000')) { "Path contains invalid character" }
+        if (normalized.isEmpty()) return base
+        val target = File(base, normalized).canonicalFile
+        require(target.path == base.path || target.path.startsWith(base.path + File.separator)) {
+            "Path escapes workspace root: $relPath"
+        }
+        return target
+    }
+
+    fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
+        val parent = parseDocId(parentDocumentId)
+        val child = parseDocId(documentId)
+        if (child.isRoot) return false
+        if (!isRegisteredRoot(child.root)) return false
+        if (parent.isRoot) return true
+        if (parent.root != child.root) return false
+        if (parent.relPath.isEmpty()) return true
+        return child.relPath == parent.relPath || child.relPath.startsWith(parent.relPath + "/")
+    }
+
+    fun parseDocId(documentId: String): DocId {
+        if (documentId == WorkspaceDocumentsProvider.ROOT_DOC_ID) {
+            return DocId(isRoot = true, root = "", relPath = "")
+        }
+        require(documentId.startsWith(WorkspaceDocumentsProvider.DOC_PREFIX)) {
+            "Invalid documentId: $documentId"
+        }
+        val rest = documentId.removePrefix(WorkspaceDocumentsProvider.DOC_PREFIX)
+        val idx = rest.indexOf('/')
+        return if (idx < 0) {
+            DocId(isRoot = false, root = rest, relPath = "")
+        } else {
+            DocId(isRoot = false, root = rest.substring(0, idx), relPath = rest.substring(idx + 1))
+        }
+    }
+
+    fun buildDocId(root: String, relPath: String): String =
+        if (relPath.isEmpty()) {
+            "${WorkspaceDocumentsProvider.DOC_PREFIX}$root"
+        } else {
+            "${WorkspaceDocumentsProvider.DOC_PREFIX}$root/$relPath"
+        }
+
+    data class DocId(
+        val isRoot: Boolean,
+        val root: String,
+        val relPath: String,
+    )
 }
