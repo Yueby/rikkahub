@@ -61,6 +61,16 @@ class ConversationRepository(
     suspend fun hasFileReference(fileUrl: String): Boolean =
         messageNodeDAO.hasFileReference(JsonInstant.encodeToString(fileUrl))
 
+    suspend fun findReferencedFileUrls(fileUrls: Collection<String>): Set<String> {
+        if (fileUrls.isEmpty()) return emptySet()
+        val candidateTokensByUrl = fileUrls.distinct().associateWith { setOf(JsonInstant.encodeToString(it)) }
+        return messageNodeDAO.findReferencedKeys(candidateTokensByUrl)
+    }
+
+    suspend fun findReferencedMessageTokens(
+        candidateTokensByKey: Map<String, Set<String>>,
+    ): Set<String> = messageNodeDAO.findReferencedKeys(candidateTokensByKey)
+
     suspend fun getRecentConversations(assistantId: Uuid, limit: Int = 10): List<Conversation> {
         return conversationDAO.getRecentConversationsOfAssistant(
             assistantId = assistantId.toString(),
@@ -389,14 +399,24 @@ class ConversationRepository(
         withIndexRecovery(Unit) { messageFtsManager.indexConversation(conversation) }
     }
 
-    suspend fun updateConversation(conversation: Conversation) {
+    suspend fun updateConversation(conversation: Conversation, previous: Conversation? = null) {
+        val conversationId = conversation.id.toString()
         database.withTransaction {
             conversationDAO.update(
                 conversationToConversationEntity(conversation)
             )
-            // 删除旧的节点，插入新的节点
-            messageNodeDAO.deleteByConversation(conversation.id.toString())
-            saveMessageNodes(conversation.id.toString(), conversation.messageNodes)
+            if (previous != null && previous.id == conversation.id) {
+                syncMessageNodes(
+                    messageNodeDAO = messageNodeDAO,
+                    conversationId = conversationId,
+                    previousNodes = previous.messageNodes,
+                    currentNodes = conversation.messageNodes,
+                )
+            } else {
+                // 删除旧的节点，插入新的节点
+                messageNodeDAO.deleteByConversation(conversationId)
+                saveMessageNodes(conversationId, conversation.messageNodes)
+            }
         }
         withIndexRecovery(Unit) { messageFtsManager.indexConversation(conversation) }
     }
@@ -673,7 +693,7 @@ class ConversationRepository(
                 id = node.id.toString(),
                 conversationId = conversationId,
                 nodeIndex = index,
-                messages = JsonInstant.encodeToString(node.messages).replaceLoneSurrogates(),
+                messages = encodeNodeMessages(node.messages),
                 selectIndex = node.selectIndex
             )
         }
@@ -686,6 +706,93 @@ data class ConversationInvalidationMeta(
     val updateAt: Long,
     val folderId: Uuid?,
 )
+
+private const val NODE_DELETE_CHUNK_SIZE = 500
+
+private data class MessageNodePositionUpdate(
+    val nodeId: String,
+    val nodeIndex: Int,
+    val selectIndex: Int,
+)
+
+internal fun encodeNodeMessages(messages: List<UIMessage>): String =
+    JsonInstant.encodeToString(messages).replaceLoneSurrogates()
+
+internal suspend fun syncMessageNodes(
+    messageNodeDAO: MessageNodeDAO,
+    conversationId: String,
+    previousNodes: List<MessageNode>,
+    currentNodes: List<MessageNode>,
+    encodeMessages: (List<UIMessage>) -> String = ::encodeNodeMessages,
+) {
+    if (previousNodes === currentNodes) return
+
+    val previousById = HashMap<Uuid, IndexedValue<MessageNode>>(previousNodes.size)
+    previousNodes.forEachIndexed { index, node ->
+        previousById[node.id] = IndexedValue(index, node)
+    }
+
+    val nodesToUpsert = mutableListOf<MessageNodeEntity>()
+    val positionUpdates = mutableListOf<MessageNodePositionUpdate>()
+
+    currentNodes.forEachIndexed { index, node ->
+        val previous = previousById.remove(node.id)
+        if (previous == null) {
+            nodesToUpsert.add(
+                MessageNodeEntity(
+                    id = node.id.toString(),
+                    conversationId = conversationId,
+                    nodeIndex = index,
+                    messages = encodeMessages(node.messages),
+                    selectIndex = node.selectIndex,
+                )
+            )
+        } else {
+            val prevNode = previous.value
+            val messagesUnchanged = prevNode.messages === node.messages || prevNode.messages == node.messages
+            if (messagesUnchanged) {
+                if (previous.index != index || prevNode.selectIndex != node.selectIndex) {
+                    positionUpdates.add(
+                        MessageNodePositionUpdate(
+                            nodeId = node.id.toString(),
+                            nodeIndex = index,
+                            selectIndex = node.selectIndex,
+                        )
+                    )
+                }
+            } else {
+                nodesToUpsert.add(
+                    MessageNodeEntity(
+                        id = node.id.toString(),
+                        conversationId = conversationId,
+                        nodeIndex = index,
+                        messages = encodeMessages(node.messages),
+                        selectIndex = node.selectIndex,
+                    )
+                )
+            }
+        }
+    }
+
+    if (previousById.isNotEmpty()) {
+        previousById.keys
+            .map { it.toString() }
+            .chunked(NODE_DELETE_CHUNK_SIZE)
+            .forEach { messageNodeDAO.deleteByIds(it) }
+    }
+
+    positionUpdates.forEach { update ->
+        messageNodeDAO.updateNodePosition(
+            nodeId = update.nodeId,
+            nodeIndex = update.nodeIndex,
+            selectIndex = update.selectIndex,
+        )
+    }
+
+    if (nodesToUpsert.isNotEmpty()) {
+        messageNodeDAO.insertAll(nodesToUpsert)
+    }
+}
 
 /**
  * 轻量级的会话查询结果，不包含 nodes 和 suggestions 字段
