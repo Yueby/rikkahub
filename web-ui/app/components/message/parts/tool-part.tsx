@@ -32,10 +32,7 @@ import {
 } from "~/components/ui/drawer";
 import { useIsMobile } from "~/hooks/use-mobile";
 import { resolveFileUrl } from "~/lib/files";
-import type {
-  TextPart as UITextPart,
-  ToolPart as UIToolPart,
-} from "~/types";
+import type { TextPart as UITextPart, ToolPart as UIToolPart } from "~/types";
 
 import { ControlledChainOfThoughtStep } from "../chain-of-thought";
 import { AudioPart as AudioPartRenderer } from "./audio-part";
@@ -45,7 +42,12 @@ import { VideoPart as VideoPartRenderer } from "./video-part";
 interface ToolPartProps {
   tool: UIToolPart;
   loading?: boolean;
-  onToolApproval?: (toolCallId: string, approved: boolean, reason: string, answer?: string) => void | Promise<void>;
+  onToolApproval?: (
+    toolCallId: string,
+    approved: boolean,
+    reason: string,
+    answer?: string,
+  ) => void | Promise<void>;
   isFirst?: boolean;
   isLast?: boolean;
 }
@@ -160,7 +162,10 @@ function getToolTitle(toolName: string, args: unknown, t: TFunction): string {
 
 function JsonBlock({ value }: { value: unknown }) {
   return (
-    <pre className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs">
+    <pre
+      tabIndex={0}
+      className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
       {toJsonString(value)}
     </pre>
   );
@@ -283,13 +288,7 @@ function parseAskUserQuestions(args: unknown): AskUserQuestion[] {
   }
 }
 
-function AskUserToolStep({
-  tool,
-  loading,
-  onToolApproval,
-  isFirst,
-  isLast,
-}: ToolPartProps) {
+function AskUserToolStep({ tool, loading, onToolApproval, isFirst, isLast }: ToolPartProps) {
   const { t } = useTranslation("message");
   const [expanded, setExpanded] = React.useState(true);
 
@@ -368,9 +367,7 @@ function AskUserToolStep({
       <div className="space-y-3 w-full">
         {questions.map((q) => (
           <div key={q.id} className="space-y-1.5">
-            {questions.length > 1 && (
-              <div className="text-sm text-foreground">{q.question}</div>
-            )}
+            {questions.length > 1 && <div className="text-sm text-foreground">{q.question}</div>}
 
             {isPending && onToolApproval ? (
               <>
@@ -380,16 +377,22 @@ function AskUserToolStep({
                       <button
                         key={option}
                         type="button"
-                        aria-pressed={q.selectionType === "multi"
-                          ? (multiAnswers[q.id] ?? []).includes(option)
-                          : answers[q.id] === option}
-                        onClick={() => q.selectionType === "multi"
-                          ? toggleOption(q.id, option)
-                          : setAnswer(q.id, option)}
-                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                          (q.selectionType === "multi"
+                        aria-pressed={
+                          q.selectionType === "multi"
                             ? (multiAnswers[q.id] ?? []).includes(option)
-                            : answers[q.id] === option)
+                            : answers[q.id] === option
+                        }
+                        onClick={() =>
+                          q.selectionType === "multi"
+                            ? toggleOption(q.id, option)
+                            : setAnswer(q.id, option)
+                        }
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                          (
+                            q.selectionType === "multi"
+                              ? (multiAnswers[q.id] ?? []).includes(option)
+                              : answers[q.id] === option
+                          )
                             ? "border-primary bg-primary/10 text-primary"
                             : "border-muted-foreground/30 text-muted-foreground hover:border-primary/50"
                         }`}
@@ -414,7 +417,9 @@ function AskUserToolStep({
               </>
             ) : isAnswered ? (
               <div className="text-sm text-primary">
-                {answeredValues[q.id] ?? tool.approvalState.type === "answered" ? answeredValues[q.id] || "" : ""}
+                {(answeredValues[q.id] ?? tool.approvalState.type === "answered")
+                  ? answeredValues[q.id] || ""
+                  : ""}
               </div>
             ) : null}
           </div>
@@ -422,12 +427,7 @@ function AskUserToolStep({
 
         {isPending && onToolApproval && (
           <div className="flex justify-end">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!allAnswered}
-              onClick={handleSubmit}
-            >
+            <Button size="sm" variant="secondary" disabled={!allAnswered} onClick={handleSubmit}>
               <Send className="mr-1.5 h-3.5 w-3.5" />
               {t("tool_part.ask_user_submit")}
             </Button>
@@ -530,10 +530,22 @@ export function ToolPart({
         extra={
           isPending && onToolApproval ? (
             <div className="flex items-center gap-1">
-              <Button onClick={handleDeny} size="icon-xs" type="button" variant="secondary">
+              <Button
+                aria-label={t("tool_part.deny")}
+                onClick={handleDeny}
+                size="icon-xs"
+                type="button"
+                variant="secondary"
+              >
                 <X className="h-3.5 w-3.5" />
               </Button>
-              <Button onClick={handleApprove} size="icon-xs" type="button" variant="secondary">
+              <Button
+                aria-label={t("tool_part.approve")}
+                onClick={handleApprove}
+                size="icon-xs"
+                type="button"
+                variant="secondary"
+              >
                 <Check className="h-3.5 w-3.5" />
               </Button>
             </div>
