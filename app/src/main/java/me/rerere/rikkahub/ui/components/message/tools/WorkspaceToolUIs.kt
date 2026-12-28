@@ -4,42 +4,61 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import me.rerere.ai.ui.DiffMetadata
+import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.metadataAs
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.ui.components.richtext.CodeHighlightText
 import androidx.compose.ui.res.stringResource
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.FileAdd
 import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.FileView
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.workspaceNameOfLabel
+import me.rerere.rikkahub.enhancement.settingsagent.CollapsibleRawCallDetails
+import me.rerere.rikkahub.enhancement.settingsagent.DiffStatsRow
+import me.rerere.rikkahub.enhancement.settingsagent.MonospaceChip
+import me.rerere.rikkahub.enhancement.settingsagent.StatusPill
+import me.rerere.rikkahub.enhancement.settingsagent.ToolErrorBanner
 import me.rerere.rikkahub.enhancement.settingsagent.cleanCompactTargetName
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffFromUnifiedDiff
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffLines
@@ -65,6 +84,160 @@ internal fun JsonElement.workspaceDisplayName(): String? = getStringContent("wor
 /** 放在最前面: 标题过长会省略末尾, 而审批时必须看得到要在哪个工作区执行 */
 internal fun ToolUIContext.withWorkspaceName(title: String): String =
     arguments.workspaceDisplayName()?.let { "$it · $title" } ?: title
+
+internal data class WorkspaceToolFailure(
+    val message: String?,
+    val code: String?,
+    val imageArch: String?,
+    val requiredArch: String?,
+    val isDenied: Boolean,
+    val hasExplicitError: Boolean,
+)
+
+internal fun workspaceToolFailure(context: ToolUIContext): WorkspaceToolFailure? {
+    val deniedState = context.tool.approvalState as? ToolApprovalState.Denied
+    val obj = context.content?.jsonObjectOrNull
+    val errorElement = obj?.get("error")?.takeUnless { it is JsonNull }
+    if (deniedState == null && errorElement == null) return null
+
+    val explicitMessage = when (errorElement) {
+        is JsonPrimitive -> errorElement.content.trim().takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
+        is JsonObject -> errorElement.getStringContent("message")?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let(::redactFreeTextSecrets)
+            ?: redactFreeTextSecrets(errorElement.toString())
+        null -> null
+        else -> redactFreeTextSecrets(errorElement.toString())
+    }
+    val deniedReason = deniedState?.reason?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
+    val code = obj?.getStringContent("code")?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
+    val imageArch = obj?.getStringContent("imageArch")?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
+    val requiredArch = obj?.getStringContent("requiredArch")?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
+
+    return WorkspaceToolFailure(
+        message = explicitMessage ?: deniedReason,
+        code = code,
+        imageArch = imageArch,
+        requiredArch = requiredArch,
+        isDenied = deniedState != null,
+        hasExplicitError = errorElement != null,
+    )
+}
+
+@Composable
+private fun workspaceFailureHeadline(failure: WorkspaceToolFailure, defaultActionFailed: String): String = when {
+    failure.isDenied -> stringResource(R.string.chat_message_tool_denied)
+    failure.code == "rootfs_architecture_mismatch" -> defaultActionFailed
+    failure.code == "tool_execution_failed" -> "工作区工具执行失败，操作未完成"
+    failure.code == "invalid_arguments" -> "工具参数无效，操作未完成"
+    else -> defaultActionFailed
+}
+
+@Composable
+private fun workspaceFailureDetail(failure: WorkspaceToolFailure): String? = when {
+    failure.code == "rootfs_architecture_mismatch" &&
+        failure.imageArch != null &&
+        failure.requiredArch != null ->
+        stringResource(R.string.workspace_rootfs_architecture_mismatch, failure.imageArch, failure.requiredArch)
+
+    else -> failure.message?.takeIf { it.isNotBlank() }
+}
+
+@Composable
+private fun WorkspaceInlineFailureSummary(
+    failure: WorkspaceToolFailure,
+    defaultActionFailed: String,
+) {
+    if (!failure.hasExplicitError) return
+    val headline = workspaceFailureHeadline(failure, defaultActionFailed)
+    val detail = workspaceFailureDetail(failure)
+    ToolErrorBanner(detail ?: headline)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WorkspaceToolFailurePreview(
+    renderer: ToolUIRenderer,
+    context: ToolUIContext,
+    failure: WorkspaceToolFailure,
+    defaultActionFailed: String,
+) {
+    val path = context.arguments.getStringContent("path")?.let(::redactFreeTextSecrets)?.takeIf { it.isNotBlank() }
+    val headline = workspaceFailureHeadline(failure, defaultActionFailed)
+    val detail = workspaceFailureDetail(failure)
+    var showRawDetails by remember(context.tool.toolCallId) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .toolDetailSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ToolDetailHeader(
+            renderer = renderer,
+            context = context,
+            title = renderer.title(context),
+            showToolName = true,
+        )
+
+        if (path != null || failure.code != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                path?.let { MonospaceChip(text = it) }
+                failure.code?.let { code ->
+                    StatusPill(
+                        text = code,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Alert02,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = headline,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
+                if (!detail.isNullOrBlank()) {
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+
+        CollapsibleRawCallDetails(
+            context = context,
+            expanded = showRawDetails,
+            onToggle = { showRawDetails = !showRawDetails },
+        )
+    }
+}
 
 /**
  * 工作空间编辑文件: 摘要显示增删统计与精简 diff, 详情为完整 diff view
@@ -100,7 +273,8 @@ object EditFileToolUI : ToolUIRenderer {
 
     @Composable
     override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
-        remember(context.arguments, context.content, context.tool.output) {
+        remember(context.arguments, context.content, context.tool.output, context.tool.approvalState) {
+            if (workspaceToolFailure(context) != null) return@remember null
             val rawPath = context.arguments.getStringContent("path") ?: context.content.getStringContent("path")
             val target = extractCompactFileName(rawPath)
             val oldText = context.arguments.getStringContent("old_text")
@@ -125,6 +299,7 @@ object EditFileToolUI : ToolUIRenderer {
      * 未执行 (如等待审批) 时基于入参的 old_text/new_text 片段生成预览 diff
      */
     private fun diffOf(context: ToolUIContext): String? {
+        if (workspaceToolFailure(context) != null) return null
         if (context.tool.isExecuted) {
             return context.tool.output.firstOrNull()?.metadataAs<DiffMetadata>()?.diff
         }
@@ -134,78 +309,114 @@ object EditFileToolUI : ToolUIRenderer {
         return generateUnifiedDiff(oldText, newText, path)
     }
 
-    override fun hasSummary(context: ToolUIContext): Boolean = diffOf(context) != null
+    override fun hasSummary(context: ToolUIContext): Boolean {
+        val failure = workspaceToolFailure(context)
+        if (failure != null) return failure.hasExplicitError
+        return diffOf(context) != null
+    }
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        val failure = remember(context) { workspaceToolFailure(context) }
+        if (failure != null) {
+            WorkspaceInlineFailureSummary(failure = failure, defaultActionFailed = "编辑文件未完成")
+            return
+        }
         val diff = remember(context) { diffOf(context) } ?: return
         val stats = remember(diff) { parseDiffStats(diff) }
-        val colors = MaterialTheme.semanticColors
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "+${stats.additions}",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.success.foreground,
-            )
-            Text(
-                text = "-${stats.deletions}",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.error.foreground,
-            )
-        }
+        DiffStatsRow(
+            additions = stats.additions,
+            deletions = stats.deletions,
+        )
         DiffView(
             diff = diff,
             modifier = Modifier.fillMaxWidth(),
             maxLines = SUMMARY_MAX_LINES,
             showFileHeader = false,
+            showHunkHeader = false,
+            softWrap = true,
         )
     }
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        val failure = remember(context) { workspaceToolFailure(context) }
+        if (failure != null) {
+            WorkspaceToolFailurePreview(
+                renderer = this,
+                context = context,
+                failure = failure,
+                defaultActionFailed = "编辑文件未完成",
+            )
+            return
+        }
         val diff = remember(context) { diffOf(context) }
         if (diff == null) {
             DefaultToolPreview(context = context)
             return
         }
         val stats = remember(diff) { parseDiffStats(diff) }
-        val colors = MaterialTheme.semanticColors
+        val path = context.arguments.getStringContent("path") ?: toolName
+        var showRawDetails by remember(context.tool.toolCallId) { mutableStateOf(false) }
         Column(
             modifier = Modifier
                 .toolDetailSize()
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
+            ToolDetailHeader(
+                renderer = EditFileToolUI,
+                context = context,
+                title = if (context.tool.isExecuted) compactTitle(context) else title(context),
+                showToolName = false,
+            )
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
-                Text(
-                    text = context.arguments.getStringContent("path") ?: toolName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "+${stats.additions}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.success.foreground,
-                )
-                Text(
-                    text = "-${stats.deletions}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.error.foreground,
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = path,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        DiffStatsRow(
+                            additions = stats.additions,
+                            deletions = stats.deletions,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                    ) {
+                        DiffView(
+                            diff = diff,
+                            modifier = Modifier.fillMaxWidth(),
+                            showFileHeader = false,
+                            showHunkHeader = false,
+                            softWrap = true,
+                        )
+                    }
+                }
             }
-            DiffView(
-                diff = diff,
-                modifier = Modifier.fillMaxWidth(),
+            CollapsibleRawCallDetails(
+                context = context,
+                expanded = showRawDetails,
+                onToggle = { showRawDetails = !showRawDetails },
             )
         }
     }
@@ -238,14 +449,23 @@ object ReadFileToolUI : ToolUIRenderer {
     override fun compactTitle(context: ToolUIContext): String =
         compactFileTitle(stringResource(genericTitleRes), context)
 
-    /** 已执行时从输出 JSON 读取文件内容 */
+    /** 已执行且未失败时从输出 JSON 读取文件内容 */
     private fun textOf(context: ToolUIContext): String? =
-        context.content.getStringContent("text")
+        if (workspaceToolFailure(context) != null) null else context.content.getStringContent("text")
 
-    override fun hasSummary(context: ToolUIContext): Boolean = textOf(context) != null
+    override fun hasSummary(context: ToolUIContext): Boolean {
+        val failure = workspaceToolFailure(context)
+        if (failure != null) return failure.hasExplicitError
+        return textOf(context) != null
+    }
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        val failure = remember(context) { workspaceToolFailure(context) }
+        if (failure != null) {
+            WorkspaceInlineFailureSummary(failure = failure, defaultActionFailed = "读取文件未完成")
+            return
+        }
         val text = remember(context) { textOf(context) } ?: return
         FileContentSummary(
             text = text,
@@ -256,6 +476,16 @@ object ReadFileToolUI : ToolUIRenderer {
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        val failure = remember(context) { workspaceToolFailure(context) }
+        if (failure != null) {
+            WorkspaceToolFailurePreview(
+                renderer = this,
+                context = context,
+                failure = failure,
+                defaultActionFailed = "读取文件未完成",
+            )
+            return
+        }
         val text = remember(context) { textOf(context) }
         if (text == null) {
             DefaultToolPreview(context = context)
@@ -266,7 +496,7 @@ object ReadFileToolUI : ToolUIRenderer {
 }
 
 /**
- * 工作空间写入文件: 内容取自入参 (未执行也可预览), 摘要为内容首部, 详情为完整内容
+ * 工作空间写入文件: 未执行或成功时展示内容预览; 执行失败或被拒绝时展示明确错误, 不再把未写入的草稿当成成功结果
  */
 object WriteFileToolUI : ToolUIRenderer {
     override val toolName: String = "workspace_write_file"
@@ -288,12 +518,21 @@ object WriteFileToolUI : ToolUIRenderer {
         compactFileTitle(stringResource(genericTitleRes), context)
 
     private fun textOf(context: ToolUIContext): String? =
-        context.arguments.getStringContent("text")
+        if (workspaceToolFailure(context) != null) null else context.arguments.getStringContent("text")
 
-    override fun hasSummary(context: ToolUIContext): Boolean = textOf(context) != null
+    override fun hasSummary(context: ToolUIContext): Boolean {
+        val failure = workspaceToolFailure(context)
+        if (failure != null) return failure.hasExplicitError
+        return textOf(context) != null
+    }
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        val failure = remember(context) { workspaceToolFailure(context) }
+        if (failure != null) {
+            WorkspaceInlineFailureSummary(failure = failure, defaultActionFailed = "写入文件未完成")
+            return
+        }
         val text = remember(context) { textOf(context) } ?: return
         FileContentSummary(
             text = text,
@@ -304,6 +543,16 @@ object WriteFileToolUI : ToolUIRenderer {
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        val failure = remember(context) { workspaceToolFailure(context) }
+        if (failure != null) {
+            WorkspaceToolFailurePreview(
+                renderer = this,
+                context = context,
+                failure = failure,
+                defaultActionFailed = "写入文件未完成",
+            )
+            return
+        }
         val text = remember(context) { textOf(context) }
         if (text == null) {
             DefaultToolPreview(context = context)
@@ -390,6 +639,11 @@ object ShellToolUI : ToolUIRenderer {
 
     @Composable
     override fun Summary(context: ToolUIContext) {
+        val failure = remember(context) { workspaceToolFailure(context) }
+        if (failure != null) {
+            WorkspaceInlineFailureSummary(failure, stringResource(R.string.error_title_operation))
+            return
+        }
         val content = context.content
         val command = context.arguments.getStringContent("command")?.trim()
             .takeIf { context.tool.isPending && !it.isNullOrEmpty() }
@@ -436,6 +690,11 @@ object ShellToolUI : ToolUIRenderer {
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        val failure = remember(context) { workspaceToolFailure(context) }
+        if (failure != null) {
+            WorkspaceToolFailurePreview(this, context, failure, stringResource(R.string.error_title_operation))
+            return
+        }
         val content = context.content
         if (content == null) {
             DefaultToolPreview(context = context)
@@ -447,7 +706,7 @@ object ShellToolUI : ToolUIRenderer {
         val stderr = content.getStringContent("stderr").orEmpty()
         Column(
             modifier = Modifier
-            .toolDetailSize()
+                .toolDetailSize()
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),

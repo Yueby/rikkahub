@@ -100,6 +100,33 @@ class LocalWorkspaceBackendTest {
     }
 
     @Test
+    fun absoluteWritesRejectAnIncompatibleInstalledRootfsInBothShellModes() {
+        val expected = checkNotNull(RootfsArchitecture.forProcess())
+        val (manager, _) = createManager(ProotShellRunner(tempFolder.newFolder("native")))
+        manager.ensureWorkspace(root)
+        val linuxDir = manager.linuxDir(root)
+        File(linuxDir, "bin").mkdirs()
+        File(linuxDir, "bin/sh").writeText("#!/bin/sh\n")
+        File(linuxDir, "usr/bin").mkdirs()
+        File(linuxDir, "usr/bin/env").writeBytes(incompatibleElfHeader(expected))
+        val workspaceFile = File(manager.filesDir(root), "original.txt").apply { writeText("original") }
+
+        for (compatibilityMode in listOf(false, true)) {
+            val backend = manager.backend(root, shellCompatibilityMode = compatibilityMode)
+            assertEquals(8L, backend.absoluteFileSize("/workspace/original.txt"))
+            listOf("/workspace/original.txt", "/tmp/new.txt").forEach { path ->
+                val error = assertThrows(RootfsArchitectureMismatchException::class.java) {
+                    backend.writeAbsoluteText(path, "replacement", overwrite = true)
+                }
+                assertTrue(error.message.orEmpty().contains("requires ${expected.imageArch}"))
+            }
+        }
+
+        assertEquals("original", workspaceFile.readText())
+        assertFalse(File(linuxDir, "tmp/new.txt").exists())
+    }
+
+    @Test
     fun terminalLaunchSharesMountTableWithCommandExecution() {
         val nativeLibraryDir = tempFolder.newFolder("native")
         val (manager, skillsDir) = createManager(ProotShellRunner(nativeLibraryDir))

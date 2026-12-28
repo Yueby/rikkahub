@@ -53,13 +53,16 @@ class ProotShellRunner(
         return ProotBackgroundCommand(process, logFile, "$BACKGROUND_DIR/$id.log", pidFile)
     }
 
-    private fun unavailableReason(context: WorkspaceShellContext): String? = when {
-        !WorkspaceManager.isUsableRootfs(context.linuxDir) -> "Rootfs is not installed"
-        !File(nativeLibraryDir, PROOT_EXEC).isFile ->
-            "proot executable not found: ${File(nativeLibraryDir, PROOT_EXEC).absolutePath}"
-        !File(nativeLibraryDir, PROOT_LOADER).isFile ->
-            "proot loader not found: ${File(nativeLibraryDir, PROOT_LOADER).absolutePath}"
-        else -> null
+    private fun unavailableReason(context: WorkspaceShellContext): String? {
+        if (!WorkspaceManager.isUsableRootfs(context.linuxDir)) return "Rootfs is not installed"
+        RootfsArchitecture.requireCompatible(context.linuxDir)
+        return when {
+            !File(nativeLibraryDir, PROOT_EXEC).isFile ->
+                "proot executable not found: ${File(nativeLibraryDir, PROOT_EXEC).absolutePath}"
+            !File(nativeLibraryDir, PROOT_LOADER).isFile ->
+                "proot loader not found: ${File(nativeLibraryDir, PROOT_LOADER).absolutePath}"
+            else -> null
+        }
     }
 
     private fun processBuilder(context: WorkspaceShellContext, command: List<String>): ProcessBuilder {
@@ -80,6 +83,7 @@ class ProotShellRunner(
     }
 
     override fun terminalLaunch(context: WorkspaceTerminalContext): WorkspaceTerminalLaunch {
+        RootfsArchitecture.requireCompatible(context.linuxDir)
         val shell = WorkspaceManager.rootfsShell(context.linuxDir)
         val args = prootArgs(context.linuxDir, context.filesDir, WORKSPACE_DIR, context.bindMounts)
         args += ROOTFS_ENV

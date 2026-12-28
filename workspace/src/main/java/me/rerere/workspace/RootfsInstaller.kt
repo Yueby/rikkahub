@@ -10,12 +10,15 @@ import java.net.URL
 import java.nio.file.Files
 import java.util.Locale
 import java.util.zip.GZIPInputStream
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 import org.tukaani.xz.XZInputStream
 
 class RootfsInstaller(
     private val manager: WorkspaceManager,
     private val patcher: RootfsPatcher = RootfsPatcher(),
 ) {
+    @OptIn(ExperimentalPathApi::class)
     fun install(
         root: String,
         url: String,
@@ -30,11 +33,13 @@ class RootfsInstaller(
         val linuxDir = manager.linuxDir(root)
 
         try {
-            stagingDir.deleteRecursively()
+            // Rootfs 允许绝对软链。Path.deleteRecursively 只删除链接，不进入其指向的目录。
+            stagingDir.toPath().deleteRecursively()
             stagingDir.mkdirs()
             download(url, archive, onProgress)
             extractTar(archive, stagingDir, format, onProgress)
-            linuxDir.deleteRecursively()
+            RootfsArchitecture.requireCompatible(stagingDir)
+            linuxDir.toPath().deleteRecursively()
             require(stagingDir.renameTo(linuxDir)) {
                 "Failed to move rootfs into workspace"
             }
@@ -42,7 +47,7 @@ class RootfsInstaller(
             onProgress(RootfsInstallProgress(stage = RootfsInstallStage.INSTALLED))
         } finally {
             archive.delete()
-            stagingDir.deleteRecursively()
+            stagingDir.toPath().deleteRecursively()
         }
     }
 
@@ -409,6 +414,9 @@ class RootfsInstaller(
     }
 
     companion object {
+        fun defaultUrl(arch: String = System.getProperty("os.arch").orEmpty()): String =
+            RootfsArchitecture.forProcess(arch)?.defaultUrl.orEmpty()
+
         private const val TAR_BLOCK_SIZE = 512
         private const val BUFFER_SIZE = 64 * 1024
         private const val PROGRESS_STEP_BYTES = 512 * 1024

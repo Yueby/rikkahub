@@ -50,7 +50,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
-import androidx.compose.ui.util.fastForEachIndexed
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -99,7 +98,7 @@ import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.ui.components.message.tools.toolDetailSize
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
-import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
+import me.rerere.rikkahub.ui.components.message.CompactToolEditPreview
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.utils.JsonInstant
@@ -109,17 +108,17 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private const val MAX_INLINE_PATCH_ITEMS = 4
 private const val COMPACT_QUERY_MAX_CHARS = 20
-private const val PATCH_VALUE_SEPARATOR = "\u2002"
+internal const val PATCH_VALUE_SEPARATOR = "\u2002"
 private val REDACTED_PRIMITIVE = JsonPrimitive("__REDACTED__")
 
-private data class PatchDiffTextStyles(
+internal data class PatchDiffTextStyles(
     val target: SpanStyle,
     val oldValue: SpanStyle,
     val newValue: SpanStyle,
 )
 
 @Composable
-private fun rememberPatchDiffTextStyles(): PatchDiffTextStyles {
+internal fun rememberPatchDiffTextStyles(): PatchDiffTextStyles {
     val onSurface = MaterialTheme.colorScheme.onSurface
     val primary = MaterialTheme.colorScheme.primary
     return remember(onSurface, primary) {
@@ -131,7 +130,7 @@ private fun rememberPatchDiffTextStyles(): PatchDiffTextStyles {
     }
 }
 
-private fun AnnotatedString.Builder.appendPatchTargetTitle(
+internal fun AnnotatedString.Builder.appendPatchTargetTitle(
     title: String,
     styles: PatchDiffTextStyles,
 ) {
@@ -144,65 +143,10 @@ private fun AnnotatedString.Builder.appendPatchComparison(
     before: String,
     after: String,
     styles: PatchDiffTextStyles,
-    styleBefore: Boolean = true,
-    styleAfter: Boolean = true,
 ) {
-    if (styleBefore) {
-        withStyle(styles.oldValue) { append(before) }
-    } else {
-        append(before)
-    }
+    withStyle(styles.oldValue) { append(before) }
     append(PATCH_VALUE_SEPARATOR)
-    if (styleAfter) {
-        withStyle(styles.newValue) { append(after) }
-    } else {
-        append(after)
-    }
-}
-
-private fun String.isMissingPatchSummary(): Boolean = isBlank() || this == "(missing)"
-
-private fun String.isRedactedPatchValue(): Boolean = this == "__REDACTED__" || this == "[REDACTED]"
-
-private fun isIncompletePatchValue(summary: String, formatted: String): Boolean =
-    formatted == "…" && summary != "\"…\""
-
-private fun patchDetailValue(
-    diff: SettingDiffItem,
-    before: String,
-    after: String,
-    styles: PatchDiffTextStyles,
-): AnnotatedString? {
-    if (!diff.hasSummaries) return null
-    val hasBefore = !diff.beforeSummary.isMissingPatchSummary()
-    val hasAfter = !diff.afterSummary.isMissingPatchSummary()
-    val beforeIsPlaceholder =
-        !hasBefore || before.isRedactedPatchValue() || isIncompletePatchValue(diff.beforeSummary, before)
-    val afterIsPlaceholder =
-        !hasAfter || after.isRedactedPatchValue() || isIncompletePatchValue(diff.afterSummary, after)
-
-    // 截断的旧记录可能只留下单侧摘要，不用占位符伪造一次新增或删除。
-    val showBefore = hasBefore && diff.op != "add"
-    val showAfter = hasAfter && diff.op != "remove"
-    if (!showBefore && !showAfter) return null
-    if (showBefore && showAfter && (diff.unchanged || before == after)) return AnnotatedString(after)
-    return buildAnnotatedString {
-        when {
-            showBefore && showAfter -> appendPatchComparison(
-                before, after, styles,
-                styleBefore = !beforeIsPlaceholder,
-                styleAfter = !afterIsPlaceholder,
-            )
-            showBefore -> if (!beforeIsPlaceholder && (diff.op == "remove" || diff.afterSummary == "(missing)")) {
-                withStyle(styles.oldValue) { append(before) }
-            } else {
-                append(before)
-            }
-            !afterIsPlaceholder && (diff.op == "add" || diff.beforeSummary == "(missing)") ->
-                withStyle(styles.newValue) { append(after) }
-            else -> append(after)
-        }
-    }
+    withStyle(styles.newValue) { append(after) }
 }
 
 internal fun compactRedactedQuery(raw: String?): String? {
@@ -321,7 +265,11 @@ private object SettingsOverviewToolUI : ToolUIRenderer {
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
-        SettingsAgentToolPreview(renderer = this, context = context)
+        SettingsAgentToolPreview(
+            renderer = this,
+            context = context,
+            structuredContent = { SettingsOverviewReadBody(context) },
+        )
     }
 }
 
@@ -366,7 +314,11 @@ private object SettingsSchemaToolUI : ToolUIRenderer {
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
-        SettingsAgentToolPreview(renderer = this, context = context)
+        SettingsAgentToolPreview(
+            renderer = this,
+            context = context,
+            structuredContent = { SettingsSchemaReadBody(context) },
+        )
     }
 }
 
@@ -482,7 +434,11 @@ private object SettingsGetToolUI : ToolUIRenderer {
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
-        SettingsAgentToolPreview(renderer = this, context = context)
+        SettingsAgentToolPreview(
+            renderer = this,
+            context = context,
+            structuredContent = { SettingsGetReadBody(context) },
+        )
     }
 }
 
@@ -576,7 +532,11 @@ private object ExtensionGetToolUI : ToolUIRenderer {
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
-        SettingsAgentToolPreview(renderer = this, context = context)
+        SettingsAgentToolPreview(
+            renderer = this,
+            context = context,
+            structuredContent = { ExtensionGetReadBody(context) },
+        )
     }
 }
 
@@ -703,7 +663,11 @@ private object SkillGetToolUI : ToolUIRenderer {
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
-        SettingsAgentToolPreview(renderer = this, context = context)
+        SettingsAgentToolPreview(
+            renderer = this,
+            context = context,
+            structuredContent = { SkillGetReadBody(context) },
+        )
     }
 }
 
@@ -757,8 +721,8 @@ private object SettingsPatchToolUI : ToolUIRenderer {
         if (diffs.isEmpty()) return null
         val settings = LocalSettings.current
         val resources = LocalResources.current
-        val changes = diffs.take(MAX_INLINE_PATCH_ITEMS).map { diff ->
-            compactPatchLine(diff, settings, resources)
+        val changes = diffs.take(MAX_INLINE_PATCH_ITEMS).mapIndexed { index, diff ->
+            compactPatchLine(context, diffs, index, diff, settings, resources)
         }
         val overflow = diffs.size - MAX_INLINE_PATCH_ITEMS
         return ToolCompactEditPreview(
@@ -768,14 +732,45 @@ private object SettingsPatchToolUI : ToolUIRenderer {
     }
 
     @Composable
-    private fun compactPatchLine(diff: SettingDiffItem, settings: Settings, resources: Resources): AnnotatedString {
+    private fun compactPatchLine(
+        context: ToolUIContext,
+        diffs: List<SettingDiffItem>,
+        index: Int,
+        diff: SettingDiffItem,
+        settings: Settings,
+        resources: Resources,
+    ): AnnotatedString {
         val title = patchTargetTitle(diff.path, compact = true)
         val operation = if (diff.op != "replace") patchOpLabel(diff.op) else null
-        val unchanged = if (diff.unchanged) stringResource(R.string.ex_agent_patch_unchanged) else null
-        val comparison = remember(diff, settings, resources.configuration.locales) {
-            if (diff.op != "replace" || diff.unchanged) return@remember null
-            compactPatchComparison(diff.path, diff.beforeSummary, diff.afterSummary) { value ->
-                formatPatchValue(resources, settings, diff.path, value)
+        val textChange = remember(context.tool, index, diff) {
+            context.tool.patchTextChange(index, diff)
+        }
+        val ambiguousRepeated = remember(diffs, index, textChange) {
+            textChange == null && hasAmbiguousRepeatedEndpointSummary(diffs, index)
+        }
+        val isUnchanged = remember(diff, textChange, ambiguousRepeated) {
+            !ambiguousRepeated && isEffectivelyUnchangedPatch(diff, textChange)
+        }
+        val unchanged = if (isUnchanged) stringResource(R.string.ex_agent_patch_unchanged) else null
+        val emptyLabel = stringResource(R.string.tool_ui_list_files_empty)
+        val addLabel = stringResource(R.string.add)
+        val deleteLabel = stringResource(R.string.ex_agent_edit_op_delete)
+        val preview = remember(diff, textChange, ambiguousRepeated, settings, resources.configuration.locales, emptyLabel) {
+            if (diff.op != "replace" || isUnchanged || ambiguousRepeated) return@remember null
+            if (textChange != null) {
+                val before = textChange.before
+                val after = textChange.after
+                if (before == null || after == null) return@remember null
+                compactPatchTextPreview(
+                    path = diff.path,
+                    before = before,
+                    after = after,
+                    emptyLabel = emptyLabel,
+                )
+            } else {
+                compactPatchComparison(diff.path, diff.beforeSummary, diff.afterSummary) { value ->
+                    formatPatchValue(resources, settings, diff.path, value)
+                }?.let { CompactPatchPreview.Replaced(it.before, it.after) }
             }
         }
         val styles = rememberPatchDiffTextStyles()
@@ -783,9 +778,27 @@ private object SettingsPatchToolUI : ToolUIRenderer {
             if (operation != null) append("$operation · ")
             appendPatchTargetTitle(title, styles)
             if (unchanged != null) append(" · $unchanged")
-            if (comparison != null) {
-                append("   ")
-                appendPatchComparison(comparison.before, comparison.after, styles)
+            when (preview) {
+                is CompactPatchPreview.Replaced -> {
+                    append("   ")
+                    appendPatchComparison(preview.before, preview.after, styles)
+                }
+
+                is CompactPatchPreview.Added -> {
+                    append("   ")
+                    append(addLabel)
+                    append(PATCH_VALUE_SEPARATOR)
+                    withStyle(styles.newValue) { append(preview.value) }
+                }
+
+                is CompactPatchPreview.Removed -> {
+                    append("   ")
+                    append(deleteLabel)
+                    append(PATCH_VALUE_SEPARATOR)
+                    withStyle(styles.oldValue) { append(preview.value) }
+                }
+
+                null -> Unit
             }
         }
     }
@@ -794,14 +807,11 @@ private object SettingsPatchToolUI : ToolUIRenderer {
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        val navController = LocalNavController.current
-        SettingsPatchBody(
-            context = context,
-            maxItems = MAX_INLINE_PATCH_ITEMS,
-            onNavigateToSnapshot = { snapshotId ->
-                navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
-            },
-        )
+        if (context.tool.isExecuted && context.content.errorText() == null) {
+            compactEditPreview(context)?.let { CompactToolEditPreview(it) }
+        } else {
+            SettingsPatchRequest(context, maxItems = MAX_INLINE_PATCH_ITEMS)
+        }
     }
 
     @Composable
@@ -811,14 +821,17 @@ private object SettingsPatchToolUI : ToolUIRenderer {
             renderer = this,
             context = context,
             structuredContent = {
-                SettingsPatchBody(
-                    context = context,
-                    maxItems = Int.MAX_VALUE,
-                    onNavigateToSnapshot = { snapshotId ->
-                        onDismissRequest()
-                        navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
-                    },
-                )
+                if (context.tool.isExecuted && context.content.errorText() == null) {
+                    SettingsPatchDetailBody(
+                        context = context,
+                        onNavigateToSnapshot = { snapshotId ->
+                            onDismissRequest()
+                            navController.navigate(Screen.SettingsAgent(highlightSnapshotId = snapshotId))
+                        },
+                    )
+                } else {
+                    SettingsPatchRequest(context, maxItems = Int.MAX_VALUE)
+                }
             },
         )
     }
@@ -928,7 +941,11 @@ private class LorebookToolUI(
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
         SettingsAgentToolPreview(this, context) {
-            LorebookToolBody(context, Int.MAX_VALUE, onDismissRequest)
+            if (toolName == SettingsAgentToolNames.LOREBOOK_SEARCH) {
+                LorebookSearchReadBody(context)
+            } else {
+                LorebookToolBody(context, Int.MAX_VALUE, onDismissRequest)
+            }
         }
     }
 }
@@ -1192,7 +1209,7 @@ private data class PlannedPatchOp(
 )
 
 @Composable
-private fun rememberPatchDiffs(context: ToolUIContext): List<SettingDiffItem> =
+internal fun rememberPatchDiffs(context: ToolUIContext): List<SettingDiffItem> =
     remember(context.content, context.arguments) {
         executedPatchDiffs(context.content?.jsonObjectOrNull, context.arguments.jsonObjectOrNull)
     }
@@ -1206,129 +1223,17 @@ private fun patchTargetTitle(path: String, compact: Boolean = false): String {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsPatchBody(
+private fun SettingsPatchRequest(
     context: ToolUIContext,
     maxItems: Int,
-    onNavigateToSnapshot: (String) -> Unit,
 ) {
     val error = context.content.errorText()
     if (error != null) {
         ToolErrorBanner(error)
-        return
-    }
-
-    val settings = LocalSettings.current
-    val resources = LocalResources.current
-    if (context.tool.isExecuted) {
-        val contentObj = context.content?.jsonObjectOrNull
-        val diffs = rememberPatchDiffs(context)
-        val snapshotId = contentObj?.strField("snapshotId")?.takeIf { it.isNotBlank() }
-        val note = contentObj?.strField("note")?.takeIf { it.isNotBlank() }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (diffs.isNotEmpty()) {
-                val visible = diffs.take(maxItems)
-                val overflow = (diffs.size - visible.size).coerceAtLeast(0)
-                val styles = rememberPatchDiffTextStyles()
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    visible.fastForEachIndexed { index, diff ->
-                        val title = patchTargetTitle(diff.path)
-                        val styledTitle = remember(title, styles) {
-                            buildAnnotatedString { appendPatchTargetTitle(title, styles) }
-                        }
-                        val valueText = remember(diff, settings, resources.configuration.locales, styles) {
-                            if (!diff.hasSummaries) {
-                                null
-                            } else {
-                                val before = formatPatchValue(resources, settings, diff.path, diff.beforeSummary)
-                                val after = formatPatchValue(resources, settings, diff.path, diff.afterSummary)
-                                patchDetailValue(diff, before, after, styles)
-                            }
-                        }
-                        val badgeOp = when {
-                            diff.unchanged -> "unchanged"
-                            diff.op != "replace" -> diff.op
-                            else -> null
-                        }
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = cardGroupItemShape(index = index, count = visible.size),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = styledTitle,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (badgeOp != null) {
-                                        PatchOpBadge(op = badgeOp, shape = CircleShape)
-                                    }
-                                }
-                                if (valueText != null) {
-                                    Text(
-                                        text = valueText,
-                                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (overflow > 0) {
-                        Text(
-                            text = stringResource(R.string.ex_agent_more_changes, overflow),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-                        )
-                    }
-                }
-            }
-
-            if (snapshotId != null) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    SnapshotJumpChip(
-                        snapshotId = snapshotId,
-                        label = stringResource(R.string.ex_agent_snapshot),
-                        actionLabel = stringResource(R.string.ex_agent_open_restore),
-                        onClick = { onNavigateToSnapshot(snapshotId) },
-                    )
-                }
-            }
-
-            if (note != null) {
-                val localizedNote = if (note.contains("Existing persisted conversations", ignoreCase = true)) {
-                    stringResource(R.string.ex_agent_settings_apply_to_new_chats)
-                } else {
-                    note
-                }
-                Text(
-                    text = localizedNote,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
     } else {
+        val settings = LocalSettings.current
+        val resources = LocalResources.current
         val planned = remember(context.arguments, settings, resources.configuration.locales) {
             (context.arguments.jsonObjectOrNull?.get("operations") as? JsonArray).orEmpty().mapNotNull { item ->
                 val obj = item.jsonObjectOrNull ?: return@mapNotNull null
@@ -2356,10 +2261,18 @@ private fun SettingsAgentToolPreview(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ToolDetailHeader(
-            renderer, context,
-            title = if (succeeded) renderer.compactTitle(context) else renderer.title(context),
-        )
+        // 读取详情已在正文列出字数、命中数和查询，不再把聊天摘要整行重复到标题。
+        val title = when {
+            !succeeded || renderer === SettingsGetToolUI -> renderer.title(context)
+            renderer === ExtensionGetToolUI -> listOfNotNull(
+                stringResource(ExtensionGetToolUI.genericTitleRes), compactExtensionTarget(context),
+            ).joinToString(" · ")
+            renderer === SkillGetToolUI -> listOfNotNull(
+                stringResource(SkillGetToolUI.genericTitleRes), compactSkillTarget(context),
+            ).joinToString(" · ")
+            else -> renderer.compactTitle(context)
+        }
+        ToolDetailHeader(renderer, context, title = title)
         structuredContent?.invoke()
         CollapsibleRawCallDetails(
             context = context,
@@ -2382,7 +2295,7 @@ private fun patchOpLabel(op: String): String = stringResource(
 )
 
 @Composable
-private fun PatchOpBadge(
+internal fun PatchOpBadge(
     op: String,
     shape: Shape = RoundedCornerShape(6.dp),
 ) {
@@ -2637,7 +2550,11 @@ internal fun redactToolArguments(toolName: String, arguments: JsonElement): Json
         toolName == SettingsAgentToolNames.SETTINGS_GET ||
         toolName == SettingsAgentToolNames.EXTENSION_GET ||
         toolName == SettingsAgentToolNames.SKILL_GET ||
-        toolName == SettingsAgentToolNames.LOREBOOK_SEARCH
+        toolName == SettingsAgentToolNames.LOREBOOK_SEARCH ||
+        toolName == "workspace_read_file" ||
+        toolName == "workspace_write_file" ||
+        toolName == "workspace_edit_file" ||
+        toolName == "workspace_shell"
     ) {
         return redactFreeTextInJson(base)
     }

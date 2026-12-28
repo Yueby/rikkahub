@@ -102,45 +102,7 @@ object SettingsAgentTools {
                 )
             },
             createSettingsEditTool(settingsStore, policy, snapshots, mutationLock),
-            tool(
-                SettingsAgentToolNames.SETTINGS_PATCH, "Apply replace, add, remove or merge operations atomically. Prefer settings_edit for local text changes. Use /- to append to an array. To delete an assistant along with its conversations and memories, use assistant_delete instead. Provide a concise Chinese reason describing what changed so it appears clearly in the snapshot history UI.",
-                mutationLock,
-                mapOf(
-                    "operations" to operationArray,
-                    "reason" to buildJsonObject {
-                        put("type", "string")
-                        put("description", "Concise Chinese summary of this change shown in snapshot history, e.g. '为小说助手开启 universal-novel-hud 扩展' or '更新世界书角色条目'")
-                    },
-                ),
-                listOf("operations"),
-            ) { input ->
-                val operations = input.getValue("operations").jsonArray.map { element ->
-                    val op = element.jsonObject
-                    SettingsPatchOperation(op.requireText("op"), op.requireText("path"), op["value"])
-                }
-                val summary = input.text("reason")
-                    ?.redactedLorebookText()
-                    ?.replace(Regex("\\s+"), " ")
-                    ?.trim()
-                    ?.take(120)
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: buildFallbackPatchSummary(operations)
-                val (snapshot, result) = snapshots.updateWithSnapshot(
-                    settingsStore, "pre_patch", summary,
-                    allowRetryOnConflict = !hasNumericArrayIndex(operations),
-                ) { before ->
-                    val patch = SettingsPathEngine.applyPatch(before, operations, policy.isAllowSensitiveWrites())
-                    SnapshotUpdate(patch.settings, operations.map { it.path }, patch)
-                }
-                buildJsonObject {
-                    put("snapshotId", snapshot.id)
-                    put("summary", snapshot.summary)
-                    put("diff", JsonInstant.encodeToJsonElement(result.diff))
-                    if (result.affectsConversationDefaults) {
-                        put("note", "Existing persisted conversations keep their saved configuration. New conversations inherit the changed defaults.")
-                    }
-                }
-            },
+            createSettingsPatchTool(settingsStore, policy, snapshots, mutationLock),
             tool(
                 SettingsAgentToolNames.SETTINGS_ROLLBACK, "Restore the entire settings snapshot and save the current settings first.",
                 mutationLock, mapOf("snapshotId" to string), listOf("snapshotId"),
@@ -264,6 +226,53 @@ internal const val MAX_EXTENSION_EDITS = 32
 internal const val MAX_EDIT_CHARS = 64 * 1024
 private const val EDIT_RULES = "Supply revision and 1..$MAX_EXTENSION_EDITS literal edits ($MAX_EDIT_CHARS characters total). " +
     "Each non-empty oldText must occur exactly once in the original, without overlap. Use empty newText to delete."
+
+internal fun createSettingsPatchTool(
+    settingsStore: SettingsStore,
+    policy: SettingsAgentPolicyStore,
+    snapshots: SettingsSnapshotStore,
+    mutationLock: Mutex = Mutex(),
+) = toolWithMetadata(
+    SettingsAgentToolNames.SETTINGS_PATCH,
+    "Apply replace, add, remove or merge operations atomically. Prefer settings_edit for local text changes. Use /- to append to an array. To delete an assistant along with its conversations and memories, use assistant_delete instead. Provide a concise Chinese reason describing what changed so it appears clearly in the snapshot history UI.",
+    mutationLock,
+    mapOf(
+        "operations" to operationArray,
+        "reason" to buildJsonObject {
+            put("type", "string")
+            put("description", "Concise Chinese summary of this change shown in snapshot history, e.g. '为小说助手开启 universal-novel-hud 扩展' or '更新世界书角色条目'")
+        },
+    ),
+    listOf("operations"),
+) { input ->
+    val operations = input.getValue("operations").jsonArray.map { element ->
+        val op = element.jsonObject
+        SettingsPatchOperation(op.requireText("op"), op.requireText("path"), op["value"])
+    }
+    val summary = input.text("reason")
+        ?.redactedLorebookText()
+        ?.replace(Regex("\\s+"), " ")
+        ?.trim()
+        ?.take(120)
+        ?.takeIf { it.isNotEmpty() }
+        ?: buildFallbackPatchSummary(operations)
+    val (snapshot, result) = snapshots.updateWithSnapshot(
+        settingsStore, "pre_patch", summary,
+        allowRetryOnConflict = !hasNumericArrayIndex(operations),
+    ) { before ->
+        val patch = SettingsPathEngine.applyPatch(before, operations, policy.isAllowSensitiveWrites())
+        SnapshotUpdate(patch.settings, operations.map { it.path }, patch)
+    }
+    val json = buildJsonObject {
+        put("snapshotId", snapshot.id)
+        put("summary", snapshot.summary)
+        put("diff", JsonInstant.encodeToJsonElement(result.diff))
+        if (result.affectsConversationDefaults) {
+            put("note", "Existing persisted conversations keep their saved configuration. New conversations inherit the changed defaults.")
+        }
+    }
+    SettingsAgentToolResult(json, result.patchDisplayMetadata())
+}
 
 internal fun createSettingsEditTool(
     settingsStore: SettingsStore,
@@ -952,6 +961,19 @@ private fun tool(
     properties: Map<String, JsonElement> = emptyMap(),
     required: List<String> = emptyList(),
     execute: suspend (JsonObject) -> JsonObject,
+) = toolWithMetadata(name, description, mutationLock, properties, required) { input ->
+    SettingsAgentToolResult(execute(input))
+}
+
+private data class SettingsAgentToolResult(val json: JsonObject, val metadata: JsonObject? = null)
+
+private fun toolWithMetadata(
+    name: String,
+    description: String,
+    mutationLock: Mutex?,
+    properties: Map<String, JsonElement>,
+    required: List<String>,
+    execute: suspend (JsonObject) -> SettingsAgentToolResult,
 ) = Tool(
     name = name,
     description = description,
@@ -971,15 +993,15 @@ private fun tool(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IllegalArgumentException) {
-                buildJsonObject {
+                SettingsAgentToolResult(buildJsonObject {
                     // Raw serialization errors can contain user data.
                     val message = if (e is kotlinx.serialization.SerializationException) "Invalid tool input" else e.message
                     put("error", message?.take(300) ?: "Invalid tool input")
-                }
+                })
             } catch (_: Exception) {
-                buildJsonObject { put("error", "Could not complete the operation") }
+                SettingsAgentToolResult(buildJsonObject { put("error", "Could not complete the operation") })
             }
-            listOf(UIMessagePart.Text(boundedSettingsResult(result).toString()))
+            listOf(UIMessagePart.Text(boundedSettingsResult(result.json).toString(), metadata = result.metadata))
         }
     },
 )

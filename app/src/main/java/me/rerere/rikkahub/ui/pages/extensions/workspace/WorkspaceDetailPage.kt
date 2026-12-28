@@ -140,6 +140,7 @@ import me.rerere.ui.components.SimpleInputDialog
 import me.rerere.ui.theme.semanticColors
 import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstallStage
+import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.workspace.WorkspaceStorageArea
@@ -403,7 +404,7 @@ fun WorkspaceDetailPage(id: String) {
         AlertDialog(
             onDismissRequest = vm::dismissInstallError,
             title = { Text(stringResource(R.string.workspace_detail_rootfs_install_failed)) },
-            text = { Text(message.ifBlank { stringResource(R.string.workspace_detail_rootfs_install_failed) }) },
+            text = { Text(message.text().ifBlank { stringResource(R.string.workspace_detail_rootfs_install_failed) }) },
             confirmButton = {
                 TextButton(onClick = vm::dismissInstallError) {
                     Text(stringResource(R.string.common_confirm))
@@ -737,12 +738,13 @@ private fun InstallRootfsSheet(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var url by rememberSaveable(workspace.id) { mutableStateOf(DEFAULT_ROOTFS_URL) }
+    val defaultRootfsUrl = remember { RootfsInstaller.defaultUrl() }
+    var url by rememberSaveable(workspace.id) { mutableStateOf(defaultRootfsUrl) }
 
     EditorSheet(
         page = 0,
         onDismiss = onDismiss,
-        hasUnsavedChanges = url != DEFAULT_ROOTFS_URL,
+        hasUnsavedChanges = url != defaultRootfsUrl,
     ) {
         EditorPage(
             title = stringResource(R.string.workspace_detail_install_rootfs),
@@ -1360,6 +1362,3 @@ internal fun String.toShellStatusLabel(): String = when (this) {
     WorkspaceShellStatus.BROKEN.name -> stringResource(R.string.workspace_detail_shell_broken)
     else -> lowercase()
 }
-
-private const val DEFAULT_ROOTFS_URL =
-    "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz"

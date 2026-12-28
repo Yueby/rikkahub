@@ -37,6 +37,7 @@ data class SettingsPatchResult(
     val settings: Settings,
     val diff: List<SettingDiffItem>,
     val affectsConversationDefaults: Boolean,
+    internal val displayMetadata: JsonObject? = null,
 )
 
 internal sealed interface PathSegment {
@@ -151,18 +152,43 @@ private fun List<PathSegment>.editPath(): String? {
     }
 }
 
+internal fun isSettingsPatchTextPath(path: String): Boolean {
+    val segments = runCatching { parseSettingsPath(path) }.getOrNull() ?: return false
+    return !isSensitiveSettingsPath(path) &&
+        segments.map { segment ->
+            when (segment) {
+                is PathSegment.Id -> {
+                    if (Uuid.parseOrNull(segment.value) == null) return false
+                    null
+                }
+                is PathSegment.Key -> segment.name.takeUnless(indexPattern::matches)
+            }
+        } in editableTextFields
+}
+
 // Reads may use indexes. Return the resolved UUID path so the write survives list reordering.
-private fun JsonElement.resolveEditPath(path: List<PathSegment>): String? {
+private fun JsonElement.resolveEditPath(path: List<PathSegment>, allowMissingLeaf: Boolean = false): String? {
     var current = this
-    return path.map { segment ->
+    return path.mapIndexed { index, segment ->
         val parent = current
-        current = parent.child(segment) ?: return null
+        val child = parent.child(segment)
+        current = if (child == null && allowMissingLeaf && index == path.lastIndex &&
+            parent is JsonObject && segment is PathSegment.Key
+        ) {
+            JsonNull
+        } else child ?: return null
         if (parent is JsonArray && segment is PathSegment.Key) {
             val id = (current as? JsonObject)?.get("id") as? JsonPrimitive ?: return null
             PathSegment.Id(id.content).also { if (parent.index(it) == null) return null }
         } else segment
     }.editPath()
 }
+
+private data class PatchTextEndpoint(
+    val target: String,
+    val startsAtOriginal: Boolean,
+    val afterOperation: JsonElement?,
+)
 
 internal fun prepareSettingsEdit(
     settings: Settings,
@@ -185,7 +211,8 @@ internal fun prepareSettingsEdit(
         require(runCatching { Regex(pattern) }.isSuccess) { "Invalid regular expression. Check escaping and grouping." }
     }
     val operation = SettingsPatchOperation("replace", target, JsonPrimitive(edit.text))
-    val patch = SettingsPathEngine.applyPatch(settings, listOf(operation), allowSensitiveWrites)
+    // settings_edit 已经携带逐处替换的片段，不必再为整篇正文生成显示数据。
+    val patch = SettingsPathEngine.applyPatch(settings, listOf(operation), allowSensitiveWrites, captureTextChanges = false)
     require(encodeSettingsJson(patch.settings).at(segments) == operation.value) { "Settings normalization changed the edited field" }
     return SnapshotUpdate(patch.settings, listOf(target), edit)
 }
@@ -365,10 +392,12 @@ object SettingsPathEngine {
         settings: Settings,
         operations: List<SettingsPatchOperation>,
         allowSensitiveWrites: Boolean,
+        captureTextChanges: Boolean = true,
     ): SettingsPatchResult {
         require(!settings.init && operations.size in 1..100) { "Expected 1–100 operations on loaded settings" }
         val original = encodeSettingsJson(settings)
         var current = original
+        val textEndpoints = mutableListOf<PatchTextEndpoint?>()
         val resultPaths = operations.map { operation ->
             require(operation.op in setOf("add", "remove", "replace", "merge")) { "Unknown patch operation" }
             val path = parseSettingsPath(operation.path)
@@ -408,6 +437,14 @@ object SettingsPathEngine {
             val afterPath = if (path.lastOrNull() == PathSegment.Key("-")) {
                 path.dropLast(1) + PathSegment.Key(((next.at(path.dropLast(1)) as JsonArray).lastIndex).toString())
             } else path
+            val textTarget = if (captureTextChanges && isSettingsPatchTextPath(operation.path)) {
+                current.resolveEditPath(path, allowMissingLeaf = true)
+            } else null
+            textEndpoints.add(textTarget?.let { target ->
+                val startsAtOriginal = original.resolveEditPath(path, allowMissingLeaf = true) == target &&
+                    current.at(path) == original.at(path)
+                PatchTextEndpoint(target, startsAtOriginal, next.at(path))
+            })
             current = next
             afterPath
         }
@@ -435,10 +472,28 @@ object SettingsPathEngine {
                 redactedBefore.at(path).summary(),
                 redactedAfter.at(afterPath).summary(),
             )
+        }.withoutShiftedComparisons()
+        val affectsDefaults = conversationDefaults(original) != conversationDefaults(final)
+        if (textEndpoints.all { it == null }) return SettingsPatchResult(decoded, differences, affectsDefaults)
+        val targetCounts = textEndpoints.filterNotNull().groupingBy { it.target }.eachCount()
+        val displayMetadata = buildSettingsPatchMetadata(differences) { index, diff ->
+            val endpoint = textEndpoints[index] ?: return@buildSettingsPatchMetadata null
+            if (!endpoint.startsAtOriginal || targetCounts[endpoint.target] != 1 ||
+                diff.beforeSummary.isEmpty() && diff.afterSummary.isEmpty()
+            ) return@buildSettingsPatchMetadata null
+            val path = resultPaths[index]
+            // The write must still address the same item, with no intervening edit to the field.
+            if (current.resolveEditPath(path, allowMissingLeaf = true) != endpoint.target ||
+                current.at(path) != endpoint.afterOperation ||
+                final.resolveEditPath(path, allowMissingLeaf = true) != endpoint.target
+            ) return@buildSettingsPatchMetadata null
+            val before = original.at(path)
+            if (diff.op == "replace" && before is JsonPrimitive && before.isString && before == final.at(path) &&
+                !before.content.containsRedactionMarker() && redactFreeTextSecrets(before.content) == before.content
+            ) return@buildSettingsPatchMetadata PatchTextChange.Unchanged
+            safePatchTextChange(diff.op, redactedBefore.at(path), redactedAfter.at(path))
         }
-        return SettingsPatchResult(
-            decoded, differences.withoutShiftedComparisons(), conversationDefaults(original) != conversationDefaults(final)
-        )
+        return SettingsPatchResult(decoded, differences, affectsDefaults, displayMetadata)
     }
 }
 

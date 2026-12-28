@@ -32,6 +32,7 @@ import me.rerere.rikkahub.data.model.normalizeStorageMountPath
 import me.rerere.rikkahub.data.model.withoutWorkspace
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.SecretCipher
+import me.rerere.workspace.RootfsArchitectureMismatchException
 import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceBackend
@@ -295,6 +296,12 @@ class WorkspaceRepository(
                 restoreShellState(workspace)
             }
             throw CancellationException("Rootfs install cancelled").also { it.initCause(e) }
+        } catch (e: RootfsArchitectureMismatchException) {
+            // 新镜像在替换旧 Rootfs 之前被拒绝，原来的安装状态仍有效。
+            withContext(NonCancellable) {
+                restoreShellState(workspace)
+            }
+            throw e
         } catch (e: Throwable) {
             Log.e(TAG, "installRootfs failed: workspace=${workspace.id}, root=${workspace.root}, url=$url", e)
             updateShellState(workspace, WorkspaceShellStatus.BROKEN.name)

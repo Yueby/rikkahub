@@ -2758,4 +2758,5 @@
   <string name="workspace_sandbox_public_access">Public port access</string>
   <string name="workspace_sandbox_public_access_desc">Lets the AI give you links to web pages running in the sandbox. Anyone with the link can open it. The link stops working when the sandbox is paused</string>
   <string name="workspace_sandbox_locked">Reset the sandbox on the details page to change the service, template, pause behavior or public access</string>
+  <string name="workspace_rootfs_architecture_mismatch">This Linux image is for %1$s. Select a %2$s image for this device.</string>
 </resources>
