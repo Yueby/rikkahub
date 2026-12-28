@@ -5,6 +5,7 @@ import androidx.core.net.toUri
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.PartData
+import io.ktor.server.request.path
 import io.ktor.server.request.receiveMultipart
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -17,6 +18,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.utils.io.readAvailable
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
+import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.saveUploadFromBytes
 import me.rerere.rikkahub.web.BadRequestException
@@ -25,8 +27,15 @@ import me.rerere.rikkahub.web.dto.UploadFilesResponseDto
 import me.rerere.rikkahub.web.dto.UploadedFileDto
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 
 private const val MAX_UPLOAD_FILE_SIZE_BYTES = 20 * 1024 * 1024 // 20 MB
+
+private val ALLOWED_WEB_FILE_FOLDERS = setOf(
+    FileFolders.UPLOAD,
+    "images",
+    FileFolders.MEDIA_CREATION,
+)
 
 fun Route.filesRoutes(
     filesManager: FilesManager,
@@ -115,64 +124,128 @@ fun Route.filesRoutes(
         }
 
         // GET /api/files/path/{...} - Get file by relative path
-        get("/path/{path...}") {
-            val relativePath = call.pathParameters.getAll("path")?.joinToString("/")
-                ?: throw BadRequestException("Missing file path")
-
-            // Validate path to prevent directory traversal attacks
-            if (relativePath.contains("..") || relativePath.startsWith("/")) {
-                throw BadRequestException("Invalid file path")
-            }
-
-            val filesDir = context.filesDir
-            val file = File(filesDir, relativePath)
-
-            // Ensure the file is within the app's files directory
-            if (!file.canonicalPath.startsWith(filesDir.canonicalPath)) {
-                throw BadRequestException("Invalid file path")
-            }
-
-            if (!file.exists() || !file.isFile) {
-                throw NotFoundException("File not found")
-            }
-
-            // Use managed file MIME type first because on-disk file names are UUID-only.
-            val managedFileMime = filesManager.getByRelativePath(relativePath)?.mimeType
-            val contentType = if (!managedFileMime.isNullOrBlank()) {
-                managedFileMime
-            } else {
-                when (file.extension.lowercase()) {
-                    "jpg", "jpeg" -> ContentType.Image.JPEG.toString()
-                    "png" -> ContentType.Image.PNG.toString()
-                    "gif" -> ContentType.Image.GIF.toString()
-                    "webp" -> ContentType("image", "webp").toString()
-                    "svg" -> ContentType.Image.SVG.toString()
-                    "pdf" -> ContentType.Application.Pdf.toString()
-                    "json" -> ContentType.Application.Json.toString()
-                    "txt", "log", "conf", "config", "diff", "patch" -> ContentType.Text.Plain.toString()
-                    "md" -> ContentType("text", "markdown").toString()
-                    "html", "htm" -> ContentType.Text.Html.toString()
-                    "css" -> ContentType.Text.CSS.toString()
-                    "xml" -> ContentType.Text.Xml.toString()
-                    "csv" -> ContentType.Text.CSV.toString()
-                    "yml", "yaml" -> ContentType("text", "yaml").toString()
-                    "ini", "toml", "env" -> ContentType.Text.Plain.toString()
-                    "go", "py", "rs", "java", "kt", "c", "cpp", "h", "cs", "rb", "php",
-                    "swift", "dart", "scala", "sh", "bash", "zsh", "js", "ts", "tsx",
-                    "jsx", "vue", "scss", "less", "sql", "graphql", "proto" -> ContentType.Text.Plain.toString()
-                    "mp4" -> ContentType("video", "mp4").toString()
-                    "webm" -> ContentType("video", "webm").toString()
-                    "mp3" -> ContentType.Audio.MPEG.toString()
-                    "wav" -> ContentType("audio", "wav").toString()
-                    "ogg" -> ContentType("audio", "ogg").toString()
-                    else -> ContentType.Application.OctetStream.toString()
-                }
-            }
-
-            call.response.header("Content-Type", contentType)
-            call.respondFile(file)
-        }
+        filePathRoute(
+            filesDirProvider = { context.filesDir },
+            resolveManagedFileMime = { relativePath ->
+                filesManager.getByRelativePath(relativePath)?.mimeType
+            },
+        )
     }
+}
+
+internal fun Route.filePathRoute(
+    filesDirProvider: () -> File,
+    resolveManagedFileMime: suspend (String) -> String?,
+) {
+    get("/path/{path...}") {
+        val rawRelativePath = call.request.path().substringAfter("/path/", missingDelimiterValue = "")
+        if (rawRelativePath.isEmpty() ||
+            rawRelativePath.startsWith("/") ||
+            rawRelativePath.endsWith("/") ||
+            rawRelativePath.contains("//")
+        ) {
+            throw BadRequestException("Invalid file path")
+        }
+
+        val (relativePath, canonicalFile) = resolveAllowedWebFile(
+            filesDir = filesDirProvider(),
+            pathSegments = call.pathParameters.getAll("path"),
+        )
+
+        // Use managed file MIME type first because on-disk file names are UUID-only.
+        val managedFileMime = resolveManagedFileMime(relativePath)
+        val contentType = if (!managedFileMime.isNullOrBlank()) {
+            managedFileMime
+        } else {
+            when (canonicalFile.extension.lowercase()) {
+                "jpg", "jpeg" -> ContentType.Image.JPEG.toString()
+                "png" -> ContentType.Image.PNG.toString()
+                "gif" -> ContentType.Image.GIF.toString()
+                "webp" -> ContentType("image", "webp").toString()
+                "svg" -> ContentType.Image.SVG.toString()
+                "pdf" -> ContentType.Application.Pdf.toString()
+                "json" -> ContentType.Application.Json.toString()
+                "txt", "log", "conf", "config", "diff", "patch" -> ContentType.Text.Plain.toString()
+                "md" -> ContentType("text", "markdown").toString()
+                "html", "htm" -> ContentType.Text.Html.toString()
+                "css" -> ContentType.Text.CSS.toString()
+                "xml" -> ContentType.Text.Xml.toString()
+                "csv" -> ContentType.Text.CSV.toString()
+                "yml", "yaml" -> ContentType("text", "yaml").toString()
+                "ini", "toml", "env" -> ContentType.Text.Plain.toString()
+                "go", "py", "rs", "java", "kt", "c", "cpp", "h", "cs", "rb", "php",
+                "swift", "dart", "scala", "sh", "bash", "zsh", "js", "ts", "tsx",
+                "jsx", "vue", "scss", "less", "sql", "graphql", "proto" -> ContentType.Text.Plain.toString()
+                "mp4" -> ContentType("video", "mp4").toString()
+                "webm" -> ContentType("video", "webm").toString()
+                "mp3" -> ContentType.Audio.MPEG.toString()
+                "wav" -> ContentType("audio", "wav").toString()
+                "ogg" -> ContentType("audio", "ogg").toString()
+                else -> ContentType.Application.OctetStream.toString()
+            }
+        }
+
+        call.response.header("Content-Type", contentType)
+        call.respondFile(canonicalFile)
+    }
+}
+
+internal fun resolveAllowedWebFile(
+    filesDir: File,
+    pathSegments: List<String>?,
+): Pair<String, File> {
+    if (pathSegments.isNullOrEmpty()) {
+        throw BadRequestException("Missing file path")
+    }
+
+    if (pathSegments.any { segment ->
+            segment.isEmpty() ||
+                segment == "." ||
+                segment == ".." ||
+                segment.contains('/') ||
+                segment.contains('\\') ||
+                segment.contains('\u0000')
+        }
+    ) {
+        throw BadRequestException("Invalid file path")
+    }
+
+    val relativePath = pathSegments.joinToString("/")
+    if (relativePath.startsWith("/") ||
+        relativePath.contains("..") ||
+        relativePath.contains('\\') ||
+        relativePath.contains('\u0000')
+    ) {
+        throw BadRequestException("Invalid file path")
+    }
+
+    val allowedFolder = pathSegments.first()
+    if (allowedFolder !in ALLOWED_WEB_FILE_FOLDERS || pathSegments.size < 2) {
+        throw BadRequestException("Invalid file path")
+    }
+
+    val allowedRoot = try {
+        File(filesDir, allowedFolder).canonicalFile
+    } catch (_: IOException) {
+        throw BadRequestException("Invalid file path")
+    }
+    val canonicalFile = try {
+        File(filesDir, relativePath).canonicalFile
+    } catch (_: IOException) {
+        throw BadRequestException("Invalid file path")
+    }
+
+    val allowedRootPath = allowedRoot.toPath()
+    val canonicalPath = canonicalFile.toPath()
+    if (!canonicalPath.startsWith(allowedRootPath) || canonicalPath == allowedRootPath) {
+        throw BadRequestException("Invalid file path")
+    }
+
+    if (!canonicalFile.exists() || !canonicalFile.isFile) {
+        throw NotFoundException("File not found")
+    }
+
+    return relativePath to canonicalFile
 }
 
 // GET /api/assets/{...} - Get file from app assets
