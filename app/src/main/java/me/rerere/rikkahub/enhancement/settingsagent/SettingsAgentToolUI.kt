@@ -2591,7 +2591,7 @@ private fun AssistantDeleteBody(
     val impact by produceState<Pair<Int, Int>?>(null, target?.id) {
         value = if (target == null) null else withContext(Dispatchers.IO) {
             val conversations = runCatching {
-                conversationRepository.getConversationsOfAssistant(target.id).first().size
+                conversationRepository.countConversationsOfAssistant(target.id)
             }.getOrDefault(0)
             val memories = runCatching {
                 memoryRepository.getFiles(target.id.toString()).size

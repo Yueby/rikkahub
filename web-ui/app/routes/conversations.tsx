@@ -1152,7 +1152,7 @@ function ConversationsPageInner() {
               {activeConversation?.title?.trim() || t("conversations.header.select_conversation")}
             </h1>
             {currentModel && currentProvider ? (
-              <div className="truncate text-xs text-muted-foreground/80">
+              <div className="truncate text-xs text-muted-foreground">
                 {`${getAssistantDisplayName(currentAssistant?.name)} / ${getModelDisplayName(currentModel.displayName, currentModel.modelId)} (${currentProvider.name})`}
               </div>
             ) : null}
