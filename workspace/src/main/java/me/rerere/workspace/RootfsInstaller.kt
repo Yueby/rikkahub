@@ -1,5 +1,6 @@
 package me.rerere.workspace
 
+import org.tukaani.xz.XZInputStream
 import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.File
@@ -8,11 +9,14 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.StandardOpenOption
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
-import org.tukaani.xz.XZInputStream
 
 class RootfsInstaller(
     private val manager: WorkspaceManager,
@@ -109,6 +113,10 @@ class RootfsInstaller(
         format: ArchiveFormat = ArchiveFormat.fromFile(archive),
         onProgress: (RootfsInstallProgress) -> Unit,
     ) {
+        if (!targetDir.exists()) {
+            targetDir.mkdirs()
+        }
+        val realRoot = targetDir.toPath().toRealPath()
         format.wrapStream(BufferedInputStream(archive.inputStream())).use { input ->
             var entries = 0
             var pendingName: String? = null
@@ -117,7 +125,7 @@ class RootfsInstaller(
                 checkInterrupted()
                 val rawHeader = input.readTarHeader() ?: break
                 val header = rawHeader.copy(
-                    name = pendingName ?: rawHeader.name,
+                    name = pendingName?.let(::normalizeTarPath) ?: rawHeader.name,
                     linkName = pendingLinkName ?: rawHeader.linkName,
                 )
                 pendingName = null
@@ -143,14 +151,27 @@ class RootfsInstaller(
                     input.skipFully(header.size.paddingSize())
                     continue
                 }
-                val target = targetDir.safeResolve(header.name)
-                target.parentFile?.mkdirs()
+                val target = realRoot.safeResolve(header.name)
+                requireNoSymlinkAncestors(realRoot, target)
+                target.parent?.let { Files.createDirectories(it) }
                 when (header.type) {
-                    TarEntryType.DIRECTORY -> target.mkdirs()
-                    TarEntryType.SYMLINK -> createSymlink(targetDir, target, header.linkName)
-                    TarEntryType.HARDLINK -> createHardLink(targetDir, target, header.linkName)
+                    TarEntryType.DIRECTORY -> {
+                        require(!Files.isSymbolicLink(target)) {
+                            "Rootfs directory entry conflicts with symbolic link: ${header.name}"
+                        }
+                        if (!Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+                            Files.createDirectories(target)
+                        }
+                    }
+                    TarEntryType.SYMLINK -> createSymlink(realRoot, target, header.linkName)
+                    TarEntryType.HARDLINK -> createHardLink(realRoot, target, header.linkName)
                     TarEntryType.FILE -> {
-                        target.outputStream().use { output ->
+                        Files.deleteIfExists(target)
+                        Files.newOutputStream(
+                            target,
+                            StandardOpenOption.CREATE_NEW,
+                            StandardOpenOption.WRITE,
+                        ).use { output ->
                             input.copyExactly(output, header.size)
                         }
                         target.applyMode(header.mode)
@@ -167,8 +188,12 @@ class RootfsInstaller(
                     input.skipFully(header.size)
                 }
                 input.skipFully(header.size.paddingSize())
-                if (header.modTime > 0 && header.type != TarEntryType.SYMLINK) {
-                    target.setLastModified(header.modTime * 1000)
+                if (header.modTime > 0 &&
+                    header.type != TarEntryType.SYMLINK &&
+                    header.type != TarEntryType.OTHER &&
+                    !Files.isSymbolicLink(target)
+                ) {
+                    target.toFile().setLastModified(header.modTime * 1000)
                 }
                 entries++
                 onProgress(
@@ -182,29 +207,33 @@ class RootfsInstaller(
         }
     }
 
-    private fun createSymlink(root: File, target: File, linkName: String) {
+    private fun createSymlink(root: Path, target: Path, linkName: String) {
         if (linkName.isBlank()) return
         val linkTarget = if (File(linkName).isAbsolute) {
-            File(linkName)
+            Paths.get(linkName)
         } else {
-            val resolved = File(target.parentFile ?: root, linkName).canonicalFile
-            val rootFile = root.canonicalFile
-            require(resolved.path == rootFile.path || resolved.path.startsWith(rootFile.path + File.separator)) {
-                "Symlink escapes rootfs: ${target.name}"
+            val parent = target.parent ?: root
+            val resolved = parent.resolve(linkName).normalize()
+            require(resolved.startsWith(root)) {
+                "Symlink escapes rootfs: ${target.fileName}"
             }
-            (target.parentFile ?: root).toPath().relativize(resolved.toPath()).toFile()
+            parent.relativize(resolved)
         }
-        target.delete()
-        Files.createSymbolicLink(target.toPath(), linkTarget.toPath())
+        Files.deleteIfExists(target)
+        Files.createSymbolicLink(target, linkTarget)
     }
 
-    private fun createHardLink(root: File, target: File, linkName: String) {
+    private fun createHardLink(root: Path, target: Path, linkName: String) {
         if (linkName.isBlank()) return
         val source = root.safeResolve(linkName)
-        if (!source.exists()) return
-        target.delete()
+        requireNoSymlinkAncestors(root, source)
+        require(!Files.isSymbolicLink(source)) {
+            "Hard link source cannot be a symbolic link: $linkName"
+        }
+        if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) return
+        Files.deleteIfExists(target)
         runCatching {
-            Files.createLink(target.toPath(), source.toPath())
+            Files.createLink(target, source)
         }.recoverCatching { error ->
             if (error !is IOException &&
                 error !is UnsupportedOperationException &&
@@ -212,10 +241,15 @@ class RootfsInstaller(
             ) {
                 throw error
             }
-            source.copyTo(target, overwrite = true)
-            target.setReadable(source.canRead(), false)
-            target.setWritable(source.canWrite(), true)
-            target.setExecutable(source.canExecute(), false)
+            Files.deleteIfExists(target)
+            Files.copy(source, target, LinkOption.NOFOLLOW_LINKS)
+            if (!Files.isSymbolicLink(target)) {
+                val sourceFile = source.toFile()
+                val targetFile = target.toFile()
+                targetFile.setReadable(sourceFile.canRead(), false)
+                targetFile.setWritable(sourceFile.canWrite(), true)
+                targetFile.setExecutable(sourceFile.canExecute(), false)
+            }
         }.getOrThrow()
     }
 
@@ -321,20 +355,42 @@ class RootfsInstaller(
         return offset
     }
 
-    private fun File.safeResolve(path: String): File {
+    private fun Path.safeResolve(path: String): Path {
         val normalized = normalizeTarPath(path)
-        val root = canonicalFile
-        val target = File(root, normalized).canonicalFile
-        require(target.path == root.path || target.path.startsWith(root.path + File.separator)) {
+        val target = resolve(normalized).normalize()
+        require(target.startsWith(this)) {
             "Rootfs entry escapes target directory: $path"
         }
         return target
     }
 
-    private fun File.applyMode(mode: Int) {
-        setReadable(mode and 0b100_000_000 != 0, false)
-        setWritable(mode and 0b010_000_000 != 0, true)
-        setExecutable(mode and 0b001_000_000 != 0, false)
+    private fun requireNoSymlinkAncestors(root: Path, target: Path) {
+        val parent = target.parent ?: return
+        if (parent == root) return
+        require(parent.startsWith(root)) {
+            "Rootfs entry escapes target directory: $target"
+        }
+        var current = root
+        for (segment in root.relativize(parent)) {
+            current = current.resolve(segment)
+            if (Files.isSymbolicLink(current)) {
+                throw IllegalArgumentException("Rootfs entry traverses symbolic link: $current")
+            }
+            if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                break
+            }
+            require(Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                "Rootfs entry parent is not a directory: $current"
+            }
+        }
+    }
+
+    private fun Path.applyMode(mode: Int) {
+        if (Files.isSymbolicLink(this)) return
+        val file = toFile()
+        file.setReadable(mode and 0b100_000_000 != 0, false)
+        file.setWritable(mode and 0b010_000_000 != 0, true)
+        file.setExecutable(mode and 0b001_000_000 != 0, false)
     }
 
     // 根目录条目 (如 Alpine minirootfs 开头的 "./") 规范化后为空串, 由调用方跳过

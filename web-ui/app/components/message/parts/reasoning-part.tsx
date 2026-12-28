@@ -32,7 +32,10 @@ export function ReasoningPart({ reasoning, isFinished = true }: ReasoningPartPro
         <span>{isFinished ? "Thinking" : "Thinking..."}</span>
       </button>
       {expanded && (
-        <div id={contentId} className="border-t border-muted px-3 py-2 text-sm text-muted-foreground">
+        <div
+          id={contentId}
+          className="border-t border-muted px-3 py-2 text-sm text-muted-foreground"
+        >
           <Markdown content={reasoning} />
         </div>
       )}

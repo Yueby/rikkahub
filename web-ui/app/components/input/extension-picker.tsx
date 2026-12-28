@@ -14,12 +14,7 @@ import api from "~/services/api";
 import type { ConversationDto, LorebookProfile, ModeInjectionProfile, QuickMessage } from "~/types";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTitle,
-  PopoverTrigger,
-} from "~/components/ui/popover";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 
 import { PickerErrorAlert } from "./picker-error-alert";
@@ -197,6 +192,33 @@ export function ExtensionPickerButton({
   const isUpdating =
     updateAssistantExtensionsMutation.isPending || updateConversationInjectionsMutation.isPending;
 
+  const checkboxRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingFocusKeyRef = React.useRef<string | null>(null);
+  const wasUpdatingRef = React.useRef(false);
+
+  const setCheckboxRef = React.useCallback(
+    (key: string) => (node: HTMLButtonElement | null) => {
+      if (node) {
+        checkboxRefs.current.set(key, node);
+      } else {
+        checkboxRefs.current.delete(key);
+      }
+    },
+    [],
+  );
+
+  React.useEffect(() => {
+    if (wasUpdatingRef.current && !isUpdating && pendingFocusKeyRef.current) {
+      const targetKey = pendingFocusKeyRef.current;
+      pendingFocusKeyRef.current = null;
+      const checkbox = checkboxRefs.current.get(targetKey);
+      if (checkbox && !checkbox.disabled) {
+        checkbox.focus();
+      }
+    }
+    wasUpdatingRef.current = isUpdating;
+  }, [isUpdating]);
+
   const buildAssistantPayload = React.useCallback(
     (overrides: {
       modeInjectionIds?: string[];
@@ -252,6 +274,7 @@ export function ExtensionPickerButton({
   const handleToggleModeInjection = React.useCallback(
     (id: string, checked: boolean) => {
       if (!canUse || !currentAssistant) return;
+      pendingFocusKeyRef.current = `mode:${id}`;
       const nextIds = new Set(
         selectedModeInjectionIds.filter((item) => modeInjectionIdSet.has(item)),
       );
@@ -277,6 +300,7 @@ export function ExtensionPickerButton({
   const handleToggleLorebook = React.useCallback(
     (id: string, checked: boolean) => {
       if (!canUse || !currentAssistant) return;
+      pendingFocusKeyRef.current = `lorebook:${id}`;
       const nextIds = new Set(selectedLorebookIds.filter((item) => lorebookIdSet.has(item)));
       if (checked) nextIds.add(id);
       else nextIds.delete(id);
@@ -300,6 +324,7 @@ export function ExtensionPickerButton({
   const handleToggleQuickMessage = React.useCallback(
     (id: string, checked: boolean) => {
       if (!canUse || !currentAssistant) return;
+      pendingFocusKeyRef.current = `quickmessage:${id}`;
       const nextIds = new Set(
         selectedQuickMessageIds.filter((item) => quickMessageIdSet.has(item)),
       );
@@ -353,7 +378,12 @@ export function ExtensionPickerButton({
         </Button>
       </PopoverTrigger>
 
-      <PopoverContent side="top" align="end" sideOffset={8} className="w-[min(92vw,20rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto space-y-3 p-4">
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={8}
+        className="w-[min(92vw,20rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto space-y-3 p-4"
+      >
         <PopoverTitle className="text-sm">{t("injection.title")}</PopoverTitle>
 
         <div className="space-y-3">
@@ -409,18 +439,16 @@ export function ExtensionPickerButton({
                           checked && "bg-primary/5",
                         )}
                       >
-                        {switching ? (
-                          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Checkbox
-                            checked={checked}
-                            disabled={disabled || isUpdating}
-                            onCheckedChange={(nextChecked) => {
-                              handleToggleQuickMessage(item.id, Boolean(nextChecked));
-                            }}
-                          />
-                        )}
-                        <div className="min-w-0">
+                        <Checkbox
+                          ref={setCheckboxRef(`quickmessage:${item.id}`)}
+                          checked={checked}
+                          disabled={disabled || isUpdating}
+                          aria-busy={switching}
+                          onCheckedChange={(nextChecked) => {
+                            handleToggleQuickMessage(item.id, Boolean(nextChecked));
+                          }}
+                        />
+                        <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">
                             {getDisplayName(item.title, t("injection.unnamed_quickmessage"))}
                           </div>
@@ -428,6 +456,12 @@ export function ExtensionPickerButton({
                             {item.content}
                           </div>
                         </div>
+                        {switching ? (
+                          <LoaderCircle
+                            aria-hidden="true"
+                            className="text-muted-foreground size-4 shrink-0 animate-spin"
+                          />
+                        ) : null}
                       </label>
                     );
                   })}
@@ -444,12 +478,11 @@ export function ExtensionPickerButton({
                 <div className="space-y-2">
                   {modeInjections.map((item) => {
                     const checked = selectedModeInjectionIds.includes(item.id);
-                    const switching =
-                      conversation
-                        ? updateConversationInjectionsMutation.isPending &&
-                          updateConversationInjectionsMutation.variables?.key === `mode:${item.id}`
-                        : updateAssistantExtensionsMutation.isPending &&
-                          updateAssistantExtensionsMutation.variables?.key === `mode:${item.id}`;
+                    const switching = conversation
+                      ? updateConversationInjectionsMutation.isPending &&
+                        updateConversationInjectionsMutation.variables?.key === `mode:${item.id}`
+                      : updateAssistantExtensionsMutation.isPending &&
+                        updateAssistantExtensionsMutation.variables?.key === `mode:${item.id}`;
 
                     return (
                       <label
@@ -459,18 +492,16 @@ export function ExtensionPickerButton({
                           checked && "bg-primary/5",
                         )}
                       >
-                        {switching ? (
-                          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Checkbox
-                            checked={checked}
-                            disabled={disabled || isUpdating}
-                            onCheckedChange={(nextChecked) => {
-                              handleToggleModeInjection(item.id, Boolean(nextChecked));
-                            }}
-                          />
-                        )}
-                        <div className="min-w-0">
+                        <Checkbox
+                          ref={setCheckboxRef(`mode:${item.id}`)}
+                          checked={checked}
+                          disabled={disabled || isUpdating}
+                          aria-busy={switching}
+                          onCheckedChange={(nextChecked) => {
+                            handleToggleModeInjection(item.id, Boolean(nextChecked));
+                          }}
+                        />
+                        <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">
                             {getDisplayName(item.name, t("injection.unnamed_mode"))}
                           </div>
@@ -480,6 +511,12 @@ export function ExtensionPickerButton({
                             </div>
                           ) : null}
                         </div>
+                        {switching ? (
+                          <LoaderCircle
+                            aria-hidden="true"
+                            className="text-muted-foreground size-4 shrink-0 animate-spin"
+                          />
+                        ) : null}
                       </label>
                     );
                   })}
@@ -496,13 +533,12 @@ export function ExtensionPickerButton({
                 <div className="space-y-2">
                   {lorebooks.map((item) => {
                     const checked = selectedLorebookIds.includes(item.id);
-                    const switching =
-                      conversation
-                        ? updateConversationInjectionsMutation.isPending &&
-                          updateConversationInjectionsMutation.variables?.key ===
-                            `lorebook:${item.id}`
-                        : updateAssistantExtensionsMutation.isPending &&
-                          updateAssistantExtensionsMutation.variables?.key === `lorebook:${item.id}`;
+                    const switching = conversation
+                      ? updateConversationInjectionsMutation.isPending &&
+                        updateConversationInjectionsMutation.variables?.key ===
+                          `lorebook:${item.id}`
+                      : updateAssistantExtensionsMutation.isPending &&
+                        updateAssistantExtensionsMutation.variables?.key === `lorebook:${item.id}`;
 
                     return (
                       <label
@@ -512,18 +548,16 @@ export function ExtensionPickerButton({
                           checked && "bg-primary/5",
                         )}
                       >
-                        {switching ? (
-                          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Checkbox
-                            checked={checked}
-                            disabled={disabled || isUpdating}
-                            onCheckedChange={(nextChecked) => {
-                              handleToggleLorebook(item.id, Boolean(nextChecked));
-                            }}
-                          />
-                        )}
-                        <div className="min-w-0">
+                        <Checkbox
+                          ref={setCheckboxRef(`lorebook:${item.id}`)}
+                          checked={checked}
+                          disabled={disabled || isUpdating}
+                          aria-busy={switching}
+                          onCheckedChange={(nextChecked) => {
+                            handleToggleLorebook(item.id, Boolean(nextChecked));
+                          }}
+                        />
+                        <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">
                             {getDisplayName(item.name, t("injection.unnamed_lorebook"))}
                           </div>
@@ -539,6 +573,12 @@ export function ExtensionPickerButton({
                             </div>
                           ) : null}
                         </div>
+                        {switching ? (
+                          <LoaderCircle
+                            aria-hidden="true"
+                            className="text-muted-foreground size-4 shrink-0 animate-spin"
+                          />
+                        ) : null}
                       </label>
                     );
                   })}

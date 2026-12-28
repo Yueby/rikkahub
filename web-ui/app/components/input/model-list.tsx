@@ -11,12 +11,7 @@ import api from "~/services/api";
 import type { ConversationDto, ProviderModel } from "~/types";
 import { AIIcon } from "~/components/ui/ai-icon";
 import { Button } from "~/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTitle,
-  PopoverTrigger,
-} from "~/components/ui/popover";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 
@@ -58,58 +53,66 @@ function ModelOptionRow({
   onSelect,
   onToggleFavorite,
 }: ModelOptionRowProps) {
+  const { t } = useTranslation("input");
+  const displayName = getModelDisplayName(model.displayName, model.modelId);
 
   return (
     <div
-      role="button"
-      tabIndex={disabled ? -1 : 0}
-      aria-disabled={disabled}
-      aria-pressed={selected}
       className={cn(
-        "hover:bg-muted flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition",
-        disabled && "pointer-events-none opacity-60",
+        "hover:bg-muted flex w-full items-center gap-2 rounded-lg px-2 py-2 transition",
+        disabled && "opacity-60",
         selected && "bg-primary/5",
       )}
-      onClick={() => {
-        if (disabled) {
-          return;
-        }
-
-        void onSelect(model);
-      }}
-      onKeyDown={(event) => {
-        if (disabled) {
-          return;
-        }
-
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          void onSelect(model);
-        }
-      }}
     >
-      <AIIcon name={model.modelId} size={20} />
+      <button
+        type="button"
+        disabled={disabled}
+        aria-pressed={selected}
+        className="focus-visible:ring-ring/50 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left outline-none focus-visible:ring-[3px] disabled:pointer-events-none"
+        onClick={() => {
+          if (disabled) {
+            return;
+          }
 
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium leading-tight">
-          {getModelDisplayName(model.displayName, model.modelId)}
-        </div>
-        <div className="text-muted-foreground truncate text-[11px] leading-tight">
-          {model.modelId}
-        </div>
+          void onSelect(model);
+        }}
+      >
+        <AIIcon name={model.modelId} size={20} />
 
-      </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium leading-tight">{displayName}</div>
+          <div className="text-muted-foreground truncate text-[11px] leading-tight">
+            {model.modelId}
+          </div>
+        </div>
+      </button>
 
       {updating ? (
-        <LoaderCircle className="text-muted-foreground size-3.5 animate-spin" aria-hidden="true" />
+        <LoaderCircle
+          className="text-muted-foreground size-3.5 shrink-0 animate-spin"
+          aria-hidden="true"
+        />
       ) : selected ? (
-        <Check className="text-primary size-3.5" aria-hidden="true" />
+        <Check className="text-primary size-3.5 shrink-0" aria-hidden="true" />
       ) : (
         <button
           type="button"
-          className={favorite ? "text-primary" : "text-muted-foreground hover:text-primary"}
-          onClick={(event) => {
-            event.stopPropagation();
+          disabled={disabled}
+          aria-pressed={favorite}
+          aria-label={
+            favorite
+              ? t("model_list.remove_favorite", { model: displayName })
+              : t("model_list.add_favorite", { model: displayName })
+          }
+          className={cn(
+            "focus-visible:ring-ring/50 inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none focus-visible:ring-[3px] disabled:pointer-events-none",
+            favorite ? "text-primary" : "text-muted-foreground hover:text-primary",
+          )}
+          onClick={() => {
+            if (disabled) {
+              return;
+            }
+
             void onToggleFavorite(model);
           }}
         >
@@ -190,7 +193,10 @@ export function ModelList({
 
     return sections.find((section) => section.providerId === selectedProviderId) ?? sections[0];
   }, [sections, selectedProviderId]);
-  const filteredModels = React.useMemo(() => sections.flatMap((section) => section.models), [sections]);
+  const filteredModels = React.useMemo(
+    () => sections.flatMap((section) => section.models),
+    [sections],
+  );
 
   const favoriteModels = React.useMemo(() => {
     return favoriteModelIds
@@ -198,7 +204,9 @@ export function ModelList({
       .filter((model): model is ProviderModel => model !== undefined);
   }, [favoriteModelIds, filteredModels]);
   const isFavoriteSectionSelected = selectedProviderId === FAVORITE_SECTION_ID;
-  const displayedModels = isFavoriteSectionSelected ? favoriteModels : (selectedSection?.models ?? []);
+  const displayedModels = isFavoriteSectionSelected
+    ? favoriteModels
+    : (selectedSection?.models ?? []);
 
   const currentModel = React.useMemo(
     () => allModels.find((model) => model.id === currentModelId) ?? null,
@@ -230,13 +238,21 @@ export function ModelList({
       return;
     }
 
-    if (selectedProviderId && sections.some((section) => section.providerId === selectedProviderId)) {
+    if (
+      selectedProviderId &&
+      sections.some((section) => section.providerId === selectedProviderId)
+    ) {
       return;
     }
 
     const currentModelSection =
-      currentModelId == null ? null : sections.find((section) => section.models.some((model) => model.id === currentModelId));
-    setSelectedProviderId(currentModelSection?.providerId ?? (favoriteModels.length > 0 ? FAVORITE_SECTION_ID : sections[0]?.providerId ?? null));
+      currentModelId == null
+        ? null
+        : sections.find((section) => section.models.some((model) => model.id === currentModelId));
+    setSelectedProviderId(
+      currentModelSection?.providerId ??
+        (favoriteModels.length > 0 ? FAVORITE_SECTION_ID : (sections[0]?.providerId ?? null)),
+    );
   }, [currentModelId, favoriteModels.length, open, sections, selectedProviderId]);
 
   React.useEffect(() => {
@@ -276,9 +292,7 @@ export function ModelList({
         setOpen(false);
       } catch (changeError) {
         const message =
-          changeError instanceof Error
-            ? changeError.message
-            : t("model_list.switch_model_failed");
+          changeError instanceof Error ? changeError.message : t("model_list.switch_model_failed");
         setError(message);
       } finally {
         setUpdatingModelId(null);
@@ -347,14 +361,17 @@ export function ModelList({
             className="bg-transparent"
             imageClassName="h-full w-full"
           />
-          <span className="min-w-0 flex-1 truncate text-left">
-            {currentModelLabel}
-          </span>
+          <span className="min-w-0 flex-1 truncate text-left">{currentModelLabel}</span>
           <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
 
-      <PopoverContent side="top" align="end" sideOffset={8} className="w-[min(92vw,20rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto space-y-3 p-4">
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={8}
+        className="w-[min(92vw,20rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto space-y-3 p-4"
+      >
         <PopoverTitle className="text-sm">{t("model_list.title")}</PopoverTitle>
 
         <div className="space-y-3">

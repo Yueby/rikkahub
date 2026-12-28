@@ -131,7 +131,12 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
       >
         <div
           ref={contentRef}
-          className={preview ? "styled-scrollbar relative max-h-24 overflow-y-auto" : undefined}
+          tabIndex={preview ? 0 : undefined}
+          className={
+            preview
+              ? "styled-scrollbar relative max-h-24 overflow-y-auto rounded-sm outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              : undefined
+          }
         >
           <Markdown content={reasoning.reasoning} className="text-xs" isAnimating={loading} />
         </div>

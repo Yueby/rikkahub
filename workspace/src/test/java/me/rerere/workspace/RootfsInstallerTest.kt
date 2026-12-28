@@ -125,6 +125,94 @@ class RootfsInstallerTest {
         assertEquals("/bin/bash", WorkspaceManager.rootfsShell(target))
     }
 
+    @Test
+    fun `extract does not follow dangling absolute symlink when overwritten by file`() {
+        val outsideDir = tmp.newFolder("outside")
+        val outsideCanary = File(outsideDir, "outside_probe.txt")
+        val archive = tmp.newFile("dangling-symlink.tar.gz")
+        GZIPOutputStream(archive.outputStream()).use { out ->
+            out.writeTarEntry("probe_link", '2', ByteArray(0), linkName = outsideCanary.absolutePath)
+            out.writeTarEntry("probe_link", '0', "inert-marker\n".toByteArray())
+            out.write(ByteArray(TAR_BLOCK * 2))
+        }
+
+        val target = tmp.newFolder("out")
+        createInstaller().extractTar(archive, target) {}
+
+        assertFalse(outsideCanary.exists())
+        val extracted = File(target, "probe_link")
+        assertFalse(Files.isSymbolicLink(extracted.toPath()))
+        assertEquals("inert-marker\n", extracted.readText())
+    }
+
+    @Test
+    fun `extract rejects file nested under absolute directory symlink`() {
+        val outsideDir = tmp.newFolder("outside-dir")
+        val outsideFile = File(outsideDir, "escaped.txt")
+        val archive = tmp.newFile("dir-symlink.tar.gz")
+        GZIPOutputStream(archive.outputStream()).use { out ->
+            out.writeTarEntry("escape_dir", '2', ByteArray(0), linkName = outsideDir.absolutePath)
+            out.writeTarEntry("escape_dir/escaped.txt", '0', "payload".toByteArray())
+            out.write(ByteArray(TAR_BLOCK * 2))
+        }
+
+        val target = tmp.newFolder("out")
+        assertThrows(IllegalArgumentException::class.java) {
+            createInstaller().extractTar(archive, target) {}
+        }
+
+        assertFalse(outsideFile.exists())
+    }
+
+    @Test
+    fun `extract rejects directory entry overwriting existing symlink`() {
+        val outsideDir = tmp.newFolder("outside-dir-conflict")
+        val archive = tmp.newFile("dir-conflict.tar.gz")
+        GZIPOutputStream(archive.outputStream()).use { out ->
+            out.writeTarEntry("dir_link", '2', ByteArray(0), linkName = outsideDir.absolutePath)
+            out.writeTarEntry("dir_link/", '5', ByteArray(0))
+            out.write(ByteArray(TAR_BLOCK * 2))
+        }
+
+        val target = tmp.newFolder("out")
+        assertThrows(IllegalArgumentException::class.java) {
+            createInstaller().extractTar(archive, target) {}
+        }
+    }
+
+    @Test
+    fun `extract rejects hard link to symlink or through symlink ancestor`() {
+        val outsideDir = tmp.newFolder("outside-hardlink")
+        val outsideFile = File(outsideDir, "secret.txt").apply {
+            writeText("secret")
+        }
+        val directSymlinkArchive = tmp.newFile("hardlink-symlink.tar.gz")
+        GZIPOutputStream(directSymlinkArchive.outputStream()).use { out ->
+            out.writeTarEntry("escape_link", '2', ByteArray(0), linkName = outsideFile.absolutePath)
+            out.writeTarEntry("copied.txt", '1', ByteArray(0), linkName = "escape_link")
+            out.write(ByteArray(TAR_BLOCK * 2))
+        }
+
+        val target1 = tmp.newFolder("out-hl-1")
+        assertThrows(IllegalArgumentException::class.java) {
+            createInstaller().extractTar(directSymlinkArchive, target1) {}
+        }
+        assertFalse(File(target1, "copied.txt").exists())
+
+        val ancestorSymlinkArchive = tmp.newFile("hardlink-ancestor.tar.gz")
+        GZIPOutputStream(ancestorSymlinkArchive.outputStream()).use { out ->
+            out.writeTarEntry("dir_link", '2', ByteArray(0), linkName = outsideDir.absolutePath)
+            out.writeTarEntry("copied.txt", '1', ByteArray(0), linkName = "dir_link/secret.txt")
+            out.write(ByteArray(TAR_BLOCK * 2))
+        }
+
+        val target2 = tmp.newFolder("out-hl-2")
+        assertThrows(IllegalArgumentException::class.java) {
+            createInstaller().extractTar(ancestorSymlinkArchive, target2) {}
+        }
+        assertFalse(File(target2, "copied.txt").exists())
+    }
+
     private fun createInstaller() = RootfsInstaller(WorkspaceManager(tmp.newFolder()))
 
     private fun OutputStream.writeTarEntry(name: String, type: Char, data: ByteArray, linkName: String = "") {

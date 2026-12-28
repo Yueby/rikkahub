@@ -74,7 +74,9 @@
     "description": "Switch the chat model used by this assistant",
     "search_placeholder": "Search models",
     "empty": "No models available",
-    "favorites": "Favorites"
+    "favorites": "Favorites",
+    "add_favorite": "Favorite {{model}}",
+    "remove_favorite": "Unfavorite {{model}}"
   },
   "search": {
     "default_service_label": "Search",
@@ -113,6 +115,8 @@
     "placeholder_not_ready": "Please select a conversation first",
     "send_hint_enter": "Press Enter to send, Shift + Enter for newline",
     "send_hint_newline": "Press Shift + Enter to send, Enter for newline",
-    "long_text_as_file": "Long text converted to file attachment"
+    "long_text_as_file": "Long text converted to file attachment",
+    "stop_generation": "Stop generation",
+    "send_message": "Send message"
   }
 }
