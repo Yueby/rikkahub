@@ -2760,4 +2760,5 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="workspace_sandbox_public_access">允许公网访问端口</string>
   <string name="workspace_sandbox_public_access_desc">AI 可以给出沙箱内网页的链接。知道链接的人都能打开，沙箱暂停后链接失效</string>
   <string name="workspace_sandbox_locked">如需更换服务商、模板、暂停方式或公网访问，请先在详情页重置沙箱</string>
+  <string name="workspace_rootfs_architecture_mismatch">该 Linux 镜像适用于 %1$s，请选择与本设备匹配的 %2$s 镜像。</string>
 </resources>

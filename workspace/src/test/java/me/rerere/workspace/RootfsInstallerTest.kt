@@ -1,11 +1,16 @@
 package me.rerere.workspace
 
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
 import java.nio.file.Files
@@ -15,6 +20,51 @@ class RootfsInstallerTest {
 
     @get:Rule
     val tmp = TemporaryFolder()
+
+    @Test
+    fun `default Ubuntu image matches each supported process architecture`() {
+        val base = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-"
+        assertEquals("${base}arm64.tar.gz", RootfsInstaller.defaultUrl("aarch64"))
+        assertEquals("${base}amd64.tar.gz", RootfsInstaller.defaultUrl("x86_64"))
+        assertEquals(RootfsInstaller.defaultUrl("x86_64"), RootfsInstaller.defaultUrl("amd64"))
+    }
+
+    @Test
+    fun `install rejects incompatible ELF before replacing the previous rootfs`() {
+        val manager = WorkspaceManager(tmp.newFolder())
+        val root = "test-workspace"
+        manager.ensureWorkspace(root)
+        val linuxDir = manager.linuxDir(root)
+        val existing = File(linuxDir, "existing.txt").apply { writeText("keep") }
+        val userFile = File(manager.filesDir(root), "document.txt").apply { writeText("workspace") }
+        val outside = File(tmp.newFolder(), "unrelated.txt").apply { writeText("unrelated") }
+        val expected = checkNotNull(RootfsArchitecture.forProcess())
+        val archive = ByteArrayOutputStream()
+        GZIPOutputStream(archive).use { out ->
+            // Android 和 Unix 允许无特权创建目录软链，Windows CI 可能没有该权限。
+            if (File.separatorChar == '/') {
+                out.writeTarEntry("link-to-old", '2', byteArrayOf(), linuxDir.absolutePath)
+                out.writeTarEntry("link-to-files", '2', byteArrayOf(), userFile.parent)
+                out.writeTarEntry("link-to-other", '2', byteArrayOf(), outside.parent)
+            }
+            out.writeTarEntry("usr/bin/env", '0', incompatibleElfHeader(expected))
+            out.write(ByteArray(TAR_BLOCK * 2))
+        }
+
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().body(Buffer().write(archive.toByteArray())).build())
+            assertThrows(RootfsArchitectureMismatchException::class.java) {
+                RootfsInstaller(manager).install(root, server.url("/rootfs.tar.gz").toString())
+            }
+        }
+
+        assertEquals("keep", existing.readText())
+        assertEquals("workspace", userFile.readText())
+        assertEquals("unrelated", outside.readText())
+        assertFalse(File(manager.tempDir(root), "rootfs-staging").exists())
+        assertFalse(File(linuxDir, "usr/bin/env").exists())
+    }
 
     @Test
     fun `extract skips OTHER entry data exactly once`() {
@@ -83,7 +133,12 @@ class RootfsInstallerTest {
         "0000755".toByteArray().copyInto(header, 100)
         data.size.toLong().toOctalField().copyInto(header, 124)
         header[156] = type.code.toByte()
-        linkName.toByteArray(Charsets.UTF_8).copyInto(header, 157)
+        val linkBytes = linkName.toByteArray(Charsets.UTF_8)
+        if (linkBytes.size > 100) {
+            writeTarEntry("././@LongLink", 'K', linkBytes + 0.toByte())
+        } else {
+            linkBytes.copyInto(header, 157)
+        }
         write(header)
         write(data)
         val padding = (TAR_BLOCK - data.size % TAR_BLOCK) % TAR_BLOCK
@@ -96,4 +151,9 @@ class RootfsInstallerTest {
     companion object {
         private const val TAR_BLOCK = 512
     }
+}
+
+internal fun incompatibleElfHeader(expected: RootfsArchitecture): ByteArray = ByteArray(64).apply {
+    byteArrayOf(0x7f, 0x45, 0x4c, 0x46, 2, 1, 1).copyInto(this)
+    this[18] = if (expected == RootfsArchitecture.X86_64) 183.toByte() else 62
 }

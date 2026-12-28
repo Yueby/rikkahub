@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.utils.generateUnifiedDiff
+import me.rerere.workspace.RootfsArchitectureMismatchException
 import me.rerere.workspace.WorkspaceCapabilities
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceLayout
@@ -315,7 +316,7 @@ private fun createWriteFileTool(
     needsApproval = { input ->
         targets.needsApproval("workspace_write_file", input) { input.pathOutsideWritableRoots(it.layout, "path") }
     },
-    execute = {
+    execute = reportRootfsArchitectureMismatch {
         val workspaceId = targets.resolve(it).id
         val params = it.jsonObject
         val path = params.absolutePath("path")
@@ -363,7 +364,7 @@ private fun createEditFileTool(
     needsApproval = { input ->
         targets.needsApproval("workspace_edit_file", input) { input.pathOutsideWritableRoots(it.layout, "path") }
     },
-    execute = {
+    execute = reportRootfsArchitectureMismatch {
         val workspaceId = targets.resolve(it).id
         val params = it.jsonObject
         val path = params.absolutePath("path")
@@ -404,6 +405,21 @@ private fun createEditFileTool(
 )
 
 private class BackgroundShell(val manager: BackgroundShellManager, val conversationId: Uuid)
+
+private fun reportRootfsArchitectureMismatch(
+    execute: suspend (JsonElement) -> List<UIMessagePart>,
+): suspend (JsonElement) -> List<UIMessagePart> = { input ->
+    try {
+        execute(input)
+    } catch (e: RootfsArchitectureMismatchException) {
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("error", e.message)
+            put("code", "rootfs_architecture_mismatch")
+            put("imageArch", e.imageArch)
+            put("requiredArch", e.requiredArch)
+        }.toString()))
+    }
+}
 
 private val BoundWorkspace.shellCwd: String?
     get() = cwd?.let(layout::relativeToWorkspace)
@@ -497,7 +513,7 @@ private fun createShellTool(
         )
     },
     needsApproval = { targets.needsApproval("workspace_shell", it) },
-    execute = {
+    execute = reportRootfsArchitectureMismatch {
         val params = it.jsonObject
         val workspace = targets.resolve(it)
         val command = params.string("command") ?: error("command is required")

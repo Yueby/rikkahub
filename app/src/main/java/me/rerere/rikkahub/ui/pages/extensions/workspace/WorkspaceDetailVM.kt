@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.repository.WorkspaceCredentialsException
 import me.rerere.rikkahub.data.repository.WorkspaceNameTakenException
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellManager
+import me.rerere.workspace.RootfsArchitectureMismatchException
 import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstallStage
 import me.rerere.workspace.WorkspaceCommandResult
@@ -133,7 +134,7 @@ class WorkspaceDetailVM(
     private val _installProgress = MutableStateFlow<RootfsInstallProgress?>(null)
     val installProgress = _installProgress.asStateFlow()
 
-    private val _installError = MutableStateFlow<String?>(null)
+    private val _installError = MutableStateFlow<WorkspaceError?>(null)
     val installError = _installError.asStateFlow()
 
     private val _settingsError = MutableStateFlow<String?>(null)
@@ -454,7 +455,7 @@ class WorkspaceDetailVM(
             } catch (e: CancellationException) {
                 throw e
             } catch (error: Throwable) {
-                _installError.value = error.message.orEmpty()
+                _installError.value = error.toWorkspaceError(R.string.workspace_detail_rootfs_install_failed)
             } finally {
                 _installProgress.value = null
             }
@@ -567,6 +568,10 @@ data class WorkspaceTransferResult(
 private class WorkspaceUiException(@param:StringRes val messageRes: Int) : Exception()
 
 internal fun Throwable.toWorkspaceError(@StringRes fallback: Int): WorkspaceError = when (this) {
+    is RootfsArchitectureMismatchException -> WorkspaceError(
+        R.string.workspace_rootfs_architecture_mismatch,
+        args = listOf(imageArch, requiredArch),
+    )
     is SandboxLostException -> WorkspaceError(R.string.workspace_sandbox_lost)
     is SandboxBusyException -> WorkspaceError(R.string.workspace_sandbox_error_busy)
     is SandboxAuthException -> WorkspaceError(R.string.workspace_sandbox_error_auth, args = listOf(detail))
