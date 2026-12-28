@@ -64,6 +64,7 @@ function ModelOptionRow({
       role="button"
       tabIndex={disabled ? -1 : 0}
       aria-disabled={disabled}
+      aria-pressed={selected}
       className={cn(
         "hover:bg-muted flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition",
         disabled && "pointer-events-none opacity-60",
@@ -100,9 +101,9 @@ function ModelOptionRow({
       </div>
 
       {updating ? (
-        <LoaderCircle className="text-muted-foreground size-3.5 animate-spin" />
+        <LoaderCircle className="text-muted-foreground size-3.5 animate-spin" aria-hidden="true" />
       ) : selected ? (
-        <Check className="text-primary size-3.5" />
+        <Check className="text-primary size-3.5" aria-hidden="true" />
       ) : (
         <button
           type="button"
@@ -349,7 +350,7 @@ export function ModelList({
           <span className="min-w-0 flex-1 truncate text-left">
             {currentModelLabel}
           </span>
-          <ChevronDown className="size-3.5 shrink-0" />
+          <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
 
@@ -387,6 +388,7 @@ export function ModelList({
                     {favoriteModels.length > 0 && (
                       <button
                         type="button"
+                        aria-pressed={isFavoriteSectionSelected}
                         className={cn(
                           "bg-muted/60 hover:bg-muted inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition",
                           isFavoriteSectionSelected && "border-primary bg-primary/10 text-primary",
@@ -395,7 +397,10 @@ export function ModelList({
                           setSelectedProviderId(FAVORITE_SECTION_ID);
                         }}
                       >
-                        <Heart className={cn("size-3", isFavoriteSectionSelected && "fill-current")} />
+                        <Heart
+                          className={cn("size-3", isFavoriteSectionSelected && "fill-current")}
+                          aria-hidden="true"
+                        />
                         <span>{t("model_list.favorites")}</span>
                       </button>
                     )}
@@ -406,6 +411,7 @@ export function ModelList({
                         <button
                           key={section.providerId}
                           type="button"
+                          aria-pressed={selected}
                           className={cn(
                             "bg-muted/60 hover:bg-muted inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition",
                             selected && "border-primary bg-primary/10 text-primary",

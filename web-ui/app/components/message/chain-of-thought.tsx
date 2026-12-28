@@ -50,6 +50,7 @@ function ChainOfThought<T>({
   ...props
 }: ChainOfThoughtProps<T>) {
   const [expanded, setExpanded] = React.useState(false);
+  const stepsId = React.useId();
   const canCollapse = steps.length > collapsedVisibleCount;
   const visibleSteps = expanded || !canCollapse ? steps : steps.slice(-collapsedVisibleCount);
   const hiddenCount = Math.max(steps.length - collapsedVisibleCount, 0);
@@ -67,6 +68,8 @@ function ChainOfThought<T>({
       {canCollapse && (
         <button
           type="button"
+          aria-expanded={expanded}
+          aria-controls={stepsId}
           className={cn(
             "text-primary hover:bg-muted/60 focus-visible:ring-ring/50 mb-1 flex items-center gap-2 rounded-md px-1 py-1 text-left text-sm outline-none focus-visible:ring-[3px]",
             shouldFillCollapseControlWidth ? "w-full" : "w-fit self-start",
@@ -74,7 +77,11 @@ function ChainOfThought<T>({
           onClick={() => setExpanded((prev) => !prev)}
         >
           <span className="flex w-6 items-center justify-center">
-            {expanded ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+            {expanded ? (
+              <ChevronUp className="size-4" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="size-4" aria-hidden="true" />
+            )}
           </span>
           <span>
             {expanded
@@ -84,7 +91,7 @@ function ChainOfThought<T>({
         </button>
       )}
 
-      <div>
+      <div id={stepsId}>
         {visibleSteps.map((step, index) => (
           <React.Fragment key={index}>
             {renderStep(step, index, {
@@ -150,7 +157,9 @@ function ChainOfThoughtStepContent({
   isFirst,
   isLast,
 }: ChainOfThoughtStepContentProps) {
+  const contentId = React.useId();
   const hasContent = Boolean(children);
+  const isDisclosure = !onClick && hasContent;
   const clickable = Boolean(onClick || hasContent);
   const shouldFillMaxWidth = !collapsedAdaptiveWidth || contentVisible;
 
@@ -184,12 +193,12 @@ function ChainOfThoughtStepContent({
   );
 
   const indicator = onClick ? (
-    <ChevronRight className="text-muted-foreground size-4" />
+    <ChevronRight className="text-muted-foreground size-4" aria-hidden="true" />
   ) : hasContent ? (
     expanded ? (
-      <ChevronUp className="text-muted-foreground size-4" />
+      <ChevronUp className="text-muted-foreground size-4" aria-hidden="true" />
     ) : (
-      <ChevronDown className="text-muted-foreground size-4" />
+      <ChevronDown className="text-muted-foreground size-4" aria-hidden="true" />
     )
   ) : null;
 
@@ -206,7 +215,13 @@ function ChainOfThoughtStepContent({
 
       <div className={cn("min-w-0", shouldFillMaxWidth && "flex-1")}>
         {clickable ? (
-          <button type="button" className={rowClassName} onClick={handleActivate}>
+          <button
+            type="button"
+            aria-expanded={isDisclosure ? expanded : undefined}
+            aria-controls={isDisclosure ? contentId : undefined}
+            className={rowClassName}
+            onClick={handleActivate}
+          >
             <span className={cn("min-w-0", shouldFillMaxWidth && "flex-1")}>{label}</span>
             {extra}
             {indicator}
@@ -221,6 +236,7 @@ function ChainOfThoughtStepContent({
 
         {hasContent && !(collapsedAdaptiveWidth && !contentVisible) && (
           <div
+            id={contentId}
             className={cn(
               "grid transition-all duration-200 ease-out",
               shouldFillMaxWidth && "w-full",
