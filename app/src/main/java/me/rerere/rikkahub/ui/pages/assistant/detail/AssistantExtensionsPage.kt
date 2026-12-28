@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.enhancement.extensions.ExtensionKind
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.extensions.ScriptExtensionsContent
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
@@ -49,7 +50,10 @@ fun AssistantExtensionsPage(id: String) {
     val skills by vm.skills.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val extensionRepository = remember(context) { ExtensionRepository.forContext(context) }
-    val scriptExtensions by extensionRepository.extensionsFlow.collectAsStateWithLifecycle()
+    val allExtensions by extensionRepository.extensionsFlow.collectAsStateWithLifecycle()
+    val scriptExtensions = remember(allExtensions) {
+        allExtensions.filter { it.manifest.kind == ExtensionKind.SCRIPT }
+    }
     val navController = LocalNavController.current
 
     LaunchedEffect(extensionRepository) {

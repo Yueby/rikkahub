@@ -21,6 +21,7 @@ private val settingsAgentWriteTools = setOf(
     SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY,
     SettingsAgentToolNames.EXTENSION_UPSERT,
     SettingsAgentToolNames.EXTENSION_EDIT,
+    SettingsAgentToolNames.EXTENSION_FILES,
     SettingsAgentToolNames.EXTENSION_DELETE,
     SettingsAgentToolNames.SKILL_WRITE,
     SettingsAgentToolNames.SKILL_EDIT,

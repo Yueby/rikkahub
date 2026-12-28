@@ -67,7 +67,7 @@ object ExtensionMessageRenderer {
         }
         val key = CacheKey(
             repository,
-            extensions.map { it.manifest.id to it.manifest.version },
+            extensions.map { it.manifest.id to it.contentDigest },
             depth,
             role,
             conversationId,

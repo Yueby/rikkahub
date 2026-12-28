@@ -18,9 +18,10 @@ object ExtensionToolProvider {
                     description = spec.description,
                     parameters = { InputSchema.Obj(spec.parameters, spec.required) },
                     needsApproval = { true },
+                    approvalRevision = ext.revision,
                     execute = { input ->
                         val result = if (input is JsonObject) {
-                            repository.runtime.runTool(ext, spec.name, input, conversationId, assistant.id.toString())
+                            repository.runReviewedTool(ext, spec.name, input, conversationId, assistant.id.toString())
                         } else {
                             """{"error":"Expected an object for extension tool arguments"}"""
                         }

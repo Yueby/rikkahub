@@ -33,6 +33,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.enhancement.extensions.ExtensionKind
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.extensions.ScriptExtensionsContent
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
@@ -72,7 +73,10 @@ fun ExtensionSelector(
     val skillManager: SkillManager = koinInject()
     var skills by remember { mutableStateOf<List<SkillMetadata>>(emptyList()) }
     val extensionRepository = remember(context) { ExtensionRepository.forContext(context) }
-    val scriptExtensions by extensionRepository.extensionsFlow.collectAsStateWithLifecycle()
+    val allExtensions by extensionRepository.extensionsFlow.collectAsStateWithLifecycle()
+    val scriptExtensions = remember(allExtensions) {
+        allExtensions.filter { it.manifest.kind == ExtensionKind.SCRIPT }
+    }
 
     LaunchedEffect(Unit) {
         // 打开扩展面板时清理运行时被删除的技能（残留的 enabledSkills 引用），

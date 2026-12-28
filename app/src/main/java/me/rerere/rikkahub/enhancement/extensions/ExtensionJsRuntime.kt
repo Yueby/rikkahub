@@ -124,15 +124,28 @@ class ExtensionJsRuntime(
             run(ext, Invocation.COMMAND, conversationId, assistantId, JsonPrimitive(commandName), JsonPrimitive(args))
         }
 
-    suspend fun validateSyntax(source: String): String? = try {
+    suspend fun validateSyntax(source: String): String? =
+        validateSyntax(InstalledExtension(ExtensionManifest("validate", "Validate"), false, source, 0))
+
+    suspend fun validateSyntax(project: InstalledExtension): String? = try {
         val valid = withTimeoutOrNull(400) {
-            quickJs(Dispatchers.Default) {
-                memoryLimit = 8L * 1024 * 1024
-                maxStackSize = 512L * 1024
-                evaluationTimeoutMillis = 400
-                compile(source, filename = "validate.js", asModule = false)
-                true
+            fun checkGraph(snapshot: InstalledExtension) {
+                quickJs(Dispatchers.Default, snapshot.moduleLoaderForProject()) {
+                    memoryLimit = 8L * 1024 * 1024
+                    maxStackSize = 512L * 1024
+                    evaluationTimeoutMillis = 400
+                    val esm = snapshot.manifest.moduleMode == ExtensionModuleMode.ESM
+                    val file = PROJECT_ROOT + snapshot.manifest.entry
+                    val code = compile(snapshot.scriptSource, filename = file, asModule = esm)
+                    // Graph resolution checks imports without evaluation. Named exports are linked at invocation.
+                    if (esm) resolveModuleGraph(code)
+                }
             }
+            checkGraph(project)
+            for (lib in project.lockedLibraries.values) {
+                checkGraph(InstalledExtension(lib.manifest, false, lib.source, 0, lib.files, lib.directories))
+            }
+            true
         }
         if (valid == true) null else "JavaScript syntax check timed out"
     } catch (e: CancellationException) {
@@ -149,7 +162,10 @@ class ExtensionJsRuntime(
         vararg args: JsonElement,
         suppressLogs: Boolean = false,
     ): String? {
-        require(ext.enabled && invocation.capability in ext.manifest.capabilities) { "Extension hook is unavailable" }
+        require(
+            ext.enabled && ext.manifest.kind == ExtensionKind.SCRIPT &&
+                invocation.capability in ext.manifest.capabilities
+        ) { "Extension hook is unavailable" }
         val canUseKv = ext.manifest.permissions.kv
         val context = buildJsonObject {
             put("conversationId", conversationId?.let { JsonPrimitive(it) } ?: JsonNull)
@@ -184,8 +200,7 @@ class ExtensionJsRuntime(
         suppressLogs: Boolean = false,
     ): String? = withContext(Dispatchers.Default) {
         val manifest = ext.manifest
-        val script =
-            ext.scriptSource + "\n;typeof ${invocation.function} === 'function' ? ${invocation.function} : null;"
+        val esm = manifest.moduleMode == ExtensionModuleMode.ESM
         val metadata = buildJsonObject {
             put("id", manifest.id)
             put("name", manifest.name)
@@ -193,7 +208,7 @@ class ExtensionJsRuntime(
         }
         val result = withTimeoutOrNull(invocation.timeoutMillis) {
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(invocation.timeoutMillis)
-            quickJs(Dispatchers.Default) {
+            quickJs(Dispatchers.Default, ext.moduleLoaderForProject()) {
                 memoryLimit = 8L * 1024 * 1024
                 maxStackSize = 512L * 1024
                 evaluationTimeoutMillis = invocation.timeoutMillis
@@ -248,8 +263,7 @@ class ExtensionJsRuntime(
                         request(manifest.permissions, values[0] as String, values[1] as? String, deadline)
                     }
                 }
-                val result = evaluate<String?>(
-                    """
+                val bootstrap = """
                     (() => {
                         const parse = JSON.parse, stringify = JSON.stringify, asString = String;
                         const ext = {
@@ -279,17 +293,34 @@ class ExtensionJsRuntime(
                             post: (url, body) => http(asString(url), typeof body === 'string' ? body : stringify(body ?? null))
                         });
                         Object.defineProperty(globalThis, 'RikkaExt', { value: Object.freeze(ext) });
-                        const entry = (0, eval)(${JsonPrimitive(script)});
-                        if (entry == null) throw new Error('Missing hook: ${invocation.function}');
-                        const value = entry(${args.joinToString { "parse(${JsonPrimitive(it.toString())})" }});
-                        if (${invocation == Invocation.AFTER_RESPONSE}) return null;
-                        if (value == null) return null;
-                        const output = typeof value === 'object' ? stringify(value) : asString(value);
-                        if (output != null && output.length > ${invocation.maxBytes}) throw new Error('Output too large');
-                        return output ?? null;
+                        return entry => {
+                            if (typeof entry !== 'function') throw new Error('Missing hook: ${invocation.function}');
+                            const value = entry(${args.joinToString { "parse(${JsonPrimitive(it.toString())})" }});
+                            if (${invocation == Invocation.AFTER_RESPONSE}) return null;
+                            if (value == null) return null;
+                            const output = typeof value === 'object' ? stringify(value) : asString(value);
+                            if (output != null && output.length > ${invocation.maxBytes}) throw new Error('Output too large');
+                            return output ?? null;
+                        };
                     })()
-                    """.trimIndent()
-                )
+                """.trimIndent()
+                val result = if (esm) {
+                    // Static imports run before the module body. Remove host bindings in a separate script first.
+                    evaluate<Unit>("const __invokeHook = $bootstrap", asModule = false)
+                    evaluate<Unit>(
+                        """
+                        import { ${invocation.function} as hook } from ${JsonPrimitive("./" + manifest.entry)};
+                        globalThis.__projectHook = hook;
+                        """.trimIndent(),
+                        filename = EXTENSION_RUNNER,
+                        asModule = true,
+                    )
+                    evaluate<String?>("__invokeHook(globalThis.__projectHook)", asModule = false)
+                } else {
+                    val hook = invocation.function
+                    val script = ext.scriptSource + "\n;typeof $hook === 'function' ? $hook : null;"
+                    evaluate<String?>("$bootstrap((0, eval)(${JsonPrimitive(script)}))", asModule = false)
+                }
                 require(result == null || result.encodeToByteArray().size <= invocation.maxBytes)
                 Completed(result)
             }

@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
@@ -69,13 +70,16 @@ fun ScriptExtensionsContent(
     colors: ListItemColors = ListItemDefaults.segmentedColors(),
     onManage: (() -> Unit)? = null,
 ) {
+    val selectableExtensions = remember(extensions) {
+        extensions.filter { it.manifest.kind == ExtensionKind.SCRIPT }
+    }
     LazyColumn(
         modifier = modifier,
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
         itemsIndexed(
-            items = extensions,
+            items = selectableExtensions,
             key = { _, ext -> "ext:${ext.manifest.id}" },
         ) { index, extension ->
             val manifest = extension.manifest
@@ -85,7 +89,7 @@ fun ScriptExtensionsContent(
             SegmentedListItem(
                 checked = checked,
                 onCheckedChange = { onToggle(manifest.id, it) },
-                shapes = ListItemDefaults.segmentedShapes(index = index, count = extensions.size),
+                shapes = ListItemDefaults.segmentedShapes(index = index, count = selectableExtensions.size),
                 colors = colors,
                 supportingContent = if (manifest.description.isNotBlank() || capabilities.isNotEmpty()) {
                     {
@@ -181,58 +185,58 @@ internal fun ExtensionUrlImportSheet(
 ) {
     val context = LocalContext.current
     val repository = remember(context) { ExtensionRepository.forContext(context) }
+    val installedExtensions by repository.extensionsFlow.collectAsStateWithLifecycle()
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf("") }
-    var importing by remember { mutableStateOf(false) }
+    var loadingPreview by remember { mutableStateOf(false) }
+    var installing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pendingPreview by remember { mutableStateOf<InstalledExtension?>(null) }
+    var reviewError by remember { mutableStateOf<String?>(null) }
 
     val handleDismiss = {
-        if (!importing) {
+        if (!loadingPreview && !installing) {
             url = ""
             error = null
+            pendingPreview = null
+            reviewError = null
             onDismiss()
         }
     }
 
-    if (show) {
+    if (show && pendingPreview == null) {
         EditorSheet(
             page = 0,
             onDismiss = handleDismiss,
             hasUnsavedChanges = url.isNotEmpty(),
-            dismissEnabled = !importing,
+            dismissEnabled = !loadingPreview,
         ) {
             EditorPage(
                 title = stringResource(R.string.ex_ext_import_link_title),
+                subtitle = "先下载并核对权限、摘要与公共库依赖，确认后才会安装",
                 onCancel = handleDismiss,
-                cancelEnabled = !importing,
+                cancelEnabled = !loadingPreview,
                 onConfirm = {
-                    if (importing || url.isBlank()) return@EditorPage
-                    importing = true
+                    if (loadingPreview || url.isBlank()) return@EditorPage
+                    loadingPreview = true
                     error = null
                     scope.launch {
                         try {
-                            val extension = repository.installFromUrl(url)
-                            url = ""
-                            onDismiss()
-                            toaster.show(
-                                if (extension.enabled) {
-                                    context.getString(R.string.ex_ext_imported, extension.manifest.name)
-                                } else {
-                                    context.getString(R.string.ex_ext_imported_disabled, extension.manifest.name)
-                                },
-                            )
+                            val preview = repository.previewFromUrl(url)
+                            pendingPreview = preview
+                            reviewError = null
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             error = e.message ?: context.getString(R.string.ex_ext_import_link_failed)
                         } finally {
-                            importing = false
+                            loadingPreview = false
                         }
                     }
                 },
-                confirmEnabled = !importing && url.isNotBlank(),
-                confirmText = stringResource(if (importing) R.string.ex_ext_importing else R.string.ex_ext_import),
+                confirmEnabled = !loadingPreview && url.isNotBlank(),
+                confirmText = if (loadingPreview) "正在获取预览…" else "下一步",
             ) {
                 OutlinedTextField(
                     shape = MaterialTheme.shapes.medium,
@@ -244,12 +248,62 @@ internal fun ExtensionUrlImportSheet(
                     label = { Text(stringResource(R.string.ex_ext_import_link_hint)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    enabled = !importing,
+                    enabled = !loadingPreview,
                     isError = error != null,
                     supportingText = error?.let { message -> { Text(message) } },
                 )
             }
         }
+    }
+
+    val preview = pendingPreview
+    if (show && preview != null) {
+        val summary = remember(preview) { buildExtensionReviewSummary(preview) }
+        val duplicate = remember(installedExtensions, preview.manifest.id) {
+            installedExtensions.firstOrNull { it.manifest.id == preview.manifest.id }
+        }
+        ExtensionImportReviewSheet(
+            summary = summary,
+            duplicateExisting = duplicate,
+            busy = installing,
+            errorMessage = reviewError,
+            onDismiss = {
+                if (!installing) {
+                    pendingPreview = null
+                    reviewError = null
+                }
+            },
+            onConfirm = { confirmedDigest ->
+                if (installing) return@ExtensionImportReviewSheet
+                installing = true
+                reviewError = null
+                scope.launch {
+                    try {
+                        val extension = repository.installReviewed(preview, confirmedDigest)
+                        url = ""
+                        pendingPreview = null
+                        reviewError = null
+                        onDismiss()
+                        toaster.show(
+                            when {
+                                extension.manifest.kind == ExtensionKind.LIBRARY ->
+                                    "已导入公共库「${extension.manifest.name}」"
+                                extension.enabled ->
+                                    context.getString(R.string.ex_ext_imported, extension.manifest.name)
+                                else ->
+                                    context.getString(R.string.ex_ext_imported_disabled, extension.manifest.name)
+                            },
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        reviewError = e.message ?: context.getString(R.string.ex_ext_import_link_failed)
+                    } finally {
+                        installing = false
+                    }
+                }
+            },
+        )
     }
 }
 

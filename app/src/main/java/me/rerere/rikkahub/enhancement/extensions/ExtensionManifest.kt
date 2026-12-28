@@ -19,7 +19,28 @@ data class ExtensionManifest(
     val commands: List<ExtensionCommandSpec> = emptyList(),
     val homepage: String = "",
     val updateUrl: String = "",
+    val kind: ExtensionKind = ExtensionKind.SCRIPT,
+    val moduleMode: ExtensionModuleMode = ExtensionModuleMode.CLASSIC,
+    val dependencies: Map<String, String> = emptyMap(),
 )
+
+@Serializable
+enum class ExtensionKind {
+    @SerialName("script")
+    SCRIPT,
+
+    @SerialName("library")
+    LIBRARY,
+}
+
+@Serializable
+enum class ExtensionModuleMode {
+    @SerialName("classic")
+    CLASSIC,
+
+    @SerialName("esm")
+    ESM,
+}
 
 @Serializable
 enum class ExtensionCapability {
@@ -68,7 +89,39 @@ data class InstalledExtension(
     val enabled: Boolean,
     val scriptSource: String,
     val installedAt: Long,
-)
+    val files: Map<String, String> = emptyMap(),
+    val directories: Set<String> = emptySet(),
+    val lockedLibraries: Map<String, LockedLibrary> = emptyMap(),
+    val installationId: String = installedAt.toString(),
+) {
+    val contentDigest by lazy { projectDigest(manifest, scriptSource, files, directories, lockedLibraries) }
+    val revision get() = "$installationId:$contentDigest"
+    val requiresZip get() = files.isNotEmpty() || directories.isNotEmpty() || lockedLibraries.isNotEmpty()
+
+    fun readFile(path: String): String? = if (path == manifest.entry) scriptSource else files[path]
+
+    fun fileTree(): List<ExtensionProjectPath> {
+        val paths = files.keys + manifest.entry
+        return (paths.map { ExtensionProjectPath(it, false) } +
+            projectDirectories(paths, directories).map { ExtensionProjectPath(it, true) }).sortedBy { it.path }
+    }
+}
+
+data class ExtensionProjectPath(val path: String, val isDirectory: Boolean)
+
+@Serializable
+data class LockedLibrary(
+    val manifest: ExtensionManifest,
+    val source: String,
+    val digest: String,
+    val files: Map<String, String> = emptyMap(),
+    val directories: Set<String> = emptySet(),
+) {
+    val id get() = manifest.id
+    val version get() = manifest.version
+
+    fun readFile(path: String): String? = if (path == manifest.entry) source else files[path]
+}
 
 // A trailing underscore on the ID can overlap the tool namespace separator.
 internal val extensionIdPattern = Regex("^(?!.*__)[a-z0-9][a-z0-9_-]{0,46}[a-z0-9-]$")
