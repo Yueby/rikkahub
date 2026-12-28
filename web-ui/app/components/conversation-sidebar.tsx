@@ -892,7 +892,11 @@ export const ConversationSidebar = React.memo(
     }, [conversations.length]);
 
     return (
-      <Sidebar collapsible="offcanvas" variant="sidebar">
+      <Sidebar
+        collapsible="offcanvas"
+        variant="sidebar"
+        aria-label={t("page:conversations.sidebar.nav_label")}
+      >
         <SidebarHeader>
           <div className="flex items-center gap-3 rounded-lg px-2.5 py-2.5">
             <UIAvatar

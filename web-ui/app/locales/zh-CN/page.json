@@ -33,6 +33,14 @@
     },
     "header": {
       "select_conversation": "请选择会话"
+    },
+    "skip_to_main_content": "跳转到主内容",
+    "sidebar": {
+      "nav_label": "对话导航"
     }
+  },
+  "error_boundary": {
+    "not_found_title": "404 - 页面未找到 - RikkaHub Web",
+    "error_title": "错误 - RikkaHub Web"
   }
 }

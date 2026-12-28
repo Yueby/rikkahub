@@ -33,6 +33,14 @@
     },
     "header": {
       "select_conversation": "Select a conversation"
+    },
+    "skip_to_main_content": "Skip to main content",
+    "sidebar": {
+      "nav_label": "Conversation navigation"
     }
+  },
+  "error_boundary": {
+    "not_found_title": "404 - Page Not Found - RikkaHub Web",
+    "error_title": "Error - RikkaHub Web"
   }
 }
