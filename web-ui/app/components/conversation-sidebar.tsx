@@ -688,42 +688,42 @@ function FolderBar({
 
       {folders.map((folder) => {
         const selected = folder.id === selectedFolderId;
+        const hasActions = Boolean(onRename || onDelete);
         return (
           <DropdownMenu key={folder.id}>
             <div
-              role="button"
-              tabIndex={0}
-              onClick={() => onSelect(folder.id)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onSelect(folder.id);
-                }
-              }}
               onContextMenu={(event) => {
-                if (!onRename && !onDelete) return;
+                if (!hasActions) return;
                 event.preventDefault();
               }}
               className={cn(
-                "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition",
+                "inline-flex shrink-0 items-center rounded-full text-xs font-medium transition",
                 selected
                   ? "bg-primary text-primary-foreground"
                   : "bg-muted text-muted-foreground hover:bg-muted/80",
               )}
             >
-              <Folder className="size-3" />
-              <span className="max-w-[8rem] truncate">{folder.name}</span>
-              {(onRename || onDelete) && (
+              <button
+                type="button"
+                onClick={() => onSelect(folder.id)}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 py-1 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  hasActions ? "rounded-l-full pr-1.5" : "rounded-full pr-3",
+                )}
+              >
+                <Folder className="size-3" />
+                <span className="max-w-[8rem] truncate">{folder.name}</span>
+              </button>
+              {hasActions && (
                 <DropdownMenuTrigger asChild>
-                  <span
-                    role="button"
-                    tabIndex={-1}
+                  <button
+                    type="button"
+                    tabIndex={0}
                     aria-label={t("conversation_sidebar.folder_actions")}
-                    onClick={(event) => event.stopPropagation()}
-                    className="ml-0.5 inline-flex items-center opacity-70 hover:opacity-100"
+                    className="inline-flex cursor-pointer items-center rounded-r-full py-1 pl-1 pr-2.5 opacity-70 outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <MoreHorizontal className="size-3" />
-                  </span>
+                  </button>
                 </DropdownMenuTrigger>
               )}
             </div>

@@ -142,7 +142,7 @@ export function ConversationPinScroll({ anchor }: { anchor: PinAnchor | null }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchor]);
 
-  // 用户自己滚动（滚轮、触摸、拖滚动条）后就不再置顶
+  // 用户自己滚动（滚轮、触摸、拖滚动条、键盘导航）后就不再置顶
   React.useEffect(() => {
     const scrollElement = scrollRef.current;
     if (!pinned || !scrollElement) return;
@@ -153,13 +153,36 @@ export function ConversationPinScroll({ anchor }: { anchor: PinAnchor | null }) 
     const handlePointerDown = (event: PointerEvent) => {
       if (event.target === scrollElement) unpin();
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        event.key === "PageUp" ||
+        event.key === "ArrowUp" ||
+        event.key === "Home" ||
+        event.key === " " ||
+        event.code === "Space"
+      ) {
+        unpin();
+      }
+    };
     scrollElement.addEventListener("wheel", unpin, { passive: true });
     scrollElement.addEventListener("touchmove", unpin, { passive: true });
     scrollElement.addEventListener("pointerdown", handlePointerDown);
+    scrollElement.addEventListener("keydown", handleKeyDown);
     return () => {
       scrollElement.removeEventListener("wheel", unpin);
       scrollElement.removeEventListener("touchmove", unpin);
       scrollElement.removeEventListener("pointerdown", handlePointerDown);
+      scrollElement.removeEventListener("keydown", handleKeyDown);
     };
   }, [pinned, scrollRef]);
 
