@@ -8,7 +8,19 @@ private const val TAG = "CrashHandler"
 private const val PREFS_NAME = "crash_handler"
 private const val KEY_CRASHED = "crashed"
 private const val KEY_STACKTRACE = "stacktrace"
-private const val MAX_STACKTRACE_LENGTH = 8000
+private const val MAX_STACKTRACE_LENGTH = 32 * 1024
+private const val TRACE_GAP = "\n… [middle of stack trace omitted] …\n"
+
+// R8 的长帧名容易挤掉最下方的触发调用和 Caused by，超限时保留首尾。
+internal fun String.boundedCrashTrace(): String {
+    if (length <= MAX_STACKTRACE_LENGTH) return this
+    val keep = (MAX_STACKTRACE_LENGTH - TRACE_GAP.length) / 2
+    val headEnd = lastIndexOf('\n', keep).takeIf { it >= keep / 2 }
+        ?: if (this[keep].isLowSurrogate()) keep - 1 else keep
+    val tailStart = indexOf('\n', length - keep).takeIf { it in 0 until length - keep / 2 }
+        ?.plus(1) ?: if (this[length - keep].isLowSurrogate()) length - keep + 1 else length - keep
+    return take(headEnd) + TRACE_GAP + substring(tailStart)
+}
 
 object CrashHandler {
     fun install(context: Context) {
@@ -40,7 +52,7 @@ object CrashHandler {
         val stackTrace = buildString {
             appendLine("Thread: ${thread.name}")
             appendLine(throwable.stackTraceToString())
-        }.take(MAX_STACKTRACE_LENGTH)
+        }.boundedCrashTrace()
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit(commit = true) {
                 putBoolean(KEY_CRASHED, true)

@@ -18,6 +18,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.ui.focus.FocusManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,6 +51,7 @@ internal class CardWebView(
     html: String,
     initialTheme: CardTheme,
     private val allowExternalResources: Boolean,
+    private val focusManager: FocusManager,
     private val bridge: CardBridgeHandler? = null,
     private val enableCommunityCompat: Boolean = false,
 ) {
@@ -261,9 +263,17 @@ internal class CardWebView(
         detached = true
         clickAuthorization.cancel()
         bridgeScope.coroutineContext.cancelChildren()
-        view.clearFocus()
-        currentParent?.removeView(view)
+        removeFromParent()
         view.onPause()
+    }
+
+    fun removeFromParent() {
+        val parent = view.parent as? ViewGroup ?: return
+        // Reset and reparent can remove this child before Compose detaches its AndroidView holder.
+        if (view.isAttachedToWindow && view.hasFocus()) {
+            focusManager.clearFocus(force = true)
+        }
+        parent.removeView(view)
     }
 
     fun resumeForAttach() {
@@ -285,9 +295,8 @@ internal class CardWebView(
         if (destroyed) return
         destroyed = true
         bridgeScope.cancel()
-        view.clearFocus()
         view.stopLoading()
-        (view.parent as? ViewGroup)?.removeView(view)
+        removeFromParent()
         onResize = null
         onTouch = null
         onCrash = null
