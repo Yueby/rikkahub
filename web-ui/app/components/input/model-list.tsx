@@ -10,7 +10,8 @@ import { cn } from "~/lib/utils";
 import api from "~/services/api";
 import type { ConversationDto, ProviderModel } from "~/types";
 import { AIIcon } from "~/components/ui/ai-icon";
-import { Button } from "~/components/ui/button";
+import { Button, IconButton } from "~/components/ui/button";
+import { Field, FieldControl, FieldLabel } from "~/components/ui/field";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -57,6 +58,9 @@ function ModelOptionRow({
 }: ModelOptionRowProps) {
   const { t } = useTranslation("input");
   const displayName = getModelDisplayName(model.displayName, model.modelId);
+  const favoriteLabel = favorite
+    ? t("model_list.remove_favorite", { model: displayName })
+    : t("model_list.add_favorite", { model: displayName });
 
   return (
     <div
@@ -69,6 +73,7 @@ function ModelOptionRow({
       <button
         type="button"
         disabled={disabled}
+        aria-pressed={selected}
         className="focus-visible:ring-ring/50 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left outline-none focus-visible:ring-[3px] disabled:pointer-events-none"
         onClick={() => {
           if (disabled) {
@@ -89,21 +94,22 @@ function ModelOptionRow({
       </button>
 
       {updating ? (
-        <LoaderCircle className="text-muted-foreground size-3.5 shrink-0 animate-spin" />
+        <LoaderCircle
+          className="text-muted-foreground size-3.5 shrink-0 animate-spin"
+          aria-hidden="true"
+        />
       ) : selected ? (
-        <Check className="text-primary size-3.5 shrink-0" />
+        <Check className="text-primary size-3.5 shrink-0" aria-hidden="true" />
       ) : (
-        <button
-          type="button"
+        <IconButton
+          variant="ghost"
+          size="icon-xs"
           disabled={disabled}
+          aria-label={favoriteLabel}
+          title={favoriteLabel}
           aria-pressed={favorite}
-          aria-label={
-            favorite
-              ? t("model_list.remove_favorite", { model: displayName })
-              : t("model_list.add_favorite", { model: displayName })
-          }
           className={cn(
-            "focus-visible:ring-ring/50 inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none focus-visible:ring-[3px] disabled:pointer-events-none",
+            "size-auto shrink-0 p-0.5 hover:bg-transparent dark:hover:bg-transparent",
             favorite ? "text-primary" : "text-muted-foreground hover:text-primary",
           )}
           onClick={() => {
@@ -114,8 +120,8 @@ function ModelOptionRow({
             void onToggleFavorite(model);
           }}
         >
-          <Heart className={cn("size-3.5", favorite && "fill-current")} />
-        </button>
+          <Heart className={cn("size-3.5", favorite && "fill-current")} aria-hidden="true" />
+        </IconButton>
       )}
     </div>
   );
@@ -360,7 +366,7 @@ export function ModelList({
             imageClassName="h-full w-full"
           />
           <span className="min-w-0 flex-1 truncate text-left">{currentModelLabel}</span>
-          <ChevronDown className="size-3.5 shrink-0" />
+          <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
 
@@ -373,17 +379,23 @@ export function ModelList({
         <PopoverTitle className="text-sm">{t("model_list.title")}</PopoverTitle>
 
         <div className="space-y-3">
-          <div className="relative">
-            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2" />
-            <Input
-              value={searchKeywords}
-              onChange={(event) => {
-                setSearchKeywords(event.target.value);
-              }}
-              placeholder={t("model_list.search_placeholder")}
-              className="h-8 pl-7 text-xs"
+          <Field className="relative">
+            <FieldLabel className="sr-only">{t("model_list.search_placeholder")}</FieldLabel>
+            <Search
+              aria-hidden="true"
+              className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2"
             />
-          </div>
+            <FieldControl>
+              <Input
+                value={searchKeywords}
+                onChange={(event) => {
+                  setSearchKeywords(event.target.value);
+                }}
+                placeholder={t("model_list.search_placeholder")}
+                className="h-8 pl-7 text-xs"
+              />
+            </FieldControl>
+          </Field>
 
           <PickerErrorAlert error={error} className="px-2.5 py-1.5 text-[11px]" />
 
@@ -399,6 +411,7 @@ export function ModelList({
                     {favoriteModels.length > 0 && (
                       <button
                         type="button"
+                        aria-pressed={isFavoriteSectionSelected}
                         className={cn(
                           "bg-muted/60 hover:bg-muted inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition",
                           isFavoriteSectionSelected && "border-primary bg-primary/10 text-primary",
@@ -409,6 +422,7 @@ export function ModelList({
                       >
                         <Heart
                           className={cn("size-3", isFavoriteSectionSelected && "fill-current")}
+                          aria-hidden="true"
                         />
                         <span>{t("model_list.favorites")}</span>
                       </button>
@@ -420,6 +434,7 @@ export function ModelList({
                         <button
                           key={section.providerId}
                           type="button"
+                          aria-pressed={selected}
                           className={cn(
                             "bg-muted/60 hover:bg-muted inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition",
                             selected && "border-primary bg-primary/10 text-primary",

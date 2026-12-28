@@ -81,7 +81,7 @@ const LINE_NUMBER_CLASSES = cn(
   "before:w-8",
   "before:text-right",
   "before:font-mono",
-  "before:text-muted-foreground/50",
+  "before:text-muted-foreground",
   "before:select-none",
   "before:content-[counter(line)]",
   "before:[counter-increment:line]",
@@ -376,7 +376,7 @@ export function CodeBlockLanguageSelectorItem(props: CodeBlockLanguageSelectorIt
   return <SelectItem {...props} />;
 }
 
-export function CodeBlock({
+export const CodeBlock = React.memo(function CodeBlock({
   className,
   code,
   language,
@@ -416,4 +416,6 @@ export function CodeBlock({
       </CodeBlockContainer>
     </CodeBlockContext.Provider>
   );
-}
+});
+
+CodeBlock.displayName = "CodeBlock";

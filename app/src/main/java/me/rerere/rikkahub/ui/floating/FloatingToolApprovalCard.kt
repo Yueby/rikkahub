@@ -1104,7 +1104,7 @@ private fun rememberFloatingApprovalExtras(
                     val memRepo = runCatching { koin.get<MemoryRepository>() }.getOrNull()
                     if (convRepo == null && memRepo == null) return@withContext null
                     val conversations = convRepo?.let {
-                        runCatching { it.getConversationsOfAssistant(target.id).first().size }.getOrDefault(0)
+                        runCatching { it.countConversationsOfAssistant(target.id) }.getOrDefault(0)
                     } ?: 0
                     val memories = memRepo?.let {
                         runCatching { it.getFiles(target.id.toString()).size }.getOrDefault(0)

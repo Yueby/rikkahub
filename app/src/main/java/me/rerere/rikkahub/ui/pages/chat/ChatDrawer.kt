@@ -366,10 +366,7 @@ fun ChatDrawerContent(
                         val id = if (context.readBooleanPreference("create_new_conversation_on_start", true)) {
                             Uuid.random()
                         } else {
-                            repo.getConversationsOfAssistant(assistant.id)
-                                .first()
-                                .firstOrNull()
-                                ?.id ?: Uuid.random()
+                            repo.getLatestConversationIdOfAssistant(assistant.id) ?: Uuid.random()
                         }
                         navigateToChatPage(navigator = navController, chatId = id)
                     }

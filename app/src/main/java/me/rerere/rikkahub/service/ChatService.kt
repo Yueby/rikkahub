@@ -1558,7 +1558,7 @@ class ChatService(
     }
 
     suspend fun deleteConversationsOfAssistant(assistantId: Uuid): Int {
-        val persisted = conversationRepo.getConversationsOfAssistant(assistantId).first().map { it.id }
+        val persisted = conversationRepo.getConversationIdsOfAssistant(assistantId)
         val loaded = sessionManager.snapshot()
             .filter { it.isInitialized && it.state.value.assistantId == assistantId }
             .map { it.id }
