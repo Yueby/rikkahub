@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import {
   isRouteErrorResponse,
   Links,
@@ -50,7 +52,7 @@ function AppContent() {
     <ThemeProvider defaultTheme="system">
       <Outlet />
       <WebAuthGate />
-      <Toaster position="top-center"/>
+      <Toaster position="top-center" />
     </ThemeProvider>
   );
 }
@@ -80,38 +82,50 @@ export function HydrateFallback() {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  const { t } = useTranslation("page");
   let message = "Oops!";
   let details = "An unexpected error occurred.";
   let stack: string | undefined;
+  const isNotFound = isRouteErrorResponse(error) && error.status === 404;
 
   if (isRouteErrorResponse(error)) {
-    message = error.status === 404 ? "404" : "Error";
-    details =
-      error.status === 404 ? "The requested page could not be found." : error.statusText || details;
+    message = isNotFound ? "404" : "Error";
+    details = isNotFound ? "The requested page could not be found." : error.statusText || details;
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     details = error.message;
     stack = error.stack;
   }
 
+  const pageTitle = isNotFound
+    ? t("error_boundary.not_found_title")
+    : t("error_boundary.error_title");
+
+  useEffect(() => {
+    document.title = pageTitle;
+  }, [pageTitle]);
+
   return (
-    <main className="flex items-center justify-center min-h-screen bg-background p-4">
-      <div className="max-w-md w-full space-y-6 text-center">
-        <div className="space-y-3">
-          <h1 className="text-6xl font-bold text-primary">{message}</h1>
-          <p className="text-lg text-muted-foreground">{details}</p>
+    <>
+      <title>{pageTitle}</title>
+      <main className="flex items-center justify-center min-h-screen bg-background p-4">
+        <div className="max-w-md w-full space-y-6 text-center">
+          <div className="space-y-3">
+            <h1 className="text-6xl font-bold text-primary">{message}</h1>
+            <p className="text-lg text-muted-foreground">{details}</p>
+          </div>
+          {stack && (
+            <pre className="text-left text-xs bg-muted p-4 rounded-lg overflow-x-auto max-h-[400px] overflow-y-auto">
+              <code className="text-muted-foreground">{stack}</code>
+            </pre>
+          )}
+          <button
+            onClick={() => (window.location.href = "/")}
+            className="inline-flex items-center justify-center px-6 py-2.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 transition-colors"
+          >
+            Back to Home
+          </button>
         </div>
-        {stack && (
-          <pre className="text-left text-xs bg-muted p-4 rounded-lg overflow-x-auto max-h-[400px] overflow-y-auto">
-            <code className="text-muted-foreground">{stack}</code>
-          </pre>
-        )}
-        <button
-          onClick={() => (window.location.href = "/")}
-          className="inline-flex items-center justify-center px-6 py-2.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 transition-colors"
-        >
-          Back to Home
-        </button>
-      </div>
-    </main>
+      </main>
+    </>
   );
 }
