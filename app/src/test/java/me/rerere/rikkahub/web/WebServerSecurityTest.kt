@@ -472,7 +472,13 @@ class WebServerSecurityTest {
             ConversationDAO::class.java.classLoader,
             arrayOf(ConversationDAO::class.java),
         ) { _, method, _ ->
-            if (method.name == "getConversationsOfAssistant") flowOf(emptyList<Any>()) else null
+            when (method.name) {
+                "getConversationsOfAssistant",
+                "getInvalidationMetaOfAssistant",
+                -> flowOf(emptyList<Any>())
+
+                else -> null
+            }
         } as ConversationDAO
         val repo: ConversationRepository = allocateInstance()
         setField(repo, "conversationDAO", conversationDao)

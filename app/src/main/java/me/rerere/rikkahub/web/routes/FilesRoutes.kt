@@ -94,13 +94,23 @@ fun Route.filesRoutes(
 ) {
     filesRoutes(
         store = FilesManagerRouteStore(filesManager),
-        filesDir = context.filesDir,
+        filesDirProvider = { context.filesDir },
     )
 }
 
 internal fun Route.filesRoutes(
     store: FilesRouteStore,
     filesDir: File,
+) {
+    filesRoutes(
+        store = store,
+        filesDirProvider = { filesDir },
+    )
+}
+
+private fun Route.filesRoutes(
+    store: FilesRouteStore,
+    filesDirProvider: () -> File,
 ) {
     route("/files") {
         // POST /api/files/upload - Upload files
@@ -197,6 +207,7 @@ internal fun Route.filesRoutes(
                 throw BadRequestException("Invalid file path")
             }
 
+            val filesDir = filesDirProvider()
             val file = File(filesDir, relativePath)
 
             // Ensure the file is within the app's files directory
