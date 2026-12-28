@@ -52,6 +52,8 @@
     "tool_call_with_name": "工具调用：{{toolName}}",
     "search_query_label": "搜索词：{{query}}",
     "empty": "(空)",
+    "approve": "批准工具调用",
+    "deny": "拒绝工具调用",
     "deny_reason_prompt": "请输入拒绝原因（可选）",
     "search_results_count": "检索到 {{count}} 条结果",
     "denied": "已拒绝",
@@ -63,9 +65,7 @@
     "ask_user_title": "询问用户",
     "ask_user_questions_count": "询问 {{count}} 个问题",
     "ask_user_submit": "提交",
-    "ask_user_answered": "已回答",
-    "approve_tool": "批准工具调用",
-    "deny_tool": "拒绝工具调用"
+    "ask_user_answered": "已回答"
   },
   "media_part": {
     "video_load_failed": "加载视频失败：{{url}}",

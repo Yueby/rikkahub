@@ -33,10 +33,7 @@ import {
 } from "~/components/ui/drawer";
 import { useIsMobile } from "~/hooks/use-mobile";
 import { resolveFileUrl } from "~/lib/files";
-import type {
-  TextPart as UITextPart,
-  ToolPart as UIToolPart,
-} from "~/types";
+import type { TextPart as UITextPart, ToolPart as UIToolPart } from "~/types";
 
 import { ControlledChainOfThoughtStep } from "../chain-of-thought";
 import { AudioPart as AudioPartRenderer } from "./audio-part";
@@ -46,7 +43,12 @@ import { VideoPart as VideoPartRenderer } from "./video-part";
 interface ToolPartProps {
   tool: UIToolPart;
   loading?: boolean;
-  onToolApproval?: (toolCallId: string, approved: boolean, reason: string, answer?: string) => void | Promise<void>;
+  onToolApproval?: (
+    toolCallId: string,
+    approved: boolean,
+    reason: string,
+    answer?: string,
+  ) => void | Promise<void>;
   isFirst?: boolean;
   isLast?: boolean;
 }
@@ -161,7 +163,10 @@ function getToolTitle(toolName: string, args: unknown, t: TFunction): string {
 
 function JsonBlock({ value }: { value: unknown }) {
   return (
-    <pre className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs">
+    <pre
+      tabIndex={0}
+      className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
       {toJsonString(value)}
     </pre>
   );
@@ -284,13 +289,7 @@ function parseAskUserQuestions(args: unknown): AskUserQuestion[] {
   }
 }
 
-function AskUserToolStep({
-  tool,
-  loading,
-  onToolApproval,
-  isFirst,
-  isLast,
-}: ToolPartProps) {
+function AskUserToolStep({ tool, loading, onToolApproval, isFirst, isLast }: ToolPartProps) {
   const { t } = useTranslation("message");
   const [expanded, setExpanded] = React.useState(true);
 
@@ -373,9 +372,7 @@ function AskUserToolStep({
               <>
                 <FieldLabel
                   className={
-                    questions.length > 1
-                      ? "block text-sm font-normal text-foreground"
-                      : "sr-only"
+                    questions.length > 1 ? "block text-sm font-normal text-foreground" : "sr-only"
                   }
                 >
                   {q.question}
@@ -386,16 +383,22 @@ function AskUserToolStep({
                       <button
                         key={option}
                         type="button"
-                        aria-pressed={q.selectionType === "multi"
-                          ? (multiAnswers[q.id] ?? []).includes(option)
-                          : answers[q.id] === option}
-                        onClick={() => q.selectionType === "multi"
-                          ? toggleOption(q.id, option)
-                          : setAnswer(q.id, option)}
-                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                          (q.selectionType === "multi"
+                        aria-pressed={
+                          q.selectionType === "multi"
                             ? (multiAnswers[q.id] ?? []).includes(option)
-                            : answers[q.id] === option)
+                            : answers[q.id] === option
+                        }
+                        onClick={() =>
+                          q.selectionType === "multi"
+                            ? toggleOption(q.id, option)
+                            : setAnswer(q.id, option)
+                        }
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                          (
+                            q.selectionType === "multi"
+                              ? (multiAnswers[q.id] ?? []).includes(option)
+                              : answers[q.id] === option
+                          )
                             ? "border-primary bg-primary/10 text-primary"
                             : "border-muted-foreground/30 text-muted-foreground hover:border-primary/50"
                         }`}
@@ -427,7 +430,9 @@ function AskUserToolStep({
                 )}
                 {isAnswered ? (
                   <div className="text-sm text-primary">
-                    {answeredValues[q.id] ?? tool.approvalState.type === "answered" ? answeredValues[q.id] || "" : ""}
+                    {(answeredValues[q.id] ?? tool.approvalState.type === "answered")
+                      ? answeredValues[q.id] || ""
+                      : ""}
                   </div>
                 ) : null}
               </>
@@ -437,12 +442,7 @@ function AskUserToolStep({
 
         {isPending && onToolApproval && (
           <div className="flex justify-end">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!allAnswered}
-              onClick={handleSubmit}
-            >
+            <Button size="sm" variant="secondary" disabled={!allAnswered} onClick={handleSubmit}>
               <Send className="mr-1.5 h-3.5 w-3.5" />
               {t("tool_part.ask_user_submit")}
             </Button>
@@ -546,8 +546,8 @@ export function ToolPart({
           isPending && onToolApproval ? (
             <div className="flex items-center gap-1">
               <IconButton
-                aria-label={t("tool_part.deny_tool")}
-                title={t("tool_part.deny_tool")}
+                aria-label={t("tool_part.deny")}
+                title={t("tool_part.deny")}
                 onClick={handleDeny}
                 size="icon-xs"
                 variant="secondary"
@@ -555,8 +555,8 @@ export function ToolPart({
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </IconButton>
               <IconButton
-                aria-label={t("tool_part.approve_tool")}
-                title={t("tool_part.approve_tool")}
+                aria-label={t("tool_part.approve")}
+                title={t("tool_part.approve")}
                 onClick={handleApprove}
                 size="icon-xs"
                 variant="secondary"
@@ -683,9 +683,12 @@ export function ToolPart({
                         }
                         return <JsonBlock key={i} value={parsed} />;
                       }
-                      if (part.type === "image") return <ImagePartRenderer key={i} url={part.url} />;
-                      if (part.type === "video") return <VideoPartRenderer key={i} url={part.url} />;
-                      if (part.type === "audio") return <AudioPartRenderer key={i} url={part.url} />;
+                      if (part.type === "image")
+                        return <ImagePartRenderer key={i} url={part.url} />;
+                      if (part.type === "video")
+                        return <VideoPartRenderer key={i} url={part.url} />;
+                      if (part.type === "audio")
+                        return <AudioPartRenderer key={i} url={part.url} />;
                       return null;
                     })}
                   </div>

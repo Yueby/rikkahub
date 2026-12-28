@@ -78,8 +78,8 @@
     "search_placeholder": "Search models",
     "empty": "No models available",
     "favorites": "Favorites",
-    "favorite_model": "Favorite model {{name}}",
-    "unfavorite_model": "Remove {{name}} from favorites"
+    "add_favorite": "Favorite {{model}}",
+    "remove_favorite": "Unfavorite {{model}}"
   },
   "search": {
     "default_service_label": "Search",
@@ -123,7 +123,7 @@
     "remove_attachment": "Remove attachment {{name}}",
     "attach_or_more": "Attach files or more actions",
     "insert_quick_message": "Insert quick message",
-    "send_message": "Send message",
-    "stop_generating": "Stop generating"
+    "stop_generation": "Stop generation",
+    "send_message": "Send message"
   }
 }

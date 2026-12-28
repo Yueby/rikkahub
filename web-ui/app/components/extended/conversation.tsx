@@ -31,6 +31,7 @@ export type ConversationEmptyStateProps = ComponentProps<"div"> & {
   title?: string;
   description?: string;
   icon?: React.ReactNode;
+  headingLevel?: "h2" | "h3" | "h4" | "h5" | "h6";
 };
 
 export const ConversationEmptyState = ({
@@ -38,27 +39,32 @@ export const ConversationEmptyState = ({
   title = "No messages yet",
   description = "Start a conversation to see messages here",
   icon,
+  headingLevel = "h2",
   children,
   ...props
-}: ConversationEmptyStateProps) => (
-  <div
-    className={cn(
-      "flex size-full flex-col items-center justify-center gap-3 p-8 text-center",
-      className,
-    )}
-    {...props}
-  >
-    {children ?? (
-      <>
-        {icon && <div className="text-muted-foreground">{icon}</div>}
-        <div className="space-y-1">
-          <h3 className="font-medium text-sm">{title}</h3>
-          {description && <p className="text-muted-foreground text-sm">{description}</p>}
-        </div>
-      </>
-    )}
-  </div>
-);
+}: ConversationEmptyStateProps) => {
+  const Heading = headingLevel;
+
+  return (
+    <div
+      className={cn(
+        "flex size-full flex-col items-center justify-center gap-3 p-8 text-center",
+        className,
+      )}
+      {...props}
+    >
+      {children ?? (
+        <>
+          {icon && <div className="text-muted-foreground">{icon}</div>}
+          <div className="space-y-1">
+            <Heading className="font-medium text-sm">{title}</Heading>
+            {description && <p className="text-muted-foreground text-sm">{description}</p>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
 
 export type ConversationScrollButtonProps = ComponentProps<typeof Button> & {
   /** 覆盖默认的显示判断（不在底部时显示） */
@@ -149,8 +155,7 @@ export const ConversationDownload = ({
     URL.revokeObjectURL(url);
   }, [messages, filename, formatMessage]);
 
-  const resolvedAriaLabel =
-    ariaLabel ?? (ariaLabelledBy ? undefined : t("conversation.download"));
+  const resolvedAriaLabel = ariaLabel ?? (ariaLabelledBy ? undefined : t("conversation.download"));
 
   return (
     <IconButton

@@ -78,8 +78,8 @@
     "search_placeholder": "搜索模型",
     "empty": "没有可用模型",
     "favorites": "收藏",
-    "favorite_model": "收藏模型 {{name}}",
-    "unfavorite_model": "取消收藏模型 {{name}}"
+    "add_favorite": "收藏 {{model}}",
+    "remove_favorite": "取消收藏 {{model}}"
   },
   "search": {
     "default_service_label": "搜索",
@@ -123,7 +123,7 @@
     "remove_attachment": "移除附件 {{name}}",
     "attach_or_more": "附加文件或更多操作",
     "insert_quick_message": "插入快捷消息",
-    "send_message": "发送消息",
-    "stop_generating": "停止生成"
+    "stop_generation": "停止生成",
+    "send_message": "发送消息"
   }
 }
