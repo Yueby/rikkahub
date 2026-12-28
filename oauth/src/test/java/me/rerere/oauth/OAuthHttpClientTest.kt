@@ -114,6 +114,119 @@ class OAuthHttpClientTest {
         assertEquals("consent", url.queryParameter("prompt"))
     }
 
+    @Test
+    fun `authorization url rejects non-https endpoints by default`() {
+        val baseRequest = OAuthHttpClient.AuthorizationRequest(
+            authorizationEndpoint = "http://auth.example.com/authorize",
+            clientId = "client",
+            redirectUri = "http://localhost:52134/oauth/callback",
+            pkce = OAuthHttpClient.Pkce(verifier = "verifier", challenge = "challenge"),
+            state = "state",
+        )
+
+        assertEquals(
+            true,
+            runCatching { client.buildAuthorizationUrl(baseRequest) }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertEquals(
+            true,
+            runCatching {
+                client.buildAuthorizationUrl(
+                    baseRequest.copy(authorizationEndpoint = "http://127.0.0.1:8080/authorize")
+                )
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertEquals(
+            true,
+            runCatching {
+                client.buildAuthorizationUrl(
+                    baseRequest.copy(authorizationEndpoint = "https://user:pass@auth.example.com/authorize")
+                )
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `authorization url allows loopback http only when explicitly opted in`() {
+        val loopbackRequest = OAuthHttpClient.AuthorizationRequest(
+            authorizationEndpoint = "http://127.0.0.1:8080/authorize",
+            clientId = "client",
+            redirectUri = "http://localhost:52134/oauth/callback",
+            pkce = OAuthHttpClient.Pkce(verifier = "verifier", challenge = "challenge"),
+            state = "state",
+            allowLoopbackHttp = true,
+        )
+
+        val built = client.buildAuthorizationUrl(loopbackRequest).toHttpUrl()
+        assertEquals("http", built.scheme)
+        assertEquals("127.0.0.1", built.host)
+        assertEquals(8080, built.port)
+
+        assertEquals(
+            true,
+            runCatching {
+                client.buildAuthorizationUrl(
+                    loopbackRequest.copy(authorizationEndpoint = "http://auth.example.com/authorize")
+                )
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertEquals(
+            true,
+            runCatching {
+                client.buildAuthorizationUrl(
+                    loopbackRequest.copy(authorizationEndpoint = "http://10.0.0.1:8080/authorize")
+                )
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `custom tabs launcher rejects non-https authorization urls`() {
+        CustomTabsOAuthAuthorizationLauncher.validateLaunchUrl("https://auth.example.com/authorize?state=ok")
+
+        for (blocked in listOf(
+            "http://auth.example.com/authorize",
+            "http://127.0.0.1:8080/authorize",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://user:pass@auth.example.com/authorize",
+        )) {
+            val error = runCatching {
+                CustomTabsOAuthAuthorizationLauncher.validateLaunchUrl(blocked)
+            }.exceptionOrNull()
+            assertEquals("Expected rejection for $blocked", true, error is IllegalArgumentException)
+        }
+    }
+
+    @Test
+    fun `custom tabs launcher allows loopback http only when explicitly opted in`() {
+        for (allowed in listOf(
+            "http://localhost:8080/authorize?state=ok",
+            "http://127.0.0.1:8080/authorize?state=ok",
+            "http://[::1]:8080/authorize?state=ok",
+            "https://auth.example.com/authorize?state=ok",
+        )) {
+            CustomTabsOAuthAuthorizationLauncher.validateLaunchUrl(allowed, allowLoopbackHttp = true)
+        }
+
+        for (blocked in listOf(
+            "http://auth.example.com/authorize",
+            "http://10.0.0.1:8080/authorize",
+            "http://172.16.0.1:8080/authorize",
+            "http://192.168.1.1:8080/authorize",
+            "http://169.254.169.254/latest/meta-data",
+            "http://user:pass@127.0.0.1:8080/authorize",
+            "http://@localhost:8080/authorize",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+        )) {
+            val error = runCatching {
+                CustomTabsOAuthAuthorizationLauncher.validateLaunchUrl(blocked, allowLoopbackHttp = true)
+            }.exceptionOrNull()
+            assertEquals("Expected rejection for $blocked", true, error is IllegalArgumentException)
+        }
+    }
+
     // 令牌端点依次返回给定的响应，记录收到的请求
     private fun deviceTokenClient(vararg responses: Pair<Int, String>, requests: MutableList<Request>) =
         OAuthHttpClient(

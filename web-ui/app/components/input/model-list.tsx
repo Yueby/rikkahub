@@ -10,7 +10,8 @@ import { cn } from "~/lib/utils";
 import api from "~/services/api";
 import type { ConversationDto, ProviderModel } from "~/types";
 import { AIIcon } from "~/components/ui/ai-icon";
-import { Button } from "~/components/ui/button";
+import { Button, IconButton } from "~/components/ui/button";
+import { Field, FieldControl, FieldLabel } from "~/components/ui/field";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -55,6 +56,9 @@ function ModelOptionRow({
 }: ModelOptionRowProps) {
   const { t } = useTranslation("input");
   const displayName = getModelDisplayName(model.displayName, model.modelId);
+  const favoriteLabel = favorite
+    ? t("model_list.remove_favorite", { model: displayName })
+    : t("model_list.add_favorite", { model: displayName });
 
   return (
     <div
@@ -88,24 +92,23 @@ function ModelOptionRow({
 
       {updating ? (
         <span className="inline-flex size-6 shrink-0 items-center justify-center">
-          <LoaderCircle className="text-muted-foreground size-3.5 animate-spin" />
+          <LoaderCircle
+            className="text-muted-foreground size-3.5 animate-spin"
+            aria-hidden="true"
+          />
         </span>
       ) : selected ? (
         <span className="inline-flex size-6 shrink-0 items-center justify-center">
-          <Check className="text-primary size-3.5" />
+          <Check className="text-primary size-3.5" aria-hidden="true" />
         </span>
       ) : (
-        <Button
-          type="button"
+        <IconButton
           variant="ghost"
           size="icon-xs"
           disabled={disabled}
+          aria-label={favoriteLabel}
+          title={favoriteLabel}
           aria-pressed={favorite}
-          aria-label={
-            favorite
-              ? t("model_list.remove_favorite", { model: displayName })
-              : t("model_list.add_favorite", { model: displayName })
-          }
           className={cn(
             "shrink-0 cursor-pointer",
             favorite ? "text-primary" : "text-muted-foreground hover:text-primary",
@@ -118,8 +121,8 @@ function ModelOptionRow({
             void onToggleFavorite(model);
           }}
         >
-          <Heart className={cn("size-3.5", favorite && "fill-current")} />
-        </Button>
+          <Heart className={cn("size-3.5", favorite && "fill-current")} aria-hidden="true" />
+        </IconButton>
       )}
     </div>
   );
@@ -377,17 +380,23 @@ export function ModelList({
         <PopoverTitle className="text-sm">{t("model_list.title")}</PopoverTitle>
 
         <div className="space-y-3">
-          <div className="relative">
-            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2" />
-            <Input
-              value={searchKeywords}
-              onChange={(event) => {
-                setSearchKeywords(event.target.value);
-              }}
-              placeholder={t("model_list.search_placeholder")}
-              className="h-8 pl-7 text-xs"
+          <Field className="relative">
+            <FieldLabel className="sr-only">{t("model_list.search_placeholder")}</FieldLabel>
+            <Search
+              aria-hidden="true"
+              className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2"
             />
-          </div>
+            <FieldControl>
+              <Input
+                value={searchKeywords}
+                onChange={(event) => {
+                  setSearchKeywords(event.target.value);
+                }}
+                placeholder={t("model_list.search_placeholder")}
+                className="h-8 pl-7 text-xs"
+              />
+            </FieldControl>
+          </Field>
 
           {error ? (
             <div className="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">

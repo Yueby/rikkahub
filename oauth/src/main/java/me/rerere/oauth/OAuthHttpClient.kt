@@ -105,6 +105,7 @@ class OAuthHttpClient(
         val scope: String? = null,
         val resources: List<String> = emptyList(),
         val additionalParameters: Map<String, String> = emptyMap(),
+        val allowLoopbackHttp: Boolean = false,
     )
 
     data class AuthorizationCodeTokenRequest(
@@ -166,6 +167,14 @@ class OAuthHttpClient(
     fun buildAuthorizationUrl(request: AuthorizationRequest): String {
         val base = request.authorizationEndpoint.toHttpUrlOrNull()
             ?: error("非法的授权端点: ${request.authorizationEndpoint}")
+        require(base.username.isEmpty() && base.password.isEmpty()) {
+            "授权端点不能包含用户信息: ${request.authorizationEndpoint}"
+        }
+        val allowedScheme = base.scheme == "https" ||
+            (request.allowLoopbackHttp && base.scheme == "http" && isLoopbackHost(base.host))
+        require(allowedScheme) {
+            "授权端点必须使用 HTTPS: ${request.authorizationEndpoint}"
+        }
         return base.newBuilder()
             .addQueryParameter("response_type", "code")
             .addQueryParameter("client_id", request.clientId)
@@ -334,5 +343,8 @@ class OAuthHttpClient(
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
+        val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1")
+
+        fun isLoopbackHost(host: String): Boolean = host.lowercase() in LOOPBACK_HOSTS
     }
 }

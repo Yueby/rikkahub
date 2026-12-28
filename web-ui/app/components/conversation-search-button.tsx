@@ -1,11 +1,12 @@
 import * as React from "react";
 
 import dayjs from "dayjs";
-import { Circle, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "~/components/ui/dialog";
+import { Field, FieldControl, FieldLabel } from "~/components/ui/field";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import api from "~/services/api";
 import type { MessageSearchResultDto } from "~/types";
@@ -129,18 +130,23 @@ export function ConversationSearchButton({ onSelect }: ConversationSearchButtonP
           {t("conversation_search.search_conversations")}
         </DialogTitle>
 
-        <div className="flex items-center gap-2 border-b py-3 pl-4 pr-12">
-          <Search className="size-4 shrink-0 text-muted-foreground" />
-          <input
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-            }}
-            placeholder={t("conversation_search.input_placeholder")}
-            autoFocus
-          />
-        </div>
+        <Field className="flex items-center gap-2 border-b py-3 pl-4 pr-12">
+          <FieldLabel className="sr-only">
+            {t("conversation_search.search_conversations")}
+          </FieldLabel>
+          <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <FieldControl>
+            <input
+              className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+              }}
+              placeholder={t("conversation_search.input_placeholder")}
+              autoFocus
+            />
+          </FieldControl>
+        </Field>
 
         <ScrollArea className="h-[420px]">
           <div className="p-2">

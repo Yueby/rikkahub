@@ -427,7 +427,7 @@ class ChatService(
         }
 
     // 只删上次落库时引用、这次落库不再引用的文件；只在内存里出现过的文件宁可漏删也不误删
-    private fun deleteUnreferencedFiles(previous: Conversation, current: Conversation) {
+    private suspend fun deleteUnreferencedFiles(previous: Conversation, current: Conversation) {
         val session = sessionManager.get(current.id)
         val queuedFileUrls = (session?.inbox?.state?.value?.messages.orEmpty() +
             listOfNotNull(session?.submittingMessage))
@@ -470,8 +470,7 @@ class ChatService(
         appScope.launch {
             try {
                 // 未打开的会话及未选中的分支也可能引用同一附件。
-                val persistedReferences =
-                    candidates.filter { conversationRepo.hasFileReference(it) }.toSet()
+                val persistedReferences = conversationRepo.findReferencedFileUrls(candidates)
                 // 数据库查询挂起期间队列可能已推进，删除前重新读取内存引用。
                 val currentSessions = sessionManager.snapshot()
                 val unusedFiles = unreferencedQueuedAttachmentUrls(
@@ -1662,7 +1661,7 @@ class ChatService(
         return forkConversation
     }
 
-    private fun copyChatFile(url: String): String =
+    private suspend fun copyChatFile(url: String): String =
         filesManager.createChatFilesByContents(listOf(url.toUri())).firstOrNull()?.toString() ?: url
 
     suspend fun selectMessageNode(
