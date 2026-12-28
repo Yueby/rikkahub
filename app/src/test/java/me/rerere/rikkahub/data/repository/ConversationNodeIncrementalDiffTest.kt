@@ -376,14 +376,14 @@ private class RecordingMessageNodeDAO : MessageNodeDAO {
         limit: Int,
     ): List<MessageNodeMessagesRow> =
         rows.values
-            .mapIndexed { index, entity ->
-                MessageNodeMessagesRow(
-                    rowId = index.toLong() + 1L,
-                    messages = entity.messages,
-                )
+            .withIndex()
+            .asSequence()
+            .map { (index, entity) ->
+                MessageNodeMessagesRow(rowId = index.toLong() + 1L, messages = entity.messages)
             }
             .filter { it.rowId > afterRowId }
             .take(limit)
+            .toList()
 
     override suspend fun getNodesOfConversation(conversationId: String): List<MessageNodeEntity> =
         rows.values.filter { it.conversationId == conversationId }.sortedBy { it.nodeIndex }

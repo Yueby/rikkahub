@@ -459,16 +459,16 @@ class WebServerSecurityTest {
 
     private fun findFreePort(): Int = ServerSocket(0).use { it.localPort }
 
-    private class StubContext : ContextWrapper(null) {
-        lateinit var stubFilesDir: File
-
-        override fun getFilesDir(): File = stubFilesDir
-    }
-
     private fun createStubContext(): ContextWrapper {
         val context: StubContext = allocateInstance()
         context.stubFilesDir = temp.root
         return context
+    }
+
+    private class StubContext : ContextWrapper(null) {
+        lateinit var stubFilesDir: File
+
+        override fun getFilesDir(): File = stubFilesDir
     }
 
     private fun createStubChatService(): ChatService {
