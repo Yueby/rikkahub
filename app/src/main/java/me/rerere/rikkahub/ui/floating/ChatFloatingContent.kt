@@ -24,13 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,7 +56,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -89,10 +86,10 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.phoneUseActionOf
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.GenerationPhase
-import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
-import me.rerere.rikkahub.enhancement.settingsagent.redactToolArguments
-import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.data.model.PendingToolApproval
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
@@ -127,7 +124,7 @@ data class FloatingChatUiState(
     /** 本轮回复的正文（Markdown），还没写正文时是思考内容 */
     val preview: String,
     val previewIsReasoning: Boolean,
-    val pendingTools: List<UIMessagePart.Tool>,
+    val pendingTools: List<PendingToolApproval>,
     val queuedCount: Int,
     val queuePaused: Boolean,
     /** 这一轮出现的错误 */
@@ -240,10 +237,12 @@ fun ChatFloatingPanel(
     onCollapse: () -> Unit,
     onDismiss: () -> Unit,
     onOpenConversation: () -> Unit,
-    onToolApproval: (toolCallId: String, approved: Boolean) -> Unit,
+    onToolApproval: (request: PendingToolApproval, approved: Boolean) -> Unit,
     onStop: () -> Unit,
     onSend: (String) -> Unit,
     onResumeQueue: () -> Unit,
+    settings: Settings = Settings(),
+    assistant: Assistant? = null,
 ) {
     // 窗口和屏幕一样宽，大屏上限制宽度并居中
     Box(modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight), contentAlignment = Alignment.TopCenter) {
@@ -279,12 +278,15 @@ fun ChatFloatingPanel(
                                 text = state.preview,
                                 isReasoning = state.previewIsReasoning,
                                 generating = state.generating,
+                                maxPreviewHeight = if (state.pendingTools.isNotEmpty()) 120.dp else 200.dp,
                             )
                         }
-                        state.pendingTools.forEach { tool ->
-                            PendingToolCard(
-                                tool = tool,
-                                onApproval = { approved -> onToolApproval(tool.toolCallId, approved) },
+                        if (state.pendingTools.isNotEmpty()) {
+                            FloatingPendingApprovalsSection(
+                                pendingTools = state.pendingTools,
+                                settings = settings,
+                                assistant = assistant,
+                                onToolApproval = onToolApproval,
                                 onOpenConversation = onOpenConversation,
                             )
                         }
@@ -360,7 +362,12 @@ private fun PanelHeader(
 
 // 用不带应用功能的 MaterialMarkdown：应用里的 MarkdownBlock 依赖导航、Activity 等悬浮窗里没有的东西
 @Composable
-private fun MessagePreview(text: String, isReasoning: Boolean, generating: Boolean) {
+private fun MessagePreview(
+    text: String,
+    isReasoning: Boolean,
+    generating: Boolean,
+    maxPreviewHeight: Dp = 200.dp,
+) {
     val scrollState = rememberScrollState()
     // 生成中跟随最新内容。Markdown 在后台解析，内容变高晚于文本变化，按可滚动距离跟随
     LaunchedEffect(generating) {
@@ -381,80 +388,10 @@ private fun MessagePreview(text: String, isReasoning: Boolean, generating: Boole
             streaming = generating,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 200.dp)
+                .heightIn(max = maxPreviewHeight)
                 .verticalScroll(scrollState)
                 .padding(12.dp),
         )
-    }
-}
-
-@Composable
-private fun PendingToolCard(
-    tool: UIMessagePart.Tool,
-    onApproval: (approved: Boolean) -> Unit,
-    onOpenConversation: () -> Unit,
-) {
-    val isAskUser = tool.toolName == ASK_USER_TOOL_NAME
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = if (isAskUser) {
-                    stringResource(R.string.floating_chat_ask_user)
-                } else {
-                    stringResource(R.string.floating_chat_tool_request, tool.toolName.substringAfterLast("__"))
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            val isSettingsAgentTool = tool.toolName in SettingsAgentToolNames.ALL
-            if (!isAskUser && tool.input.isNotBlank()) {
-                val preview = remember(tool.toolName, tool.input) {
-                    if (isSettingsAgentTool) {
-                        runCatching {
-                            redactToolArguments(tool.toolName, JsonInstant.parseToJsonElement(tool.input)).toString()
-                        }.getOrDefault("")
-                    } else {
-                        tool.input
-                    }
-                }
-                Text(
-                    text = preview.take(300),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (isSettingsAgentTool) {
-                Text(
-                    text = "请在应用主界面查看完整权限与变更详情后再确认",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                if (isAskUser) {
-                    // 问答有多个问题和选项，在应用里回答
-                    Button(onClick = onOpenConversation) { Text(stringResource(R.string.floating_chat_answer)) }
-                } else if (isSettingsAgentTool) {
-                    OutlinedButton(onClick = { onApproval(false) }) { Text(stringResource(R.string.chat_message_tool_deny)) }
-                    Button(onClick = onOpenConversation) { Text("在应用中查看") }
-                } else {
-                    OutlinedButton(onClick = { onApproval(false) }) { Text(stringResource(R.string.chat_message_tool_deny)) }
-                    Button(onClick = { onApproval(true) }) { Text(stringResource(R.string.chat_message_tool_approve)) }
-                }
-            }
-        }
     }
 }
 
@@ -543,7 +480,7 @@ private fun FloatingChatUiState.status(): FloatingStatus {
             colors.error,
         )
     }
-    if (pendingTools.any { it.toolName == ASK_USER_TOOL_NAME }) {
+    if (pendingTools.any { it.tool.toolName == ASK_USER_TOOL_NAME }) {
         return FloatingStatus(HugeIcons.BubbleChatQuestion, stringResource(R.string.floating_chat_status_awaiting_answer), colors.warning)
     }
     if (pendingTools.isNotEmpty()) {

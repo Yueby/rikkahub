@@ -20,14 +20,21 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.Internet
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
+import me.rerere.rikkahub.ui.components.message.tools.ToolContextScope
+import me.rerere.rikkahub.ui.components.message.tools.ToolTargetLabel
+import me.rerere.rikkahub.ui.components.message.tools.ToolTargetLine
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
@@ -38,17 +45,19 @@ internal object ExtensionEditToolUI : ToolUIRenderer {
 
     override val genericTitleRes: Int = R.string.ex_agent_edit_extension
 
+    override fun needsOutputForContextScope(arguments: JsonElement): Boolean = true
+
+    override fun contextScope(context: ToolUIContext, settings: Settings?): ToolContextScope? =
+        resolveExtensionContextScope(context)
+
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileEdit
 
     @Composable
-    override fun title(context: ToolUIContext): String {
-        val label = extensionEditLabel(context)
-        return if (label != null) {
-            stringResource(R.string.ex_agent_edit_extension_id, label)
-        } else {
-            stringResource(R.string.ex_agent_edit_extension)
-        }
-    }
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
+
+    @Composable
+    override fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String =
+        title(context)
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String = formatCompactAgentTextEditTitle(
@@ -57,25 +66,30 @@ internal object ExtensionEditToolUI : ToolUIRenderer {
     )
 
     @Composable
-    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? =
-        remember(context.arguments, context.content) {
-            val target = compactExtensionTarget(context)
-            val diff = extractFirstCompactAgentEditDiff(context.arguments)
-            ToolCompactEditPreview(
-                target = target,
-                removedLine = diff?.removedLine,
-                addedLine = diff?.addedLine,
-            ).takeUnless { it.isEmpty }
+    override fun compactEditPreview(context: ToolUIContext): ToolCompactEditPreview? {
+        val target = remember(context.arguments, context.content) {
+            val base = compactExtensionTarget(context)
+            val relPath = extractExtensionEditRelativePath(context)
+            listOfNotNull(base, relPath).joinToString(" · ").ifBlank { null }
         }
+        val diff = rememberFirstCompactAgentEditDiff(context.arguments)
+        return ToolCompactEditPreview(
+            target = target,
+            removedLine = diff?.removedLine,
+            addedLine = diff?.addedLine,
+        ).takeUnless { it.isEmpty }
+    }
 
     override fun hasSummary(context: ToolUIContext): Boolean {
-        if (context.content.editErrorText() != null) return true
+        if (friendlyExtensionErrorText(context.content) != null) return true
         if (context.tool.isPending) return true
         if (isStreamingIncompleteEditArgs(context)) return false
         val args = context.arguments.jsonObjectOrNull
         val content = context.content?.jsonObjectOrNull
         return !args?.editStrField("id").isNullOrBlank() ||
             !content?.editStrField("id").isNullOrBlank() ||
+            !args?.editStrField("relativePath").isNullOrBlank() ||
+            !content?.editStrField("relativePath").isNullOrBlank() ||
             (args?.get("edits") as? JsonArray)?.isNotEmpty() == true ||
             args?.containsKey("capabilities") == true ||
             args?.containsKey("permissions") == true
@@ -83,58 +97,184 @@ internal object ExtensionEditToolUI : ToolUIRenderer {
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        val id = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
-            extractCompleteExtensionId(context)
+        val simulation = rememberExtensionEditSimulation(context)
+        val simReport = (simulation as? ExtensionApprovalSimulation.Ready)?.report
+        val target = remember(context.arguments, context.content, simReport) {
+            cleanCompactTargetName(simReport?.editStrField("name"))
+                ?: compactExtensionTarget(context)
         }
-        val parsed = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
-            parseAgentTextEdits(context)
+        val relativePath = remember(context.arguments, context.content, simReport) {
+            extractExtensionEditRelativePath(context, simReport)
+        }
+        val parsed = remember(
+            context.arguments,
+            context.content,
+            context.loading,
+            context.tool.isPending,
+            context.tool.isExecuted,
+            simReport,
+        ) {
+            applySimulatedEditMatchOffsets(parseAgentTextEdits(context), simReport)
         }
         val grants = remember(context.arguments, context.loading, context.tool.isPending, context.tool.isExecuted) {
             parseExtensionEditGrants(context)
         }
+        val isDenied = context.tool.approvalState is ToolApprovalState.Denied
+        val error = remember(context.content, isDenied) {
+            if (isDenied) null else friendlyExtensionErrorText(context.content)
+        }
+
+        val showSimBanner = context.tool.isPending &&
+            (simulation is ExtensionApprovalSimulation.Loading || simulation is ExtensionApprovalSimulation.Failed)
+        val showGrants = grants != null && grants.hasVisibleContent
 
         AgentTextEditSummary(
             context = context,
             parsed = parsed,
+            errorText = error,
+            targetHeader = formatExtensionEditTargetLabel(target, relativePath)?.let { label ->
+                {
+                    ToolTargetLine(
+                        target = label,
+                        maxLines = if (context.tool.isPending) Int.MAX_VALUE else 2,
+                    )
+                }
+            },
             metaHeader = {
                 AgentTextEditMetaHeader(
-                    targetChip = id,
+                    targetChip = if (context.tool.isPending) {
+                        extractCompleteExtensionId(context)?.takeUnless { it == target }
+                    } else null,
                     parsed = parsed,
+                    inline = true,
+                    isPending = context.tool.isPending,
                 )
             },
-            extraHeader = grants?.let { value ->
-                { ExtensionEditGrants(grants = value) }
+            extraHeader = if (showSimBanner || showGrants) {
+                {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (showSimBanner) {
+                            ExtensionSimulationBanner(simulation = simulation, compact = true)
+                        }
+                        if (showGrants) {
+                            ExtensionEditGrants(grants = grants)
+                        }
+                    }
+                }
+            } else {
+                null
             },
         )
     }
 
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
-        val id = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
+        val simulation = rememberExtensionEditSimulation(context)
+        val simReport = (simulation as? ExtensionApprovalSimulation.Ready)?.report
+        val target = remember(context.arguments, context.content, simReport) {
+            cleanCompactTargetName(simReport?.editStrField("name"))
+                ?: compactExtensionTarget(context)
+        }
+        val relativePath = remember(context.arguments, context.content, simReport) {
+            extractExtensionEditRelativePath(context, simReport)
+        }
+        val rawId = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
             extractCompleteExtensionId(context)
         }
-        val parsed = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
-            parseAgentTextEdits(context)
+        val parsed = remember(
+            context.arguments,
+            context.content,
+            context.loading,
+            context.tool.isPending,
+            context.tool.isExecuted,
+            simReport,
+        ) {
+            applySimulatedEditMatchOffsets(parseAgentTextEdits(context), simReport)
         }
         val grants = remember(context.arguments, context.loading, context.tool.isPending, context.tool.isExecuted) {
             parseExtensionEditGrants(context)
         }
+        val isDenied = context.tool.approvalState is ToolApprovalState.Denied
+        val error = remember(context.content, isDenied) {
+            if (isDenied) null else friendlyExtensionErrorText(context.content)
+        }
+
+        val showSimBanner = context.tool.isPending &&
+            (simulation is ExtensionApprovalSimulation.Loading || simulation is ExtensionApprovalSimulation.Failed)
+        val showGrants = grants != null && grants.hasVisibleContent
 
         AgentTextEditPreview(
             renderer = this,
             context = context,
             parsed = parsed,
+            errorText = error,
             metaHeader = {
-                AgentTextEditMetaHeader(
-                    targetChip = id,
-                    parsed = parsed,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    formatExtensionEditTargetLabel(target, relativePath)?.let { label ->
+                        ToolTargetLine(target = label, maxLines = Int.MAX_VALUE)
+                    }
+                    AgentTextEditMetaHeader(
+                        targetChip = rawId?.takeUnless { it == target },
+                        parsed = parsed,
+                    )
+                }
             },
-            extraHeader = grants?.let { value ->
-                { ExtensionEditGrants(grants = value) }
+            extraHeader = if (showSimBanner || showGrants) {
+                {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (showSimBanner) {
+                            ExtensionSimulationBanner(simulation = simulation, compact = false)
+                        }
+                        if (showGrants) {
+                            ExtensionEditGrants(grants = grants)
+                        }
+                    }
+                }
+            } else {
+                null
             },
         )
     }
+}
+
+internal fun extractExtensionEditRelativePath(
+    context: ToolUIContext,
+    simulation: JsonObject? = null,
+): String? {
+    val fromContent = context.content?.jsonObjectOrNull?.editStrField("relativePath")
+        ?.trim()?.takeIf { it.isNotEmpty() }
+    if (fromContent != null) return redactFreeTextSecrets(fromContent)
+    if (!isStreamingIncompleteEditArgs(context)) {
+        val fromArgs = context.arguments.jsonObjectOrNull?.editStrField("relativePath")
+            ?.trim()?.takeIf { it.isNotEmpty() }
+        if (fromArgs != null) return redactFreeTextSecrets(fromArgs)
+    }
+    val simOp = (simulation?.get("operations") as? JsonArray)?.firstOrNull()?.jsonObjectOrNull
+    val fromSim = simOp?.editStrField("relativePath")?.trim()?.takeIf { it.isNotEmpty() }
+    return fromSim?.let(::redactFreeTextSecrets)
+}
+
+internal fun applySimulatedEditMatchOffsets(
+    parsed: ParsedAgentTextEdits?,
+    simulation: JsonObject?,
+): ParsedAgentTextEdits? {
+    if (parsed == null || simulation == null) return parsed
+    val simOp = (simulation["operations"] as? JsonArray)?.firstOrNull()?.jsonObjectOrNull ?: return parsed
+    val offsets = simOp["diff"]?.jsonObjectOrNull?.get("matchOffsets") as? JsonArray ?: return parsed
+    return parsed.copy(
+        edits = parsed.edits.map { hunk ->
+            if (hunk.matchOffset != null) hunk else hunk.copy(matchOffset = offsets.getOrNull(hunk.index).agentMatchOffset())
+        },
+    )
+}
+
+private fun formatExtensionEditTargetLabel(
+    target: String?,
+    relativePath: String?,
+): ToolTargetLabel? = when {
+    target != null -> ToolTargetLabel(primary = target, secondary = relativePath)
+    relativePath != null -> ToolTargetLabel(primary = relativePath, monospacePrimary = true)
+    else -> null
 }
 
 private data class ExtensionEditPermissionsUpdate(
@@ -145,11 +285,12 @@ private data class ExtensionEditPermissionsUpdate(
 private data class ExtensionEditGrantDeclaration(
     val capabilities: List<String>?,
     val permissions: ExtensionEditPermissionsUpdate?,
-)
-
-private fun extensionEditLabel(context: ToolUIContext): String? =
-    context.content?.jsonObjectOrNull?.editStrField("name")?.takeIf { it.isNotBlank() }
-        ?.let(::redactFreeTextSecrets) ?: extractCompleteExtensionId(context)
+) {
+    val hasVisibleContent: Boolean
+        get() = !capabilities.isNullOrEmpty() ||
+            permissions?.kv == true ||
+            !permissions?.allowedDomains.isNullOrEmpty()
+}
 
 private fun extractCompleteExtensionId(context: ToolUIContext): String? {
     val fromContent = context.content?.jsonObjectOrNull?.editStrField("id")?.takeIf { it.isNotBlank() }

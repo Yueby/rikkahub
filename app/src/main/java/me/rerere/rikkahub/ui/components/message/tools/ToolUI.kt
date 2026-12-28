@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -19,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,11 +32,18 @@ import kotlinx.serialization.json.contentOrNull
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.enhancement.settingsagent.STALE_TOOL_APPROVAL_CODE
+import me.rerere.rikkahub.enhancement.settingsagent.STALE_TOOL_APPROVAL_MESSAGE
+import me.rerere.rikkahub.enhancement.settingsagent.ToolErrorBanner
+import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextInJson
+import me.rerere.rikkahub.data.ai.mcp.findByMcpToolName
 import me.rerere.rikkahub.data.ai.tools.CONVERSATION_READ_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.stripMcpToolPrefix
 import me.rerere.rikkahub.enhancement.context.ReadHistoryMessageToolUI
@@ -42,11 +52,14 @@ import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.animateSheetContentHeight
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.components.FormItem
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.font.FontWeight
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -98,6 +111,50 @@ data class ToolCompactEditPreview(
 }
 
 /**
+ * 卡片样式下，前序可见工具步骤已展示的上下文目标身份。
+ * 仅用于连续可见卡片省略重复上下文名；审批、失败、详情页、文本样式与折叠后首条可见调用不使用省略。
+ */
+sealed interface ToolContextScope {
+    data class Workspace(val key: String, val displayName: String) : ToolContextScope
+
+    data class LorebookBook(val bookKey: String, val bookName: String) : ToolContextScope
+
+    data class LorebookEntry(
+        val bookKey: String?,
+        val entryKey: String,
+        val entryName: String,
+    ) : ToolContextScope
+
+    data class Extension(
+        val id: String?,
+        val displayName: String,
+        val hasExplicitName: Boolean,
+    ) : ToolContextScope {
+        fun matchesInherited(inherited: ToolContextScope?): Boolean {
+            val prev = inherited as? Extension ?: return false
+            if (id != null && prev.id != null && id != prev.id) return false
+            return if (hasExplicitName) {
+                prev.displayName == displayName
+            } else {
+                (id != null && prev.id == id) || prev.displayName == displayName
+            }
+        }
+    }
+
+    data class Skill(
+        val skillName: String,
+        val fileName: String? = null,
+        val server: String? = null,
+    ) : ToolContextScope
+
+    data class SettingsEntity(
+        val collection: String,
+        val entityKey: String,
+        val displayName: String,
+    ) : ToolContextScope
+}
+
+/**
  * 单个工具的 UI 渲染器
  *
  * 在 [ToolUIRegistry] 注册后, 聊天消息中对应的工具调用将使用该渲染器展示;
@@ -115,13 +172,40 @@ interface ToolUIRenderer {
     val genericTitleRes: Int?
         get() = null
 
+    /** 解析上下文身份时是否需要读取工具输出 JSON；默认 false 以避免反复解析大输出 */
+    fun needsOutputForContextScope(arguments: JsonElement): Boolean = false
+
+    /** 当前步骤在卡片标题中承载的上下文身份；返回 null 表示不延续并中断前序上下文 */
+    fun contextScope(context: ToolUIContext, settings: Settings? = null): ToolContextScope? = null
+
     /** 折叠步骤的图标 */
     fun icon(context: ToolUIContext): ImageVector = HugeIcons.Tools
 
-    /** 折叠步骤的标题 */
+    /** 折叠步骤的标题（仅展示工具调用动作、必要种类或批量数量） */
     @Composable
     fun title(context: ToolUIContext): String =
-        stringResource(R.string.chat_message_tool_call_generic, context.tool.toolName)
+        stringResource(R.string.chat_message_tool_call_title)
+
+    /** 卡片样式下可承接前序可见上下文的标题；默认与 [title] 一致 */
+    @Composable
+    fun title(context: ToolUIContext, inheritedContext: ToolContextScope?): String = title(context)
+
+    /** 连续安全只读分组的组标题动作部分；返回 null 时回退到 genericTitle */
+    @Composable
+    fun groupHeaderTitle(contexts: List<ToolUIContext>): String? = null
+
+    /** 连续安全只读分组中单个子项的结构化目标标题（不含重复工具动作名） */
+    @Composable
+    fun groupItemTitle(context: ToolUIContext): ToolTargetLabel? = null
+
+    /** 连续安全只读分组中单个子项是否有除 [groupItemTitle] 外的正文摘要 */
+    fun hasGroupItemSummary(context: ToolUIContext): Boolean = hasSummary(context)
+
+    /** 连续安全只读分组中单个子项的正文摘要；默认复用 [Summary] */
+    @Composable
+    fun GroupItemSummary(context: ToolUIContext) {
+        Summary(context)
+    }
 
     /** 卡片样式下成功完成单行展示的精简标题；完整详情页标题仍使用 [title] */
     @Composable
@@ -160,23 +244,86 @@ internal fun textLengthTitle(action: String, text: String?): String =
 private object DefaultToolUIRenderer : ToolUIRenderer {
     override val toolName: String get() = ""
 
+    override fun icon(context: ToolUIContext): ImageVector =
+        if (context.tool.toolName.startsWith("ext__")) HugeIcons.Code else HugeIcons.Tools
+
     @Composable
     override fun title(context: ToolUIContext): String {
         val name = context.tool.toolName
         return ToolUIRegistry.genericTitleRes(name)?.let { stringResource(it) }
-            ?: stringResource(R.string.chat_message_tool_call_generic, name)
+            ?: stringResource(R.string.chat_message_tool_call_title)
     }
 
-    // 审批和详情保留来源，只有已完成的紧凑行可以省略 MCP 服务器或扩展前缀。
-    @Composable
-    override fun compactTitle(context: ToolUIContext): String {
+    override fun hasSummary(context: ToolUIContext): Boolean {
         val name = context.tool.toolName
-        return if ("__" in name) {
-            stringResource(R.string.chat_message_tool_call_generic, ToolUIRegistry.displayToolName(name))
-        } else {
-            title(context)
+        return staleToolApprovalMessage(context.content) != null ||
+            (ToolUIRegistry.genericTitleRes(name) == null && name.isNotBlank())
+    }
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        val staleError = staleToolApprovalMessage(context.content)
+        val name = context.tool.toolName
+        val showIdentity = ToolUIRegistry.genericTitleRes(name) == null && name.isNotBlank()
+        if (!showIdentity && staleError == null) return
+        if (!showIdentity) {
+            if (staleError != null) ToolErrorBanner(staleError)
+            return
+        }
+        val servers = LocalSettings.current.mcpServers
+        val preferredIds = context.assistant?.mcpServers.orEmpty()
+        val mcpServer = remember(servers, name, preferredIds) {
+            servers.findByMcpToolName(name, preferredIds)
+        }
+        val identity = remember(name, mcpServer) {
+            parseDynamicToolIdentity(name, mcpServer)
+        }
+
+        if (context.tool.isPending) {
+            // 审批必须保留真实原名与来源在内容区且不截断，不能被服务器自定义标题代替。
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val sourcePrefix = when (identity.kind) {
+                    DynamicToolSourceKind.MCP -> stringResource(R.string.ex_agent_path_mcp_servers)
+                    DynamicToolSourceKind.EXTENSION -> stringResource(R.string.ex_agent_path_enabled_extension_ids)
+                    DynamicToolSourceKind.GENERIC -> null
+                }
+                if (sourcePrefix != null) {
+                    ToolTargetLine(
+                        target = ToolTargetLabel(primary = sourcePrefix, secondary = identity.sourceName),
+                        maxLines = Int.MAX_VALUE,
+                    )
+                }
+                Text(
+                    text = identity.rawName,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = Int.MAX_VALUE,
+                )
+            }
+            return
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ToolTargetLine(
+                target = ToolTargetLabel(
+                    primary = identity.displayName,
+                    secondary = identity.sourceName,
+                    monospacePrimary = identity.kind != DynamicToolSourceKind.MCP || mcpServer == null,
+                ),
+                maxLines = 2,
+            )
+            if (staleError != null) {
+                ToolErrorBanner(staleError)
+            }
         }
     }
+
+    // 审批和详情保留来源，非审批状态省略 MCP 服务器或扩展前缀。
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String = title(context)
 }
 
 /**
@@ -285,7 +432,7 @@ internal fun ToolDetailHeader(
     renderer: ToolUIRenderer,
     context: ToolUIContext,
     title: String = renderer.title(context),
-    showToolName: Boolean = true,
+    showToolName: Boolean = false,
     actions: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -301,9 +448,9 @@ internal fun ToolDetailHeader(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMediumEmphasized,
+                style = MaterialTheme.typography.titleMediumEmphasized.copy(lineBreak = LineBreak.Heading),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             if (showToolName) {
@@ -317,6 +464,9 @@ internal fun ToolDetailHeader(
         actions?.invoke()
     }
 }
+
+internal fun staleToolApprovalMessage(content: JsonElement?): String? =
+    if (content?.getStringContent("code") == STALE_TOOL_APPROVAL_CODE) STALE_TOOL_APPROVAL_MESSAGE else null
 
 internal fun JsonElement?.getStringContent(key: String): String? =
     this?.jsonObjectOrNull?.get(key)?.jsonPrimitiveOrNull?.contentOrNull
@@ -340,6 +490,62 @@ fun DefaultToolPreview(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ToolDetailHeader(renderer, context, showToolName = false, actions = headerActions)
+        if (renderer === DefaultToolUIRenderer &&
+            ToolUIRegistry.genericTitleRes(context.tool.toolName) == null &&
+            context.tool.toolName.isNotBlank()
+        ) {
+            val servers = LocalSettings.current.mcpServers
+            val preferredIds = context.assistant?.mcpServers.orEmpty()
+            val mcpServer = remember(servers, context.tool.toolName, preferredIds) {
+                servers.findByMcpToolName(context.tool.toolName, preferredIds)
+            }
+            val identity = remember(context.tool.toolName, mcpServer) {
+                parseDynamicToolIdentity(context.tool.toolName, mcpServer)
+            }
+            if (identity.kind != DynamicToolSourceKind.GENERIC || context.tool.isPending) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val sourcePrefix = when (identity.kind) {
+                            DynamicToolSourceKind.MCP -> stringResource(R.string.ex_agent_path_mcp_servers)
+                            DynamicToolSourceKind.EXTENSION -> stringResource(R.string.ex_agent_path_enabled_extension_ids)
+                            DynamicToolSourceKind.GENERIC -> null
+                        }
+                        if (sourcePrefix != null) {
+                            ToolTargetLine(
+                                target = ToolTargetLabel(primary = sourcePrefix, secondary = identity.sourceName),
+                                maxLines = Int.MAX_VALUE,
+                            )
+                        }
+                        if (!context.tool.isPending && identity.displayName != identity.rawName) {
+                            Text(
+                                text = identity.displayName,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            text = identity.rawName,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = Int.MAX_VALUE,
+                        )
+                    }
+                }
+            }
+        }
+        staleToolApprovalMessage(context.content)?.let { staleError ->
+            ToolErrorBanner(staleError)
+        }
         // 这两类工具的文件跳转和语音重播操作原来只在行内摘要中提供。
         if (context.tool.isExecuted) {
             when (renderer) {
@@ -352,8 +558,11 @@ fun DefaultToolPreview(
                 Text(stringResource(R.string.chat_message_tool_call_label, context.tool.toolName))
             }
         ) {
+            val displayArguments = remember(renderer, context.arguments) {
+                if (renderer === TextToSpeechToolUI) redactFreeTextInJson(context.arguments) else context.arguments
+            }
             HighlightCodeBlock(
-                code = JsonInstantPretty.encodeToString(context.arguments),
+                code = JsonInstantPretty.encodeToString(displayArguments),
                 language = "json",
                 style = TextStyle(fontSize = 10.sp, lineHeight = 12.sp)
             )

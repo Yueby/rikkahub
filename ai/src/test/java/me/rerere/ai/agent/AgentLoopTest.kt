@@ -258,6 +258,57 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `approval revision survives persistence and a pending resume but stays local`() = runTest {
+        val executed = mutableListOf<String>()
+        val user = UIMessage.user("run")
+        val definition = tool("ext__sample__run", needsApproval = true) {
+            executed += "extension"
+            ok()
+        }.copy(approvalRevision = "installation-a:digest-a")
+        val unchanged = definition.copy(name = "ext__sample__same")
+        val unbound = definition.copy(name = "ext__sample__unbound")
+        val ordinary = tool("ordinary", needsApproval = true) {
+            executed += "ordinary"
+            ok()
+        }
+        provider.stream {
+            toolCall("changed", definition.name)
+            toolCall("same", unchanged.name)
+            toolCall("old", definition.name)
+            toolCall("unbound", unbound.name)
+            toolCall("plain", ordinary.name)
+            finish()
+        }
+        val waiting = runToEnd(
+            request(listOf(user), listOf(definition, unchanged, unbound, ordinary))
+        ).finished().message
+        val restored = Json.decodeFromString<UIMessage>(Json.encodeToString(waiting))
+        val replacement = definition.copy(approvalRevision = "installation-b:digest-b")
+        val current = listOf(replacement, unchanged, unbound.copy(approvalRevision = null), ordinary)
+        val stillWaiting = runToEnd(request(listOf(user, restored), current)).finished().message
+        assertEquals(definition.approvalRevision, stillWaiting.tool("changed").approvalRevision)
+        assertNull(stillWaiting.tool("plain").approvalRevision)
+        assertTrue(executed.isEmpty())
+
+        provider.stream {
+            text("done")
+            finish()
+        }
+        val approved = stillWaiting.copy(parts = stillWaiting.getTools().map {
+            val revision = if (it.toolCallId == "old") null else it.approvalRevision
+            it.copy(approvalState = ToolApprovalState.Approved, approvalRevision = revision)
+        })
+        val finished = runToEnd(request(listOf(user, approved), current)).finished().message
+        assertToolError(finished.tool("changed").outputText(), "stale_tool_approval")
+        assertToolError(finished.tool("old").outputText(), "stale_tool_approval")
+        assertToolError(finished.tool("unbound").outputText(), "stale_tool_approval")
+        assertEquals(listOf("extension", "ordinary"), executed)
+        assertEquals(definition.approvalRevision, finished.tool("changed").approvalRevision)
+        assertTrue(provider.requests.all { call -> call.params.tools.all { it.approvalRevision == null } })
+        assertTrue(provider.requests.last().messages.last().getTools().all { it.approvalRevision == null })
+    }
+
+    @Test
     fun `denied and answered tools get outputs without executing`() = runTest {
         val executed = mutableListOf<String>()
         val tools = listOf(

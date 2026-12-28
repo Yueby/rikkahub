@@ -53,7 +53,7 @@ object ReadHistoryMessageToolUI : ToolUIRenderer {
         Text(
             text = summary,
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

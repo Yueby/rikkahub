@@ -202,7 +202,9 @@ internal fun prepareSettingsEdit(
     val root = encodeSettingsJson(settings)
     val value = root.at(segments)
     require(value is JsonPrimitive && value.isString) { "Target missing or ambiguous. Read it again with settings_get." }
-    require(textRevision(target, value.content) == revision) { "Field changed. Read it again with settings_get and retry." }
+    if (textRevision(target, value.content) != revision) {
+        throw AgentTextEditFailure(AgentTextEditErrorCode.STALE_REVISION, SettingsAgentToolNames.SETTINGS_GET)
+    }
     val edit = applyAgentTextEdits(value.content, edits, SettingsAgentToolNames.SETTINGS_GET)
     if (segments.getOrNull(2) == PathSegment.Key("regexes")) {
         val pattern = if (segments.last() == PathSegment.Key("findRegex")) edit.text else {
@@ -340,9 +342,13 @@ object SettingsPathEngine {
             val page = textPage(visible, offset, limit, query)
             return boundedSettingsResult(buildJsonObject {
                 put("path", path)
-                if (target != null && text.isEditableText(visible)) {
-                    put("editPath", target)
-                    put("revision", textRevision(target, text))
+                if (target != null) {
+                    if (text.isEditableText(visible)) {
+                        put("editPath", target)
+                        put("revision", textRevision(target, text))
+                    } else {
+                        put("redacted", true)
+                    }
                 }
                 page.forEach { (key, item) -> put(if (key == "text") "value" else key, item) }
             })

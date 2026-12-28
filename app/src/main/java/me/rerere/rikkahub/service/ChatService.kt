@@ -67,11 +67,13 @@ import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.PendingToolApproval
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.editMessage
 import me.rerere.rikkahub.data.model.fillModelSnapshots
+import me.rerere.rikkahub.data.model.findPendingToolApproval
 import me.rerere.rikkahub.data.model.fork
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
@@ -322,23 +324,27 @@ class ChatService(
         keepAliveInBackground: Boolean = true,
         activity: SessionActivity = SessionActivity.Generating,
         block: suspend () -> Unit,
-    ): Job {
-        if (!keepAliveInBackground) return appScope.launch(start = CoroutineStart.LAZY) { block() }
+    ): Job = appScope.launch(start = CoroutineStart.LAZY) {
+        if (keepAliveInBackground) withGenerationForegroundService(conversationId, activity, block) else block()
+    }
 
-        return appScope.launch(start = CoroutineStart.LAZY) {
-            val generationId = Uuid.random()
-            val foregroundStarted = ChatGenerationForegroundService.acquire(
-                context = context,
-                generationId = generationId,
-                conversationId = conversationId,
-                activity = activity,
-            )
-            try {
-                block()
-            } finally {
-                if (foregroundStarted) {
-                    ChatGenerationForegroundService.release(context, generationId)
-                }
+    private suspend fun withGenerationForegroundService(
+        conversationId: Uuid,
+        activity: SessionActivity = SessionActivity.Generating,
+        block: suspend () -> Unit,
+    ) {
+        val generationId = Uuid.random()
+        val foregroundStarted = ChatGenerationForegroundService.acquire(
+            context = context,
+            generationId = generationId,
+            conversationId = conversationId,
+            activity = activity,
+        )
+        try {
+            block()
+        } finally {
+            if (foregroundStarted) {
+                ChatGenerationForegroundService.release(context, generationId)
             }
         }
     }
@@ -694,19 +700,38 @@ class ChatService(
         approved: Boolean,
         reason: String = "",
         answer: String? = null,
+    ) = handleToolApproval(sessionManager.getOrCreate(conversationId), toolCallId, approved, reason, answer)
+
+    /** [request] 必须来自悬浮窗正在展示的待批项。 */
+    internal fun handleFloatingToolApproval(
+        conversationId: Uuid,
+        request: PendingToolApproval,
+        approved: Boolean,
+        reason: String = "",
+        answer: String? = null,
     ) {
-        val session = sessionManager.getOrCreate(conversationId)
+        val session = sessionManager.get(conversationId)?.takeIf { it.isInitialized } ?: return
+        handleToolApproval(session, request.tool.toolCallId, approved, reason, answer, request)
+    }
+
+    private fun handleToolApproval(
+        session: ConversationSession,
+        toolCallId: String,
+        approved: Boolean,
+        reason: String,
+        answer: String?,
+        expected: PendingToolApproval? = null,
+    ) {
+        val conversationId = session.id
         synchronized(session) {
+            val pending = if (session.isInitialized) {
+                session.state.value.findPendingToolApproval(toolCallId, expected) ?: return
+            } else {
+                null
+            }
             val previousJob = session.getJob()
 
-            val hasOtherPendingTools = session.state.value.currentMessages.any { message ->
-                message.getTools().any { it.isPending && it.toolCallId != toolCallId }
-            }
-
-            val job = launchGenerationJob(
-                conversationId = conversationId,
-                keepAliveInBackground = !hasOtherPendingTools,
-            ) {
+            val job = appScope.launch(start = CoroutineStart.LAZY) {
                 try {
                     afterPreviousGeneration(previousJob) {
                         ensureInitialized(session)
@@ -716,13 +741,13 @@ class ChatService(
                             else -> ToolApprovalState.Denied(reason)
                         }
 
-                        val updated = session.tryUpdate { it.withToolApproval(toolCallId, newApprovalState) }
+                        val updated = session.tryUpdate { it.withToolApproval(toolCallId, newApprovalState, pending) }
                             ?: return@afterPreviousGeneration
                         session.flush()
 
-                        // Only continue generation when all pending tools are handled
-                        if (!updated.isAwaitingToolApproval) {
-                            runTurn(session)
+                        // 并发提交的审批排在前一个任务后面，写入后才知道是否已处理完所有待批项。
+                        if (!updated.isAwaitingToolApproval && !session.state.value.isAwaitingToolApproval) {
+                            withGenerationForegroundService(conversationId) { runTurn(session) }
                         }
 
                         _generationDoneFlow.emit(conversationId)

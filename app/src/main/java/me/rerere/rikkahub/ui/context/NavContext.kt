@@ -40,6 +40,16 @@ class Navigator(
     /** 栈顶的聊天页；IM 模式宽屏时首页用它高亮右侧正在显示的会话 */
     val currentChat: Screen.Chat? get() = backStack.lastOrNull() as? Screen.Chat
 
+    internal fun navigateToConversationFromIntent(conversationId: String) {
+        if (currentChat?.id == conversationId) return
+        val chat = Screen.Chat(conversationId)
+        if (isImMode) {
+            navigateToChat(chat)
+        } else {
+            backStack.add(chat)
+        }
+    }
+
     /** 打开聊天页：经典模式清空整个栈，IM 模式只保留栈底的 Home */
     fun navigateToChat(screen: Screen.Chat) {
         if (!isImMode) {

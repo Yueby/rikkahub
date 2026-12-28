@@ -11,10 +11,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
@@ -192,6 +197,199 @@ class ScriptExtensionEditorTest {
         requireNotNull(editor.edits).source.value = original.scriptSource
         editor.checkpoint()
         assertEquals("original", restoredSource(original))
+    }
+
+    @Test
+    fun multiFileDraftPersistsAcrossRestoreAndIsBoundToInstallationId() = runBlocking {
+        val root = folder.newFolder()
+        val token = UUID.randomUUID().toString()
+        val project = InstalledExtension(
+            manifest = ExtensionManifest(
+                id = "multi-draft",
+                name = "Multi",
+                entry = "main.js",
+                moduleMode = ExtensionModuleMode.ESM,
+            ),
+            enabled = true,
+            scriptSource = "export const a = 1;",
+            installedAt = 10L,
+            files = mapOf("src/util.js" to "export const b = 2;"),
+            directories = setOf("empty"),
+            installationId = "install-a",
+        )
+        val editor = ScriptExtensionEditor(root, project.manifest.id, token)
+        editor.load(project)
+        val edits = requireNotNull(editor.edits)
+        edits.workspace.value = edits.workspace.value
+            .writeFile("main.js", "export const a = 10;")
+            .writeFile("src/util.js", "export const b = 20;")
+            .createFile("data/info.json", "{}")
+            .createDirectory("assets")
+        edits.selectedFilePath.value = "src/util.js"
+        edits.currentDirectory.value = "src"
+        editor.checkpoint()
+
+        val restored = ScriptExtensionEditor(root, project.manifest.id, token)
+        restored.load(project)
+        val restoredEdits = requireNotNull(restored.edits)
+        assertEquals("export const a = 10;", restoredEdits.workspace.value.readFile("main.js"))
+        assertEquals("export const b = 20;", restoredEdits.workspace.value.readFile("src/util.js"))
+        assertEquals("{}", restoredEdits.workspace.value.readFile("data/info.json"))
+        assertTrue("assets" in restoredEdits.workspace.value.directories)
+        assertEquals("src/util.js", restoredEdits.selectedFilePath.value)
+        assertEquals("src", restoredEdits.currentDirectory.value)
+        assertEquals(project.revision, restoredEdits.baselineRevision.value)
+
+        // Same installedAt but different installationId must not restore old draft.
+        val reinstalled = ScriptExtensionEditor(root, project.manifest.id, token)
+        reinstalled.load(project.copy(installationId = "install-b"))
+        assertEquals("export const a = 1;", requireNotNull(reinstalled.edits).workspace.value.readFile("main.js"))
+    }
+
+    @Test
+    fun exportSheetHidesJsOptionWhenProjectRequiresZip() {
+        var exportedFormat: ExtensionExportFormat? = null
+        val controller = ScriptExtensionExportController(
+            onRequestSave = { _, format, _ -> exportedFormat = format },
+            onRequestShare = { _, _, _ -> },
+            onCancelPreparation = {},
+            isBusyProvider = { false },
+            activeActionProvider = { null },
+        )
+        val zipOnlyProject = InstalledExtension(
+            manifest = ExtensionManifest(id = "zip-only", name = "多文件项目", moduleMode = ExtensionModuleMode.ESM),
+            enabled = true,
+            scriptSource = "export const x = 1;",
+            installedAt = 1L,
+            files = mapOf("src/extra.js" to "export const y = 2;"),
+        )
+        assertTrue(zipOnlyProject.requiresZip)
+        compose.setContent {
+            ScriptExtensionExportSheet(
+                extension = zipOnlyProject,
+                hasUnsavedBasicInfo = false,
+                hasUnsavedCode = false,
+                controller = controller,
+                onDismiss = {},
+            )
+        }
+        compose.onNodeWithText(compose.activity.getString(R.string.ex_ext_export_format_js)).assertDoesNotExist()
+        compose.onNodeWithText("zip-only.zip").assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.export_save_file)).performClick()
+        compose.runOnIdle { assertEquals(ExtensionExportFormat.ZIP, exportedFormat) }
+    }
+
+    @Test
+    fun assistantExtensionListExcludesLibraries() {
+        val script = InstalledExtension(
+            manifest = ExtensionManifest(id = "my-script", name = "可见脚本", kind = ExtensionKind.SCRIPT),
+            enabled = true,
+            scriptSource = "const x = 1;",
+            installedAt = 1L,
+        )
+        val library = InstalledExtension(
+            manifest = ExtensionManifest(
+                id = "my-lib",
+                name = "隐藏公共库",
+                kind = ExtensionKind.LIBRARY,
+                moduleMode = ExtensionModuleMode.ESM,
+            ),
+            enabled = false,
+            scriptSource = "export const y = 2;",
+            installedAt = 2L,
+        )
+        compose.setContent {
+            ScriptExtensionsContent(
+                extensions = listOf(script, library),
+                selectedIds = emptySet(),
+                onToggle = { _, _ -> },
+            )
+        }
+        compose.onNodeWithText("可见脚本").assertIsDisplayed()
+        compose.onNodeWithText("隐藏公共库").assertDoesNotExist()
+    }
+
+    @Test
+    fun importReviewRejectsUnconfirmedPermissionExpansion() {
+        val current = InstalledExtension(
+            manifest = ExtensionManifest(id = "perm-ext", name = "权限测试", version = "1.0.0"),
+            enabled = true,
+            scriptSource = "const a = 1;",
+            installedAt = 1L,
+        )
+        val incoming = InstalledExtension(
+            manifest = ExtensionManifest(
+                id = "perm-ext",
+                name = "权限测试",
+                version = "1.1.0",
+                permissions = ExtensionPermissions(kv = true, allowedDomains = listOf("api.example.org")),
+            ),
+            enabled = false,
+            scriptSource = "const a = 2;",
+            installedAt = 0L,
+        )
+        var confirmedDigest: String? = null
+        compose.setContent {
+            ExtensionImportReviewSheet(
+                summary = buildExtensionReviewSummary(incoming, current),
+                busy = false,
+                errorMessage = null,
+                onDismiss = {},
+                onConfirm = { confirmedDigest = it },
+            )
+        }
+        compose.onNodeWithText("确认更新").assertIsNotEnabled()
+        compose.onNodeWithText("我已核对权限与依赖摘要").performScrollTo().performClick()
+        compose.onNodeWithText("确认更新").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(incoming.contentDigest, confirmedDigest) }
+    }
+
+    @Test
+    fun libraryLockReviewRequiresExplicitAckAndPassesReviewedDigest() {
+        val host = InstalledExtension(
+            manifest = ExtensionManifest(
+                id = "host-one",
+                name = "宿主",
+                moduleMode = ExtensionModuleMode.ESM,
+                permissions = ExtensionPermissions(kv = true),
+            ),
+            enabled = true,
+            scriptSource = "export const x = 1;",
+            installedAt = 1L,
+        )
+        val lib = InstalledExtension(
+            manifest = ExtensionManifest(
+                id = "util-one",
+                name = "公共工具库",
+                version = "1.0.0",
+                kind = ExtensionKind.LIBRARY,
+                moduleMode = ExtensionModuleMode.ESM,
+            ),
+            enabled = false,
+            scriptSource = (1..201).joinToString("\n") { "export const line$it = $it;" },
+            installedAt = 2L,
+        )
+        var lockedDigest: String? = null
+        compose.setContent {
+            LibraryLockReviewSheet(
+                host = host,
+                review = buildLibrarySnapshotReview(null, lib),
+                busy = false,
+                errorMessage = null,
+                onDismiss = {},
+                onConfirm = { lockedDigest = it },
+            )
+        }
+        compose.onNodeWithText("确认锁定快照").assertIsNotEnabled()
+        compose.onNodeWithText("全部源码").performScrollTo().performClick()
+        compose.onNodeWithText("1 / 2").assertIsDisplayed()
+        compose.onNodeWithText("下一页").performClick()
+        compose.onNodeWithText("export const line201 = 201;", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.back)).performClick()
+        compose.onNodeWithText("确认锁定快照").assertIsNotEnabled()
+        compose.onNodeWithText("我已核对库摘要与代码差异").performScrollTo().performClick()
+        compose.onNodeWithText("确认锁定快照").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(lib.contentDigest, lockedDigest) }
     }
 
     private class Picker : ActivityResultRegistryOwner {

@@ -4,9 +4,11 @@ import androidx.annotation.StringRes
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.ui.components.message.tools.ToolContextScope
 import kotlin.uuid.Uuid
 
 internal data class SettingsReadTarget(
@@ -18,7 +20,33 @@ internal data class SettingsReadTarget(
     val matches: Int?,
     val total: Int?,
     val length: Int?,
+    val injectionNumber: Int? = null,
+    @StringRes val valueLabel: Int? = null,
+    val modelId: Uuid? = null,
+    val collection: String? = null,
+    val bookKey: String? = null,
+    val entityKey: String? = null,
 )
+
+internal fun SettingsReadTarget.toContextScope(): ToolContextScope? {
+    val displayName = name ?: position ?: return null
+    val key = entityKey ?: return null
+    return when (collection) {
+        "lorebooks" -> ToolContextScope.LorebookBook(bookKey = key, bookName = displayName)
+        "entries" -> ToolContextScope.LorebookEntry(bookKey = bookKey, entryKey = key, entryName = displayName)
+        null -> null
+        else -> ToolContextScope.SettingsEntity(collection = collection, entityKey = key, displayName = displayName)
+    }
+}
+
+internal fun isEntitySettingsReadPath(rawPath: String?): Boolean {
+    val path = rawPath?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+    if (isSensitiveSettingsPath(path)) return false
+    val segments = runCatching { parseSettingsPath(path) }.getOrNull() ?: return false
+    if (segments.size < 2) return false
+    val root = (segments.firstOrNull() as? PathSegment.Key)?.name ?: return false
+    return root in setOf("lorebooks", "assistants", "modeInjections", "quickMessages", "assistantTags", "customThemes")
+}
 
 private val settingsReadUuid = Regex("""(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32}""")
 
@@ -38,10 +66,29 @@ internal val promptLabels = mapOf(
     "ocrPrompt" to R.string.setting_model_page_prompt_ocr,
 )
 
+private val injectionLabels = mapOf(
+    "priority" to R.string.prompt_page_priority_label,
+    "position" to R.string.prompt_page_injection_position,
+    "role" to R.string.prompt_page_injection_role,
+    "injectDepth" to R.string.prompt_page_inject_depth,
+)
+
+private val entryLabels = mapOf(
+    "keywords" to R.string.ex_agent_path_keys,
+    "keys" to R.string.ex_agent_path_keys,
+    "secondaryKeywords" to R.string.ex_agent_path_secondary_keywords,
+    "selectiveLogic" to R.string.ex_agent_path_selective_logic,
+    "useRegex" to R.string.prompt_page_use_regex,
+    "caseSensitive" to R.string.prompt_page_case_sensitive,
+    "scanDepth" to R.string.prompt_page_scan_depth,
+    "constantActive" to R.string.prompt_page_constant_active,
+)
+
 private val settingsLabels = mapOf(
     "dynamicColor" to R.string.setting_page_dynamic_color,
     "themeId" to R.string.setting_page_theme_setting,
     "networkSetting" to R.string.setting_page_preferences_network,
+    "chatGPTRegistrations" to R.string.setting_provider_page_account,
     "favoriteModels" to R.string.model_list_favorite,
     "chatModelId" to R.string.ex_agent_path_chat_model_id,
     "fastModelId" to R.string.setting_model_page_fast_model,
@@ -75,9 +122,6 @@ private val settingsLabels = mapOf(
     "webServerAccessPassword" to R.string.setting_page_web_server_password,
     "backupReminderConfig" to R.string.backup_page_reminder_title,
     "sponsorAlertDismissedAt" to R.string.setting_page_donate,
-    "priority" to R.string.prompt_page_priority_label,
-    "position" to R.string.prompt_page_injection_position,
-    "keywords" to R.string.ex_agent_path_keys,
     "messageTemplate" to R.string.assistant_page_message_template,
     "compressPrompt" to R.string.assistant_page_compress_prompt,
     "findRegex" to R.string.assistant_page_regex_find_regex,
@@ -134,7 +178,13 @@ internal fun settingsSchemaTitle(path: String, includeIds: Boolean = false, stri
     val root = fields.firstOrNull() ?: return null
     val key = fields.last()
     fun label(key: String, rootField: Boolean): String {
-        val id = settingsLabels[key] ?: promptLabels[key] ?: knownSettingsReadLabel(if (rootField) "/$key" else "/$root/$key")
+        val injectionLabel = when (root) {
+            "lorebooks" -> injectionLabels[key] ?: entryLabels[key]
+            "modeInjections" -> injectionLabels[key]
+            else -> null
+        }
+        val id = injectionLabel ?: settingsLabels[key] ?: promptLabels[key] ?:
+            knownSettingsReadLabel(if (rootField) "/$key" else "/$root/$key")
         return id?.let(string) ?: key.replace(wordBoundary, " ").replaceFirstChar { it.uppercase() }
     }
     return when {
@@ -152,7 +202,90 @@ internal fun settingsSchemaTitle(path: String, includeIds: Boolean = false, stri
 internal fun JsonObject?.stringValue(key: String) =
     (this?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
+private const val READ_EXCERPT_MAX_CHARS = 80
+private val readExcerptWhitespace = Regex("[\\s\\p{Z}]+")
+private val readExcerptPath = Regex("""(?:[A-Za-z]:[\\/]|~?[\\/]|\.{1,2}[\\/])[^\s\\/][^\s]*|(?:[\w.-]+[\\/])+[\w.-]+""")
+
+internal fun settingsReadExcerpt(path: String, result: JsonObject?): String? {
+    if (result == null) return null
+    val value = result["value"] as? JsonPrimitive ?: return null
+    if (!value.isString || isSensitiveSettingsLeaf(path, value) || !isSettingsReadExcerptPath(path)) return null
+    // A settings page can omit the redaction marker if it falls beyond the page. An edit path certifies the full text.
+    if (result.booleanValue("hasMore") == true && result.stringValue("editPath") == null) return null
+    return result.readExcerpt("value")
+}
+
+internal fun agentPageExcerpt(result: JsonObject?, pageKey: String): String? {
+    if (result == null || result.booleanValue("redacted") == true || pageKey !in setOf("source", "content")) return null
+    return (result[pageKey] as? JsonObject)?.readExcerpt("text")
+}
+
+private fun isSettingsReadExcerptPath(path: String): Boolean {
+    val segments = runCatching { parseSettingsPath(path.trim()) }.getOrNull() ?: return false
+    val root = (segments.firstOrNull() as? PathSegment.Key)?.name ?: return false
+    val field = (segments.lastOrNull() as? PathSegment.Key)?.name ?: return false
+    return when (segments.size) {
+        1 -> root in promptLabels
+        3 -> segments[1].isReadSelector() && when (root) {
+            "assistants" -> field in setOf("systemPrompt", "messageTemplate", "compressPrompt")
+            "modeInjections", "quickMessages" -> field == "content"
+            else -> false
+        }
+        5 -> root == "lorebooks" && segments[1].isReadSelector() && segments[2] == PathSegment.Key("entries") &&
+            segments[3].isReadSelector() && field == "content"
+        else -> false
+    }
+}
+
+private fun JsonObject.booleanValue(key: String): Boolean? = (get(key) as? JsonPrimitive)?.booleanOrNull
+
+private fun JsonObject.readExcerpt(textKey: String): String? {
+    if (booleanValue("redacted") == true || countTextPageMatches(this) != null) return null
+    val offset = (get("offset") as? JsonPrimitive)?.intOrNull
+    if ("offset" in this && offset != 0) return null
+    val raw = stringValue(textKey)?.takeIf { it.isNotBlank() && it.isEditableText() } ?: return null
+    val text = raw.replace(readExcerptWhitespace, " ").trim()
+    if (text.isEmpty() || !text.isEditableText() || isStructuralPatchSummary(text) ||
+        "://" in text || "[id=" in text || settingsReadUuid.containsMatchIn(text) || readExcerptPath.matches(text)
+    ) return null
+    val hasMore = booleanValue("hasMore") == true
+    if (!hasMore && text.length <= READ_EXCERPT_MAX_CHARS) return text
+    val end = text.safeTextBoundary(minOf(text.length, READ_EXCERPT_MAX_CHARS - 1))
+    return text.substring(0, end).trimEnd() + "…"
+}
+
+private fun PathSegment.isReadSelector(): Boolean = when (this) {
+    is PathSegment.Id -> value.isNotBlank()
+    is PathSegment.Key -> name.toIntOrNull()?.let { it >= 0 && it.toString() == name } == true
+}
+
 private fun PathSegment.Key.ordinal() = name.toIntOrNull()?.let { "#${it.toLong() + 1}" }
+
+// Only display known enum values. Unknown strings must never be treated as user-facing labels.
+@StringRes
+private fun readScalarLabel(label: Int, value: JsonPrimitive): Int? {
+    if (!value.isString) return value.booleanOrNull?.let {
+        if (it) R.string.media_creation_page_param_on else R.string.media_creation_page_param_off
+    }
+    return when (label) {
+        R.string.ex_agent_path_reasoning_level -> reasoningLabels[value.content]
+        R.string.prompt_page_injection_position -> when (value.content.lowercase()) {
+            "before_system_prompt" -> R.string.prompt_page_position_before_system
+            "after_system_prompt" -> R.string.prompt_page_position_after_system
+            "top_of_chat" -> R.string.prompt_page_position_top_of_chat
+            "bottom_of_chat" -> R.string.prompt_page_position_bottom_of_chat
+            "at_depth" -> R.string.prompt_page_position_at_depth
+            else -> null
+        }
+        R.string.prompt_page_injection_role -> when (value.content.lowercase()) {
+            "system" -> R.string.chat_page_branch_tree_role_system
+            "assistant" -> R.string.chat_page_branch_tree_role_assistant
+            "user" -> R.string.chat_page_branch_tree_role_user
+            else -> null
+        }
+        else -> null
+    }
+}
 
 internal fun resolveSettingsReadTarget(
     path: String,
@@ -163,10 +296,6 @@ internal fun resolveSettingsReadTarget(
     if (isSensitiveSettingsPath(path)) return null
     val segments = runCatching { parseSettingsPath(path) }.getOrNull() ?: return null
     val root = (segments.firstOrNull() as? PathSegment.Key)?.name ?: return null
-    fun isSelector(segment: PathSegment) = when (segment) {
-        is PathSegment.Id -> segment.value.isNotBlank()
-        is PathSegment.Key -> segment.name.toIntOrNull()?.let { it >= 0 && it.toString() == segment.name } == true
-    }
     val rootLabel = when (root) {
         "lorebooks" -> R.string.ex_agent_path_lorebooks
         "assistants" -> R.string.ex_agent_path_assistants
@@ -182,10 +311,10 @@ internal fun resolveSettingsReadTarget(
             }
         }
     } ?: return null
-    if (segments.size > 5 || segments.size >= 2 && !isSelector(segments[1])) return null
+    if (segments.size > 5 || segments.size >= 2 && !segments[1].isReadSelector()) return null
     val nested = segments.size >= 4
     val collection = if (nested) {
-        if (!isSelector(segments[3])) return null
+        if (!segments[3].isReadSelector()) return null
         when {
             root == "lorebooks" && segments[2] == PathSegment.Key("entries") -> "entries"
             root == "assistants" && segments[2] == PathSegment.Key("regexes") -> "regexes"
@@ -241,8 +370,25 @@ internal fun resolveSettingsReadTarget(
             else -> null
         }
     }
+    fun selectorKey(segment: PathSegment?): String? = when (segment) {
+        is PathSegment.Id -> "id:${segment.value}"
+        is PathSegment.Key -> segment.ordinal()?.let { "pos:$it" }
+        null -> null
+    }
+    val parentKey = selectorKey(stable.getOrNull(1))
+    val childKey = selectorKey(stable.getOrNull(3))
+    val resolvedEntityKey = when {
+        segments.size < 2 -> null
+        collection == "entries" -> childKey
+        nested -> if (parentKey != null && childKey != null) "$parentKey/$childKey" else null
+        else -> parentKey
+    }
     fun count(key: String) = (result?.get(key) as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
     val nameKey = if (collection == "quickMessages") "title" else "name"
+    val scalar = (value as? JsonPrimitive)?.takeIf {
+        query == null && result?.booleanValue("redacted") != true && result?.booleanValue("hasMore") != true &&
+            !isSensitiveSettingsLeaf(path, it)
+    }
     return SettingsReadTarget(
         action = if (root == "lorebooks") R.string.ex_agent_read_lorebook else R.string.ex_agent_read_settings,
         label = label.takeUnless { it == R.string.ex_agent_path_lorebooks },
@@ -253,13 +399,23 @@ internal fun resolveSettingsReadTarget(
         matches = countTextPageMatches(result),
         total = count("total") ?: (value as? JsonArray)?.size,
         length = count("length"),
+        injectionNumber = when (label) {
+            R.string.prompt_page_inject_depth, R.string.prompt_page_scan_depth, R.string.prompt_page_priority_label ->
+                scalar?.takeUnless { it.isString }?.intOrNull
+            else -> null
+        },
+        valueLabel = scalar?.let { readScalarLabel(label, it) },
+        modelId = if (label == R.string.ex_agent_path_chat_model_id && scalar?.isString == true) {
+            Uuid.parseOrNull(scalar.content)
+        } else null,
+        collection = collection.takeIf { segments.size >= 2 },
+        bookKey = parentKey.takeIf { root == "lorebooks" && segments.size >= 2 },
+        entityKey = resolvedEntityKey,
     )
 }
 
 private fun readFieldLabel(collection: String, field: String, path: String): Int? = when {
-    field == "priority" && collection in setOf("modeInjections", "entries") -> R.string.prompt_page_priority_label
-    field == "role" && collection in setOf("modeInjections", "entries") -> R.string.prompt_page_injection_role
-    field == "position" && collection in setOf("modeInjections", "entries") -> R.string.prompt_page_injection_position
+    (collection == "modeInjections" || collection == "entries") && field in injectionLabels -> injectionLabels[field]
     field == "name" && collection != "quickMessages" -> R.string.ex_agent_path_name
     field == "enabled" && collection in setOf("lorebooks", "entries", "regexes", "modeInjections") ->
         R.string.ex_agent_path_enabled
@@ -267,7 +423,7 @@ private fun readFieldLabel(collection: String, field: String, path: String): Int
         R.string.ex_agent_path_content
     collection == "lorebooks" && field == "entries" -> R.string.ex_agent_path_entries
     collection == "lorebooks" && field == "description" -> R.string.prompt_page_description
-    collection == "entries" && field in setOf("keywords", "keys") -> R.string.ex_agent_path_keys
+    collection == "entries" -> entryLabels[field]
     collection == "quickMessages" && field == "title" -> R.string.assistant_page_quick_message_title
     collection == "regexes" && field == "findRegex" -> R.string.assistant_page_regex_find_regex
     collection == "regexes" && field == "replaceString" -> R.string.assistant_page_regex_replace_string

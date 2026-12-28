@@ -32,7 +32,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -60,7 +59,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -81,8 +79,10 @@ import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.FileExport
 import me.rerere.hugeicons.stroke.FloppyDisk
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.GridView
 import me.rerere.hugeicons.stroke.MoreVertical
+import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.Refresh
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick01
@@ -218,9 +218,18 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var showExportSheet by rememberSaveable(extensionId) { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleteDependents by remember(extensionId) { mutableStateOf<List<InstalledExtension>>(emptyList()) }
     var showUpgradeDialog by remember { mutableStateOf(false) }
     var clearKvTarget by remember(extensionId) { mutableStateOf<String?>(null) }
     var debugPrompt by remember(extensionId) { mutableStateOf<String?>(null) }
+    var pendingUrlUpdate by remember(extensionId) { mutableStateOf<Pair<InstalledExtension, InstalledExtension>?>(null) }
+    var urlUpdateReviewError by remember(extensionId) { mutableStateOf<String?>(null) }
+    var showLibraryPicker by remember(extensionId) { mutableStateOf(false) }
+    var showLibrariesQuickSheet by remember(extensionId) { mutableStateOf(false) }
+    var pendingLibraryLock by remember(extensionId) { mutableStateOf<Pair<InstalledExtension, LibrarySnapshotReview>?>(null) }
+    var libraryLockError by remember(extensionId) { mutableStateOf<String?>(null) }
+    var inspectLockedLibrary by remember(extensionId) { mutableStateOf<LockedLibrary?>(null) }
+    var removeLibraryTarget by remember(extensionId) { mutableStateOf<LockedLibraryItemState?>(null) }
 
     val sessionId = rememberSaveable(extensionId) { UUID.randomUUID().toString() }
     val editor = viewModel<ScriptExtensionEditor>(key = "$extensionId:$sessionId") {
@@ -237,9 +246,13 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     )
     val effectiveBusy = isBusy || exportController.isBusy
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, extensionId) {
         try {
             repository.listInstalled()
+            try {
+                repository.project(extensionId)
+            } catch (_: IllegalArgumentException) {
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -252,11 +265,11 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         extensions.firstOrNull { it.manifest.id == extensionId }
     }
 
-    LaunchedEffect(editor, extension?.installedAt) {
+    LaunchedEffect(editor, extension?.installedAt, extension?.installationId) {
         if (extension != null) editor.load(extension)
     }
     val edits = editor.edits
-    if (extension == null || edits == null || edits.installedAt != extension.installedAt) {
+    if (extension == null || edits == null || !edits.matchesInstallation(extension)) {
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -323,6 +336,32 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     }
 
     val manifest = extension.manifest
+    val isLibrary = manifest.kind == ExtensionKind.LIBRARY
+    val availableTabs = remember(isLibrary) {
+        if (isLibrary) {
+            listOf(ExtensionDetailTab.BASIC_INFO, ExtensionDetailTab.CODE)
+        } else {
+            ExtensionDetailTab.entries
+        }
+    }
+    val effectiveTab = if (selectedTab in availableTabs) selectedTab else ExtensionDetailTab.BASIC_INFO
+
+    val installedLibraries = remember(extensions) {
+        extensions.filter { it.manifest.kind == ExtensionKind.LIBRARY }
+    }
+    val lockedLibraryStates = remember(extension, installedLibraries) {
+        if (isLibrary) emptyList() else resolveLockedLibraryStates(extension, installedLibraries)
+    }
+    val libraryUpdateCount = remember(lockedLibraryStates) {
+        lockedLibraryStates.count { it.status == LockedLibraryStatus.UPDATE_AVAILABLE }
+    }
+    val libraryDependents = remember(extensions, manifest.id, isLibrary) {
+        if (!isLibrary) {
+            emptyList()
+        } else {
+            extensions.filter { it.manifest.kind == ExtensionKind.SCRIPT && manifest.id in it.lockedLibraries }
+        }
+    }
 
     var draftBasicInfo by edits.basic
     var baselineBasicInfo by edits.basicBaseline
@@ -336,14 +375,18 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         }
     }
 
-    var draftSource by edits.source
-    var lastSavedSource by edits.sourceBaseline
+    var draftWorkspace by edits.workspace
+    var baselineWorkspace by edits.workspaceBaseline
+    var workspaceBaselineRevision by edits.baselineRevision
+    var selectedFilePath by edits.selectedFilePath
+    var currentDirectory by edits.currentDirectory
     var codeError by remember(manifest.id) { mutableStateOf<String?>(null) }
+    var codeConflict by remember(manifest.id) { mutableStateOf(false) }
 
-    LaunchedEffect(extension.scriptSource, draftSource == lastSavedSource) {
-        if (draftSource == lastSavedSource) {
-            draftSource = extension.scriptSource
-            lastSavedSource = extension.scriptSource
+    LaunchedEffect(extension.revision, draftWorkspace == baselineWorkspace) {
+        if (draftWorkspace == baselineWorkspace && workspaceBaselineRevision != extension.revision) {
+            edits.syncWorkspaceWithSaved(extension)
+            codeConflict = false
         }
     }
 
@@ -351,7 +394,12 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     var sessionStorageCount by remember(extensionId) { mutableIntStateOf(0) }
     var manualKvRefreshTick by remember(extensionId) { mutableIntStateOf(0) }
 
-    LaunchedEffect(extensionId, renderRevision, manualKvRefreshTick) {
+    LaunchedEffect(extensionId, isLibrary, renderRevision, manualKvRefreshTick) {
+        if (isLibrary) {
+            kvEntries = emptyMap()
+            sessionStorageCount = 0
+            return@LaunchedEffect
+        }
         try {
             kvEntries = repository.storage.listEntries(extensionId)
         } catch (e: CancellationException) {
@@ -371,12 +419,20 @@ fun ScriptExtensionDetailPage(extensionId: String) {
             isBusy = true
             scope.launch {
                 try {
-                    val result = repository.checkAndUpdateFromUrl(extensionId)
-                    val messageRes = when (result) {
-                        UpdateExtensionResult.UPDATED -> R.string.ex_ext_updated
-                        UpdateExtensionResult.UP_TO_DATE -> R.string.ex_ext_up_to_date
+                    val baseline = repository.project(extensionId)
+                    val preview = repository.previewFromUrl(baseline.manifest.updateUrl)
+                    require(preview.manifest.id == baseline.manifest.id) {
+                        "更新包的扩展 ID 与当前扩展不一致"
                     }
-                    toaster.show(context.getString(messageRes))
+                    require(preview.manifest.kind == baseline.manifest.kind) {
+                        "更新包的扩展类型与当前不一致"
+                    }
+                    if (preview.contentDigest == baseline.contentDigest) {
+                        toaster.show(context.getString(R.string.ex_ext_up_to_date))
+                    } else {
+                        pendingUrlUpdate = baseline to preview
+                        urlUpdateReviewError = null
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -385,6 +441,50 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                 } finally {
                     isBusy = false
                 }
+            }
+        }
+    }
+
+    val openLibraryReview: (String, LockedLibrary?) -> Unit = { libraryId, locked ->
+        if (!effectiveBusy) {
+            isBusy = true
+            scope.launch {
+                try {
+                    val latestHost = repository.project(manifest.id)
+                    val targetLib = repository.project(libraryId)
+                    pendingLibraryLock = latestHost to buildLibrarySnapshotReview(locked, targetLib)
+                    libraryLockError = null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    toaster.show(e.message ?: "读取公共库失败")
+                } finally {
+                    isBusy = false
+                }
+            }
+        }
+    }
+
+    val requestDeleteExtension = {
+        if (!effectiveBusy) {
+            if (isLibrary) {
+                isBusy = true
+                scope.launch {
+                    try {
+                        deleteDependents = repository.dependents(manifest.id)
+                        showDeleteDialog = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        deleteDependents = libraryDependents
+                        showDeleteDialog = true
+                    } finally {
+                        isBusy = false
+                    }
+                }
+            } else {
+                deleteDependents = emptyList()
+                showDeleteDialog = true
             }
         }
     }
@@ -408,22 +508,37 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                 },
                 navigationIcon = { BackButton() },
                 actions = {
-                    Switch(
-                        checked = extension.enabled,
-                        onCheckedChange = { checked ->
-                            scope.launch {
-                                try {
-                                    repository.setEnabled(manifest.id, checked)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (error: Exception) {
-                                    toaster.show(context.getString(R.string.ex_ext_status_update_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
+                    if (!isLibrary) {
+                        Switch(
+                            checked = extension.enabled,
+                            onCheckedChange = { checked ->
+                                scope.launch {
+                                    try {
+                                        repository.setEnabled(manifest.id, checked)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (error: Exception) {
+                                        toaster.show(context.getString(R.string.ex_ext_status_update_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
+                                    }
                                 }
-                            }
-                        },
-                        enabled = !effectiveBusy,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
+                            },
+                            enabled = !effectiveBusy,
+                            modifier = Modifier.padding(end = 4.dp),
+                        )
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            Text(
+                                text = "公共库",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
 
                     Box {
                         IconButton(
@@ -472,11 +587,11 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                                 )
                                 add(
                                     ItemAction(
-                                        text = stringResource(R.string.ex_ext_delete_this),
+                                        text = if (isLibrary) "删除此公共库" else stringResource(R.string.ex_ext_delete_this),
                                         icon = HugeIcons.Delete01,
                                         destructive = true,
                                         enabled = !effectiveBusy,
-                                        onClick = { showDeleteDialog = true },
+                                        onClick = requestDeleteExtension,
                                     ),
                                 )
                             },
@@ -494,8 +609,8 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                 .padding(innerPadding),
         ) {
             ConnectedChoiceButtons(
-                options = ExtensionDetailTab.entries,
-                selected = selectedTab,
+                options = availableTabs,
+                selected = effectiveTab,
                 onSelect = { selectedTab = it },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 minHeight = 42.dp,
@@ -507,11 +622,14 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                 )
             }
 
-            when (selectedTab) {
+            when (effectiveTab) {
                 ExtensionDetailTab.BASIC_INFO -> ExtensionBasicInfoTab(
                     extension = extension,
                     draft = draftBasicInfo,
                     savedDraft = baselineBasicInfo,
+                    workspaceDraft = draftWorkspace,
+                    lockedLibraryStates = lockedLibraryStates,
+                    libraryDependents = libraryDependents,
                     errorMessage = basicInfoError,
                     busy = effectiveBusy,
                     onDraftChange = {
@@ -528,7 +646,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                         if (effectiveBusy) return@ExtensionBasicInfoTab
                         val trimmedName = draftBasicInfo.name.trim()
                         val trimmedVersion = draftBasicInfo.version.trim()
-                        val parsedDomains = parseAllowedDomains(draftBasicInfo.allowedDomainsText)
+                        val parsedDomains = if (isLibrary) emptyList() else parseAllowedDomains(draftBasicInfo.allowedDomainsText)
                         val invalidDomain = parsedDomains.firstOrNull { !isValidAllowedDomain(it) }
 
                         when {
@@ -551,10 +669,18 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                         scope.launch {
                             isBusy = true
                             try {
-                                val updated = repository.upsertExtension(manifest.id) { existing ->
-                                    val current = requireNotNull(existing) { context.getString(R.string.ex_ext_not_found) }
-                                    val updatedManifest = submitted.mergeInto(current.manifest, baseline)
-                                    updatedManifest to current.scriptSource
+                                val current = repository.project(manifest.id)
+                                val updatedManifest = submitted.mergeInto(current.manifest, baseline)
+                                val updated = repository.mutateProject(
+                                    id = manifest.id,
+                                    expectedRevision = current.revision,
+                                    confirmedPermissions = updatedManifest.permissions,
+                                    confirmedCapabilities = updatedManifest.capabilities,
+                                ) {
+                                    this.manifest = updatedManifest
+                                }
+                                if (workspaceBaselineRevision == current.revision) {
+                                    workspaceBaselineRevision = updated.revision
                                 }
                                 val synced = BasicInfoDraft.fromManifest(updated.manifest)
                                 draftBasicInfo = synced
@@ -565,6 +691,8 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                                 throw e
                             } catch (_: BasicInfoConflictException) {
                                 basicInfoError = context.getString(R.string.ex_ext_basic_info_conflict)
+                            } catch (_: ExtensionRevisionMismatch) {
+                                basicInfoError = context.getString(R.string.ex_ext_basic_info_conflict)
                             } catch (error: Exception) {
                                 basicInfoError = error.message ?: context.getString(R.string.ex_ext_save_failed)
                             } finally {
@@ -572,47 +700,102 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                             }
                         }
                     },
+                    onOpenCodeTab = { selectedTab = ExtensionDetailTab.CODE },
+                    onCopyLibraryImport = {
+                        val snippet = "import * as lib from '@lib/${manifest.id}';"
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("import", snippet)))
+                            toaster.show("已复制 @lib/${manifest.id} 导入语句")
+                        }
+                    },
+                    onRequestAddLibrary = { showLibraryPicker = true },
+                    onRequestUpgradeLibrary = { state -> openLibraryReview(state.id, state.locked) },
+                    onRequestInspectSnapshot = { locked -> inspectLockedLibrary = locked },
+                    onRequestRemoveLibrary = { state -> removeLibraryTarget = state },
                     onUpgradeSample = { showUpgradeDialog = true },
                     modifier = Modifier.weight(1f),
                 )
 
-                ExtensionDetailTab.CODE -> ExtensionCodeTab(
-                    draftSource = draftSource,
-                    savedSource = extension.scriptSource,
+                ExtensionDetailTab.CODE -> ExtensionProjectCodeTab(
+                    extension = extension,
+                    workspace = draftWorkspace,
+                    baseline = baselineWorkspace,
+                    selectedFilePath = selectedFilePath,
+                    currentDirectory = currentDirectory,
                     errorMessage = codeError,
+                    hasConflict = codeConflict,
                     busy = effectiveBusy,
-                    onDraftChange = {
-                        draftSource = it
+                    libraryUpdateCount = libraryUpdateCount,
+                    onWorkspaceChange = {
+                        draftWorkspace = it
                         if (codeError != null) codeError = null
                     },
+                    onSelectFile = { selectedFilePath = it },
+                    onDirectoryChange = { currentDirectory = it },
                     onRestore = {
-                        draftSource = extension.scriptSource
-                        lastSavedSource = extension.scriptSource
+                        edits.syncWorkspaceWithSaved(extension)
                         codeError = null
+                        codeConflict = false
                     },
-                    onSave = {
-                        if (effectiveBusy) return@ExtensionCodeTab
-                        val submitted = draftSource
-                        val baseline = lastSavedSource
+                    onReloadLatest = {
+                        if (effectiveBusy) return@ExtensionProjectCodeTab
                         scope.launch {
                             isBusy = true
                             try {
-                                val updated = repository.updateSource(manifest.id, submitted, baseline)
-                                if (draftSource == submitted) draftSource = updated.scriptSource
-                                lastSavedSource = updated.scriptSource
+                                val latest = repository.project(manifest.id)
+                                edits.syncWorkspaceWithSaved(latest)
                                 codeError = null
+                                codeConflict = false
+                                toaster.show("已重新载入最新项目内容")
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (error: Exception) {
+                                codeError = error.message ?: "载入失败"
+                            } finally {
+                                isBusy = false
+                            }
+                        }
+                    },
+                    onSave = {
+                        if (effectiveBusy) return@ExtensionProjectCodeTab
+                        val submitted = draftWorkspace
+                        val baseSnapshot = baselineWorkspace
+                        val expectedRev = workspaceBaselineRevision
+                        scope.launch {
+                            isBusy = true
+                            try {
+                                val updated = repository.mutateProject(
+                                    id = manifest.id,
+                                    expectedRevision = expectedRev ?: throw ExtensionRevisionMismatch(),
+                                ) {
+                                    submitted.applyTo(this, baseSnapshot)
+                                }
+                                if (draftWorkspace == submitted) {
+                                    edits.syncWorkspaceWithSaved(updated)
+                                } else {
+                                    baselineWorkspace = ProjectWorkspaceDraft.fromExtension(updated)
+                                    workspaceBaselineRevision = updated.revision
+                                }
+                                codeError = null
+                                codeConflict = false
                                 toaster.show(context.getString(R.string.ex_ext_script_saved))
                             } catch (e: CancellationException) {
                                 throw e
+                            } catch (_: ExtensionRevisionMismatch) {
+                                codeConflict = true
+                                codeError = "项目已被其他操作修改（版本冲突），请重新载入最新内容后再编辑。"
                             } catch (error: IllegalArgumentException) {
+                                codeConflict = false
                                 codeError = error.message ?: context.getString(R.string.ex_ext_syntax_failed)
                             } catch (error: Exception) {
+                                codeConflict = false
                                 codeError = error.message ?: context.getString(R.string.ex_ext_save_failed)
                             } finally {
                                 isBusy = false
                             }
                         }
                     },
+                    onOpenLibrariesSheet = { showLibrariesQuickSheet = true },
                     modifier = Modifier.weight(1f),
                 )
 
@@ -665,9 +848,9 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                     isBusy = true
                     try {
                         val upgraded = repository.refreshSampleExtension()
-                        draftSource = upgraded.scriptSource
-                        lastSavedSource = upgraded.scriptSource
+                        edits.syncWorkspaceWithSaved(upgraded)
                         codeError = null
+                        codeConflict = false
                         val upgradedBasicInfo = BasicInfoDraft.fromManifest(upgraded.manifest)
                         draftBasicInfo = upgradedBasicInfo
                         baselineBasicInfo = upgradedBasicInfo
@@ -688,7 +871,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
 
     RikkaConfirmDialog(
         show = showDeleteDialog,
-        title = stringResource(R.string.ex_ext_delete_title),
+        title = if (isLibrary) "删除公共库" else stringResource(R.string.ex_ext_delete_title),
         confirmText = stringResource(R.string.ex_ext_delete),
         dismissText = stringResource(R.string.ex_ext_cancel),
         onConfirm = {
@@ -712,9 +895,30 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         onDismiss = { showDeleteDialog = false },
         destructive = true,
     ) {
-        Text(
-            text = stringResource(R.string.ex_ext_delete_detail_confirm, manifest.name),
-        )
+        if (isLibrary && deleteDependents.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "以下 ${deleteDependents.size} 个扩展脚本当前锁定了公共库「${manifest.name}」（@lib/${manifest.id}）：",
+                )
+                deleteDependents.forEach { dep ->
+                    Text(
+                        text = "• ${dep.manifest.name}（${dep.manifest.id}）",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    )
+                }
+                Text(
+                    text = "删除源库不会破坏这些脚本中已锁定的快照，但它们之后将无法再从此源库检查或升级。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else if (isLibrary) {
+            Text("确定要删除公共库「${manifest.name}」（@lib/${manifest.id}）吗？此操作无法撤销。")
+        } else {
+            Text(
+                text = stringResource(R.string.ex_ext_delete_detail_confirm, manifest.name),
+            )
+        }
     }
 
     val kvTarget = clearKvTarget
@@ -799,11 +1003,190 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     if (showExportSheet) {
         ScriptExtensionExportSheet(
             extension = extension,
-            hasUnsavedBasicInfo = draftBasicInfo != baselineBasicInfo,
-            hasUnsavedCode = draftSource != extension.scriptSource,
+            hasUnsavedBasicInfo = edits.hasUnsavedBasicInfo,
+            hasUnsavedCode = edits.hasUnsavedWorkspace,
             controller = exportController,
             onDismiss = { showExportSheet = false },
         )
+    }
+
+    pendingUrlUpdate?.let { (baseline, preview) ->
+        val reviewSummary = remember(baseline, preview) {
+            buildExtensionReviewSummary(preview = preview, current = baseline)
+        }
+        ExtensionImportReviewSheet(
+            summary = reviewSummary,
+            busy = effectiveBusy,
+            errorMessage = urlUpdateReviewError,
+            onDismiss = {
+                if (!effectiveBusy) {
+                    pendingUrlUpdate = null
+                    urlUpdateReviewError = null
+                }
+            },
+            onConfirm = { confirmedDigest ->
+                if (effectiveBusy) return@ExtensionImportReviewSheet
+                isBusy = true
+                urlUpdateReviewError = null
+                scope.launch {
+                    try {
+                        val updated = repository.updateReviewed(
+                            id = baseline.manifest.id,
+                            expectedRevision = baseline.revision,
+                            preview = preview,
+                            confirmedDigest = confirmedDigest,
+                        )
+                        if (!edits.hasUnsavedWorkspace) {
+                            edits.syncWorkspaceWithSaved(updated)
+                        }
+                        if (!edits.hasUnsavedBasicInfo) {
+                            val synced = BasicInfoDraft.fromManifest(updated.manifest)
+                            draftBasicInfo = synced
+                            baselineBasicInfo = synced
+                        }
+                        pendingUrlUpdate = null
+                        urlUpdateReviewError = null
+                        toaster.show(context.getString(R.string.ex_ext_updated))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        urlUpdateReviewError = e.message ?: context.getString(R.string.ex_ext_unknown_error)
+                    } finally {
+                        isBusy = false
+                    }
+                }
+            },
+        )
+    }
+
+    if (showLibrariesQuickSheet && !isLibrary) {
+        HostLibrariesQuickSheet(
+            host = extension,
+            libraryStates = lockedLibraryStates,
+            busy = effectiveBusy,
+            onSwitchToEsmHint = { selectedTab = ExtensionDetailTab.CODE },
+            onRequestAddLibrary = { showLibraryPicker = true },
+            onRequestUpgradeLibrary = { state -> openLibraryReview(state.id, state.locked) },
+            onRequestInspectSnapshot = { locked -> inspectLockedLibrary = locked },
+            onRequestRemoveLibrary = { state -> removeLibraryTarget = state },
+            onDismiss = { showLibrariesQuickSheet = false },
+        )
+    }
+
+    if (showLibraryPicker && !isLibrary) {
+        LibraryPickerSheet(
+            installedLibraries = installedLibraries,
+            alreadyLockedIds = extension.lockedLibraries.keys,
+            busy = effectiveBusy,
+            onSelect = { lib ->
+                showLibraryPicker = false
+                openLibraryReview(lib.manifest.id, null)
+            },
+            onDismiss = { showLibraryPicker = false },
+        )
+    }
+
+    pendingLibraryLock?.let { (hostSnapshot, review) ->
+        LibraryLockReviewSheet(
+            host = hostSnapshot,
+            review = review,
+            busy = effectiveBusy,
+            errorMessage = libraryLockError,
+            onDismiss = {
+                if (!effectiveBusy) {
+                    pendingLibraryLock = null
+                    libraryLockError = null
+                }
+            },
+            onConfirm = { reviewedDigest ->
+                if (effectiveBusy) return@LibraryLockReviewSheet
+                isBusy = true
+                libraryLockError = null
+                scope.launch {
+                    try {
+                        val updated = repository.mutateProject(
+                            id = hostSnapshot.manifest.id,
+                            expectedRevision = hostSnapshot.revision,
+                        ) {
+                            lockLibrary(review.libraryId, reviewedDigest)
+                        }
+                        if (workspaceBaselineRevision == hostSnapshot.revision) {
+                            workspaceBaselineRevision = updated.revision
+                        }
+                        pendingLibraryLock = null
+                        libraryLockError = null
+                        toaster.show(
+                            if (review.isUpgrade) {
+                                "已升级公共库 @lib/${review.libraryId} 至 v${review.newVersion}"
+                            } else {
+                                "已锁定公共库 @lib/${review.libraryId}（v${review.newVersion}）"
+                            },
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        libraryLockError = e.message ?: "锁定公共库失败"
+                    } finally {
+                        isBusy = false
+                    }
+                }
+            },
+        )
+    }
+
+    inspectLockedLibrary?.let { locked ->
+        LibrarySnapshotInspectorSheet(
+            locked = locked,
+            onDismiss = { inspectLockedLibrary = null },
+        )
+    }
+
+    removeLibraryTarget?.let { target ->
+        RikkaConfirmDialog(
+            show = true,
+            title = "移除公共库依赖",
+            confirmText = "移除",
+            dismissText = stringResource(R.string.ex_ext_cancel),
+            destructive = true,
+            onConfirm = {
+                removeLibraryTarget = null
+                if (effectiveBusy) return@RikkaConfirmDialog
+                scope.launch {
+                    isBusy = true
+                    try {
+                        val current = repository.project(manifest.id)
+                        val updated = repository.mutateProject(
+                            id = current.manifest.id,
+                            expectedRevision = current.revision,
+                        ) {
+                            removeLibrary(target.id)
+                        }
+                        if (workspaceBaselineRevision == current.revision) {
+                            workspaceBaselineRevision = updated.revision
+                        }
+                        toaster.show("已移除依赖 @lib/${target.id}")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val detail = e.message?.takeIf { it.isNotBlank() }
+                        toaster.show(
+                            if (detail != null) {
+                                "移除失败（请先移除代码中的 @lib/${target.id} 引用并保存）：$detail"
+                            } else {
+                                "移除失败，请先移除代码中的 @lib/${target.id} 引用并保存"
+                            },
+                        )
+                    } finally {
+                        isBusy = false
+                    }
+                }
+            },
+            onDismiss = { removeLibraryTarget = null },
+        ) {
+            Text(
+                "确定要移除对「${target.locked.manifest.name}」（@lib/${target.id}）的锁定依赖吗？若代码中仍有对应 import 语句，请先在「代码」页修改并保存后再移除。",
+            )
+        }
     }
 }
 
@@ -812,17 +1195,27 @@ private fun ExtensionBasicInfoTab(
     extension: InstalledExtension,
     draft: BasicInfoDraft,
     savedDraft: BasicInfoDraft,
+    workspaceDraft: ProjectWorkspaceDraft,
+    lockedLibraryStates: List<LockedLibraryItemState>,
+    libraryDependents: List<InstalledExtension>,
     errorMessage: String?,
     busy: Boolean,
     onDraftChange: (BasicInfoDraft) -> Unit,
     onRestore: () -> Unit,
     onSave: () -> Unit,
+    onOpenCodeTab: () -> Unit,
+    onCopyLibraryImport: () -> Unit,
+    onRequestAddLibrary: () -> Unit,
+    onRequestUpgradeLibrary: (LockedLibraryItemState) -> Unit,
+    onRequestInspectSnapshot: (LockedLibrary) -> Unit,
+    onRequestRemoveLibrary: (LockedLibraryItemState) -> Unit,
     onUpgradeSample: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val manifest = extension.manifest
+    val isLibrary = manifest.kind == ExtensionKind.LIBRARY
     val isDirty = draft != savedDraft
-    val canUpgradeSample = manifest.id == SampleRpgExtension.manifest.id &&
+    val canUpgradeSample = !isLibrary && manifest.id == SampleRpgExtension.manifest.id &&
         manifest.version != SampleRpgExtension.manifest.version
 
     LazyColumn(
@@ -960,92 +1353,149 @@ private fun ExtensionBasicInfoTab(
                             )
                         }
                     },
-                    trailingContent = if (!extension.enabled) {
+                    trailingContent = if (!isLibrary && !extension.enabled) {
                         { ExtensionDisabledBadge() }
                     } else null,
+                )
+
+                item(
+                    onClick = if (!busy) onOpenCodeTab else null,
+                    leadingContent = {
+                        CardGroupIcon(
+                            icon = HugeIcons.Folder01,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    },
+                    headlineContent = { Text("项目结构与运行模式") },
+                    supportingContent = {
+                        val modeLabel = if (workspaceDraft.moduleMode == ExtensionModuleMode.ESM) {
+                            "ESM 多文件模块"
+                        } else {
+                            "Classic 单文件"
+                        }
+                        val dirPart = if (workspaceDraft.directories.isNotEmpty()) {
+                            " · ${workspaceDraft.directories.size} 个空目录"
+                        } else ""
+                        Text("$modeLabel · 入口 ${workspaceDraft.entry} · ${workspaceDraft.files.size} 个文件$dirPart")
+                    },
                 )
             }
         }
 
-        item(key = "basic_capabilities_group") {
-            CardGroup(title = { Text(stringResource(R.string.ex_ext_declared_capabilities)) }) {
-                formItem {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        detailCapabilityChoices.forEach { (capability, label) ->
-                            val selected = capability in draft.capabilities
-                            FilterChip(
-                                selected = selected,
-                                enabled = !busy,
-                                onClick = {
-                                    val updated = if (selected) {
-                                        draft.capabilities - capability
-                                    } else {
-                                        draft.capabilities + capability
-                                    }
-                                    onDraftChange(draft.copy(capabilities = updated))
-                                },
-                                label = { Text(stringResource(label), maxLines = 1) },
-                                leadingIcon = if (selected) {
-                                    {
-                                        Icon(
-                                            imageVector = HugeIcons.Tick01,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                } else null,
+        if (isLibrary) {
+            item(key = "library_usage_card") {
+                CardGroup(title = { Text("公共库导入方式") }) {
+                    item(
+                        onClick = if (!busy) onCopyLibraryImport else null,
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = HugeIcons.Package,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
+                        },
+                        headlineContent = {
+                            Text(
+                                text = "@lib/${manifest.id}",
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        },
+                        supportingContent = {
+                            Text("公共库无独立权限、无钩子且不能单独启用。点击复制导入语句；修改源库不会替换宿主已有快照。")
+                        },
+                        trailingContent = {
+                            Icon(
+                                imageVector = HugeIcons.Copy01,
+                                contentDescription = "复制导入语句",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    )
+                }
+            }
+        } else {
+            item(key = "basic_capabilities_group") {
+                CardGroup(title = { Text(stringResource(R.string.ex_ext_declared_capabilities)) }) {
+                    formItem {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            detailCapabilityChoices.forEach { (capability, label) ->
+                                val selected = capability in draft.capabilities
+                                FilterChip(
+                                    selected = selected,
+                                    enabled = !busy,
+                                    onClick = {
+                                        val updated = if (selected) {
+                                            draft.capabilities - capability
+                                        } else {
+                                            draft.capabilities + capability
+                                        }
+                                        onDraftChange(draft.copy(capabilities = updated))
+                                    },
+                                    label = { Text(stringResource(label), maxLines = 1) },
+                                    leadingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                imageVector = HugeIcons.Tick01,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    } else null,
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        item(key = "basic_permissions_group") {
-            CardGroup(title = { Text(stringResource(R.string.ex_ext_permissions)) }) {
-                switchItem(
-                    checked = draft.allowKv,
-                    onCheckedChange = { onDraftChange(draft.copy(allowKv = it)) },
-                    enabled = !busy,
-                    leadingContent = {
-                        CardGroupIcon(
-                            icon = HugeIcons.Database02,
-                            containerColor = if (draft.allowKv) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            contentColor = if (draft.allowKv) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    },
-                    headlineContent = { Text(stringResource(R.string.ex_ext_kv_storage)) },
-                    supportingContent = { Text(stringResource(R.string.ex_ext_kv_access_hint)) },
-                )
-
-                formItem(
-                    headlineContent = { Text(stringResource(R.string.ex_ext_allowed_domains)) },
-                    supportingContent = { Text(stringResource(R.string.ex_ext_domains_separator_hint)) },
-                ) {
-                    OutlinedTextField(
-                        value = draft.allowedDomainsText,
-                        onValueChange = { onDraftChange(draft.copy(allowedDomainsText = it)) },
+            item(key = "basic_permissions_group") {
+                CardGroup(title = { Text(stringResource(R.string.ex_ext_permissions)) }) {
+                    switchItem(
+                        checked = draft.allowKv,
+                        onCheckedChange = { onDraftChange(draft.copy(allowKv = it)) },
                         enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text(stringResource(R.string.ex_ext_domains_hint)) },
-                        minLines = 1,
-                        maxLines = 3,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
-                        shape = MaterialTheme.shapes.medium,
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = HugeIcons.Database02,
+                                containerColor = if (draft.allowKv) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (draft.allowKv) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        },
+                        headlineContent = { Text(stringResource(R.string.ex_ext_kv_storage)) },
+                        supportingContent = { Text(stringResource(R.string.ex_ext_kv_access_hint)) },
                     )
+
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.ex_ext_allowed_domains)) },
+                        supportingContent = { Text(stringResource(R.string.ex_ext_domains_separator_hint)) },
+                    ) {
+                        OutlinedTextField(
+                            value = draft.allowedDomainsText,
+                            onValueChange = { onDraftChange(draft.copy(allowedDomainsText = it)) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text(stringResource(R.string.ex_ext_domains_hint)) },
+                            minLines = 1,
+                            maxLines = 3,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            shape = MaterialTheme.shapes.medium,
+                        )
+                    }
                 }
             }
         }
@@ -1156,6 +1606,28 @@ private fun ExtensionBasicInfoTab(
             }
         }
 
+        if (isLibrary) {
+            item(key = "library_dependents_group") {
+                LibraryDependentsCardGroup(
+                    library = extension,
+                    dependents = libraryDependents,
+                )
+            }
+        } else {
+            item(key = "host_libraries_group") {
+                HostLockedLibrariesCardGroup(
+                    host = extension,
+                    libraryStates = lockedLibraryStates,
+                    busy = busy,
+                    onSwitchToEsmHint = onOpenCodeTab,
+                    onRequestAddLibrary = onRequestAddLibrary,
+                    onRequestUpgradeLibrary = onRequestUpgradeLibrary,
+                    onRequestInspectSnapshot = onRequestInspectSnapshot,
+                    onRequestRemoveLibrary = onRequestRemoveLibrary,
+                )
+            }
+        }
+
         if (manifest.tools.isNotEmpty()) {
             item(key = "overview_tools_group") {
                 CardGroup(title = { Text(stringResource(R.string.ex_ext_registered_tools_count, manifest.tools.size)) }) {
@@ -1217,161 +1689,6 @@ private fun ExtensionBasicInfoTab(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ExtensionCodeTab(
-    draftSource: String,
-    savedSource: String,
-    errorMessage: String?,
-    busy: Boolean,
-    onDraftChange: (String) -> Unit,
-    onRestore: () -> Unit,
-    onSave: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val isModified = draftSource != savedSource
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .imePadding()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = CustomColors.listItemColors.containerColor,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(
-                                color = if (isModified) {
-                                    MaterialTheme.semanticColors.warning.foreground
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                shape = CircleShape,
-                            ),
-                    )
-                    Text(
-                        text = if (isModified) stringResource(R.string.ex_ext_modified_unsaved) else stringResource(R.string.ex_ext_saved),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (isModified) {
-                            MaterialTheme.semanticColors.warning.foreground
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                TextButton(
-                    onClick = onRestore,
-                    enabled = isModified && !busy,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.ArrowTurnBackward,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.ex_ext_reset), maxLines = 1)
-                }
-
-                Button(
-                    onClick = onSave,
-                    enabled = !busy,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.FloppyDisk,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.ex_ext_validate_save), maxLines = 1)
-                }
-            }
-        }
-
-        if (errorMessage != null) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Alert02,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .padding(top = 1.dp)
-                            .size(18.dp),
-                    )
-                    Text(
-                        text = errorMessage,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
-        OutlinedTextField(
-            value = draftSource,
-            enabled = !busy,
-            onValueChange = onDraftChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            textStyle = MaterialTheme.typography.bodySmall.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-            ),
-            placeholder = {
-                Text(
-                    text = stringResource(R.string.ex_ext_code_hint),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                    ),
-                )
-            },
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-        )
     }
 }
 
@@ -1740,15 +2057,28 @@ internal fun buildExtensionDebugPrompt(extension: InstalledExtension, logs: List
         appendLine()
         appendLine("## 扩展清单摘要")
         appendLine("标识：${manifest.id}")
+        appendLine("类型：${manifest.kind.name.lowercase()}")
+        appendLine("模块模式：${manifest.moduleMode.name.lowercase()}")
+        appendLine("入口：${manifest.entry}")
         appendLine("名称：${redactDebugCredentials(manifest.name).take(200)}")
         appendLine("版本：${redactDebugCredentials(manifest.version).take(100)}")
         appendLine("能力：${manifest.capabilities.joinToString()}")
         appendLine("KV 权限：${manifest.permissions.kv}")
         appendLine("HTTP 允许域名（最多 10 项）：${manifest.permissions.allowedDomains.take(10).joinToString()}")
+        if (extension.lockedLibraries.isNotEmpty()) {
+            appendLine("已锁定公共库：")
+            for ((id, lock) in extension.lockedLibraries.toSortedMap()) {
+                appendLine("- @lib/$id v${lock.version} (${shortDigest(lock.digest)})")
+            }
+        }
         appendLine()
-        appendLine("## 当前已保存的脚本")
-        appendLine(redactDebugCredentials(extension.scriptSource))
-        appendLine()
+        val filePaths = extension.fileTree().filter { !it.isDirectory }.map { it.path }
+        appendLine("## 当前已保存的项目文件（共 ${filePaths.size} 个）")
+        for (path in filePaths) {
+            appendLine("### $path")
+            appendLine(redactDebugCredentials(extension.readFile(path).orEmpty()))
+            appendLine()
+        }
         appendLine("## 最近日志（最新在前）")
         if (logs.isEmpty()) appendLine("暂无日志")
         for (entry in logs) {

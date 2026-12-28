@@ -18,6 +18,8 @@ data class Tool(
     val needsApproval: (JsonElement) -> Boolean = { false },
     /** 仅独立、无副作用且可并发调用的读取工具可开启；本地调度信息不发给模型。 */
     @Transient val parallelRead: Boolean = false,
+    /** Local version of the definition that a pending call asks the user to approve. */
+    @Transient val approvalRevision: String? = null,
     val execute: suspend (JsonElement) -> List<UIMessagePart>
 )
 

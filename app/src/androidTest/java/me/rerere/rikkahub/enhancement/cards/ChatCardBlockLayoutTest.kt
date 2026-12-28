@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,20 +24,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import kotlinx.coroutines.runBlocking
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.components.message.resolveStreamingCardRenderConfig
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -44,6 +56,8 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.ui.toast.rememberToasterState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -301,12 +315,22 @@ class ChatCardBlockLayoutTest {
     }
 
     @Test
-    fun retainedCardReattachesWebViewAfterScrollingOffscreenAndBack() {
+    fun focusedCardSurvivesBackgroundReturnRecyclingAndHostRemoval() {
+        exerciseCardFocus(transferFromCard = true)
+    }
+
+    @Test
+    fun recyclingUnfocusedCardPreservesChatDraft() {
+        exerciseCardFocus(transferFromCard = false)
+    }
+
+    private fun exerciseCardFocus(transferFromCard: Boolean) {
+        val visibleItemFocus = FocusRequester()
         val html = """
             <!doctype html>
             <html>
             <body style="margin:0;padding:12px;font-family:sans-serif;">
-              <div style="height:180px;">Retained card body</div>
+              <div style="height:180px;"><input id="card-input" aria-label="Card input"></div>
             </body>
             </html>
         """.trimIndent()
@@ -315,7 +339,8 @@ class ChatCardBlockLayoutTest {
             title = "Retained Card",
             collapsedByDefault = false,
         )
-        val cardKey = CardKey.of("conv-reattach:node-card:msg-1:0", 0, html)
+        val node = MessageNode.of(UIMessage.assistant(html))
+        val cardKey = CardKey.of("conv-reattach:${node.id}:${node.currentMessage.id}:0", 0, html)
         val config = CardRenderConfig(
             enabled = true,
             autoRenderFencedHtml = true,
@@ -325,6 +350,9 @@ class ChatCardBlockLayoutTest {
             enableCommunityCompat = false,
         )
         lateinit var listState: LazyListState
+        val inputFocus = FocusRequester()
+        var showList by mutableStateOf(true)
+        var input by mutableStateOf("")
 
         composeRule.setContent {
             MaterialExpressiveTheme {
@@ -333,63 +361,183 @@ class ChatCardBlockLayoutTest {
                     LocalSettings provides Settings(),
                 ) {
                     SharedTransitionLayout {
-                        listState = rememberLazyListState()
-                        HtmlCardHost(
-                            conversationId = "conv-reattach",
-                            allowExternalResources = false,
-                            maxActiveCards = config.maxActiveCards,
-                            listState = listState,
-                        ) {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                item(key = "node-card") {
-                                    ChatCardBlock(
-                                        piece = piece,
-                                        cardKey = cardKey,
-                                        config = config,
-                                        messageDepth = 0,
-                                    )
-                                }
-                                items(count = 12, key = { "filler-$it" }) { idx ->
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(360.dp),
+                        Column(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                if (!showList) return@Box
+                                listState = rememberLazyListState()
+                                val hazeState = rememberHazeState()
+                                HtmlCardHost(
+                                    conversationId = "conv-reattach",
+                                    allowExternalResources = false,
+                                    maxActiveCards = config.maxActiveCards,
+                                    listState = listState,
+                                    messageNodes = listOf(node),
+                                ) {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize().hazeSource(hazeState),
                                     ) {
-                                        Text("Filler $idx")
+                                        item(key = node.id.toString()) {
+                                            ChatCardBlock(
+                                                piece = piece,
+                                                cardKey = cardKey,
+                                                config = config,
+                                                messageDepth = 0,
+                                            )
+                                        }
+                                        items(count = 12, key = { "filler-$it" }) { idx ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(360.dp)
+                                                    .then(
+                                                        if (idx == 9) {
+                                                            Modifier.focusRequester(
+                                                                visibleItemFocus
+                                                            ).testTag("visible-item")
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                                    .focusable(),
+                                            ) {
+                                                Text("Filler $idx")
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            TextField(
+                                value = input,
+                                onValueChange = { input = it },
+                                modifier = Modifier.focusRequester(inputFocus).testTag("chat-input"),
+                            )
                         }
                     }
                 }
             }
         }
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            findAttachedWebViews(composeRule.activity.window.decorView).isNotEmpty()
-        }
-        val initialWebView = findAttachedWebViews(composeRule.activity.window.decorView).single()
+        val decor = composeRule.activity.window.decorView
+        val initialWebView = awaitCardWebView(decor)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val wasInTouchMode = composeRule.runOnIdle { decor.isInTouchMode }
+        instrumentation.setInTouchMode(false)
+        try {
+            val chatInput = composeRule.onNodeWithTag("chat-input")
+            if (!transferFromCard) {
+                composeRule.runOnIdle { assertTrue(inputFocus.requestFocus()) }
+                chatInput.assertIsDisplayed().assertIsFocused().performTextInput("draft")
+                composeRule.runOnIdle { listState.requestScrollToItem(10) }
+                composeRule.waitUntil(timeoutMillis = 5_000) {
+                    composeRule.runOnUiThread { !initialWebView.isAttachedToWindow }
+                }
+                chatInput.assertIsFocused().performTextInput(" continued")
+                chatInput.assertTextContains("draft continued")
+                composeRule.runOnIdle { listState.requestScrollToItem(0) }
+                assertSame(initialWebView, awaitCardWebView(decor))
+                chatInput.assertIsDisplayed().assertIsFocused()
+                return
+            }
+            focusCardInput(initialWebView)
+            val scenario = composeRule.activityRule.scenario
+            repeat(2) {
+                scenario.moveToState(Lifecycle.State.CREATED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                // RESUMED can precede the system window focus handoff on a busy emulator.
+                composeRule.waitUntil(timeoutMillis = 20_000) {
+                    composeRule.runOnUiThread { decor.hasWindowFocus() }
+                }
+                assertSame(initialWebView, awaitCardWebView(decor))
+                focusCardInput(initialWebView)
+            }
 
-        // Scroll far off-screen so LazyColumn deactivates/releases the card item while pool keeps it active.
-        composeRule.runOnIdle {
-            runBlocking { listState.scrollToItem(10) }
-        }
-        composeRule.waitForIdle()
+            composeRule.runOnIdle { listState.requestScrollToItem(10) }
+            // LazyColumn may pin the focused item even when it is outside the viewport.
+            // Verify scrolling first, then transfer focus so recycling can actually occur.
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.runOnUiThread { listState.firstVisibleItemIndex > 0 }
+            }
+            // In non-touch mode Android can redirect focus to the first visible item
+            // when leaving a WebView. Verify that handoff separately from chat input.
+            composeRule.runOnIdle { assertTrue(visibleItemFocus.requestFocus()) }
+            composeRule.onNodeWithTag("visible-item").assertIsDisplayed().assertIsFocused()
+            composeRule.runOnIdle { assertTrue(inputFocus.requestFocus()) }
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.runOnUiThread { !initialWebView.isAttachedToWindow }
+            }
+            chatInput.assertIsDisplayed().assertIsFocused()
+            composeRule.runOnIdle {
+                assertFalse(initialWebView.hasFocus())
+                listState.requestScrollToItem(0)
+            }
+            assertSame(initialWebView, awaitCardWebView(decor))
+            chatInput.assertIsFocused().performTextInput("draft")
+            composeRule.runOnIdle { listState.requestScrollToItem(10) }
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.runOnUiThread { !initialWebView.isAttachedToWindow }
+            }
+            chatInput.assertIsFocused().performTextInput(" continued")
+            chatInput.assertTextContains("draft continued")
+            composeRule.runOnIdle { listState.requestScrollToItem(0) }
+            assertSame(initialWebView, awaitCardWebView(decor))
+            chatInput.assertIsDisplayed().assertIsFocused()
+            focusCardInput(initialWebView)
 
-        // Scroll back to the card and verify the retained WebView is re-attached to the window (never blank).
-        composeRule.runOnIdle {
-            runBlocking { listState.scrollToItem(0) }
+            // Remove the host with a focused AndroidView, without an explicit focus transfer.
+            composeRule.runOnIdle { showList = false }
+            composeRule.runOnIdle {
+                assertFalse(initialWebView.isAttachedToWindow)
+                assertTrue(inputFocus.requestFocus())
+            }
+            chatInput.assertIsFocused()
+            composeRule.runOnIdle { showList = true }
+            val remountedWebView = awaitCardWebView(decor)
+            composeRule.runOnIdle { assertFalse(remountedWebView.hasFocus()) }
+            chatInput.assertIsFocused().performTextInput("!")
+            chatInput.assertTextContains("draft continued!")
+            focusCardInput(remountedWebView)
+        } finally {
+            instrumentation.setInTouchMode(wasInTouchMode)
         }
+    }
+
+    private fun awaitCardWebView(decor: View): WebView {
+        var result: WebView? = null
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            findAttachedWebViews(composeRule.activity.window.decorView).isNotEmpty()
+            result = composeRule.runOnUiThread {
+                findAttachedWebViews(decor).singleOrNull()?.takeIf { it.isAttachedToWindow && it.height > 0 }
+            }
+            result != null
         }
-        val reattachedWebView = findAttachedWebViews(composeRule.activity.window.decorView).single()
-        assertTrue("Re-attached WebView must be attached to window", reattachedWebView.isAttachedToWindow)
-        assertTrue("Re-attached WebView must have non-zero height", reattachedWebView.height > 0)
-        assertTrue("Expected retained WebView instance to be reused", reattachedWebView === initialWebView)
+        return requireNotNull(result)
+    }
+
+    private fun focusCardInput(webView: WebView) {
+        composeRule.runOnIdle { assertTrue("WebView must take Android input focus", webView.requestFocus()) }
+        var focused = false
+        var requestPending = false
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.runOnUiThread {
+                if (!focused && !requestPending) {
+                    requestPending = true
+                    webView.evaluateJavascript(
+                        """
+                        (() => {
+                            const input = document.getElementById('card-input');
+                            input?.focus();
+                            return input != null && document.activeElement === input;
+                        })()
+                        """.trimIndent(),
+                    ) {
+                        focused = it == "true"
+                        requestPending = false
+                    }
+                }
+                focused
+            }
+        }
+        composeRule.runOnIdle { assertTrue("Card must still hold Android input focus", webView.hasFocus()) }
     }
 
     private fun findAttachedWebViews(root: View): List<WebView> {

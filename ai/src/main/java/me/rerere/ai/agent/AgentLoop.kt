@@ -83,10 +83,17 @@ internal class AgentLoop(
         val updated = current.copy(
             parts = current.parts.map { part ->
                 if (part is UIMessagePart.Tool && !part.isExecuted &&
-                    part.approvalState == ToolApprovalState.Auto &&
-                    findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true
+                    part.approvalState == ToolApprovalState.Auto
                 ) {
-                    part.copy(approvalState = ToolApprovalState.Pending)
+                    val definition = findTool(part.toolName)
+                    if (definition != null && definition.needsApproval(part.inputAsJson())) {
+                        part.copy(
+                            approvalState = ToolApprovalState.Pending,
+                            approvalRevision = definition.approvalRevision,
+                        )
+                    } else {
+                        part
+                    }
                 } else {
                     part
                 }
@@ -100,7 +107,25 @@ internal class AgentLoop(
         appendPendingParts()
         val current = message
         val step = hooks.prepareStep(if (current == null) history else history + current)
-        val params = step.params.copy(tools = request.tools)
+        val params = step.params.copy(tools = request.tools.map { tool ->
+            if (tool.approvalRevision == null) tool else tool.copy(approvalRevision = null)
+        })
+        val providerMessages = step.messages.map { message ->
+            if (message.getTools().none { it.approvalRevision != null }) {
+                message
+            } else {
+                message.copy(
+                    parts = message.parts.map { part ->
+                        if (part is UIMessagePart.Tool &&
+                            part.approvalRevision != null) {
+                            part.copy(approvalRevision = null)
+                        } else {
+                            part
+                        }
+                    },
+                )
+            }
+        }
         // 只带着追加内容创建的消息还没有模型 id
         val base = current?.let { it.copy(modelId = it.modelId ?: params.model.id) } ?: UIMessage(
             role = MessageRole.ASSISTANT,
@@ -108,9 +133,9 @@ internal class AgentLoop(
             modelId = params.model.id,
         )
         val generated = if (request.stream) {
-            stream(step.messages, params, base)
+            stream(providerMessages, params, base)
         } else {
-            generate(step.messages, params, base)
+            generate(providerMessages, params, base)
         }
         update(hooks.finishStep(generated, newPartsFrom = base.parts.size).copy(finishedAt = now()))
     }
@@ -242,7 +267,16 @@ internal class AgentLoop(
 
     private suspend fun invokeTool(tool: UIMessagePart.Tool): List<UIMessagePart> {
         val definition = findTool(tool.toolName)
-            ?: return errorOutput("Unknown tool. Choose a tool from the available list.", "tool_not_found")
+        if (tool.approvalState == ToolApprovalState.Approved && tool.approvalRevision != definition?.approvalRevision) {
+            return errorOutput(
+                "Tool changed since approval was requested. Request a new approval before running it.",
+                "stale_tool_approval",
+            )
+        }
+        if (definition ==
+            null) {
+            return errorOutput("Unknown tool. Choose a tool from the available list.", "tool_not_found")
+        }
         val args = try {
             json.parseToJsonElement(tool.input.ifBlank { "{}" })
         } catch (_: IllegalArgumentException) {

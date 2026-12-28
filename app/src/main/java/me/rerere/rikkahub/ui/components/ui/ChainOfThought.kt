@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -87,11 +88,22 @@ fun <T> ChainOfThought(
     collapsedAdaptiveWidth: Boolean = false,
     style: ChainOfThoughtStyle = ChainOfThoughtStyle.CARD,
     collapsedSummary: (@Composable () -> Unit)? = null,
+    expanded: Boolean? = null,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
     content: @Composable ChainOfThoughtScope.(T) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var internalExpanded by remember { mutableStateOf(false) }
+    val isExpanded = expanded ?: internalExpanded
+    val onToggleExpanded = {
+        val next = !isExpanded
+        if (onExpandedChange != null) {
+            onExpandedChange(next)
+        } else {
+            internalExpanded = next
+        }
+    }
     val canCollapse = steps.size > collapsedVisibleCount
-    val visibleSteps = if (expanded || !canCollapse) {
+    val visibleSteps = if (isExpanded || !canCollapse) {
         steps
     } else {
         steps.takeLast(collapsedVisibleCount)
@@ -103,22 +115,18 @@ fun <T> ChainOfThought(
         // 显示展开/折叠按钮（统一在顶部）
         if (summary != null) {
             ChainOfThoughtSummaryHeader(
-                expanded = expanded,
+                expanded = isExpanded,
                 // 所有步骤都已经露在外面（如第一步就在等待审批）时，没有可展开的内容
-                onClick = if (canCollapse) {
-                    { expanded = !expanded }
-                } else {
-                    null
-                },
+                onClick = if (canCollapse) onToggleExpanded else null,
                 summary = summary,
             )
         } else if (canCollapse) {
             ChainOfThoughtCollapseControl(
-                expanded = expanded,
+                expanded = isExpanded,
                 hiddenCount = steps.size - collapsedVisibleCount,
-                fillMaxWidth = style == ChainOfThoughtStyle.TEXT || expanded || !collapsedAdaptiveWidth,
+                fillMaxWidth = style == ChainOfThoughtStyle.TEXT || isExpanded || !collapsedAdaptiveWidth,
                 iconColumnWidth = style.iconColumnWidth,
-                onClick = { expanded = !expanded },
+                onClick = onToggleExpanded,
             )
         }
 
@@ -130,10 +138,11 @@ fun <T> ChainOfThought(
                 items.fastForEachIndexed { index, step ->
                     val isFirst = index == 0
                     val isLast = index == items.lastIndex
-                    val scope = remember(isFirst, isLast, lineColor, style) {
+                    val scope = remember(index, isFirst, isLast, lineColor, style) {
                         ChainOfThoughtScopeImpl(
                             isFirst = isFirst,
                             isLast = isLast,
+                            visibleStepIndex = index,
                             lineColor = lineColor,
                             style = style,
                         )
@@ -151,7 +160,7 @@ fun <T> ChainOfThought(
                 val hiddenSteps = if (canCollapse) steps.dropLast(collapsedVisibleCount) else emptyList()
                 val pinnedSteps = if (canCollapse) steps.takeLast(collapsedVisibleCount) else steps
                 AnimatedVisibility(
-                    visible = expanded && hiddenSteps.isNotEmpty(),
+                    visible = isExpanded && hiddenSteps.isNotEmpty(),
                     enter = expandVertically(
                         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                         expandFrom = Alignment.Top,
@@ -299,6 +308,10 @@ interface ChainOfThoughtScope {
     /** 当前展示样式，步骤组件据此选择文字样式和颜色，见 [stepLabelTextStyle] 等辅助函数 */
     val style: ChainOfThoughtStyle
 
+    /** 当前步骤在当前可见列表中的索引（折叠后从 0 重新开始） */
+    val visibleStepIndex: Int
+        get() = 0
+
     /**
      * 声明一个非受控步骤，由组件内部管理展开/折叠状态。
      *
@@ -325,7 +338,7 @@ interface ChainOfThoughtScope {
      * 适合需要与外部状态联动的场景，例如“推理中预览 / 完成后收起”。
      *
      * @param expanded 当前是否处于展开状态
-     * @param onExpandedChange 展开状态变化回调
+     * @param onExpandedChange 展开状态变化回调，固定展示的内容传 null，避免出现空的点击操作和展开箭头
      * @param icon 步骤图标
      * @param label 步骤标题区域
      * @param extra 标题右侧的附加信息
@@ -337,7 +350,7 @@ interface ChainOfThoughtScope {
     @Composable
     fun ControlledChainOfThoughtStep(
         expanded: Boolean,
-        onExpandedChange: (Boolean) -> Unit,
+        onExpandedChange: ((Boolean) -> Unit)?,
         icon: (@Composable () -> Unit)? = null,
         label: (@Composable () -> Unit),
         extra: (@Composable () -> Unit)? = null,
@@ -348,10 +361,10 @@ interface ChainOfThoughtScope {
     )
 }
 
-/** 步骤标题的文字样式：卡片样式为加粗的 titleSmall，文本样式为常规字重的 bodyMedium */
+/** 步骤标题的文字样式：卡片样式为均衡换行的 titleSmall，文本样式为常规字重的 bodyMedium */
 val ChainOfThoughtScope.stepLabelTextStyle: TextStyle
     @Composable get() = when (style) {
-        ChainOfThoughtStyle.CARD -> MaterialTheme.typography.titleSmall
+        ChainOfThoughtStyle.CARD -> MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading)
         ChainOfThoughtStyle.TEXT -> MaterialTheme.typography.bodyMedium
     }
 
@@ -411,6 +424,7 @@ fun ChainOfThoughtScope.StepContentBlock(content: @Composable () -> Unit) {
 private class ChainOfThoughtScopeImpl(
     private val isFirst: Boolean,
     private val isLast: Boolean,
+    override val visibleStepIndex: Int,
     private val lineColor: Color,
     override val style: ChainOfThoughtStyle,
 ) : ChainOfThoughtScope {
@@ -440,7 +454,7 @@ private class ChainOfThoughtScopeImpl(
     @Composable
     override fun ControlledChainOfThoughtStep(
         expanded: Boolean,
-        onExpandedChange: (Boolean) -> Unit,
+        onExpandedChange: ((Boolean) -> Unit)?,
         icon: @Composable (() -> Unit)?,
         label: @Composable (() -> Unit),
         extra: @Composable (() -> Unit)?,
@@ -470,7 +484,7 @@ private class ChainOfThoughtScopeImpl(
         onClick: (() -> Unit)?,
         collapsedAdaptiveWidth: Boolean,
         expanded: Boolean,
-        onExpandedChange: (Boolean) -> Unit,
+        onExpandedChange: ((Boolean) -> Unit)?,
         contentVisible: Boolean,
         content: @Composable (() -> Unit)?
     ) {
@@ -508,7 +522,7 @@ private class ChainOfThoughtScopeImpl(
         extra: @Composable (() -> Unit)?,
         onClick: (() -> Unit)?,
         expanded: Boolean,
-        onExpandedChange: (Boolean) -> Unit,
+        onExpandedChange: ((Boolean) -> Unit)?,
         contentVisible: Boolean,
         content: @Composable (() -> Unit)?
     ) {
@@ -526,7 +540,7 @@ private class ChainOfThoughtScopeImpl(
                             Modifier
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable { onClick() }
-                        } else if (hasContent) {
+                        } else if (hasContent && onExpandedChange != null) {
                             Modifier
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable { onExpandedChange(!expanded) }
@@ -570,7 +584,7 @@ private class ChainOfThoughtScopeImpl(
                 }
 
                 // onClick 打开详情，箭头始终朝右；可展开的步骤随展开状态旋转
-                if (onClick != null || hasContent) {
+                if (onClick != null || (hasContent && onExpandedChange != null)) {
                     RotatingChevron(expanded = onClick == null && expanded)
                 }
             }
@@ -616,7 +630,7 @@ private class ChainOfThoughtScopeImpl(
         onClick: (() -> Unit)?,
         collapsedAdaptiveWidth: Boolean,
         expanded: Boolean,
-        onExpandedChange: (Boolean) -> Unit,
+        onExpandedChange: ((Boolean) -> Unit)?,
         contentVisible: Boolean,
         content: @Composable (() -> Unit)?
     ) {
@@ -676,7 +690,7 @@ private class ChainOfThoughtScopeImpl(
                         }
                     )
                     .then(
-                        if (onClick == null && hasContent) {
+                        if (onClick == null && hasContent && onExpandedChange != null) {
                             Modifier
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable { onExpandedChange(!expanded) }
@@ -740,7 +754,7 @@ private class ChainOfThoughtScopeImpl(
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else if (hasContent) {
+                } else if (hasContent && onExpandedChange != null) {
                     Icon(
                         imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
                         contentDescription = null,
@@ -774,7 +788,7 @@ private class ChainOfThoughtScopeImpl(
                         }
                         .padding(
                             start = 32.dp,
-                            top = if (onClick != null) 0.dp else 4.dp,
+                            top = 4.dp,
                             end = if (onClick != null) 4.dp else 0.dp,
                             bottom = 8.dp,
                         )

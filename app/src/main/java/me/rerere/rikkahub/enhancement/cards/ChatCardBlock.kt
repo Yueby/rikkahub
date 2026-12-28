@@ -71,6 +71,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -592,6 +593,7 @@ internal fun CardPreview(
     }
     val pool = runtime.pool
     val hostActions = LocalCardHostActions.current
+    val focusManager = LocalFocusManager.current
     val latestHostActions by rememberUpdatedState(hostActions)
     val latestTitle by rememberUpdatedState(title ?: stringResource(R.string.ex_card_title))
     val latestExpand by rememberUpdatedState(onRequestExpand)
@@ -934,6 +936,7 @@ internal fun CardPreview(
                                         html,
                                         theme,
                                         config.allowExternalResources,
+                                        focusManager,
                                         bridge,
                                         webKey.communityCompat,
                                     )
@@ -956,7 +959,11 @@ internal fun CardPreview(
                                 slot.retained = entry
                                 val card = entry.card
                                 if (card.view.parent !== container) {
-                                    (card.view.parent as? ViewGroup)?.removeView(card.view)
+                                    card.removeFromParent()
+                                    // A reused container may still hold a different focused WebView.
+                                    if (container.isAttachedToWindow && container.focusedChild != null) {
+                                        focusManager.clearFocus(force = true)
+                                    }
                                     container.removeAllViews()
                                     container.addView(card.view, FrameLayout.LayoutParams(-1, -1))
                                 }

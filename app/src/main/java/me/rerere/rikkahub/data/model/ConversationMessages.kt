@@ -93,29 +93,52 @@ internal fun Conversation.withNodeFavorite(nodeId: Uuid, favorite: Boolean): Con
     }
 )
 
-/**
- * 记录用户对工具调用的审批结果。
- * 当前分支里没有这个还在等待审批的工具调用时返回 null，用来忽略重复点击和对已完成或非当前分支工具的过期审批。
- */
-internal fun Conversation.withToolApproval(toolCallId: String, approvalState: ToolApprovalState): Conversation? {
-    if (currentMessages.none { message ->
-            message.getTools().any { it.toolCallId == toolCallId && it.isPending }
-        }) {
-        return null
+/** 面板显示的待批请求，绑定到选中的消息和当时的工具实例。 */
+class PendingToolApproval(val messageId: Uuid, val tool: UIMessagePart.Tool)
+
+internal val Conversation.pendingToolApprovals: List<PendingToolApproval>
+    get() = currentMessages.flatMap { message ->
+        message.getTools().filter { it.isPending }.map { PendingToolApproval(message.id, it) }
     }
-    return copy(
-        messageNodes = messageNodes.map { node ->
-            node.copy(messages = node.messages.map { message ->
-                message.copy(parts = message.parts.map { part ->
-                    if (part is UIMessagePart.Tool && part.toolCallId == toolCallId) {
-                        part.copy(approvalState = approvalState)
-                    } else {
-                        part
-                    }
-                })
-            })
+
+internal fun Conversation.findPendingToolApproval(
+    toolCallId: String,
+    expected: PendingToolApproval? = null,
+): PendingToolApproval? = pendingToolLocation(toolCallId, expected)?.approval
+
+private data class PendingToolLocation(val nodeIndex: Int, val partIndex: Int, val approval: PendingToolApproval)
+
+private fun Conversation.pendingToolLocation(toolCallId: String, expected: PendingToolApproval?): PendingToolLocation? {
+    var match: PendingToolLocation? = null
+    for ((nodeIndex, node) in messageNodes.withIndex()) {
+        val message = node.currentMessage
+        if (expected != null && message.id != expected.messageId) continue
+        for ((partIndex, part) in message.parts.withIndex()) {
+            if (part !is UIMessagePart.Tool || part.toolCallId != toolCallId || !part.isPending) continue
+            if (match != null) return null
+            match = PendingToolLocation(nodeIndex, partIndex, PendingToolApproval(message.id, part))
         }
-    )
+    }
+    // 同一消息里也可能重用调用 ID。比较实例能保留对名称、参数和审批版本的绑定，并拒绝内容相同的新调用。
+    return match?.takeIf { expected == null || it.approval.tool === expected.tool }
+}
+
+/** 只更新当前选中的待批调用。没有唯一匹配、请求已过期或已处理时返回 null。 */
+internal fun Conversation.withToolApproval(
+    toolCallId: String,
+    approvalState: ToolApprovalState,
+    expected: PendingToolApproval? = null,
+): Conversation? {
+    val match = pendingToolLocation(toolCallId, expected) ?: return null
+    val node = messageNodes[match.nodeIndex]
+    val message = node.currentMessage
+    val parts = message.parts.toMutableList().apply {
+        this[match.partIndex] = match.approval.tool.copy(approvalState = approvalState)
+    }
+    val messages = node.messages.toMutableList().apply { this[node.selectIndex] = message.copy(parts = parts) }
+    return copy(messageNodes = messageNodes.toMutableList().apply {
+        this[match.nodeIndex] = node.copy(messages = messages)
+    })
 }
 
 /**

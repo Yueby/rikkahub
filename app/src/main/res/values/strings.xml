@@ -2759,4 +2759,7 @@
   <string name="workspace_sandbox_public_access_desc">Lets the AI give you links to web pages running in the sandbox. Anyone with the link can open it. The link stops working when the sandbox is paused</string>
   <string name="workspace_sandbox_locked">Reset the sandbox on the details page to change the service, template, pause behavior or public access</string>
   <string name="workspace_rootfs_architecture_mismatch">This Linux image is for %1$s. Select a %2$s image for this device.</string>
+  <string name="ex_agent_path_secondary_keywords">Secondary keywords</string>
+  <string name="ex_agent_path_selective_logic">Keyword matching logic</string>
+  <string name="tool_status_argument_progress">Generating arguments</string>
 </resources>

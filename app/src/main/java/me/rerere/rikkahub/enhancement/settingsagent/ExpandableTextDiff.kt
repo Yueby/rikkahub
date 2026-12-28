@@ -82,6 +82,7 @@ internal sealed interface TextDiffBlock {
         val id: Int,
         val removed: List<String>,
         val added: List<String>,
+        val isApproximate: Boolean = false,
     ) : TextDiffBlock
 }
 
@@ -90,6 +91,8 @@ internal data class TextDiffDocument(
     val additions: Int,
     val deletions: Int,
 ) {
+    val hasApproximateChanges = blocks.any { it is TextDiffBlock.Change && it.isApproximate }
+
     fun toDisplayRows(
         expandedContextIds: Set<Int>,
         contextLines: Int = DEFAULT_DIFF_CONTEXT_LINES,
@@ -340,6 +343,7 @@ internal fun buildExpandableTextDiff(before: String?, after: String?): TextDiffD
             id = nextId++,
             removed = oldMid.toList(),
             added = newMid.toList(),
+            isApproximate = oldMid.isNotEmpty() && newMid.isNotEmpty(),
         )
     } else {
         val patch = DiffUtils.diff(oldMid, newMid)
@@ -881,7 +885,7 @@ private fun PatchDiffOperationCard(
                 if (state.badgeOp != null) {
                     PatchOpBadge(op = state.badgeOp, shape = CircleShape)
                 }
-                if (readyDoc != null) {
+                if (readyDoc != null && !readyDoc.hasApproximateChanges) {
                     DiffStatsRow(
                         additions = readyDoc.additions,
                         deletions = readyDoc.deletions,

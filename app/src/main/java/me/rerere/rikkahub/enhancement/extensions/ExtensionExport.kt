@@ -29,6 +29,7 @@ internal fun exportExtensionBytes(extension: InstalledExtension, format: Extensi
     val source = extension.scriptSource
     val bytes = when (format) {
         ExtensionExportFormat.JS -> {
+            require(!extension.requiresZip) { "多文件、目录或依赖需要使用 ZIP 导出" }
             // These separators are valid in JSON strings but terminate JavaScript line comments.
             val header = manifest.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
             val script = "// @rikka-ext $header\n$source".encodeToByteArray(throwOnInvalidSequence = true)
@@ -39,18 +40,42 @@ internal fun exportExtensionBytes(extension: InstalledExtension, format: Extensi
         ExtensionExportFormat.ZIP -> {
             val output = ByteArrayOutputStream()
             ZipOutputStream(output).use { zip ->
-                zip.putNextEntry(ZipEntry("manifest.json"))
-                zip.write(manifest.encodeToByteArray(throwOnInvalidSequence = true))
-                zip.closeEntry()
-                zip.putNextEntry(ZipEntry(extension.manifest.entry))
-                zip.write(source.encodeToByteArray(throwOnInvalidSequence = true))
-                zip.closeEntry()
+                for ((name, text) in extension.archiveEntries()) {
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(text.encodeToByteArray(throwOnInvalidSequence = true))
+                    zip.closeEntry()
+                }
             }
             output.toByteArray()
         }
     }
     validateExtensionExport(extension, fileName, bytes)
     return bytes
+}
+
+internal const val LOCK_FILE = ".rikka/locks.json"
+internal const val LIBRARY_PREFIX = ".rikka/libs/"
+
+internal fun InstalledExtension.archiveEntries(): Map<String, String> = buildMap {
+    fun addTree(
+        prefix: String,
+        manifest: ExtensionManifest,
+        source: String,
+        files: Map<String, String>,
+        directories: Set<String>,
+    ) {
+        put(prefix + "manifest.json", Json.encodeToString(manifest))
+        put(prefix + manifest.entry, source)
+        for ((path, text) in files) put(prefix + path, text)
+        for (dir in directories) put("$prefix$dir/", "")
+    }
+    addTree("", manifest, scriptSource, files, directories)
+    if (lockedLibraries.isNotEmpty()) {
+        put(LOCK_FILE, Json.encodeToString(lockedLibraries.mapValues { it.value.digest }))
+        for ((id, lock) in lockedLibraries) {
+            addTree("$LIBRARY_PREFIX$id/", lock.manifest, lock.source, lock.files, lock.directories)
+        }
+    }
 }
 
 internal suspend fun shareExtensionIntent(

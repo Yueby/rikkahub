@@ -47,10 +47,15 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.File01
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Internet
-import me.rerere.hugeicons.stroke.Search01
+import me.rerere.hugeicons.stroke.Package
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.ui.components.message.tools.ToolQueryLine
+import me.rerere.rikkahub.ui.components.message.tools.ToolTargetLabel
+import me.rerere.rikkahub.ui.components.message.tools.ToolTargetLine
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -240,7 +245,7 @@ internal fun SettingsGetReadBody(context: ToolUIContext) {
 
     if (!context.tool.isExecuted || result == null || result.isEmpty()) {
         ReadPendingRequestNotice(
-            target = path?.let { resolveReadTargetChip(it, result, rawQuery) },
+            target = path?.let { resolveReadTargetLabel(it, result, rawQuery) },
             query = safeQuery,
         )
         return
@@ -248,61 +253,57 @@ internal fun SettingsGetReadBody(context: ToolUIContext) {
 
     val settings = LocalSettings.current
     val resources = LocalResources.current
-    val targetChip = path?.let { resolveReadTargetChip(it, result, rawQuery) }
+    val targetLabel = path?.let { resolveReadTargetLabel(it, result, rawQuery) }
     val truncated = result.readBool("truncated") == true
     val hasMore = result.readBool("hasMore") == true
     val nestedPreviewed = result.readBool("nestedStringsPreviewed") == true
     val total = result.readInt("total")?.takeIf { it >= 0 }
     val offset = result.readInt("offset")?.takeIf { it >= 0 } ?: 0
     val length = result.readInt("length")?.takeIf { it >= 0 }
-    val revision = result.readString("revision")?.takeIf { it.isNotBlank() }
     val matches = countTextPageMatches(result)
     val value = result["value"]
     val isSensitiveLeaf = path != null && isSensitiveSettingsLeaf(path, value)
+    val metaText = listOfNotNull(
+        when {
+            matches != null -> stringResource(R.string.ex_agent_match_count, matches)
+            total != null -> stringResource(R.string.ex_agent_total_settings, total)
+            length != null -> stringResource(R.string.ex_agent_character_count, length)
+            else -> null
+        },
+        if (hasMore && rawQuery == null && result["hits"] !is JsonArray) "还有更多未加载" else null,
+        if (nestedPreviewed) "长文本已节选" else null,
+    ).joinToString(" · ")
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (safeQuery != null) {
-                StatusPill(
-                    text = safeQuery,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    icon = HugeIcons.Search01,
-                )
-            }
-            if (matches != null) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_match_count, matches),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            } else if (total != null) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_total_settings, total),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            } else if (length != null) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_character_count, length),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-            if (revision != null) {
-                MonospaceChip(text = "rev ${shortEditRevision(revision)}")
-            }
-            if (truncated) {
-                WarningPill(text = "结果已截断")
-            }
-            if (hasMore && rawQuery == null && result["hits"] !is JsonArray) {
-                MutedPill(text = "还有更多未加载")
-            }
-            if (nestedPreviewed) {
-                MutedPill(text = "长文本已节选")
+        if (targetLabel != null || safeQuery != null || metaText.isNotEmpty() || truncated) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (targetLabel != null) {
+                    ToolTargetLine(
+                        target = targetLabel,
+                        maxLines = Int.MAX_VALUE,
+                    )
+                }
+                if (safeQuery != null) {
+                    ToolQueryLine(query = safeQuery, maxLines = Int.MAX_VALUE)
+                }
+                if (metaText.isNotEmpty() || truncated) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (metaText.isNotEmpty()) {
+                            Text(
+                                text = metaText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (truncated) {
+                            WarningPill(text = "结果已截断")
+                        }
+                    }
+                }
             }
         }
 
@@ -391,7 +392,7 @@ internal fun SettingsGetReadBody(context: ToolUIContext) {
                     formatSettingsReadScalarValue(path, safeVal, settings, resources)
                 }
                 ReadValueCard(
-                    label = targetChip ?: "当前值",
+                    label = "当前值",
                     value = formatted,
                 )
             }
@@ -407,19 +408,29 @@ internal fun SettingsGetReadBody(context: ToolUIContext) {
 }
 
 @Composable
-private fun resolveReadTargetChip(path: String, result: JsonObject?, query: String?): String? {
+private fun resolveReadTargetLabel(path: String, result: JsonObject?, query: String?): ToolTargetLabel? {
     val settings = LocalSettings.current
     val resources = LocalResources.current
     val target = remember(path, result, query, settings) {
         resolveSettingsReadTarget(path, result, query, settings)
     }
-    val fromTarget = target?.let {
-        listOfNotNull(
-            it.name ?: it.position,
-            it.label?.let { resId -> resources.getString(resId) },
-        ).joinToString(" · ").ifBlank { null }
+    if (target != null) {
+        val primary = target.name ?: target.position
+        val field = target.label?.let { resId -> resources.getString(resId) }
+        when {
+            primary != null -> return ToolTargetLabel(primary = primary, secondary = field)
+            field != null -> return ToolTargetLabel(primary = field)
+        }
     }
-    return fromTarget ?: settingsSchemaTitle(path) { resources.getString(it) }
+    val schema = settingsSchemaTitle(path) { resources.getString(it) } ?: return null
+    return if (" · " in schema) {
+        ToolTargetLabel(
+            primary = schema.substringBeforeLast(" · "),
+            secondary = schema.substringAfterLast(" · "),
+        )
+    } else {
+        ToolTargetLabel(primary = schema)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -480,17 +491,17 @@ private fun LorebookObjectReadCards(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (enabled != null) {
                         EnabledStatusPill(enabled = enabled)
                     }
-                    StatusPill(
+                    Text(
                         text = "共 ${formatReadInt(entries.size)} 个条目",
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (description != null) {
@@ -547,10 +558,15 @@ private fun LorebookObjectReadCards(
                                     EnabledStatusPill(enabled = entryEnabled)
                                 }
                             }
-                            if (constant || position != null || (priority != null && priority != 0)) {
+                            val entryMeta = listOfNotNull(
+                                if (priority != null && priority != 0) "${stringResource(R.string.prompt_page_priority_label)} $priority" else null,
+                                position,
+                            ).joinToString(" · ")
+                            if (constant || entryMeta.isNotEmpty()) {
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (constant) {
                                         StatusPill(
@@ -559,11 +575,12 @@ private fun LorebookObjectReadCards(
                                             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                                         )
                                     }
-                                    if (priority != null && priority != 0) {
-                                        MutedPill(text = "${stringResource(R.string.prompt_page_priority_label)} $priority")
-                                    }
-                                    if (position != null) {
-                                        MutedPill(text = position)
+                                    if (entryMeta.isNotEmpty()) {
+                                        Text(
+                                            text = entryMeta,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
                             }
@@ -633,31 +650,37 @@ private fun PromptObjectReadCards(obj: JsonObject) {
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (enabled != null) {
-                            EnabledStatusPill(enabled = enabled)
-                        }
-                        if (constant) {
-                            StatusPill(
-                                text = stringResource(R.string.prompt_page_constant_active),
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                        }
-                        if (priority != null) {
-                            MutedPill(text = "${stringResource(R.string.prompt_page_priority_label)} $priority")
-                        }
-                        if (position != null) {
-                            MutedPill(text = position)
-                        }
-                        if (role != null) {
-                            MutedPill(text = "${stringResource(R.string.prompt_page_injection_role)} · $role")
-                        }
+                    val promptMeta = listOfNotNull(
+                        priority?.let { "${stringResource(R.string.prompt_page_priority_label)} $it" },
+                        position,
+                        role?.let { "${stringResource(R.string.prompt_page_injection_role)} · $it" },
                         if (depth != null && (depth > 0 || obj.readString("position")?.equals("at_depth", true) == true)) {
-                            MutedPill(text = "${stringResource(R.string.prompt_page_inject_depth)} $depth")
+                            "${stringResource(R.string.prompt_page_inject_depth)} $depth"
+                        } else null,
+                    ).joinToString(" · ")
+                    if (enabled != null || constant || promptMeta.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (enabled != null) {
+                                EnabledStatusPill(enabled = enabled)
+                            }
+                            if (constant) {
+                                StatusPill(
+                                    text = stringResource(R.string.prompt_page_constant_active),
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                            if (promptMeta.isNotEmpty()) {
+                                Text(
+                                    text = promptMeta,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     if (keywords.isNotEmpty()) {
@@ -1084,7 +1107,6 @@ private data class OverviewGroupCard(
     val remaining: Int,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsOverviewReadBody(context: ToolUIContext) {
     val error = context.content.editErrorText()
@@ -1176,27 +1198,20 @@ internal fun SettingsOverviewReadBody(context: ToolUIContext) {
         }
     }
 
+    val overviewMeta = listOfNotNull(
+        sections?.size?.let { stringResource(R.string.ex_agent_section_count, it) },
+        extensionCount?.let { stringResource(R.string.ex_agent_extension_count, it) },
+        skillCount?.let { stringResource(R.string.ex_agent_skill_count, it) },
+        snapshots?.size?.let { stringResource(R.string.ex_agent_overview_snapshot_count, it) },
+    ).joinToString(" · ")
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            sections?.size?.let {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_section_count, it),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-            extensionCount?.let {
-                MutedPill(text = stringResource(R.string.ex_agent_extension_count, it))
-            }
-            skillCount?.let {
-                MutedPill(text = stringResource(R.string.ex_agent_skill_count, it))
-            }
-            snapshots?.size?.let {
-                MutedPill(text = stringResource(R.string.ex_agent_overview_snapshot_count, it))
-            }
+        if (overviewMeta.isNotEmpty()) {
+            Text(
+                text = overviewMeta,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         if (groups.isEmpty()) {
@@ -1282,31 +1297,29 @@ internal fun SettingsSchemaReadBody(context: ToolUIContext) {
     val itemsSchema = obj["items"] as? JsonObject
     val anyOf = obj["anyOf"] as? JsonArray
 
+    val kindLabel = formatSchemaKindLabel(kind ?: if (anyOf != null) "ANY_OF" else null)
+    val schemaMeta = listOfNotNull(
+        kindLabel,
+        properties?.size?.let { "$it 个字段" },
+        values?.size?.let { "$it 个可选值" },
+        variants?.size?.let { "$it 个变体" },
+        anyOf?.size?.let { "$it 种类型" },
+        if (nullable) "可为空" else null,
+    ).joinToString(" · ")
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            StatusPill(
-                text = targetLabel,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ToolTargetLine(
+                target = ToolTargetLabel(primary = targetLabel),
+                maxLines = Int.MAX_VALUE,
             )
-            val kindLabel = formatSchemaKindLabel(kind ?: if (anyOf != null) "ANY_OF" else null)
-            if (kindLabel != null) {
-                StatusPill(
-                    text = kindLabel,
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            if (schemaMeta.isNotEmpty()) {
+                Text(
+                    text = schemaMeta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (nullable) {
-                MutedPill(text = "可为空")
-            }
-            properties?.size?.let { MutedPill(text = "$it 个字段") }
-            values?.size?.let { MutedPill(text = "$it 个可选值") }
-            variants?.size?.let { MutedPill(text = "$it 个变体") }
-            anyOf?.size?.let { MutedPill(text = "$it 种类型") }
         }
 
         when {
@@ -1395,12 +1408,14 @@ private fun formatSchemaKindLabel(kind: String?): String? = when (kind?.uppercas
 
 // ---------- extension_get ----------
 
+private const val MAX_INLINE_FILE_TREE_ITEMS = 8
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ExtensionGetReadBody(context: ToolUIContext) {
-    val error = context.content.editErrorText()
+    val error = friendlyExtensionErrorText(context.content)
     if (error != null) {
-        ToolErrorBanner(redactFreeTextSecrets(error))
+        ToolErrorBanner(error)
         return
     }
     val obj = context.content?.jsonObjectOrNull
@@ -1418,18 +1433,35 @@ internal fun ExtensionGetReadBody(context: ToolUIContext) {
         return
     }
 
+    val targetLabel = remember(context.arguments, context.content) { compactExtensionTarget(context) }
     val manifest = obj["manifest"] as? JsonObject
     val version = manifest?.readString("version")?.let(::redactFreeTextSecrets)?.takeIf { it.isNotBlank() }
     val description = manifest?.readString("description")?.let(::redactFreeTextSecrets)?.trim()?.takeIf { it.isNotEmpty() }
+    val kind = obj.readString("kind") ?: manifest?.readString("kind")
+    val isLibrary = kind.equals("library", ignoreCase = true)
+    val moduleMode = obj.readString("moduleMode") ?: manifest?.readString("moduleMode")
+    val relativePath = (obj.readString("relativePath") ?: context.arguments.editStrField("relativePath"))
+        ?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
+    val entry = (obj.readString("entry") ?: manifest?.readString("entry"))
+        ?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactFreeTextSecrets)
+    val fileCount = obj.readInt("fileCount")?.takeIf { it >= 0 }
+    val directoryCount = obj.readInt("directoryCount")?.takeIf { it >= 0 }
+    val fileTree = obj["fileTree"] as? JsonArray
+    val nextTreeOffset = obj.readInt("nextTreeOffset")
+    val lockedLibraryCount = obj.readInt("lockedLibraryCount")?.takeIf { it >= 0 }
+    val lockedLibraries = obj["lockedLibraries"] as? JsonArray
+    val nextLibraryOffset = obj.readInt("nextLibraryOffset")
+    val searchResults = obj["searchResults"] as? JsonArray
+    val nextSearchOffset = obj.readInt("nextSearchOffset")
     val enabled = obj.readBool("enabled")
-    val revision = obj.readString("revision")?.takeIf { it.isNotBlank() }
     val redacted = obj.readBool("redacted") == true
     val source = obj["source"] as? JsonObject
     val sourceLength = source?.readInt("length")?.takeIf { it >= 0 }
     val sourceOffset = source?.readInt("offset")?.takeIf { it >= 0 } ?: 0
     val sourceHasMore = source?.readBool("hasMore") == true
     val nextHitsOffset = source?.readInt("nextHitsOffset")
-    val matches = countTextPageMatches(source)
+    val projectSearchMatches = countExtensionProjectSearchMatches(obj)
+    val matches = projectSearchMatches ?: countTextPageMatches(source)
     val capabilities = (manifest?.get("capabilities") as? JsonArray)
         .orEmpty()
         .mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull?.takeIf(String::isNotBlank) }
@@ -1439,40 +1471,101 @@ internal fun ExtensionGetReadBody(context: ToolUIContext) {
         .orEmpty()
         .mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull?.let(::redactFreeTextSecrets)?.takeIf(String::isNotBlank) }
     val kvKeysCount = (obj["kvKeys"] as? JsonArray)?.size
+    val sourceMeta = listOfNotNull(
+        when {
+            matches != null -> stringResource(R.string.ex_agent_match_count, matches)
+            sourceLength != null -> stringResource(R.string.ex_agent_character_count, sourceLength)
+            else -> null
+        },
+        fileCount?.takeIf { it > 1 || (directoryCount ?: 0) > 0 }?.let { count ->
+            val dirText = directoryCount?.takeIf { it > 0 }?.let { " / $it 个目录" }.orEmpty()
+            "$count 个文件$dirText"
+        },
+        lockedLibraryCount?.takeIf { it > 0 }?.let { "锁定 $it 个公共库" },
+    ).joinToString(" · ").ifBlank { null }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        if (targetLabel != null || version != null || enabled != null || safeQuery != null ||
+            sourceMeta != null || redacted || relativePath != null || isLibrary || moduleMode != null
         ) {
-            if (enabled != null) {
-                EnabledStatusPill(enabled = enabled)
-            }
-            version?.let { MutedPill(text = "v$it") }
-            if (safeQuery != null) {
-                StatusPill(
-                    text = safeQuery,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    icon = HugeIcons.Search01,
-                )
-            }
-            if (matches != null) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_match_count, matches),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            } else if (sourceLength != null) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_character_count, sourceLength),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-            revision?.let { MonospaceChip(text = "rev ${shortEditRevision(it)}") }
-            if (redacted) {
-                WarningPill(text = "源码含已脱敏内容")
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (targetLabel != null || version != null || enabled != null || isLibrary) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (targetLabel != null) {
+                            ToolTargetLine(
+                                target = ToolTargetLabel(
+                                    primary = targetLabel,
+                                    secondary = version?.let { "v$it" },
+                                ),
+                                maxLines = Int.MAX_VALUE,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else if (version != null) {
+                            Text(
+                                text = "v$version",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (isLibrary) {
+                            StatusPill(
+                                text = "公共库",
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        } else if (enabled != null) {
+                            EnabledStatusPill(enabled = enabled)
+                        }
+                    }
+                }
+                if (moduleMode != null || relativePath != null || entry != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        moduleMode?.let { mode ->
+                            StatusPill(
+                                text = if (mode.equals("esm", true)) "ESM" else "Classic",
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                        relativePath?.let { path ->
+                            val label = if (entry != null && path == entry) "入口：$path" else "文件：$path"
+                            MonospaceChip(text = label)
+                        }
+                        if (entry != null && entry != relativePath) {
+                            MonospaceChip(text = "入口：$entry")
+                        }
+                    }
+                }
+                if (safeQuery != null) {
+                    ToolQueryLine(query = safeQuery, maxLines = Int.MAX_VALUE)
+                }
+                if (sourceMeta != null || redacted) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (sourceMeta != null) {
+                            Text(
+                                text = sourceMeta,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (redacted) {
+                            WarningPill(text = "源码含已脱敏内容")
+                        }
+                    }
+                }
             }
         }
 
@@ -1507,6 +1600,7 @@ internal fun ExtensionGetReadBody(context: ToolUIContext) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (kvEnabled) {
                                 StatusPill(
@@ -1516,7 +1610,11 @@ internal fun ExtensionGetReadBody(context: ToolUIContext) {
                                 )
                             }
                             if (kvKeysCount != null && kvKeysCount > 0) {
-                                MutedPill(text = "KV 键 $kvKeysCount 项")
+                                Text(
+                                    text = "KV 键 $kvKeysCount 项",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
@@ -1549,19 +1647,48 @@ internal fun ExtensionGetReadBody(context: ToolUIContext) {
             }
         }
 
+        if (!searchResults.isNullOrEmpty()) {
+            ExtensionProjectSearchResultsSection(
+                searchResults = searchResults,
+                rawQuery = rawQuery,
+                nextSearchOffset = nextSearchOffset,
+            )
+        }
+
+        if (!fileTree.isNullOrEmpty() && (fileTree.size > 1 || (directoryCount ?: 0) > 0 || (entry != null && entry != "main.js"))) {
+            ExtensionProjectFileTreeSection(
+                fileTree = fileTree,
+                fileCount = fileCount,
+                directoryCount = directoryCount,
+                entry = entry,
+                currentPath = relativePath,
+                nextTreeOffset = nextTreeOffset,
+            )
+        }
+
+        if (!lockedLibraries.isNullOrEmpty()) {
+            ExtensionProjectLockedLibrariesSection(
+                lockedLibraries = lockedLibraries,
+                totalCount = lockedLibraryCount ?: lockedLibraries.size,
+                nextLibraryOffset = nextLibraryOffset,
+            )
+        }
+
         if (source != null) {
             if (source["hits"] is JsonArray) {
-                val hits = remember(source, rawQuery) {
-                    parseReadTextHits(source, rawQuery, ignoreCase = false)
+                if (searchResults.isNullOrEmpty()) {
+                    val hits = remember(source, rawQuery) {
+                        parseReadTextHits(source, rawQuery, ignoreCase = false)
+                    }
+                    ReadTextHitsSection(
+                        hits = hits,
+                        safeQuery = safeQuery ?: "",
+                        totalLength = sourceLength,
+                        hasMore = nextHitsOffset != null,
+                        hasRedacted = redacted,
+                        monospace = true,
+                    )
                 }
-                ReadTextHitsSection(
-                    hits = hits,
-                    safeQuery = safeQuery ?: "",
-                    totalLength = sourceLength,
-                    hasMore = nextHitsOffset != null,
-                    hasRedacted = redacted,
-                    monospace = true,
-                )
             } else {
                 val text = remember(source) { redactFreeTextSecrets(source.readString("text").orEmpty()) }
                 ReadPagedTextSection(
@@ -1578,7 +1705,302 @@ internal fun ExtensionGetReadBody(context: ToolUIContext) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExtensionProjectSearchResultsSection(
+    searchResults: JsonArray,
+    rawQuery: String?,
+    nextSearchOffset: Int?,
+) {
+    val visible = remember(searchResults) { searchResults.take(MAX_PREVIEW_LIST_ITEMS) }
+    val overflow = (searchResults.size - visible.size).coerceAtLeast(0)
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "项目搜索命中（${searchResults.size} 个文件）" +
+                if (nextSearchOffset != null) " · 还有更多文件未加载" else "",
+            style = MaterialTheme.typography.titleSmallEmphasized.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            visible.fastForEachIndexed { index, el ->
+                val item = el.jsonObjectOrNull ?: return@fastForEachIndexed
+                val path = item.readString("relativePath")?.let(::redactFreeTextSecrets) ?: return@fastForEachIndexed
+                val hits = remember(item, rawQuery) {
+                    parseReadTextHits(item, rawQuery, ignoreCase = false)
+                }
+                val matchCount = countTextPageMatches(item) ?: hits.size
+                val fileHasMore = item.readInt("nextHitsOffset") != null
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = cardGroupItemShape(index, visible.size),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.File01,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = path,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = Int.MAX_VALUE,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = stringResource(R.string.ex_agent_match_count, matchCount),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        hits.take(4).forEach { hit ->
+                            HighlightedReadBox(
+                                hit = hit,
+                                monospace = true,
+                                showOffset = hits.size > 1 || hit.windowOffset > 0,
+                            )
+                        }
+                        if (fileHasMore) {
+                            Text(
+                                text = "该文件还有更多匹配未加载",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (overflow > 0) {
+            Text(
+                text = "另有 ${formatReadInt(overflow)} 个命中文件未展开，可查看下方原始调用详情",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExtensionProjectFileTreeSection(
+    fileTree: JsonArray,
+    fileCount: Int?,
+    directoryCount: Int?,
+    entry: String?,
+    currentPath: String?,
+    nextTreeOffset: Int?,
+) {
+    var expanded by remember(fileTree) { mutableStateOf(fileTree.size <= MAX_INLINE_FILE_TREE_ITEMS) }
+    val visible = if (expanded) fileTree else fileTree.take(MAX_INLINE_FILE_TREE_ITEMS)
+    val overflow = (fileTree.size - MAX_INLINE_FILE_TREE_ITEMS).coerceAtLeast(0)
+    val headerMeta = listOfNotNull(
+        fileCount?.let { "$it 个文件" },
+        directoryCount?.takeIf { it > 0 }?.let { "$it 个目录" },
+    ).joinToString(" · ")
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "项目文件树",
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (headerMeta.isNotEmpty()) {
+                    Text(
+                        text = headerMeta,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            visible.forEach { el ->
+                val item = el.jsonObjectOrNull ?: return@forEach
+                val path = item.readString("relativePath")?.let(::redactFreeTextSecrets) ?: return@forEach
+                val isDir = item.readBool("isDirectory") == true
+                val isEntry = !isDir && entry != null && path == entry
+                val isCurrent = !isDir && currentPath != null && path == currentPath && !isEntry
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isDir) HugeIcons.Folder01 else HugeIcons.File01,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = if (isEntry) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = if (isDir) "$path/" else path,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (isEntry || isCurrent) FontWeight.Medium else FontWeight.Normal,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = Int.MAX_VALUE,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (isEntry) {
+                        StatusPill(
+                            text = "入口",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    } else if (isCurrent) {
+                        StatusPill(
+                            text = "当前",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+
+            if (overflow > 0) {
+                Text(
+                    text = if (expanded) "收起文件树" else "展开其余 $overflow 项",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+
+            if (nextTreeOffset != null) {
+                Text(
+                    text = "还有更多文件树条目未加载（treeOffset $nextTreeOffset）",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtensionProjectLockedLibrariesSection(
+    lockedLibraries: JsonArray,
+    totalCount: Int,
+    nextLibraryOffset: Int?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "已锁定公共库（$totalCount）",
+            style = MaterialTheme.typography.titleSmallEmphasized.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            lockedLibraries.fastForEachIndexed { index, el ->
+                val lib = el.jsonObjectOrNull ?: return@fastForEachIndexed
+                val id = lib.readString("id")?.let(::redactFreeTextSecrets) ?: return@fastForEachIndexed
+                val version = lib.readString("version")?.let(::redactFreeTextSecrets)
+                val digest = lib.readString("digest")?.let(::redactFreeTextSecrets)
+                val libEntry = lib.readString("entry")?.let(::redactFreeTextSecrets)
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = cardGroupItemShape(index, lockedLibraries.size),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.Package,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.secondary,
+                            )
+                            Text(
+                                text = "@lib/$id",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            version?.let {
+                                Text(
+                                    text = "v$it",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        val meta = listOfNotNull(
+                            libEntry?.let { "入口 $it" },
+                            digest?.let { "摘要 ${formatShortDigest(it)}" },
+                        ).joinToString(" · ")
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = Int.MAX_VALUE,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (nextLibraryOffset != null) {
+            Text(
+                text = "还有更多已锁定公共库未加载（libraryOffset $nextLibraryOffset）",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ExtensionListReadSection(obj: JsonObject, items: JsonArray) {
     val total = obj.readInt("total") ?: items.size
@@ -1587,20 +2009,17 @@ private fun ExtensionListReadSection(obj: JsonObject, items: JsonArray) {
     val visible = remember(items) { items.take(MAX_PREVIEW_LIST_ITEMS) }
     val overflow = (items.size - visible.size).coerceAtLeast(0)
 
+    val listMeta = listOfNotNull(
+        stringResource(R.string.ex_agent_total_extensions, total),
+        if (hasMore) "还有更多未加载" else null,
+    ).joinToString(" · ")
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            StatusPill(
-                text = stringResource(R.string.ex_agent_total_extensions, total),
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            if (hasMore) {
-                MutedPill(text = "还有更多未加载")
-            }
-        }
+        Text(
+            text = listMeta,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         if (visible.isEmpty()) {
             ReadNoticeCard(headline = "未安装扩展脚本", detail = null)
@@ -1613,6 +2032,9 @@ private fun ExtensionListReadSection(obj: JsonObject, items: JsonArray) {
                         ?: "#${offset + index + 1}"
                     val id = item.readString("id")?.let(::redactFreeTextSecrets)
                     val version = item.readString("version")?.let(::redactFreeTextSecrets)?.takeIf { it.isNotBlank() }
+                    val itemKind = item.readString("kind")
+                    val itemIsLibrary = itemKind.equals("library", ignoreCase = true)
+                    val itemMode = item.readString("moduleMode")
                     val enabled = item.readBool("enabled")
 
                     Surface(
@@ -1640,13 +2062,24 @@ private fun ExtensionListReadSection(obj: JsonObject, items: JsonArray) {
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                if (enabled != null) {
+                                if (itemIsLibrary) {
+                                    StatusPill(
+                                        text = "公共库",
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                } else if (enabled != null) {
                                     EnabledStatusPill(enabled = enabled)
                                 }
                             }
-                            if (id != null || version != null) {
+                            val subMeta = listOfNotNull(
+                                id,
+                                version?.let { "v$it" },
+                                if (itemMode.equals("esm", true)) "ESM" else null,
+                            ).joinToString(" · ")
+                            if (subMeta.isNotEmpty()) {
                                 Text(
-                                    text = listOfNotNull(id, version?.let { "v$it" }).joinToString(" · "),
+                                    text = subMeta,
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -1695,10 +2128,10 @@ internal fun SkillGetReadBody(context: ToolUIContext) {
         return
     }
 
+    val targetLabel = remember(context.arguments, context.content) { compactSkillTarget(context) }
     val skillObj = obj["skill"] as? JsonObject
     val description = skillObj?.readString("description")?.let(::redactFreeTextSecrets)?.trim()?.takeIf { it.isNotEmpty() }
     val builtin = skillObj?.readBool("builtin")
-    val revision = obj.readString("revision")?.takeIf { it.isNotBlank() }
     val redacted = obj.readBool("redacted") == true
     val contentPage = obj["content"] as? JsonObject
     val contentLength = contentPage?.readInt("length")?.takeIf { it >= 0 }
@@ -1706,39 +2139,49 @@ internal fun SkillGetReadBody(context: ToolUIContext) {
     val contentHasMore = contentPage?.readBool("hasMore") == true
     val nextHitsOffset = contentPage?.readInt("nextHitsOffset")
     val matches = countTextPageMatches(contentPage)
+    val builtinLabel = builtin?.let { if (it) "内置技能" else "用户技能" }
+    val contentMeta = when {
+        matches != null -> stringResource(R.string.ex_agent_match_count, matches)
+        contentLength != null -> stringResource(R.string.ex_agent_character_count, contentLength)
+        else -> null
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (builtin != null) {
-                MutedPill(text = if (builtin) "内置技能" else "用户技能")
-            }
-            if (safeQuery != null) {
-                StatusPill(
-                    text = safeQuery,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    icon = HugeIcons.Search01,
-                )
-            }
-            if (matches != null) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_match_count, matches),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            } else if (contentLength != null) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_character_count, contentLength),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-            revision?.let { MonospaceChip(text = "rev ${shortEditRevision(it)}") }
-            if (redacted) {
-                WarningPill(text = "内容含已脱敏字段")
+        if (targetLabel != null || builtinLabel != null || safeQuery != null || contentMeta != null || redacted) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (targetLabel != null) {
+                    ToolTargetLine(
+                        target = ToolTargetLabel(primary = targetLabel, secondary = builtinLabel),
+                        maxLines = Int.MAX_VALUE,
+                    )
+                } else if (builtinLabel != null) {
+                    Text(
+                        text = builtinLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (safeQuery != null) {
+                    ToolQueryLine(query = safeQuery, maxLines = Int.MAX_VALUE)
+                }
+                if (contentMeta != null || redacted) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (contentMeta != null) {
+                            Text(
+                                text = contentMeta,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (redacted) {
+                            WarningPill(text = "内容含已脱敏字段")
+                        }
+                    }
+                }
             }
         }
 
@@ -1787,7 +2230,6 @@ internal fun SkillGetReadBody(context: ToolUIContext) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SkillListReadSection(obj: JsonObject, items: JsonArray) {
     val total = obj.readInt("total") ?: items.size
@@ -1796,20 +2238,17 @@ private fun SkillListReadSection(obj: JsonObject, items: JsonArray) {
     val visible = remember(items) { items.take(MAX_PREVIEW_LIST_ITEMS) }
     val overflow = (items.size - visible.size).coerceAtLeast(0)
 
+    val skillListMeta = listOfNotNull(
+        stringResource(R.string.ex_agent_total_skills, total),
+        if (hasMore) "还有更多未加载" else null,
+    ).joinToString(" · ")
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            StatusPill(
-                text = stringResource(R.string.ex_agent_total_skills, total),
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            if (hasMore) {
-                MutedPill(text = "还有更多未加载")
-            }
-        }
+        Text(
+            text = skillListMeta,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         if (visible.isEmpty()) {
             ReadNoticeCard(headline = "暂无可用技能", detail = null)
@@ -1848,7 +2287,11 @@ private fun SkillListReadSection(obj: JsonObject, items: JsonArray) {
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (builtin != null) {
-                                    MutedPill(text = if (builtin) "内置" else "用户")
+                                    Text(
+                                        text = if (builtin) "内置" else "用户",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                             if (description != null) {
@@ -1888,13 +2331,19 @@ internal fun LorebookSearchReadBody(context: ToolUIContext) {
         return
     }
     val args = context.arguments.jsonObjectOrNull
+    val settings = LocalSettings.current
+    val scopedBook = remember(args, settings.lorebooks) {
+        val selector = args?.readString("lorebook_id")?.trim()?.takeIf { it.isNotEmpty() } ?: return@remember null
+        val resolved = runCatching { settings.lorebooks.resolveAgentLorebook(selector) }.getOrNull()
+        cleanCompactTargetName(resolved?.name) ?: cleanCompactTargetName(selector)
+    }
     val rawQuery = args?.readString("query")?.trim()?.takeIf { it.isNotEmpty() }
     val safeQuery = rawQuery?.let(::redactFreeTextSecrets)?.takeIf { it.isNotBlank() }
     val includeContent = args?.readBool("include_content") == true
     val result = context.content?.jsonObjectOrNull
 
     if (!context.tool.isExecuted || result == null || result.isEmpty()) {
-        ReadPendingRequestNotice(target = null, query = safeQuery)
+        ReadPendingRequestNotice(target = scopedBook, query = safeQuery)
         return
     }
 
@@ -1907,32 +2356,38 @@ internal fun LorebookSearchReadBody(context: ToolUIContext) {
     val truncated = result.readBool("truncated") == true
     val unnamedEntry = stringResource(R.string.prompt_page_unnamed_entry)
 
+    val searchMeta = listOfNotNull(
+        if (hitCount > 0 || (includeContent && safeQuery != null)) {
+            stringResource(R.string.ex_agent_match_count, hitCount)
+        } else null,
+        stringResource(R.string.ex_agent_lorebook_search_result, books.size, entries.size),
+        if (hasMore || hasMoreBooks) "还有更多结果未加载" else null,
+    ).joinToString(" · ")
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (scopedBook != null) {
+                ToolTargetLine(
+                    target = ToolTargetLabel(primary = scopedBook),
+                    maxLines = Int.MAX_VALUE,
+                )
+            }
             if (safeQuery != null) {
-                StatusPill(
-                    text = safeQuery,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    icon = HugeIcons.Search01,
+                ToolQueryLine(query = safeQuery, maxLines = Int.MAX_VALUE)
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = searchMeta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            if (hitCount > 0 || (includeContent && safeQuery != null)) {
-                StatusPill(
-                    text = stringResource(R.string.ex_agent_match_count, hitCount),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-            MutedPill(text = stringResource(R.string.ex_agent_lorebook_search_result, books.size, entries.size))
-            if (truncated) {
-                WarningPill(text = "结果已截断")
-            }
-            if (hasMore || hasMoreBooks) {
-                MutedPill(text = "还有更多结果未加载")
+                if (truncated) {
+                    WarningPill(text = "结果已截断")
+                }
             }
         }
 
@@ -1987,10 +2442,15 @@ internal fun LorebookSearchReadBody(context: ToolUIContext) {
                                     }
                                 }
 
-                                if (constant || (priority != null && priority != 0) || contentChars != null || entryTruncated) {
+                                val entryMeta = listOfNotNull(
+                                    if (priority != null && priority != 0) "${stringResource(R.string.prompt_page_priority_label)} $priority" else null,
+                                    contentChars?.let { stringResource(R.string.ex_agent_character_count, it) },
+                                ).joinToString(" · ")
+                                if (constant || entryMeta.isNotEmpty() || entryTruncated) {
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        itemVerticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         if (constant) {
                                             StatusPill(
@@ -1999,11 +2459,12 @@ internal fun LorebookSearchReadBody(context: ToolUIContext) {
                                                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                                             )
                                         }
-                                        if (priority != null && priority != 0) {
-                                            MutedPill(text = "${stringResource(R.string.prompt_page_priority_label)} $priority")
-                                        }
-                                        if (contentChars != null) {
-                                            MutedPill(text = stringResource(R.string.ex_agent_character_count, contentChars))
+                                        if (entryMeta.isNotEmpty()) {
+                                            Text(
+                                                text = entryMeta,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                         }
                                         if (entryTruncated) {
                                             WarningPill(text = "该条目已截断")
@@ -2488,30 +2949,28 @@ private fun ReadNoticeCard(headline: String, detail: String?) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReadPendingRequestNotice(target: String?, query: String?) {
+private fun ReadPendingRequestNotice(target: ToolTargetLabel?, query: String?) {
     if (target == null && query == null) return
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (target != null) {
-            StatusPill(
-                text = target,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
+            ToolTargetLine(
+                target = target,
+                maxLines = Int.MAX_VALUE,
             )
         }
         if (query != null) {
-            StatusPill(
-                text = query,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                icon = HugeIcons.Search01,
-            )
+            ToolQueryLine(query = query, maxLines = Int.MAX_VALUE)
         }
     }
+}
+
+@Composable
+private fun ReadPendingRequestNotice(target: String?, query: String?) {
+    ReadPendingRequestNotice(
+        target = target?.let { ToolTargetLabel(primary = it) },
+        query = query,
+    )
 }
 
 @Composable
@@ -2521,15 +2980,6 @@ private fun EnabledStatusPill(enabled: Boolean) {
         text = if (enabled) "已启用" else "已停用",
         containerColor = if (enabled) colors.success.container else MaterialTheme.colorScheme.surfaceContainerHighest,
         contentColor = if (enabled) colors.success.foreground else MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
-private fun MutedPill(text: String) {
-    StatusPill(
-        text = text,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 

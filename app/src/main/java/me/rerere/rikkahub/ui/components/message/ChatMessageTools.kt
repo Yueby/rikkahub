@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -73,20 +75,24 @@ import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.findByMcpToolName
 import me.rerere.rikkahub.data.ai.mcp.toolDisplayName
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
-import me.rerere.rikkahub.enhancement.settingsagent.compactRedactedQuery
+import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextSecrets
+import me.rerere.rikkahub.enhancement.settingsagent.safeAgentLabel
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.isExecuting
 import me.rerere.rikkahub.data.model.isStreamingArguments
 import me.rerere.rikkahub.ui.components.ai.McpServerIcon
 import me.rerere.rikkahub.ui.components.message.tools.DefaultToolPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolCompactEditPreview
+import me.rerere.rikkahub.ui.components.message.tools.ToolContextScope
+import me.rerere.rikkahub.ui.components.message.tools.ToolQueryLine
+import me.rerere.rikkahub.ui.components.message.tools.ToolExpandToggleRow
+import me.rerere.rikkahub.ui.components.message.tools.ToolSegmentedItemSurface
+import me.rerere.rikkahub.ui.components.message.tools.ToolTargetLabel
+import me.rerere.rikkahub.ui.components.message.tools.ToolTargetLine
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
-import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
-import me.rerere.rikkahub.ui.components.message.tools.formatToolInputCharCount
 import me.rerere.rikkahub.ui.components.message.tools.getStringContent
 import me.rerere.rikkahub.ui.components.message.tools.shellSucceeded
-import me.rerere.rikkahub.ui.components.message.tools.toolRowTitle
 import me.rerere.rikkahub.ui.components.message.tools.truncateToolProgressLabel
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
@@ -98,7 +104,6 @@ import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.ui.components.ui.EditorPage
 import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.StepContentBlock
-import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.ui.stepIconTint
 import me.rerere.rikkahub.ui.components.ui.stepLabelColor
 import me.rerere.rikkahub.ui.components.ui.stepLabelMaxLines
@@ -124,10 +129,20 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(
     val loading = !tool.isFinished
     val failed = tool.status == ServerToolStatus.FAILED
     val completedCard = !loading && style == ChainOfThoughtStyle.CARD
-    val title = serverToolTitle(tool)
+    val title = serverToolActionTitle(tool)
+    val query = remember(tool.toolName, tool.input, tool.status) {
+        serverToolQuery(tool)
+    }
+    val unknownToolName = remember(tool.toolName) {
+        serverToolUnknownName(tool)
+    }
+    val hasContent = query != null || unknownToolName != null
     val canOpen = interactive && completedCard && (tool.input.hasServerToolData() || tool.output.hasServerToolData())
     var showDetails by remember(tool.toolCallId, canOpen) { mutableStateOf(false) }
-    ChainOfThoughtStep(
+    ControlledChainOfThoughtStep(
+        expanded = hasContent,
+        onExpandedChange = null,
+        contentVisible = hasContent,
         icon = {
             if (loading) {
                 DotLoading(size = 10.dp)
@@ -148,7 +163,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(
                 style = stepLabelTextStyle,
                 color = stepLabelColor(failed = failed),
                 modifier = Modifier.shimmer(isLoading = loading),
-                maxLines = if (completedCard) 1 else stepLabelMaxLines,
+                maxLines = stepLabelMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         },
@@ -158,11 +173,31 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(
             null
         },
         onClick = if (canOpen) ({ showDetails = true }) else null,
+        content = if (hasContent) {
+            {
+                if (query != null) {
+                    ToolQueryLine(query = query)
+                } else if (unknownToolName != null) {
+                    ToolTargetLine(
+                        target = ToolTargetLabel(primary = unknownToolName, monospacePrimary = true),
+                        maxLines = 2,
+                    )
+                }
+            }
+        } else {
+            null
+        },
     )
 
     if (showDetails) {
         EditorSheet(page = tool.toolCallId, onDismiss = { showDetails = false }) {
             EditorPage(title = title, onCancel = { showDetails = false }) {
+                if (unknownToolName != null) {
+                    ToolTargetLine(
+                        target = ToolTargetLabel(primary = unknownToolName, monospacePrimary = true),
+                        maxLines = Int.MAX_VALUE,
+                    )
+                }
                 ServerToolData(stringResource(R.string.chat_message_usage_input), tool.input)
                 ServerToolData(stringResource(R.string.chat_message_tool_call_result), tool.output)
             }
@@ -170,29 +205,32 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(
     }
 }
 
+private fun serverToolActionRes(toolName: String): Int? = when (toolName.lowercase()) {
+    "web_search", "google_search" -> R.string.tool_ui_search_web_default
+    "file_search" -> R.string.tool_ui_file_search
+    "url_context", "web_fetch" -> R.string.chat_message_tool_scrape_web
+    "code_execution", "code_interpreter", "bash_code_execution" -> R.string.tool_ui_code_execution
+    "image_generation" -> R.string.setting_page_built_in_tools_image_generation
+    else -> null
+}
+
 @Composable
-private fun serverToolTitle(tool: UIMessagePart.ServerTool): String {
-    val action = when (tool.toolName.lowercase()) {
-        "web_search", "google_search" -> R.string.tool_ui_search_web_default
-        "file_search" -> R.string.tool_ui_file_search
-        "url_context", "web_fetch" -> R.string.chat_message_tool_scrape_web
-        "code_execution", "code_interpreter", "bash_code_execution" -> R.string.tool_ui_code_execution
-        "image_generation" -> R.string.setting_page_built_in_tools_image_generation
-        else -> return if (tool.toolName.isBlank()) {
-            stringResource(R.string.chat_message_tool_call_title)
-        } else {
-            stringResource(R.string.chat_message_tool_call_generic, ToolUIRegistry.displayToolName(tool.toolName))
-        }
-    }
-    // 不从任意服务端工具的入参推断标题。搜索接口可能传单条 query 或 queries 数组。
-    val query = remember(action, tool.input, tool.status) {
-        if (tool.status != ServerToolStatus.COMPLETED ||
-            (action != R.string.tool_ui_search_web_default && action != R.string.tool_ui_file_search)
-        ) return@remember null
-        val queries = tool.input?.jsonObjectOrNull?.get("queries") as? JsonArray
-        compactRedactedQuery(tool.input.getStringContent("query") ?: (queries?.firstOrNull() as? JsonPrimitive)?.contentOrNull)
-    }
-    return toolRowTitle(stringResource(action), query)
+internal fun serverToolActionTitle(tool: UIMessagePart.ServerTool): String =
+    stringResource(serverToolActionRes(tool.toolName) ?: R.string.chat_message_tool_call_title)
+
+private fun serverToolQuery(tool: UIMessagePart.ServerTool): String? {
+    val action = serverToolActionRes(tool.toolName)
+    // 不从任意服务端工具的入参推断正文。搜索接口可能传单条 query 或 queries 数组。
+    if (tool.status != ServerToolStatus.COMPLETED ||
+        (action != R.string.tool_ui_search_web_default && action != R.string.tool_ui_file_search)
+    ) return null
+    val queries = tool.input?.jsonObjectOrNull?.get("queries") as? JsonArray
+    return safeAgentLabel(tool.input.getStringContent("query") ?: (queries?.firstOrNull() as? JsonPrimitive)?.contentOrNull)
+}
+
+private fun serverToolUnknownName(tool: UIMessagePart.ServerTool): String? {
+    if (serverToolActionRes(tool.toolName) != null || tool.toolName.isBlank()) return null
+    return ToolUIRegistry.displayToolName(tool.toolName)
 }
 
 private fun JsonElement?.hasServerToolData(): Boolean = when (this) {
@@ -270,19 +308,28 @@ internal fun resolveToolStepVisualState(
 }
 
 @Composable
+private fun streamingToolTitle(
+    tool: UIMessagePart.Tool,
+    assistant: Assistant?,
+    truncateLabel: Boolean,
+): String {
+    val title = rememberMcpServer(tool.toolName, assistant)?.toolDisplayName(tool.toolName)
+        ?: ToolUIRegistry.genericTitle(tool.toolName)
+    return if (truncateLabel) truncateToolProgressLabel(title) else title
+}
+
+@Composable
 internal fun streamingToolArgumentsLabel(
     tool: UIMessagePart.Tool,
     assistant: Assistant?,
     truncateLabel: Boolean,
 ): String {
-    val inputChars = tool.streamingInputChars ?: 0
-    val title = rememberMcpServer(tool.toolName, assistant)?.toolDisplayName(tool.toolName)
-        ?: return formatGeneratingToolArguments(tool.toolName, inputChars, truncateLabel)
-    return stringResource(
-        R.string.tool_status_generating_arguments,
-        if (truncateLabel) truncateToolProgressLabel(title) else title,
-        formatToolInputCharCount(inputChars),
-    )
+    val count = tool.streamingInputChars ?: 0
+    return listOfNotNull(
+        streamingToolTitle(tool, assistant, truncateLabel),
+        stringResource(R.string.tool_status_argument_progress),
+        if (count > 0) stringResource(R.string.ex_agent_character_count, count) else null,
+    ).joinToString(" · ")
 }
 
 @Composable
@@ -290,19 +337,37 @@ private fun ChainOfThoughtScope.StreamingToolArgumentsStep(
     tool: UIMessagePart.Tool,
     assistant: Assistant?,
 ) {
-    val label = streamingToolArgumentsLabel(tool, assistant, truncateLabel = style == ChainOfThoughtStyle.TEXT)
+    val label = streamingToolTitle(tool, assistant, truncateLabel = style == ChainOfThoughtStyle.TEXT)
+    val count = tool.streamingInputChars ?: 0
     ChainOfThoughtStep(
         icon = { DotLoading(size = 10.dp) },
         label = {
-            Text(
-                text = label,
-                style = stepLabelTextStyle.copy(fontFeatureSettings = "tnum"),
-                color = stepLabelColor(),
-                modifier = Modifier.shimmer(isLoading = true),
-                maxLines = stepLabelMaxLines,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column {
+                Text(
+                    text = label,
+                    style = stepLabelTextStyle,
+                    color = stepLabelColor(),
+                    maxLines = stepLabelMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.tool_status_argument_progress),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.shimmer(isLoading = true),
+                )
+            }
         },
+        extra = if (count > 0) {
+            {
+                Text(
+                    text = stringResource(R.string.ex_agent_character_count, count),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = stepLabelColor(),
+                    maxLines = 1,
+                )
+            }
+        } else null,
     )
 }
 
@@ -311,6 +376,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     tool: UIMessagePart.Tool,
     loading: Boolean = false,
     assistant: Assistant? = null,
+    inheritedContext: ToolContextScope? = null,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
 ) {
@@ -364,8 +430,6 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
     var showResult by remember { mutableStateOf(false) }
     var showDenyDialog by remember { mutableStateOf(false) }
-    // 文本样式的步骤内容默认收起
-    var expanded by remember { mutableStateOf(style == ChainOfThoughtStyle.CARD) }
     val isPending = tool.isPending
     val isDenied = tool.approvalState is ToolApprovalState.Denied
     val shellResult = if (tool.toolName == "workspace_shell") shellSucceeded(outputJson) else true
@@ -375,37 +439,13 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     val images = tool.output.filterIsInstance<UIMessagePart.Image>()
     val duration = rememberToolDuration(tool, isExecuting)
 
-    // 后台命令尚无退出状态，继续显示实时进度。已成功的卡片仅按需展示轻量编辑预览，全量差异在详情中计算。
-    val isCompactCompletedCardRow = style == ChainOfThoughtStyle.CARD && isCompleted && !hasToolError && shellResult == true
-    // 审批必须显示实际调用的连接器和工具名，不能由服务器自定义的标题代替。
-    val pendingMcp = isPending && tool.toolName.startsWith("mcp__")
-    val baseTitle = when {
-        pendingMcp -> renderer.title(context)
-        mcpServer != null -> mcpServer.toolDisplayName(tool.toolName)
-        isCompactCompletedCardRow -> renderer.compactTitle(context)
-        else -> renderer.title(context)
-    }
-    val compactEditPreview = if (isCompactCompletedCardRow) {
-        renderer.compactEditPreview(context)?.let { preview ->
-            val dedupedTarget = preview.target?.takeUnless { target ->
-                baseTitle.split(" · ").any { it == target }
-            }
-            preview.copy(target = dedupedTarget).takeUnless { it.isEmpty }
-        }
-    } else {
-        null
-    }
-    val showRendererSummary = !isCompactCompletedCardRow && renderer.hasSummary(context)
+    val baseTitle = renderer.title(context, inheritedContext = null)
+    val showRendererSummary = renderer.hasSummary(context)
     // 摘要由注册的渲染器决定; 图片输出与拒绝原因为所有工具通用
-    val hasExtraContent = compactEditPreview != null || showRendererSummary || isDenied || images.isNotEmpty()
-    // 行点击固定用来打开详情，没有地方切换展开，文本样式下普通摘要就一直收起；
-    // 但等待审批（要看清批准的是什么）、被拒绝（拒绝原因）、有图片输出或卡片紧凑编辑预览时直接显示
-    val alwaysShowContent = compactEditPreview != null || isPending || isDenied || images.isNotEmpty()
-
+    val hasExtraContent = showRendererSummary || isDenied || images.isNotEmpty()
     ControlledChainOfThoughtStep(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        contentVisible = expanded || alwaysShowContent,
+        expanded = hasExtraContent,
+        onExpandedChange = null,
         icon = {
             if (isExecuting) {
                 DotLoading(size = 10.dp)
@@ -452,11 +492,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                     stepLabelColor(failed = failed && !isDenied)
                 },
                 modifier = Modifier.shimmer(isLoading = isExecuting),
-                maxLines = when {
-                    pendingMcp -> Int.MAX_VALUE
-                    isCompactCompletedCardRow -> 1
-                    else -> stepLabelMaxLines
-                },
+                maxLines = stepLabelMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         },
@@ -539,9 +575,6 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         content = if (hasExtraContent) {
             {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (compactEditPreview != null) {
-                        CompactToolEditPreview(preview = compactEditPreview)
-                    }
                     if (showRendererSummary) {
                         renderer.Summary(context)
                     }
@@ -562,7 +595,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                         }
                     }
                     if (isDenied) {
-                        val reason = (tool.approvalState as ToolApprovalState.Denied).reason
+                        val reason = redactFreeTextSecrets((tool.approvalState as ToolApprovalState.Denied).reason)
                         Text(
                             text = stringResource(R.string.chat_message_tool_denied) +
                                 if (reason.isNotBlank()) ": $reason" else "",
@@ -609,7 +642,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 }
 
 @Composable
-internal fun CompactToolEditPreview(preview: ToolCompactEditPreview) {
+internal fun CompactToolEditPreview(preview: ToolCompactEditPreview, maxChangeLines: Int = 2) {
     val onSurface = MaterialTheme.colorScheme.onSurface
     val primary = MaterialTheme.colorScheme.primary
     val targetStyle = remember(onSurface) {
@@ -648,7 +681,7 @@ internal fun CompactToolEditPreview(preview: ToolCompactEditPreview) {
                 modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = maxChangeLines,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -706,9 +739,11 @@ internal fun CompactToolEditPreview(preview: ToolCompactEditPreview) {
     }
 }
 
+private const val MAX_INLINE_READ_ITEMS = 4
+
 /**
- * 连续成功的同一安全设置只读工具分组行：默认折叠为一行摘要，展开后列出每次调用的标题与摘要，
- * 点击任意子项可打开该次调用的完整详情 BottomSheet。
+ * 连续成功的同一安全设置只读工具分组行：
+ * 卡片样式默认展开以直接呈现分段子项，文本样式默认折叠；点击任意子项可打开该次调用的完整详情 BottomSheet。
  */
 @Composable
 fun ChainOfThoughtScope.ChatMessageSafeReadGroupStep(
@@ -721,7 +756,7 @@ fun ChainOfThoughtScope.ChatMessageSafeReadGroupStep(
     val groupKey = remember(toolName, tools.firstOrNull()?.toolCallId) {
         "read_group:$toolName:${tools.firstOrNull()?.toolCallId.orEmpty()}"
     }
-    var expanded by remember(groupKey) { mutableStateOf(false) }
+    var expanded by remember(groupKey, style) { mutableStateOf(style == ChainOfThoughtStyle.CARD) }
     var selectedToolKey by remember(groupKey) { mutableStateOf<String?>(null) }
 
     val itemContexts = remember(tools, assistant) {
@@ -778,9 +813,10 @@ fun ChainOfThoughtScope.ChatMessageSafeReadGroupStep(
             )
         },
         label = {
-            val genericTitle = ToolUIRegistry.genericTitle(toolName)
+            val contexts = remember(itemContexts) { itemContexts.map { it.second } }
+            val groupAction = renderer.groupHeaderTitle(contexts) ?: ToolUIRegistry.genericTitle(toolName)
             Text(
-                text = stringResource(R.string.ex_agent_read_group, genericTitle, tools.size),
+                text = stringResource(R.string.ex_agent_read_group, groupAction, tools.size),
                 style = stepLabelTextStyle.copy(fontFeatureSettings = "tnum"),
                 color = stepLabelColor(),
                 maxLines = stepLabelMaxLines,
@@ -797,55 +833,67 @@ fun ChainOfThoughtScope.ChatMessageSafeReadGroupStep(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                itemContexts.fastForEachIndexed { index, (itemKey, itemContext, itemDuration) ->
-                    val shape = cardGroupItemShape(index = index, count = itemContexts.size)
-                    Surface(
+                var showAll by remember(groupKey) { mutableStateOf(false) }
+                val overflow = itemContexts.size - MAX_INLINE_READ_ITEMS
+                val visible = if (showAll || overflow <= 0) itemContexts else itemContexts.subList(0, MAX_INLINE_READ_ITEMS)
+                visible.fastForEachIndexed { index, (itemKey, itemContext, itemDuration) ->
+                    val itemTitle = renderer.groupItemTitle(itemContext)
+                    val hasItemSummary = renderer.hasGroupItemSummary(itemContext)
+                    ToolSegmentedItemSurface(
+                        index = index,
+                        count = visible.size,
                         onClick = { selectedToolKey = itemKey },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = shape,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = renderer.compactTitle(itemContext),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (itemDuration != null) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (itemTitle != null) {
+                                    ToolTargetLine(target = itemTitle, maxLines = 2)
+                                } else if (hasItemSummary) {
+                                    renderer.GroupItemSummary(itemContext)
+                                } else {
                                     Text(
-                                        text = itemDuration.toString(DurationUnit.SECONDS, 1),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFeatureSettings = "tnum",
+                                        text = renderer.title(itemContext),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = FontWeight.Medium,
+                                            lineBreak = LineBreak.Heading,
                                         ),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Icon(
-                                    imageVector = HugeIcons.ArrowRight01,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            }
+                            if (itemDuration != null) {
+                                Text(
+                                    text = itemDuration.toString(DurationUnit.SECONDS, 1),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (renderer.hasSummary(itemContext)) {
-                                renderer.Summary(itemContext)
-                            }
+                            Icon(
+                                imageVector = HugeIcons.ArrowRight01,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (itemTitle != null && hasItemSummary) {
+                            renderer.GroupItemSummary(itemContext)
                         }
                     }
+                }
+                if (overflow > 0) {
+                    ToolExpandToggleRow(
+                        expanded = showAll,
+                        moreText = stringResource(R.string.chain_of_thought_show_more_steps, overflow),
+                        onToggle = { showAll = !showAll },
+                    )
                 }
             }
         },
@@ -931,8 +979,6 @@ private fun ChainOfThoughtScope.AskUserToolStep(
     // Track selected options for multi questions
     val multiAnswers = remember { mutableStateMapOf<String, Set<String>>() }
 
-    val firstQuestion = questions.firstOrNull()?.question ?: "..."
-
     // 等待回答时必须展开，否则看不到问题和输入框
     var expanded by remember { mutableStateOf(style == ChainOfThoughtStyle.CARD || isPending) }
     LaunchedEffect(isPending) {
@@ -956,10 +1002,11 @@ private fun ChainOfThoughtScope.AskUserToolStep(
         },
         label = {
             Text(
-                text = if (questions.size <= 1) firstQuestion else stringResource(
-                    R.string.chat_message_tool_ask_questions,
-                    questions.size
-                ),
+                text = if (questions.size <= 1) {
+                    stringResource(R.string.assistant_page_local_tools_ask_user_title)
+                } else {
+                    stringResource(R.string.chat_message_tool_ask_questions, questions.size)
+                },
                 style = stepLabelTextStyle,
                 color = stepLabelColor(),
                 modifier = Modifier.shimmer(isLoading = isExecuting),

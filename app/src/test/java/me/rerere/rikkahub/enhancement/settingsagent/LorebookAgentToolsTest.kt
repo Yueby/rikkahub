@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -108,6 +109,38 @@ class LorebookAgentToolsTest {
     }
 
     @Test
+    fun settingsEditSelectsTheIntendedOccurrenceInLorebookContentAndPrompts() = withTools {
+        val text = "北🙂村落\r\n南🌧村落"
+        val entry = river.copy(content = text)
+        store.update { it.copy(titlePrompt = text, lorebooks = listOf(atlas.copy(entries = listOf(entry)))) }
+        val tool = createSettingsEditTool(store, SettingsAgentPolicyStore(), snapshots)
+        val publishedEntry = call(LOREBOOK_SEARCH, """{"query":"村落","include_content":true}""")
+            .getValue("entries").jsonArray.single().jsonObject
+        val entryHits = publishedEntry.getValue("hits").jsonArray.single().jsonObject.getValue("matchOffsets").jsonArray
+        assertEquals(listOf(JsonPrimitive(text.indexOf("村落")), JsonPrimitive(text.lastIndexOf("村落"))), entryHits)
+        for ((index, path) in listOf(publishedEntry.text("editPath"), "/titlePrompt").withIndex()) {
+            val page = SettingsPathEngine.readPath(store.awaitLoaded(), path, query = "村落")
+            val hits = page.getValue("hits").jsonArray.single().jsonObject.getValue("matchOffsets").jsonArray
+            assertEquals(entryHits, hits)
+            suspend fun edit(offset: String): JsonObject {
+                val args = Json.parseToJsonElement(
+                    """{"path":"$path","revision":${page["revision"]},"edits":[{"oldText":"村落","newText":"港口"$offset}]}""",
+                )
+                return Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
+            }
+            assertEquals("AMBIGUOUS_MATCH", edit("").text("errorCode"))
+            // Position 2 splits the first emoji's surrogate pair.
+            assertEquals("OFFSET_MISMATCH", edit(""","matchOffset":2""").text("errorCode"))
+            assertEquals(index, snapshots.listSnapshots().size)
+            assertEquals(JsonPrimitive(text), SettingsPathEngine.readPath(store.awaitLoaded(), path)["value"])
+            assertFalse("error" in edit(""","matchOffset":${hits.last()}"""))
+            assertEquals(JsonPrimitive("北🙂村落\r\n南🌧港口"), SettingsPathEngine.readPath(store.awaitLoaded(), path)["value"])
+            assertEquals("STALE_REVISION", edit(""","matchOffset":${hits.first()}""").text("errorCode"))
+            assertEquals(index + 1, snapshots.listSnapshots().size)
+        }
+    }
+
+    @Test
     fun searchRedactsEmbeddedCredentialsBeforeMatchingAndTruncating() = withTools {
         val credentials = listOf(
             "embedded-user:embedded-pass",
@@ -197,6 +230,26 @@ class LorebookAgentToolsTest {
         assertEquals(newEntry, store.awaitLoaded().lorebooks.first().entries.last())
         snapshots.restore(created.text("snapshotId"), store).getOrThrow()
         assertEquals(listOf(atlas, archive), store.awaitLoaded().lorebooks)
+    }
+
+    @Test
+    fun upsertAcceptsSerializedInjectionPositionAndRejectsInvalidPosition() = withTools {
+        val updated = call(
+            LOREBOOK_UPSERT_ENTRY,
+            """{"lorebook_id":"${atlas.id}","entry_id":"${river.id}","position":"at_depth","depth":2}""",
+        )
+        assertEquals("updated", updated.text("action"))
+        val updatedEntry = river.copy(position = InjectionPosition.AT_DEPTH, injectDepth = 2)
+        val expected = listOf(atlas.copy(entries = listOf(updatedEntry, tower)), archive)
+        assertEquals(expected, store.awaitLoaded().lorebooks)
+
+        val rejected = call(
+            LOREBOOK_UPSERT_ENTRY,
+            """{"lorebook_id":"${atlas.id}","entry_id":"${river.id}","position":"somewhere","depth":1}""",
+        )
+        assertEquals("Invalid position: somewhere", rejected.text("error"))
+        assertEquals(expected, store.awaitLoaded().lorebooks)
+        assertEquals(updated.text("snapshotId"), snapshots.listSnapshots().single().id)
     }
 
     @Test

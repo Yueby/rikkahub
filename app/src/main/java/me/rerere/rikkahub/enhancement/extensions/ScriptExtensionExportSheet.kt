@@ -164,12 +164,16 @@ internal fun rememberScriptExtensionExportController(
         activeAction = ExportAction.SAVE
         preparationJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val saved = repository.listInstalled().firstOrNull { it.manifest.id == extension.manifest.id }
-                    ?: throw IllegalStateException(context.getString(R.string.ex_ext_not_found))
-                val fileName = editor.prepareSave(saved, format)
+                val saved = try {
+                    repository.project(extension.manifest.id)
+                } catch (_: IllegalArgumentException) {
+                    throw IllegalStateException(context.getString(R.string.ex_ext_not_found))
+                }
+                val resolvedFormat = if (saved.requiresZip) ExtensionExportFormat.ZIP else format
+                val fileName = editor.prepareSave(saved, resolvedFormat)
                 ensureActive()
                 pendingSaveExtensionId = saved.manifest.id
-                when (format) {
+                when (resolvedFormat) {
                     ExtensionExportFormat.JS -> saveJsLauncher.launch(fileName)
                     ExtensionExportFormat.ZIP -> saveZipLauncher.launch(fileName)
                 }
@@ -196,12 +200,15 @@ internal fun rememberScriptExtensionExportController(
         preparationJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val savedExtension = withContext(Dispatchers.IO) {
-                    repository.listInstalled()
-                        .firstOrNull { it.manifest.id == extension.manifest.id }
-                        ?: throw IllegalStateException(context.getString(R.string.ex_ext_not_found))
+                    try {
+                        repository.project(extension.manifest.id)
+                    } catch (_: IllegalArgumentException) {
+                        throw IllegalStateException(context.getString(R.string.ex_ext_not_found))
+                    }
                 }
+                val resolvedFormat = if (savedExtension.requiresZip) ExtensionExportFormat.ZIP else format
                 editor.checkpoint()
-                val sendIntent = shareExtensionIntent(context, savedExtension, format)
+                val sendIntent = shareExtensionIntent(context, savedExtension, resolvedFormat)
                 ensureActive()
                 val chooser = Intent.createChooser(
                     sendIntent,
@@ -247,15 +254,27 @@ internal fun ScriptExtensionExportSheet(
     onDismiss: () -> Unit,
 ) {
     val manifest = extension.manifest
-    var selectedFormat by rememberSaveable(manifest.id) { mutableStateOf(ExtensionExportFormat.JS) }
-    val previewFileName = remember(manifest.id, manifest.name, manifest.version, selectedFormat) {
-        runCatching { extensionExportFileName(extension, selectedFormat) }.getOrDefault("")
+    val requiresZip = extension.requiresZip
+    var selectedFormat by rememberSaveable(manifest.id, requiresZip) {
+        mutableStateOf(if (requiresZip) ExtensionExportFormat.ZIP else ExtensionExportFormat.JS)
+    }
+    val effectiveFormat = if (requiresZip) ExtensionExportFormat.ZIP else selectedFormat
+    val previewFileName = remember(manifest.id, manifest.name, manifest.version, effectiveFormat) {
+        runCatching { extensionExportFileName(extension, effectiveFormat) }.getOrDefault("")
     }
     val hasUnsavedChanges = hasUnsavedBasicInfo || hasUnsavedCode
     val unsavedSections = buildList {
         if (hasUnsavedBasicInfo) add(stringResource(R.string.ex_ext_basic_info))
         if (hasUnsavedCode) add(stringResource(R.string.ex_ext_code))
     }.joinToString(" / ")
+    val zipContentSummary = remember(extension) {
+        val parts = buildList {
+            add("共 ${extension.files.size + 1} 个文件")
+            if (extension.directories.isNotEmpty()) add("${extension.directories.size} 个空目录")
+            if (extension.lockedLibraries.isNotEmpty()) add("${extension.lockedLibraries.size} 个已锁定公共库快照")
+        }
+        parts.joinToString(" · ")
+    }
 
     GuardedModalBottomSheet(
         dismissEnabled = !controller.isBusy,
@@ -374,30 +393,32 @@ internal fun ScriptExtensionExportSheet(
                     }
                 }
 
-                ConnectedChoiceButtons(
-                    options = ExtensionExportFormat.entries,
-                    selected = selectedFormat,
-                    enabled = !controller.isBusy,
-                    onSelect = { selectedFormat = it },
-                ) { format, selected ->
-                    ConnectedChoiceLabel(
-                        text = when (format) {
-                            ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js)
-                            ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip)
-                        },
-                        selected = selected,
-                        icon = when (format) {
-                            ExtensionExportFormat.JS -> HugeIcons.JavaScript
-                            ExtensionExportFormat.ZIP -> HugeIcons.FileZip
-                        },
-                    )
+                if (!requiresZip) {
+                    ConnectedChoiceButtons(
+                        options = ExtensionExportFormat.entries,
+                        selected = effectiveFormat,
+                        enabled = !controller.isBusy,
+                        onSelect = { selectedFormat = it },
+                    ) { format, selected ->
+                        ConnectedChoiceLabel(
+                            text = when (format) {
+                                ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js)
+                                ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip)
+                            },
+                            selected = selected,
+                            icon = when (format) {
+                                ExtensionExportFormat.JS -> HugeIcons.JavaScript
+                                ExtensionExportFormat.ZIP -> HugeIcons.FileZip
+                            },
+                        )
+                    }
                 }
 
                 CardGroup {
                     item(
                         leadingContent = {
                             CardGroupIcon(
-                                icon = when (selectedFormat) {
+                                icon = when (effectiveFormat) {
                                     ExtensionExportFormat.JS -> HugeIcons.JavaScript
                                     ExtensionExportFormat.ZIP -> HugeIcons.FileZip
                                 },
@@ -408,7 +429,7 @@ internal fun ScriptExtensionExportSheet(
                         headlineContent = {
                             Text(
                                 text = previewFileName.ifBlank {
-                                    when (selectedFormat) {
+                                    when (effectiveFormat) {
                                         ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js)
                                         ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip)
                                     }
@@ -420,9 +441,10 @@ internal fun ScriptExtensionExportSheet(
                         },
                         supportingContent = {
                             Text(
-                                text = when (selectedFormat) {
-                                    ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js_desc)
-                                    ExtensionExportFormat.ZIP -> stringResource(R.string.ex_ext_export_format_zip_desc)
+                                text = when {
+                                    requiresZip -> "项目包含多文件、目录或已锁定公共库，仅支持导出为 ZIP 压缩包（$zipContentSummary）。"
+                                    effectiveFormat == ExtensionExportFormat.JS -> stringResource(R.string.ex_ext_export_format_js_desc)
+                                    else -> stringResource(R.string.ex_ext_export_format_zip_desc)
                                 },
                             )
                         },
@@ -440,7 +462,13 @@ internal fun ScriptExtensionExportSheet(
                             Text(stringResource(R.string.ex_ext_export_scope_title))
                         },
                         supportingContent = {
-                            Text(stringResource(R.string.ex_ext_export_scope_desc))
+                            Text(
+                                if (extension.lockedLibraries.isNotEmpty()) {
+                                    "仅导出最近一次保存的项目快照与已锁定的公共库快照（可离线导入），不包含本地 KV 存储数据。"
+                                } else {
+                                    stringResource(R.string.ex_ext_export_scope_desc)
+                                },
+                            )
                         },
                     )
                 }
@@ -456,12 +484,12 @@ internal fun ScriptExtensionExportSheet(
             }
             ExportActionRow(
                 onSave = {
-                    controller.save(extension, selectedFormat) {
+                    controller.save(extension, effectiveFormat) {
                         onDismiss()
                     }
                 },
                 onShare = {
-                    controller.share(extension, selectedFormat) {
+                    controller.share(extension, effectiveFormat) {
                         onDismiss()
                     }
                 },

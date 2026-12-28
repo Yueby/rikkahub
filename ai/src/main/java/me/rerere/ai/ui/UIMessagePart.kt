@@ -194,6 +194,7 @@ sealed class UIMessagePart {
         @kotlinx.serialization.Transient val streamingInputChars: Int? = null,
         // 当前响应流内最近一次开始调用或收到参数增量的顺序，0 表示无记录。
         @kotlinx.serialization.Transient val streamingInputOrder: Long = 0L,
+        val approvalRevision: String? = null,
     ) : UIMessagePart() {
         /** Whether the tool has been executed (has output) */
         val isExecuted: Boolean get() = output.isNotEmpty()
@@ -222,6 +223,7 @@ sealed class UIMessagePart {
                 finishedAt = finishedAt,
                 streamingInputChars = other.streamingInputChars ?: streamingInputChars,
                 streamingInputOrder = maxOf(streamingInputOrder, other.streamingInputOrder),
+                approvalRevision = approvalRevision,
             )
         }
     }
