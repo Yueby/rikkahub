@@ -68,7 +68,7 @@ function ChainOfThought<T>({
         <button
           type="button"
           className={cn(
-            "text-primary hover:bg-muted/60 focus-visible:ring-ring/50 mb-1 flex items-center gap-2 rounded-md px-1 py-1 text-left text-sm outline-none focus-visible:ring-[3px]",
+            "text-primary hover:bg-muted/60 mb-1 flex items-center gap-2 rounded-md px-1 py-1 text-left text-sm outline-none focus-visible:focus-ring",
             shouldFillCollapseControlWidth ? "w-full" : "w-fit self-start",
           )}
           onClick={() => setExpanded((prev) => !prev)}
@@ -174,7 +174,7 @@ function ChainOfThoughtStepContent({
   const stepClassName = cn(
     "flex gap-2 rounded-md",
     shouldFillMaxWidth ? "w-full" : "w-fit max-w-full",
-    clickable && "hover:bg-muted/60 focus-within:ring-ring/50 focus-within:ring-[3px]",
+    clickable && "hover:bg-muted/60 has-[>div>button:focus-visible]:focus-ring",
   );
 
   const iconContent = icon ? (
@@ -226,6 +226,7 @@ function ChainOfThoughtStepContent({
               shouldFillMaxWidth && "w-full",
             )}
             style={{ gridTemplateRows: contentVisible ? "1fr" : "0fr" }}
+            inert={!contentVisible}
           >
             <div className="overflow-hidden">
               <div className="px-1 pb-2 pt-1">{children}</div>

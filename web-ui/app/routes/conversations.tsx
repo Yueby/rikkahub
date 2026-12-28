@@ -56,7 +56,6 @@ import {
 } from "~/types";
 import { MessageSquare } from "lucide-react";
 import Logo from "~/components/logo";
-import type { PanelImperativeHandle } from "react-resizable-panels";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
@@ -1113,20 +1112,6 @@ function ConversationsPageInner() {
   }, [activeId]);
 
   const hasWorkbenchPanel = Boolean(panel);
-  const workbenchPanelRef = React.useRef<PanelImperativeHandle | null>(null);
-
-  React.useEffect(() => {
-    if (isMobile) return;
-
-    const workbenchPanel = workbenchPanelRef.current;
-    if (!workbenchPanel) return;
-
-    if (hasWorkbenchPanel) {
-      workbenchPanel.expand();
-    } else {
-      workbenchPanel.collapse();
-    }
-  }, [hasWorkbenchPanel, isMobile]);
 
   const chatContent = (
     <div
@@ -1249,28 +1234,26 @@ function ConversationsPageInner() {
         {!isMobile ? (
           <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
             <ResizablePanel
-              defaultSize={hasWorkbenchPanel ? 64 : 100}
-              minSize={40}
+              id="chat-panel"
+              defaultSize={hasWorkbenchPanel ? "64%" : "100%"}
+              minSize="40%"
               className="flex min-h-0 flex-col"
             >
               {chatContent}
             </ResizablePanel>
-            <ResizableHandle
-              withHandle
-              className={cn(!hasWorkbenchPanel && "pointer-events-none opacity-0")}
-            />
-            <ResizablePanel
-              defaultSize={hasWorkbenchPanel ? 36 : 0}
-              minSize={24}
-              collapsible
-              collapsedSize={0}
-              panelRef={workbenchPanelRef}
-              className="flex min-h-0 flex-col"
-            >
-              {panel ? (
-                <WorkbenchHost panel={panel} onClose={closePanel} className="border-l-0" />
-              ) : null}
-            </ResizablePanel>
+            {hasWorkbenchPanel && panel ? (
+              <>
+                <ResizableHandle withHandle />
+                <ResizablePanel
+                  id="workbench-panel"
+                  defaultSize="36%"
+                  minSize="24%"
+                  className="flex min-h-0 flex-col"
+                >
+                  <WorkbenchHost panel={panel} onClose={closePanel} className="border-l-0" />
+                </ResizablePanel>
+              </>
+            ) : null}
           </ResizablePanelGroup>
         ) : (
           chatContent
