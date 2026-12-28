@@ -58,62 +58,66 @@ function ModelOptionRow({
   onSelect,
   onToggleFavorite,
 }: ModelOptionRowProps) {
+  const { t } = useTranslation("input");
 
   return (
     <div
-      role="button"
-      tabIndex={disabled ? -1 : 0}
-      aria-disabled={disabled}
       className={cn(
-        "hover:bg-muted flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition",
+        "hover:bg-muted flex w-full items-center gap-1 rounded-lg px-1 py-1 transition",
         disabled && "pointer-events-none opacity-60",
         selected && "bg-primary/5",
       )}
-      onClick={() => {
-        if (disabled) {
-          return;
-        }
-
-        void onSelect(model);
-      }}
-      onKeyDown={(event) => {
-        if (disabled) {
-          return;
-        }
-
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          void onSelect(model);
-        }
-      }}
     >
-      <AIIcon name={model.modelId} size={20} />
+      <button
+        type="button"
+        disabled={disabled}
+        className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => {
+          if (disabled) {
+            return;
+          }
 
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium leading-tight">
-          {getModelDisplayName(model.displayName, model.modelId)}
-        </div>
-        <div className="text-muted-foreground truncate text-[11px] leading-tight">
-          {model.modelId}
-        </div>
+          void onSelect(model);
+        }}
+      >
+        <AIIcon name={model.modelId} size={20} />
 
-      </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium leading-tight">
+            {getModelDisplayName(model.displayName, model.modelId)}
+          </div>
+          <div className="text-muted-foreground truncate text-[11px] leading-tight">
+            {model.modelId}
+          </div>
+        </div>
+      </button>
 
       {updating ? (
-        <LoaderCircle className="text-muted-foreground size-3.5 animate-spin" />
+        <span className="inline-flex size-6 shrink-0 items-center justify-center">
+          <LoaderCircle className="text-muted-foreground size-3.5 animate-spin" />
+        </span>
       ) : selected ? (
-        <Check className="text-primary size-3.5" />
+        <span className="inline-flex size-6 shrink-0 items-center justify-center">
+          <Check className="text-primary size-3.5" />
+        </span>
       ) : (
-        <button
+        <Button
           type="button"
-          className={favorite ? "text-primary" : "text-muted-foreground hover:text-primary"}
-          onClick={(event) => {
-            event.stopPropagation();
+          variant="ghost"
+          size="icon-xs"
+          disabled={disabled}
+          aria-label={t("model_list.favorites")}
+          aria-pressed={favorite}
+          className={cn(
+            "shrink-0",
+            favorite ? "text-primary" : "text-muted-foreground hover:text-primary",
+          )}
+          onClick={() => {
             void onToggleFavorite(model);
           }}
         >
           <Heart className={cn("size-3.5", favorite && "fill-current")} />
-        </button>
+        </Button>
       )}
     </div>
   );

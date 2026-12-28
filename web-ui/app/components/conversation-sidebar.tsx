@@ -672,7 +672,7 @@ function FolderBar({
         type="button"
         onClick={() => onSelect(null)}
         className={cn(
-          "inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition",
+          "inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition",
           selectedFolderId === null
             ? "bg-primary text-primary-foreground"
             : "bg-muted text-muted-foreground hover:bg-muted/80",
@@ -686,39 +686,44 @@ function FolderBar({
         return (
           <DropdownMenu key={folder.id}>
             <div
-              role="button"
-              tabIndex={0}
-              onClick={() => onSelect(folder.id)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onSelect(folder.id);
-                }
-              }}
               onContextMenu={(event) => {
                 if (!onRename && !onDelete) return;
                 event.preventDefault();
               }}
               className={cn(
-                "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition",
+                "inline-flex shrink-0 items-center rounded-full text-xs font-medium transition",
                 selected
                   ? "bg-primary text-primary-foreground"
                   : "bg-muted text-muted-foreground hover:bg-muted/80",
               )}
             >
-              <Folder className="size-3" />
-              <span className="max-w-[8rem] truncate">{folder.name}</span>
+              <button
+                type="button"
+                onClick={() => onSelect(folder.id)}
+                className={cn(
+                  "inline-flex min-h-6 items-center gap-1 rounded-full py-1 pl-3 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  onRename || onDelete ? "pr-1" : "pr-3",
+                )}
+              >
+                <Folder className="size-3 shrink-0" />
+                <span className="max-w-[8rem] truncate">{folder.name}</span>
+              </button>
               {(onRename || onDelete) && (
                 <DropdownMenuTrigger asChild>
-                  <span
-                    role="button"
-                    tabIndex={-1}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
                     aria-label={t("conversation_sidebar.folder_actions")}
-                    onClick={(event) => event.stopPropagation()}
-                    className="ml-0.5 inline-flex items-center opacity-70 hover:opacity-100"
+                    className={cn(
+                      "rounded-full opacity-70 hover:opacity-100",
+                      selected
+                        ? "text-primary-foreground hover:bg-primary-foreground/15 hover:text-primary-foreground"
+                        : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
+                    )}
                   >
                     <MoreHorizontal className="size-3" />
-                  </span>
+                  </Button>
                 </DropdownMenuTrigger>
               )}
             </div>
@@ -746,7 +751,7 @@ function FolderBar({
           onClick={handleCreate}
           aria-label={t("conversation_sidebar.folder_create")}
           title={t("conversation_sidebar.folder_create")}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted/80"
+          className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted/80"
         >
           <FolderPlus className="size-3.5" />
         </button>

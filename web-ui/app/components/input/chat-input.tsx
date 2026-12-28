@@ -558,7 +558,7 @@ function ChatInputInner({
                 return (
                   <div
                     key={key}
-                    className="group inline-flex max-w-[220px] items-center gap-1 rounded-full border bg-background/80 px-2 py-1 text-xs"
+                    className="group inline-flex max-w-[220px] items-center gap-1 rounded-full border bg-background/80 py-0.5 pl-2 pr-0.5 text-xs"
                   >
                     {part.type === "image" ? (
                       <img
@@ -570,8 +570,13 @@ function ChatInputInner({
                       partIcon(part)
                     )}
                     <span className="truncate">{partLabel(part, t)}</span>
-                    <button
-                      className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={t("chat.remove_attachment", {
+                        defaultValue: "Remove attachment",
+                      })}
+                      className="rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
                       onClick={async () => {
                         if (!ready || disabled || isGenerating || submitting)
                           return;
@@ -600,7 +605,7 @@ function ChatInputInner({
                       type="button"
                     >
                       <X className="size-3" />
-                    </button>
+                    </Button>
                   </div>
                 );
               })}

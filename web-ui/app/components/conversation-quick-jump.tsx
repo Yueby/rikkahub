@@ -140,54 +140,56 @@ export function ConversationQuickJump({ items }: ConversationQuickJumpProps) {
   return (
     <div className="pointer-events-none absolute inset-y-0 left-1/2 z-20 hidden w-full max-w-3xl -translate-x-1/2 lg:block">
       <div className="pointer-events-auto absolute top-1/2 -right-5 -translate-y-1/2">
-        <div className="flex flex-col items-start gap-1">
-          {items.map((item, index) => {
-            const isActive = activeMessageId === item.id;
-            const roleLabel = getRoleLabel(item.role, t);
+        <div className="flex max-h-[70vh] flex-col items-start">
+          <div className="flex min-h-0 flex-1 flex-col items-start gap-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {items.map((item, index) => {
+              const isActive = activeMessageId === item.id;
+              const roleLabel = getRoleLabel(item.role, t);
 
-            return (
-              <Tooltip key={`quick-jump-${item.id}`}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex w-8 items-center justify-start gap-1 transition-colors"
-                    aria-label={t("quick_jump.jump_to_message", {
-                      index: index + 1,
-                      role: roleLabel,
-                    })}
-                    title={t("quick_jump.message_title", { index: index + 1, role: roleLabel })}
-                    onClick={() => {
-                      handleQuickJump(item.id);
-                    }}
-                  >
-                    <span
-                      className={cn(
-                        "h-1.5 w-5 rounded-full transition-colors",
-                        getRoleLineClass(item.role),
-                        isActive && "bg-foreground/80",
-                      )}
-                    />
-                    <span
-                      className={cn(
-                        "size-1.5 rounded-full transition-opacity duration-200",
-                        getRoleDotClass(item.role),
-                        isActive ? "animate-pulse opacity-100" : "opacity-0",
-                      )}
-                    />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="left" sideOffset={8} className="max-w-64 text-left">
-                  <div className="space-y-0.5">
-                    <div className="text-[11px] text-background/75">
-                      {index + 1}/{items.length} · {roleLabel}
+              return (
+                <Tooltip key={`quick-jump-${item.id}`}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex min-h-6 w-8 shrink-0 items-center justify-center gap-1 transition-colors"
+                      aria-label={t("quick_jump.jump_to_message", {
+                        index: index + 1,
+                        role: roleLabel,
+                      })}
+                      title={t("quick_jump.message_title", { index: index + 1, role: roleLabel })}
+                      onClick={() => {
+                        handleQuickJump(item.id);
+                      }}
+                    >
+                      <span
+                        className={cn(
+                          "h-1.5 w-5 rounded-full transition-colors",
+                          getRoleLineClass(item.role),
+                          isActive && "bg-foreground/80",
+                        )}
+                      />
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full transition-opacity duration-200",
+                          getRoleDotClass(item.role),
+                          isActive ? "animate-pulse opacity-100" : "opacity-0",
+                        )}
+                      />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="left" sideOffset={8} className="max-w-64 text-left">
+                    <div className="space-y-0.5">
+                      <div className="text-[11px] text-background/75">
+                        {index + 1}/{items.length} · {roleLabel}
+                      </div>
+                      <div>{item.preview?.trim() || t("quick_jump.no_preview")}</div>
                     </div>
-                    <div>{item.preview?.trim() || t("quick_jump.no_preview")}</div>
-                  </div>
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-          <div className="mt-1 w-5 text-center text-[10px] text-muted-foreground/80 tabular-nums">
+                  </TooltipContent>
+                </Tooltip>
+              );
+            })}
+          </div>
+          <div className="mt-1 w-8 shrink-0 text-center text-[10px] text-muted-foreground/80 tabular-nums">
             {activeIndex}/{items.length}
           </div>
         </div>

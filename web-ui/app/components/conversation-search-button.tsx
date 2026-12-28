@@ -134,7 +134,7 @@ export function ConversationSearchButton({ onSelect }: ConversationSearchButtonP
           {t("conversation_search.search_conversations")}
         </DialogTitle>
 
-        <div className="flex items-center gap-2 border-b px-4 py-3">
+        <div className="flex items-center gap-2 border-b py-3 pl-4 pr-12">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
             className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
