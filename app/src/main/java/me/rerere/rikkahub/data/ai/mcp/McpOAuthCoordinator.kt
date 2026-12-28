@@ -46,6 +46,7 @@ internal class McpOAuthCoordinator(
     private val authorizationLauncher: OAuthAuthorizationLauncher,
     private val updateStatus: (Uuid, McpStatus) -> Unit,
     private val loopbackOAuthClient: OAuthHttpClient = oauthClient,
+    private val loopbackAuthorizationLauncher: OAuthAuthorizationLauncher = authorizationLauncher,
 ) {
     private val authorizationJobs = ConcurrentHashMap<Uuid, Job>()
     private val refreshLocks = ConcurrentHashMap<Uuid, Mutex>()
@@ -228,6 +229,8 @@ internal class McpOAuthCoordinator(
                 )
             )
 
+            val allowLoopbackHttp = validatedAuthorizationEndpoint.isLoopback &&
+                validatedAuthorizationEndpoint.url.scheme == "http"
             val authorizationUrl = oauthClient.buildAuthorizationUrl(
                 OAuthHttpClient.AuthorizationRequest(
                     authorizationEndpoint = authorizationEndpoint,
@@ -237,11 +240,16 @@ internal class McpOAuthCoordinator(
                     state = state,
                     scope = scope,
                     resources = listOf(resource),
-                    allowLoopbackHttp = validatedAuthorizationEndpoint.isLoopback,
+                    allowLoopbackHttp = allowLoopbackHttp,
                 )
             )
+            val launcher = selectMcpOAuthAuthorizationLauncher(
+                target = validatedAuthorizationEndpoint,
+                publicLauncher = authorizationLauncher,
+                loopbackLauncher = loopbackAuthorizationLauncher,
+            )
             withContext(Dispatchers.Main) {
-                authorizationLauncher.launch(context, authorizationUrl)
+                launcher.launch(context, authorizationUrl)
             }
 
             val callback = callbackSession.awaitCallback(OAUTH_CALLBACK_TIMEOUT)
@@ -324,3 +332,10 @@ internal class McpOAuthCoordinator(
             message.contains("missing or invalid")
     }
 }
+
+internal fun selectMcpOAuthAuthorizationLauncher(
+    target: ValidatedMcpOAuthUrl,
+    publicLauncher: OAuthAuthorizationLauncher,
+    loopbackLauncher: OAuthAuthorizationLauncher,
+): OAuthAuthorizationLauncher =
+    if (target.isLoopback && target.url.scheme == "http") loopbackLauncher else publicLauncher

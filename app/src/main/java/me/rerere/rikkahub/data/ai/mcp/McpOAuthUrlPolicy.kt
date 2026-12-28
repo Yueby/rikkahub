@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1")
 
 private data class LoopbackOrigin(
+    val scheme: String,
     val host: String,
     val port: Int,
 )
@@ -27,7 +28,7 @@ internal data class ValidatedMcpOAuthUrl(
  * 校验 MCP OAuth 发现与端点 URL。
  *
  * 默认仅允许公网 HTTPS URL（基于 [CardDocumentBuilder.isAllowedExternalResourceUrl]）；
- * 仅当用户配置的 [serverUrl] 本身指向本地回环来源时，才额外允许同一回环来源（同主机同端口）的 HTTP/HTTPS URL。
+ * 仅当用户配置的 [serverUrl] 本身指向本地回环来源时，才额外允许同一回环来源（同协议同主机同端口）的 HTTP/HTTPS URL。
  */
 internal fun validateMcpOAuthUrl(
     rawUrl: String,
@@ -69,7 +70,7 @@ private fun parseLoopbackOrigin(rawUrl: String): LoopbackOrigin? {
     if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
     val host = parsed.host.lowercase(Locale.ROOT)
     if (host !in LOOPBACK_HOSTS) return null
-    return LoopbackOrigin(host = host, port = parsed.port)
+    return LoopbackOrigin(scheme = parsed.scheme, host = host, port = parsed.port)
 }
 
 /** 构建用于公网 MCP OAuth 请求的防 SSRF [OkHttpClient]：禁用自动重定向并校验请求 URL 与解析出的公网 IP。 */

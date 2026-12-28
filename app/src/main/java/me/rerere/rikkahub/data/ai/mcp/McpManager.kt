@@ -21,6 +21,7 @@ import mcp4k.types.ImageContent
 import mcp4k.types.TextContent
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
+import me.rerere.oauth.OAuthAuthorizationLauncher
 import me.rerere.oauth.OAuthHttpClient
 import me.rerere.oauth.OAuthLoopbackCallbackServer
 import me.rerere.rikkahub.AppScope
@@ -79,6 +80,9 @@ class McpManager(
         ),
         callbackServer = oauthCallbackServer,
         authorizationLauncher = CustomTabsOAuthAuthorizationLauncher,
+        loopbackAuthorizationLauncher = OAuthAuthorizationLauncher { context, url ->
+            CustomTabsOAuthAuthorizationLauncher.launch(context, url, allowLoopbackHttp = true)
+        },
         updateStatus = statusStore::update,
     )
     private val sessionRegistry = McpSessionRegistry(

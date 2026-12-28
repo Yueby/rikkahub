@@ -198,6 +198,35 @@ class OAuthHttpClientTest {
         }
     }
 
+    @Test
+    fun `custom tabs launcher allows loopback http only when explicitly opted in`() {
+        for (allowed in listOf(
+            "http://localhost:8080/authorize?state=ok",
+            "http://127.0.0.1:8080/authorize?state=ok",
+            "http://[::1]:8080/authorize?state=ok",
+            "https://auth.example.com/authorize?state=ok",
+        )) {
+            CustomTabsOAuthAuthorizationLauncher.validateLaunchUrl(allowed, allowLoopbackHttp = true)
+        }
+
+        for (blocked in listOf(
+            "http://auth.example.com/authorize",
+            "http://10.0.0.1:8080/authorize",
+            "http://172.16.0.1:8080/authorize",
+            "http://192.168.1.1:8080/authorize",
+            "http://169.254.169.254/latest/meta-data",
+            "http://user:pass@127.0.0.1:8080/authorize",
+            "http://@localhost:8080/authorize",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+        )) {
+            val error = runCatching {
+                CustomTabsOAuthAuthorizationLauncher.validateLaunchUrl(blocked, allowLoopbackHttp = true)
+            }.exceptionOrNull()
+            assertEquals("Expected rejection for $blocked", true, error is IllegalArgumentException)
+        }
+    }
+
     // 令牌端点依次返回给定的响应，记录收到的请求
     private fun deviceTokenClient(vararg responses: Pair<Int, String>, requests: MutableList<Request>) =
         OAuthHttpClient(

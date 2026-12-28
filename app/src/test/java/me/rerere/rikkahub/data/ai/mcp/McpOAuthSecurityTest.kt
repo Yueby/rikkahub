@@ -2,11 +2,13 @@ package me.rerere.rikkahub.data.ai.mcp
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
+import me.rerere.oauth.OAuthAuthorizationLauncher
 import me.rerere.oauth.OAuthHttpClient
 import okhttp3.Dns
 import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -208,6 +210,62 @@ class McpOAuthSecurityTest {
         assertFalse(isAllowedMcpOAuthUrl("http://localhost:8080/oauth/token", localServer))
         assertFalse(isAllowedMcpOAuthUrl("http://10.0.0.1:8080/oauth/token", localServer))
         assertFalse(isAllowedMcpOAuthUrl("http://user:pass@127.0.0.1:8080/oauth/token", localServer))
+
+        val localHttpsServer = "https://localhost:8443/mcp"
+        assertTrue(isAllowedMcpOAuthUrl("https://localhost:8443/oauth/authorize", localHttpsServer))
+        assertFalse(isAllowedMcpOAuthUrl("http://localhost:8443/oauth/authorize", localHttpsServer))
+    }
+
+    @Test
+    fun `loopback http authorization selects loopback launcher while remote http and private ip remain blocked`() {
+        val publicLauncher = OAuthAuthorizationLauncher { _, _ -> }
+        val loopbackLauncher = OAuthAuthorizationLauncher { _, _ -> }
+
+        val localHttpServer = "http://127.0.0.1:8080/mcp"
+        val validatedLocalHttp = validateMcpOAuthUrl("http://127.0.0.1:8080/authorize", localHttpServer)
+        assertTrue(validatedLocalHttp.isLoopback)
+        assertSame(
+            loopbackLauncher,
+            selectMcpOAuthAuthorizationLauncher(validatedLocalHttp, publicLauncher, loopbackLauncher),
+        )
+
+        val oauthClient = OAuthHttpClient(buildMcpOAuthLoopbackOkHttpClient())
+        val authUrl = oauthClient.buildAuthorizationUrl(
+            OAuthHttpClient.AuthorizationRequest(
+                authorizationEndpoint = validatedLocalHttp.url.toString(),
+                clientId = "local-client",
+                redirectUri = MCP_OAUTH_REDIRECT_URI,
+                pkce = OAuthHttpClient.Pkce(verifier = "verifier", challenge = "challenge"),
+                state = "state",
+                allowLoopbackHttp = validatedLocalHttp.isLoopback && validatedLocalHttp.url.scheme == "http",
+            )
+        )
+        assertTrue(authUrl.startsWith("http://127.0.0.1:8080/authorize?"))
+
+        val localHttpsServer = "https://localhost:8443/mcp"
+        val validatedLocalHttps = validateMcpOAuthUrl("https://localhost:8443/authorize", localHttpsServer)
+        assertTrue(validatedLocalHttps.isLoopback)
+        assertSame(
+            publicLauncher,
+            selectMcpOAuthAuthorizationLauncher(validatedLocalHttps, publicLauncher, loopbackLauncher),
+        )
+
+        val remoteServer = "https://mcp.example.com/mcp"
+        val validatedRemote = validateMcpOAuthUrl("https://auth.example.com/authorize", remoteServer)
+        assertFalse(validatedRemote.isLoopback)
+        assertSame(
+            publicLauncher,
+            selectMcpOAuthAuthorizationLauncher(validatedRemote, publicLauncher, loopbackLauncher),
+        )
+
+        for (blocked in listOf(
+            "http://auth.example.com/authorize",
+            "http://10.0.0.1:8080/authorize",
+            "http://192.168.1.10:8080/authorize",
+        )) {
+            assertFalse("Expected $blocked to be rejected for remote MCP", isAllowedMcpOAuthUrl(blocked, remoteServer))
+            assertFalse("Expected $blocked to be rejected for local MCP", isAllowedMcpOAuthUrl(blocked, localHttpServer))
+        }
     }
 
     @Test
