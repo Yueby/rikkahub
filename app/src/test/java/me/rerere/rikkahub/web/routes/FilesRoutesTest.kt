@@ -240,12 +240,13 @@ class FilesRoutesTest {
     @Test
     fun `path route forces attachment for html and svg while allowing inline png with nosniff and csp`() {
         withServer { baseUrl, _, filesDir ->
-            File(filesDir, "local-probe.html").writeBytes(inertHtmlBytes)
-            File(filesDir, "local-probe.svg").writeBytes(inertSvgBytes)
-            File(filesDir, "local-probe.png").writeBytes(minimalPngBytes)
+            val uploadDir = File(filesDir, "upload").apply { mkdirs() }
+            File(uploadDir, "local-probe.html").writeBytes(inertHtmlBytes)
+            File(uploadDir, "local-probe.svg").writeBytes(inertSvgBytes)
+            File(uploadDir, "local-probe.png").writeBytes(minimalPngBytes)
 
             val htmlResponse = client.newCall(
-                Request.Builder().url("$baseUrl/api/files/path/local-probe.html").get().build()
+                Request.Builder().url("$baseUrl/api/files/path/upload/local-probe.html").get().build()
             ).execute()
             assertEquals(200, htmlResponse.code)
             assertEquals("application/octet-stream", htmlResponse.header("Content-Type"))
@@ -255,7 +256,7 @@ class FilesRoutesTest {
             htmlResponse.close()
 
             val svgResponse = client.newCall(
-                Request.Builder().url("$baseUrl/api/files/path/local-probe.svg").get().build()
+                Request.Builder().url("$baseUrl/api/files/path/upload/local-probe.svg").get().build()
             ).execute()
             assertEquals(200, svgResponse.code)
             assertEquals("application/octet-stream", svgResponse.header("Content-Type"))
@@ -265,7 +266,7 @@ class FilesRoutesTest {
             svgResponse.close()
 
             val pngResponse = client.newCall(
-                Request.Builder().url("$baseUrl/api/files/path/local-probe.png").get().build()
+                Request.Builder().url("$baseUrl/api/files/path/upload/local-probe.png").get().build()
             ).execute()
             assertEquals(200, pngResponse.code)
             assertEquals("image/png", pngResponse.header("Content-Type"))
