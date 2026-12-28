@@ -366,4 +366,327 @@ describe("startConversationStream", () => {
 
     stop();
   });
+
+  it("defers part_delta and node_update while REST resync is in flight and runs a follow-up resync", async () => {
+    const controller = new AbortController();
+    const initial = createConversation();
+
+    const withText = (text: string, updateAt: number): ConversationDto => ({
+      ...initial,
+      updateAt,
+      messages: [
+        initial.messages[0],
+        {
+          ...initial.messages[1],
+          messages: [
+            {
+              ...initial.messages[1].messages[0],
+              parts: [initial.messages[1].messages[0].parts[0], { type: "text", text }],
+            },
+          ],
+        },
+      ],
+    });
+
+    const getText = (detail: ConversationDto | null): string | undefined => {
+      const part = detail?.messages[1]?.messages[0]?.parts[1];
+      return part?.type === "text" ? part.text : undefined;
+    };
+
+    const pendingFetches: Array<(snapshot: ConversationDto) => void> = [];
+    let fetchCalls = 0;
+    let detailUpdates = 0;
+    let latestDetail: ConversationDto | null = null;
+    let callbacks: SSECallbacks<ConversationStreamEvent> | undefined;
+
+    const stop = startConversationStream({
+      conversationId: "conv-1",
+      signal: controller.signal,
+      openStream: async (_url, cb) => {
+        callbacks = cb;
+      },
+      fetchSnapshot: () => {
+        fetchCalls += 1;
+        return new Promise<ConversationDto>((resolve) => {
+          pendingFetches.push(resolve);
+        });
+      },
+      onDetail: (detail) => {
+        detailUpdates += 1;
+        latestDetail = detail;
+      },
+      onSummaryUpdate: () => {},
+      onError: () => {},
+      onLoadingChange: () => {},
+      onToastError: () => {},
+      onServerTime: () => {},
+      fallbackErrorMessage: "Failed to load",
+    });
+
+    callbacks?.onMessage({
+      event: "snapshot",
+      data: { type: "snapshot", seq: 1, conversation: initial, serverTime: 1000 },
+    });
+
+    callbacks?.onMessage({
+      event: "part_delta",
+      data: {
+        type: "part_delta",
+        seq: 2,
+        conversationId: "conv-1",
+        nodeId: "node-1",
+        nodeIndex: 1,
+        messageId: "msg-1",
+        partIndex: 1,
+        partType: "text",
+        delta: "!",
+        updateAt: 1100,
+        isGenerating: true,
+        serverTime: 1100,
+      },
+    });
+    assert.equal(getText(latestDetail), "Hello!");
+    const updatesBeforeGap = detailUpdates;
+
+    // Sequence gap (seq=5 after seq=2) triggers REST resync #1
+    callbacks?.onMessage({
+      event: "part_delta",
+      data: {
+        type: "part_delta",
+        seq: 5,
+        conversationId: "conv-1",
+        nodeId: "node-1",
+        nodeIndex: 1,
+        messageId: "msg-1",
+        partIndex: 1,
+        partType: "text",
+        delta: " skipped",
+        updateAt: 1500,
+        isGenerating: true,
+        serverTime: 1500,
+      },
+    });
+    assert.equal(fetchCalls, 1);
+
+    // Subsequent part_delta (seq=6) and node_update (seq=7) arrive while resync #1 is still in flight
+    callbacks?.onMessage({
+      event: "part_delta",
+      data: {
+        type: "part_delta",
+        seq: 6,
+        conversationId: "conv-1",
+        nodeId: "node-1",
+        nodeIndex: 1,
+        messageId: "msg-1",
+        partIndex: 1,
+        partType: "text",
+        delta: " should-not-pollute",
+        updateAt: 1600,
+        isGenerating: true,
+        serverTime: 1600,
+      },
+    });
+    callbacks?.onMessage({
+      event: "node_update",
+      data: {
+        type: "node_update",
+        seq: 7,
+        conversationId: "conv-1",
+        nodeId: "node-1",
+        nodeIndex: 1,
+        node: withText("stale-node-update", 1700).messages[1],
+        updateAt: 1700,
+        isGenerating: true,
+        serverTime: 1700,
+      },
+    });
+
+    // Stale currentDetail must not be mutated during in-flight resync
+    assert.equal(getText(latestDetail), "Hello!");
+    assert.equal(detailUpdates, updatesBeforeGap);
+    assert.equal(fetchCalls, 1);
+
+    // Resolve resync #1 -> triggers follow-up resync #2 because deltas arrived while in flight
+    const snapshotAt5 = withText("Hello! [5]", 1500);
+    pendingFetches.shift()?.(snapshotAt5);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(fetchCalls, 2);
+    assert.equal(getText(latestDetail), "Hello! [5]");
+
+    // Resolve follow-up resync #2 with latest converged state
+    const snapshotAt7 = withText("Hello! [5..7]", 1700);
+    pendingFetches.shift()?.(snapshotAt7);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(fetchCalls, 2);
+    assert.deepEqual(latestDetail, snapshotAt7);
+
+    // Subsequent in-order delta (seq=8) applies cleanly on top of converged snapshot
+    callbacks?.onMessage({
+      event: "part_delta",
+      data: {
+        type: "part_delta",
+        seq: 8,
+        conversationId: "conv-1",
+        nodeId: "node-1",
+        nodeIndex: 1,
+        messageId: "msg-1",
+        partIndex: 1,
+        partType: "text",
+        delta: " done",
+        updateAt: 1800,
+        isGenerating: false,
+        serverTime: 1800,
+      },
+    });
+    assert.equal(getText(latestDetail), "Hello! [5..7] done");
+    assert.equal(fetchCalls, 2);
+
+    stop();
+  });
+
+  it("ignores stale REST resync responses when a newer SSE snapshot arrives in flight", async () => {
+    const controller = new AbortController();
+    const initial = createConversation();
+
+    const withText = (text: string, updateAt: number): ConversationDto => ({
+      ...initial,
+      updateAt,
+      messages: [
+        initial.messages[0],
+        {
+          ...initial.messages[1],
+          messages: [
+            {
+              ...initial.messages[1].messages[0],
+              parts: [initial.messages[1].messages[0].parts[0], { type: "text", text }],
+            },
+          ],
+        },
+      ],
+    });
+
+    const getText = (detail: ConversationDto | null): string | undefined => {
+      const part = detail?.messages[1]?.messages[0]?.parts[1];
+      return part?.type === "text" ? part.text : undefined;
+    };
+
+    let resolveStaleRestFetch: ((snapshot: ConversationDto) => void) | undefined;
+    let fetchCalls = 0;
+    let latestDetail: ConversationDto | null = null;
+    let callbacks: SSECallbacks<ConversationStreamEvent> | undefined;
+
+    const stop = startConversationStream({
+      conversationId: "conv-1",
+      signal: controller.signal,
+      openStream: async (_url, cb) => {
+        callbacks = cb;
+      },
+      fetchSnapshot: () => {
+        fetchCalls += 1;
+        return new Promise<ConversationDto>((resolve) => {
+          resolveStaleRestFetch = resolve;
+        });
+      },
+      onDetail: (detail) => {
+        latestDetail = detail;
+      },
+      onSummaryUpdate: () => {},
+      onError: () => {},
+      onLoadingChange: () => {},
+      onToastError: () => {},
+      onServerTime: () => {},
+      fallbackErrorMessage: "Failed to load",
+    });
+
+    callbacks?.onMessage({
+      event: "snapshot",
+      data: { type: "snapshot", seq: 1, conversation: initial, serverTime: 1000 },
+    });
+
+    // Gap (seq=4 after seq=1) triggers REST resync
+    callbacks?.onMessage({
+      event: "part_delta",
+      data: {
+        type: "part_delta",
+        seq: 4,
+        conversationId: "conv-1",
+        nodeId: "node-1",
+        nodeIndex: 1,
+        messageId: "msg-1",
+        partIndex: 1,
+        partType: "text",
+        delta: " gap",
+        updateAt: 1400,
+        isGenerating: true,
+        serverTime: 1400,
+      },
+    });
+    assert.equal(fetchCalls, 1);
+
+    // Another delta arrives while REST resync is in flight
+    callbacks?.onMessage({
+      event: "part_delta",
+      data: {
+        type: "part_delta",
+        seq: 5,
+        conversationId: "conv-1",
+        nodeId: "node-1",
+        nodeIndex: 1,
+        messageId: "msg-1",
+        partIndex: 1,
+        partType: "text",
+        delta: " during-resync",
+        updateAt: 1500,
+        isGenerating: true,
+        serverTime: 1500,
+      },
+    });
+
+    // Newer SSE snapshot arrives before the REST resync completes
+    const freshSseSnapshot = withText("Fresh SSE snapshot", 1600);
+    callbacks?.onMessage({
+      event: "snapshot",
+      data: { type: "snapshot", seq: 6, conversation: freshSseSnapshot, serverTime: 1600 },
+    });
+    assert.deepEqual(latestDetail, freshSseSnapshot);
+
+    // Stale REST resync resolves afterwards and must be discarded without triggering another resync
+    const staleRestSnapshot = withText("Stale REST snapshot", 1400);
+    resolveStaleRestFetch?.(staleRestSnapshot);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.deepEqual(latestDetail, freshSseSnapshot);
+    assert.equal(fetchCalls, 1);
+
+    // Next in-order delta after the SSE snapshot applies immediately
+    callbacks?.onMessage({
+      event: "part_delta",
+      data: {
+        type: "part_delta",
+        seq: 7,
+        conversationId: "conv-1",
+        nodeId: "node-1",
+        nodeIndex: 1,
+        messageId: "msg-1",
+        partIndex: 1,
+        partType: "text",
+        delta: " + delta",
+        updateAt: 1700,
+        isGenerating: true,
+        serverTime: 1700,
+      },
+    });
+    assert.equal(getText(latestDetail), "Fresh SSE snapshot + delta");
+    assert.equal(fetchCalls, 1);
+
+    stop();
+  });
 });

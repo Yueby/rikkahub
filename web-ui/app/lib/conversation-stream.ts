@@ -164,17 +164,25 @@ export function startConversationStream(options: ConversationStreamControllerOpt
   let currentDetail: ConversationDto | null = null;
   let lastAppliedSeq: number | null = null;
   let resyncInFlight = false;
+  let resyncNeededAfterCurrent = false;
+  let syncGeneration = 0;
 
   onLoadingChange(true);
   onError(null);
 
   const triggerSnapshotResync = () => {
-    if (!active || resyncInFlight) return;
+    if (!active) return;
+    if (resyncInFlight) {
+      resyncNeededAfterCurrent = true;
+      return;
+    }
     resyncInFlight = true;
+    resyncNeededAfterCurrent = false;
+    const generation = syncGeneration;
 
     void fetchSnapshot(`conversations/${conversationId}`, { signal })
       .then((snapshot) => {
-        if (!active) return;
+        if (!active || generation !== syncGeneration) return;
         receivedSnapshot = true;
         currentDetail = snapshot;
         onDetail(snapshot);
@@ -183,7 +191,7 @@ export function startConversationStream(options: ConversationStreamControllerOpt
         onLoadingChange(false);
       })
       .catch((err: unknown) => {
-        if (!active || signal.aborted) return;
+        if (!active || signal.aborted || generation !== syncGeneration) return;
         if (!receivedSnapshot) {
           const message = err instanceof Error && err.message ? err.message : fallbackErrorMessage;
           onError(message);
@@ -192,7 +200,12 @@ export function startConversationStream(options: ConversationStreamControllerOpt
         }
       })
       .finally(() => {
+        if (generation !== syncGeneration) return;
         resyncInFlight = false;
+        if (active && !signal.aborted && resyncNeededAfterCurrent) {
+          resyncNeededAfterCurrent = false;
+          triggerSnapshotResync();
+        }
       });
   };
 
@@ -208,6 +221,9 @@ export function startConversationStream(options: ConversationStreamControllerOpt
         }
 
         if (event === "snapshot" && data.type === "snapshot") {
+          syncGeneration += 1;
+          resyncInFlight = false;
+          resyncNeededAfterCurrent = false;
           receivedSnapshot = true;
           lastAppliedSeq = data.seq;
           currentDetail = data.conversation;
@@ -222,6 +238,11 @@ export function startConversationStream(options: ConversationStreamControllerOpt
         if (event === "part_delta" && data.type === "part_delta") {
           onServerTime(data.serverTime);
           if (lastAppliedSeq !== null && data.seq <= lastAppliedSeq) {
+            return;
+          }
+          if (resyncInFlight) {
+            lastAppliedSeq = data.seq;
+            resyncNeededAfterCurrent = true;
             return;
           }
           if (lastAppliedSeq !== null && data.seq > lastAppliedSeq + 1) {
@@ -259,6 +280,11 @@ export function startConversationStream(options: ConversationStreamControllerOpt
         if (event === "node_update" && data.type === "node_update") {
           onServerTime(data.serverTime);
           if (lastAppliedSeq !== null && data.seq <= lastAppliedSeq) {
+            return;
+          }
+          if (resyncInFlight) {
+            lastAppliedSeq = data.seq;
+            resyncNeededAfterCurrent = true;
             return;
           }
           if (lastAppliedSeq !== null && data.seq > lastAppliedSeq + 1) {
@@ -316,5 +342,8 @@ export function startConversationStream(options: ConversationStreamControllerOpt
 
   return () => {
     active = false;
+    syncGeneration += 1;
+    resyncInFlight = false;
+    resyncNeededAfterCurrent = false;
   };
 }

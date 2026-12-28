@@ -555,6 +555,7 @@ internal fun encodeConversationStreamEvents(
             return
         }
         if (previous.conversation === state.conversation && previous.isGenerating == state.isGenerating) {
+            pendingState = null
             return
         }
 
