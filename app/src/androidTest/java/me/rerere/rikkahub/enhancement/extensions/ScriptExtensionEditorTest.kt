@@ -6,11 +6,19 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -25,6 +33,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.ExportAction
+import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.ui.toast.rememberToasterState
 import org.junit.Assert.assertEquals
@@ -390,6 +399,92 @@ class ScriptExtensionEditorTest {
         compose.onNodeWithText("我已核对库摘要与代码差异").performScrollTo().performClick()
         compose.onNodeWithText("确认锁定快照").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(lib.contentDigest, lockedDigest) }
+    }
+
+    @Test
+    fun codeTabFileTreeUsesCompactPathBarWithoutRedundantEditCodeButton() {
+        val project = InstalledExtension(
+            manifest = ExtensionManifest(
+                id = "ui-tree-test",
+                name = "UI 测试",
+                entry = "main.js",
+                moduleMode = ExtensionModuleMode.ESM,
+            ),
+            enabled = true,
+            scriptSource = "export const main = 1;",
+            installedAt = 1L,
+            files = mapOf("src/utils/helper.js" to "export const helper = 2;"),
+        )
+        val initialWorkspace = ProjectWorkspaceDraft.fromExtension(project)
+        var currentSelectedFile = "main.js"
+        compose.setContent {
+            CompositionLocalProvider(LocalToaster provides rememberToasterState()) {
+                var workspace by remember { mutableStateOf(initialWorkspace) }
+                var selectedFile by remember { mutableStateOf("main.js") }
+                var currentDirectory by remember { mutableStateOf("") }
+                ExtensionProjectCodeTab(
+                    extension = project,
+                    workspace = workspace,
+                    baseline = initialWorkspace,
+                    selectedFilePath = selectedFile,
+                    currentDirectory = currentDirectory,
+                    errorMessage = null,
+                    hasConflict = false,
+                    busy = false,
+                    libraryUpdateCount = 0,
+                    onWorkspaceChange = { workspace = it },
+                    onSelectFile = {
+                        selectedFile = it
+                        currentSelectedFile = it
+                    },
+                    onDirectoryChange = { currentDirectory = it },
+                    onRestore = {},
+                    onReloadLatest = {},
+                    onSave = {},
+                    onOpenLibrariesSheet = {},
+                    isActive = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        // Open file tree from toolbar
+        compose.onNodeWithContentDescription("项目文件树").assertIsDisplayed().performClick()
+        compose.onNodeWithText("编辑代码").assertDoesNotExist()
+        compose.onNodeWithText("/").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回上级目录").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("新建文件").assertIsEnabled()
+        compose.onNodeWithContentDescription("新建空目录").assertIsEnabled()
+
+        // Navigate into src/utils and open helper.js directly into code editor
+        compose.onNodeWithText("src").performClick()
+        compose.onNodeWithText("/src").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回上级目录").assertIsEnabled()
+        compose.onNodeWithText("utils").performClick()
+        compose.onNodeWithText("/src/utils").assertIsDisplayed()
+        compose.onNodeWithText("helper.js").performClick()
+
+        compose.runOnIdle { assertEquals("src/utils/helper.js", currentSelectedFile) }
+        compose.onNodeWithContentDescription("项目文件树").assertIsDisplayed()
+    }
+
+    @Test
+    fun detailPagerTabsReflectLibraryAndScriptTabs() {
+        val libraryTabs = availableExtensionDetailTabs(isLibrary = true)
+        compose.setContent {
+            val pagerState = rememberPagerState(pageCount = { libraryTabs.size })
+            Column(modifier = Modifier.fillMaxSize()) {
+                PagerTabs(pagerState = pagerState, tabs = libraryTabs)
+                HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
+                    Text(resolveExtensionDetailTab(libraryTabs, page).name)
+                }
+            }
+        }
+
+        compose.onNodeWithText(compose.activity.getString(R.string.ex_ext_basic_info)).assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.ex_ext_code)).assertIsDisplayed().performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.ex_ext_kv_data)).assertDoesNotExist()
+        compose.onNodeWithText(ExtensionDetailTab.CODE.name).assertIsDisplayed()
     }
 
     private class Picker : ActivityResultRegistryOwner {

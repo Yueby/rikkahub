@@ -297,4 +297,191 @@ class AttachmentCleanerTest {
         assertEquals(OrphanCleanResult(0, 0, 1), cleaner.cleanOrphans(initial.orphans))
         assertTrue(candidate.exists())
     }
+
+    @Test
+    fun scanOrphansUsesSingleDbPassWithConstantQueryCountAsFileCountGrows() = runBlocking {
+        val rows = (1L..150L).map { rowId ->
+            me.rerere.rikkahub.data.db.dao.MessageNodeMessagesRow(
+                rowId = rowId,
+                messages = """[{"parts":[{"type":"text","text":"conversation message $rowId"}]}]""",
+            )
+        }.toMutableList()
+        val encodedMatch = attachment("encoded match.png")
+        val relativeMatch = attachment("relative-match.png")
+        rows[20] = rows[20].copy(
+            messages = """[{"parts":[{"type":"image","url":"file:///other/encoded%20match.png"}]}]"""
+        )
+        rows[120] = rows[120].copy(
+            messages = """[{"parts":[{"type":"text","text":"See upload/${relativeMatch.name}"}]}]"""
+        )
+        repeat(8) { index -> attachment("orphan-a-$index.png") }
+
+        var pageQueries = 0
+        var dbBatchCalls = 0
+        val dao = FakeMessageNodeDao(rows) { pageQueries++ }
+        val cleaner = AttachmentCleaner(
+            temporary.root,
+            now = { now },
+            findReferencedInDb = { tokensByKey ->
+                dbBatchCalls++
+                dao.findReferencedKeys(tokensByKey, batchSize = 50)
+            },
+        )
+
+        val smallScan = cleaner.scanOrphans()
+        assertEquals(10, smallScan.scannedFiles)
+        assertEquals(8, smallScan.orphans.size)
+        assertEquals(1, dbBatchCalls)
+        assertEquals(4, pageQueries)
+
+        repeat(40) { index -> attachment("orphan-b-$index.png") }
+        pageQueries = 0
+        dbBatchCalls = 0
+        val largeScan = cleaner.scanOrphans()
+        assertEquals(50, largeScan.scannedFiles)
+        assertEquals(48, largeScan.orphans.size)
+        assertEquals(1, dbBatchCalls)
+        assertEquals(4, pageQueries)
+    }
+
+    @Test
+    fun cleanOrphansHoistsStaticLoadsAndSingleDbPassWhileKeepingPerFileLiveChecks() = runBlocking {
+        val rows = (1L..150L).map { rowId ->
+            me.rerere.rikkahub.data.db.dao.MessageNodeMessagesRow(
+                rowId = rowId,
+                messages = """[{"parts":[{"type":"text","text":"history row $rowId"}]}]""",
+            )
+        }
+        val files = (1..20).map { index -> attachment("orphan-$index.png") }
+        val snapshotDir = temporary.newFolder("settings_snapshots")
+        snapshotDir.resolve("snap.json").writeText("""{"empty":true}""")
+
+        var favoriteLoads = 0
+        var settingsLoads = 0
+        var memoryLoads = 0
+        var liveLoads = 0
+        var dbBatchCalls = 0
+        var pageQueries = 0
+        val dao = FakeMessageNodeDao(rows) { pageQueries++ }
+        val cleaner = AttachmentCleaner(
+            temporary.root,
+            now = { now },
+            favoriteReferencedText = {
+                favoriteLoads++
+                emptyList()
+            },
+            settingsReferencedText = {
+                settingsLoads++
+                "{}"
+            },
+            memoryReferencedText = {
+                memoryLoads++
+                emptyList()
+            },
+            liveReferencedText = {
+                liveLoads++
+                emptyList()
+            },
+            findReferencedInDb = { tokensByKey ->
+                dbBatchCalls++
+                dao.findReferencedKeys(tokensByKey, batchSize = 50)
+            },
+        )
+
+        val scan = cleaner.scanOrphans()
+        assertEquals(20, scan.orphans.size)
+
+        favoriteLoads = 0
+        settingsLoads = 0
+        memoryLoads = 0
+        liveLoads = 0
+        dbBatchCalls = 0
+        pageQueries = 0
+
+        val result = cleaner.cleanOrphans(scan.orphans)
+        assertEquals(OrphanCleanResult(20, 80L, 0), result)
+        assertTrue(files.none(File::exists))
+        assertEquals(1, favoriteLoads)
+        assertEquals(1, settingsLoads)
+        assertEquals(1, memoryLoads)
+        assertEquals(1, dbBatchCalls)
+        assertEquals(4, pageQueries)
+        assertEquals(20, liveLoads)
+    }
+
+    @Test
+    fun cleanOrphansProtectsFileReferencedInLiveSessionDuringDeletionLoop() = runBlocking {
+        val first = attachment("first.png")
+        val second = attachment("second.png")
+        val third = attachment("third.png")
+        var liveCalls = 0
+        val cleaner = AttachmentCleaner(
+            temporary.root,
+            now = { now },
+            liveReferencedText = {
+                liveCalls++
+                if (liveCalls == 3) {
+                    // 1st call is during scanOrphans, 2nd is for first.png, 3rd is for second.png.
+                    listOf(JsonInstant.encodeToString(second.toURI().toASCIIString()))
+                } else {
+                    emptyList()
+                }
+            },
+        )
+
+        val scan = cleaner.scanOrphans()
+        val ordered = scan.orphans.sortedBy { it.relativePath }
+        assertEquals(
+            listOf("upload/first.png", "upload/second.png", "upload/third.png"),
+            ordered.map { it.relativePath }
+        )
+
+        val result = cleaner.cleanOrphans(ordered)
+        assertEquals(OrphanCleanResult(2, 8L, 1), result)
+        assertFalse(first.exists())
+        assertTrue(second.exists())
+        assertFalse(third.exists())
+    }
+}
+
+private class FakeMessageNodeDao(
+    private val rows: List<me.rerere.rikkahub.data.db.dao.MessageNodeMessagesRow>,
+    private val onPageQuery: () -> Unit = {},
+) : me.rerere.rikkahub.data.db.dao.MessageNodeDAO {
+    override suspend fun hasFileReference(encodedFileUrl: String): Boolean =
+        error("Expected single-pass batch scan instead of per-file hasFileReference")
+
+    override suspend fun getMessagesBatchAfterRowId(
+        afterRowId: Long,
+        limit: Int,
+    ): List<me.rerere.rikkahub.data.db.dao.MessageNodeMessagesRow> {
+        onPageQuery()
+        return rows.asSequence().filter { it.rowId > afterRowId }.take(limit).toList()
+    }
+
+    override suspend fun getNodesOfConversation(
+        conversationId: String,
+    ): List<me.rerere.rikkahub.data.db.entity.MessageNodeEntity> = emptyList()
+
+    override suspend fun getNodesOfConversationPaged(
+        conversationId: String,
+        limit: Int,
+        offset: Int,
+    ): List<me.rerere.rikkahub.data.db.entity.MessageNodeEntity> = emptyList()
+
+    override suspend fun insertAll(nodes: List<me.rerere.rikkahub.data.db.entity.MessageNodeEntity>) = Unit
+
+    override suspend fun insert(node: me.rerere.rikkahub.data.db.entity.MessageNodeEntity) = Unit
+
+    override suspend fun update(node: me.rerere.rikkahub.data.db.entity.MessageNodeEntity) = Unit
+
+    override suspend fun deleteByConversation(conversationId: String) = Unit
+
+    override suspend fun deleteById(nodeId: String) = Unit
+
+    override suspend fun deleteByIds(nodeIds: List<String>) = Unit
+
+    override suspend fun updateNodePosition(nodeId: String, nodeIndex: Int, selectIndex: Int) = Unit
+
+    override suspend fun countAll(): Int = rows.size
 }

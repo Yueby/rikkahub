@@ -74,11 +74,17 @@ function ReasoningSlider({
   disabled,
   onValueChange,
   onValueCommit,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
+  "aria-valuetext": ariaValueText,
 }: {
   value: number;
   disabled?: boolean;
   onValueChange: (index: number) => void;
   onValueCommit: (index: number) => void;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-valuetext"?: string;
 }) {
   const max = REASONING_LEVELS.length - 1;
   return (
@@ -111,7 +117,12 @@ function ReasoningSlider({
           />
         ))}
       </SliderPrimitive.Track>
-      <SliderPrimitive.Thumb className="block size-7 shrink-0 rounded-lg border-2 border-primary bg-background shadow-md ring-ring/50 transition-[box-shadow] hover:ring-4 outline-none focus-visible:focus-ring disabled:pointer-events-none" />
+      <SliderPrimitive.Thumb
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-valuetext={ariaValueText}
+        className="block size-7 shrink-0 rounded-lg border-2 border-primary bg-background shadow-md ring-ring/50 transition-[box-shadow] hover:ring-4 outline-none focus-visible:focus-ring disabled:pointer-events-none"
+      />
     </SliderPrimitive.Root>
   );
 }
@@ -220,6 +231,7 @@ export function ReasoningPickerButton({
   const loading = updateReasoningLevelMutation.isPending;
   const localLevel = REASONING_LEVELS[localIndex] ?? currentLevel;
   const localPreset = reasoningPresets.find((p) => p.key === localLevel) ?? reasoningPresets[1];
+  const triggerLabel = t("reasoning.trigger_label", { level: localPreset.label });
 
   if (!canReasoning) return null;
 
@@ -230,6 +242,8 @@ export function ReasoningPickerButton({
           type="button"
           variant="ghost"
           size="sm"
+          aria-label={triggerLabel}
+          title={triggerLabel}
           disabled={!canUse || loading}
           className={cn(
             "h-8 rounded-full px-2.5 text-sm font-normal text-muted-foreground hover:text-foreground",
@@ -240,9 +254,9 @@ export function ReasoningPickerButton({
           <span className="hidden sm:block">{localPreset.label}</span>
           <span className="hidden sm:block">
             {loading ? (
-              <LoaderCircle className="size-3.5 animate-spin" />
+              <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <ChevronDown className="size-3.5" />
+              <ChevronDown className="size-3.5" aria-hidden="true" />
             )}
           </span>
         </Button>
@@ -266,6 +280,11 @@ export function ReasoningPickerButton({
         <ReasoningSlider
           value={localIndex}
           disabled={disabled || loading}
+          aria-label={t("reasoning.slider_label")}
+          aria-valuetext={t("reasoning.slider_value_text", {
+            label: localPreset.label,
+            description: localPreset.description,
+          })}
           onValueChange={setLocalIndex}
           onValueCommit={(index) => {
             if (!currentAssistant) return;

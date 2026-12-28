@@ -8,7 +8,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,14 +25,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,8 +63,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert02
-import me.rerere.hugeicons.stroke.ArrowLeft01
-import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.ArrowTurnBackward
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Copy01
@@ -96,6 +92,9 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.ui.theme.semanticColors
 
+internal fun formatProjectDirectoryPath(currentDirectory: String): String =
+    if (currentDirectory.isBlank()) "/" else "/$currentDirectory"
+
 @Composable
 internal fun ExtensionProjectCodeTab(
     extension: InstalledExtension,
@@ -115,6 +114,7 @@ internal fun ExtensionProjectCodeTab(
     onSave: () -> Unit,
     onOpenLibrariesSheet: () -> Unit,
     modifier: Modifier = Modifier,
+    isActive: Boolean = true,
 ) {
     val manifest = extension.manifest
     val isLibrary = manifest.kind == ExtensionKind.LIBRARY
@@ -146,18 +146,18 @@ internal fun ExtensionProjectCodeTab(
         if (!isModified) showImportSyncHint = false
     }
 
-    BackHandler(enabled = showFileTree && !busy) {
-        if (currentDirectory.isNotEmpty()) {
-            onDirectoryChange(currentDirectory.substringBeforeLast('/', ""))
-        } else {
-            showFileTree = false
-        }
-    }
-
     val safeDirectory = if (currentDirectory.isEmpty() || currentDirectory in workspace.allDirectories) {
         currentDirectory
     } else {
         ""
+    }
+
+    BackHandler(enabled = isActive && showFileTree && !busy) {
+        if (safeDirectory.isNotEmpty()) {
+            onDirectoryChange(safeDirectory.substringBeforeLast('/', ""))
+        } else {
+            showFileTree = false
+        }
     }
 
     Column(
@@ -167,217 +167,235 @@ internal fun ExtensionProjectCodeTab(
             .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Primary compact toolbar: status + active file/mode toggle + Save CTA + overflow menu
+        // Two-row compact toolbar: top row gives active file path full horizontal room;
+        // bottom row groups mode badge, save status, and primary Save CTA.
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             color = CustomColors.listItemColors.containerColor,
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !busy) { showFileTree = !showFileTree }
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(
-                                color = if (isModified) {
-                                    MaterialTheme.semanticColors.warning.foreground
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                shape = CircleShape,
-                            ),
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = activeFilePath,
-                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = if (workspace.moduleMode == ExtensionModuleMode.ESM) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                contentColor = if (workspace.moduleMode == ExtensionModuleMode.ESM) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            ) {
-                                Text(
-                                    text = if (workspace.moduleMode == ExtensionModuleMode.ESM) "ESM" else "Classic",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                )
-                            }
-                        }
-                        Text(
-                            text = if (isModified) {
-                                changeSummary.describe().ifBlank { stringResource(R.string.ex_ext_modified_unsaved) }
-                            } else if (isStructured) {
-                                "已保存 · ${workspace.files.size} 个文件"
-                            } else {
-                                stringResource(R.string.ex_ext_saved)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isModified) {
-                                MaterialTheme.semanticColors.warning.foreground
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = onSave,
-                    enabled = !busy,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.FloppyDisk,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(stringResource(R.string.ex_ext_validate_save), maxLines = 1)
-                }
-
-                Box {
-                    IconButton(
-                        onClick = { moreMenuExpanded = true },
+                    FilledTonalIconButton(
+                        onClick = { showFileTree = !showFileTree },
                         enabled = !busy,
                     ) {
                         Icon(
-                            imageVector = HugeIcons.MoreVertical,
-                            contentDescription = stringResource(R.string.more_options),
+                            imageVector = if (showFileTree) HugeIcons.FolderOpen else HugeIcons.Folder01,
+                            contentDescription = if (showFileTree) "返回代码编辑" else "项目文件树",
                         )
                     }
-                    ActionMenuPopup(
-                        expanded = moreMenuExpanded,
-                        onDismissRequest = { moreMenuExpanded = false },
-                        actions = buildList {
-                            add(
-                                ItemAction(
-                                    text = if (showFileTree) "返回代码编辑" else "项目文件树（${workspace.files.size}）",
-                                    icon = HugeIcons.FolderOpen,
-                                    enabled = !busy,
-                                    onClick = { showFileTree = !showFileTree },
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !busy) { showFileTree = !showFileTree }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    color = if (isModified) {
+                                        MaterialTheme.semanticColors.warning.foreground
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    shape = CircleShape,
                                 ),
+                        )
+                        Text(
+                            text = activeFilePath,
+                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { moreMenuExpanded = true },
+                            enabled = !busy,
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.MoreVertical,
+                                contentDescription = stringResource(R.string.more_options),
                             )
-                            add(
-                                ItemAction(
-                                    text = "新建文件",
-                                    icon = HugeIcons.FileAdd,
-                                    enabled = !busy,
-                                    onClick = { showCreateFileSheet = true },
-                                ),
-                            )
-                            add(
-                                ItemAction(
-                                    text = "新建空目录",
-                                    icon = HugeIcons.FolderAdd,
-                                    enabled = !busy,
-                                    onClick = { showCreateDirSheet = true },
-                                ),
-                            )
-                            if (!isLibrary) {
-                                val nextMode = if (workspace.moduleMode == ExtensionModuleMode.ESM) {
-                                    ExtensionModuleMode.CLASSIC
+                        }
+                        ActionMenuPopup(
+                            expanded = moreMenuExpanded,
+                            onDismissRequest = { moreMenuExpanded = false },
+                            actions = buildList {
+                                add(
+                                    ItemAction(
+                                        text = if (showFileTree) "返回代码编辑" else "项目文件树（${workspace.files.size}）",
+                                        icon = HugeIcons.FolderOpen,
+                                        enabled = !busy,
+                                        onClick = { showFileTree = !showFileTree },
+                                    ),
+                                )
+                                add(
+                                    ItemAction(
+                                        text = "新建文件",
+                                        icon = HugeIcons.FileAdd,
+                                        enabled = !busy,
+                                        onClick = { showCreateFileSheet = true },
+                                    ),
+                                )
+                                add(
+                                    ItemAction(
+                                        text = "新建空目录",
+                                        icon = HugeIcons.FolderAdd,
+                                        enabled = !busy,
+                                        onClick = { showCreateDirSheet = true },
+                                    ),
+                                )
+                                if (!isLibrary) {
+                                    val nextMode = if (workspace.moduleMode == ExtensionModuleMode.ESM) {
+                                        ExtensionModuleMode.CLASSIC
+                                    } else {
+                                        ExtensionModuleMode.ESM
+                                    }
+                                    add(
+                                        ItemAction(
+                                            text = if (nextMode == ExtensionModuleMode.ESM) {
+                                                "切换为 ESM 模块模式"
+                                            } else {
+                                                "切回 Classic 模式"
+                                            },
+                                            icon = HugeIcons.Code,
+                                            enabled = !busy,
+                                            onClick = { pendingModeSwitch = nextMode },
+                                        ),
+                                    )
+                                    add(
+                                        ItemAction(
+                                            text = buildString {
+                                                append("公共库依赖")
+                                                if (extension.lockedLibraries.isNotEmpty()) {
+                                                    append("（${extension.lockedLibraries.size}）")
+                                                }
+                                                if (libraryUpdateCount > 0) {
+                                                    append(" · 有更新")
+                                                }
+                                            },
+                                            icon = HugeIcons.Package,
+                                            enabled = !busy,
+                                            onClick = onOpenLibrariesSheet,
+                                        ),
+                                    )
                                 } else {
-                                    ExtensionModuleMode.ESM
+                                    add(
+                                        ItemAction(
+                                            text = "复制 @lib/${manifest.id} 导入",
+                                            icon = HugeIcons.Copy01,
+                                            enabled = !busy,
+                                            onClick = {
+                                                val snippet = "import * as lib from '@lib/${manifest.id}';"
+                                                scope.launch {
+                                                    clipboard.setClipEntry(
+                                                        ClipEntry(ClipData.newPlainText("import", snippet)),
+                                                    )
+                                                    toaster.show("已复制 @lib/${manifest.id} 导入语句")
+                                                }
+                                            },
+                                        ),
+                                    )
                                 }
                                 add(
                                     ItemAction(
-                                        text = if (nextMode == ExtensionModuleMode.ESM) {
-                                            "切换为 ESM 模块模式"
-                                        } else {
-                                            "切回 Classic 模式"
-                                        },
-                                        icon = HugeIcons.Code,
-                                        enabled = !busy,
-                                        onClick = { pendingModeSwitch = nextMode },
+                                        text = "还原全部未保存修改",
+                                        icon = HugeIcons.ArrowTurnBackward,
+                                        destructive = true,
+                                        enabled = isModified && !busy,
+                                        onClick = onRestore,
                                     ),
                                 )
-                                add(
-                                    ItemAction(
-                                        text = buildString {
-                                            append("公共库依赖")
-                                            if (extension.lockedLibraries.isNotEmpty()) {
-                                                append("（${extension.lockedLibraries.size}）")
-                                            }
-                                            if (libraryUpdateCount > 0) {
-                                                append(" · 有更新")
-                                            }
-                                        },
-                                        icon = HugeIcons.Package,
-                                        enabled = !busy,
-                                        onClick = onOpenLibrariesSheet,
-                                    ),
-                                )
-                            } else {
-                                add(
-                                    ItemAction(
-                                        text = "复制 @lib/${manifest.id} 导入",
-                                        icon = HugeIcons.Copy01,
-                                        enabled = !busy,
-                                        onClick = {
-                                            val snippet = "import * as lib from '@lib/${manifest.id}';"
-                                            scope.launch {
-                                                clipboard.setClipEntry(
-                                                    ClipEntry(ClipData.newPlainText("import", snippet)),
-                                                )
-                                                toaster.show("已复制 @lib/${manifest.id} 导入语句")
-                                            }
-                                        },
-                                    ),
-                                )
-                            }
-                            add(
-                                ItemAction(
-                                    text = "还原全部未保存修改",
-                                    icon = HugeIcons.ArrowTurnBackward,
-                                    destructive = true,
-                                    enabled = isModified && !busy,
-                                    onClick = onRestore,
-                                ),
-                            )
+                            },
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (workspace.moduleMode == ExtensionModuleMode.ESM) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
                         },
+                        contentColor = if (workspace.moduleMode == ExtensionModuleMode.ESM) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    ) {
+                        Text(
+                            text = if (workspace.moduleMode == ExtensionModuleMode.ESM) "ESM" else "Classic",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+
+                    Text(
+                        text = if (isModified) {
+                            changeSummary.describe().ifBlank { stringResource(R.string.ex_ext_modified_unsaved) }
+                        } else if (isStructured) {
+                            "已保存 · ${workspace.files.size} 个文件"
+                        } else {
+                            stringResource(R.string.ex_ext_saved)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isModified) {
+                            MaterialTheme.semanticColors.warning.foreground
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+
+                    Button(
+                        onClick = onSave,
+                        enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.FloppyDisk,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(stringResource(R.string.ex_ext_validate_save), maxLines = 1)
+                    }
                 }
             }
         }
 
-        // Compact file switcher strip (shown for structured/multi-file projects or while browsing tree)
-        if (isStructured || showFileTree) {
+        // Compact file switcher / ESM dependency strip (shown in code editor mode only)
+        val showEsmDepsChip = !isLibrary && workspace.moduleMode == ExtensionModuleMode.ESM
+        if (!showFileTree && (workspace.files.size > 1 || showEsmDepsChip)) {
             val sortedPaths = remember(workspace.files, workspace.entry) {
                 workspace.files.keys.sortedWith(
                     compareByDescending<String> { it == workspace.entry }.thenBy { it },
@@ -388,40 +406,7 @@ internal fun ExtensionProjectCodeTab(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Surface(
-                    onClick = { showFileTree = !showFileTree },
-                    enabled = !busy,
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (showFileTree) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    contentColor = if (showFileTree) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (showFileTree) HugeIcons.FolderOpen else HugeIcons.Folder01,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = if (showFileTree) "编辑代码" else "文件 (${workspace.files.size})",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                        )
-                    }
-                }
-
-                if (!showFileTree && sortedPaths.size > 1) {
+                if (sortedPaths.size > 1) {
                     LazyRow(
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -480,42 +465,43 @@ internal fun ExtensionProjectCodeTab(
                     }
                 } else {
                     Spacer(Modifier.weight(1f))
-                    if (!isLibrary && workspace.moduleMode == ExtensionModuleMode.ESM) {
-                        Surface(
-                            onClick = onOpenLibrariesSheet,
-                            enabled = !busy,
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (libraryUpdateCount > 0) {
-                                MaterialTheme.semanticColors.warning.container
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            contentColor = if (libraryUpdateCount > 0) {
-                                MaterialTheme.semanticColors.warning.foreground
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                }
+
+                if (showEsmDepsChip) {
+                    Surface(
+                        onClick = onOpenLibrariesSheet,
+                        enabled = !busy,
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (libraryUpdateCount > 0) {
+                            MaterialTheme.semanticColors.warning.container
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (libraryUpdateCount > 0) {
+                            MaterialTheme.semanticColors.warning.foreground
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(
-                                    imageVector = HugeIcons.Package,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    text = if (libraryUpdateCount > 0) {
-                                        "依赖 ${extension.lockedLibraries.size} · 可更新"
-                                    } else {
-                                        "依赖 ${extension.lockedLibraries.size}"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                )
-                            }
+                            Icon(
+                                imageVector = HugeIcons.Package,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = if (libraryUpdateCount > 0) {
+                                    "依赖 ${extension.lockedLibraries.size} · 可更新"
+                                } else {
+                                    "依赖 ${extension.lockedLibraries.size}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
@@ -892,115 +878,18 @@ private fun ProjectFileTreePane(
     val entries = remember(workspace, baseline, currentDirectory) {
         workspace.entriesIn(currentDirectory, baseline)
     }
-    val segments = remember(currentDirectory) {
-        if (currentDirectory.isEmpty()) emptyList() else currentDirectory.split('/')
-    }
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Breadcrumb & folder actions bar
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = CustomColors.listItemColors.containerColor,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (currentDirectory.isNotEmpty()) {
-                        Surface(
-                            onClick = onGoUp,
-                            enabled = !busy,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Icon(
-                                    imageVector = HugeIcons.ArrowLeft01,
-                                    contentDescription = "返回上级目录",
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text("上级", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        Spacer(Modifier.width(2.dp))
-                    }
-
-                    BreadcrumbChip(
-                        label = "根目录",
-                        active = currentDirectory.isEmpty(),
-                        enabled = !busy,
-                        onClick = { onEnterDirectory("") },
-                    )
-                    segments.forEachIndexed { index, segment ->
-                        Icon(
-                            imageVector = HugeIcons.ArrowRight01,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val ancestorPath = segments.take(index + 1).joinToString("/")
-                        BreadcrumbChip(
-                            label = segment,
-                            active = index == segments.lastIndex,
-                            enabled = !busy,
-                            onClick = { onEnterDirectory(ancestorPath) },
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = onCreateFile,
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = HugeIcons.FileAdd,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text("新建文件", maxLines = 1)
-                    }
-                    FilledTonalButton(
-                        onClick = onCreateDirectory,
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = HugeIcons.FolderAdd,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text("新建空目录", maxLines = 1)
-                    }
-                }
-            }
-        }
+        ProjectPathBar(
+            currentDirectory = currentDirectory,
+            busy = busy,
+            onGoUp = onGoUp,
+            onCreateFile = onCreateFile,
+            onCreateDirectory = onCreateDirectory,
+        )
 
         if (entries.isEmpty()) {
             Surface(
@@ -1206,35 +1095,62 @@ private fun ProjectFileTreePane(
 }
 
 @Composable
-private fun BreadcrumbChip(
-    label: String,
-    active: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
+private fun ProjectPathBar(
+    currentDirectory: String,
+    busy: Boolean,
+    onGoUp: () -> Unit,
+    onCreateFile: () -> Unit,
+    onCreateDirectory: () -> Unit,
 ) {
     Surface(
-        onClick = onClick,
-        enabled = enabled && !active,
+        modifier = Modifier.fillMaxWidth(),
         shape = CircleShape,
-        color = if (active) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        contentColor = if (active) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        color = CustomColors.listItemColors.containerColor,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = if (label == "根目录") FontFamily.Default else FontFamily.Monospace,
-            ),
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-        )
+        Row(
+            modifier = Modifier.padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FilledTonalIconButton(
+                enabled = currentDirectory.isNotEmpty() && !busy,
+                onClick = onGoUp,
+            ) {
+                Icon(
+                    imageVector = HugeIcons.ArrowTurnBackward,
+                    contentDescription = "返回上级目录",
+                )
+            }
+            Text(
+                text = formatProjectDirectoryPath(currentDirectory),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.StartEllipsis,
+            )
+            FilledTonalIconButton(
+                enabled = !busy,
+                onClick = onCreateFile,
+            ) {
+                Icon(
+                    imageVector = HugeIcons.FileAdd,
+                    contentDescription = "新建文件",
+                )
+            }
+            FilledTonalIconButton(
+                enabled = !busy,
+                onClick = onCreateDirectory,
+            ) {
+                Icon(
+                    imageVector = HugeIcons.FolderAdd,
+                    contentDescription = "新建空目录",
+                )
+            }
+        }
     }
 }
 

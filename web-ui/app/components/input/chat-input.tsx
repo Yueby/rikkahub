@@ -24,13 +24,14 @@ import { SearchPickerButton } from "~/components/input/search-picker";
 import { McpPickerButton } from "~/components/input/mcp-picker";
 import { ExtensionPickerButton } from "~/components/input/extension-picker";
 import { useSettingsStore } from "~/stores";
-import { Button } from "~/components/ui/button";
+import { Button, IconButton } from "~/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import { Field, FieldControl, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Textarea } from "~/components/ui/textarea";
 import { resolveFileUrl } from "~/lib/files";
 import { cn } from "~/lib/utils";
@@ -475,7 +476,7 @@ function ChatInputInner({
         className,
       )}
     >
-      <div className="mx-auto w-full max-w-3xl px-4 py-4">
+      <Field className="mx-auto w-full max-w-3xl px-4 py-4">
         <div
           className={cn(
             "relative flex flex-col gap-2 rounded-3xl border border-border/60 bg-muted/50 p-2.5 transition-colors focus-within:border-border has-[[data-slot=textarea]:focus-visible]:border-ring has-[[data-slot=textarea]:focus-visible]:focus-ring",
@@ -548,8 +549,16 @@ function ChatInputInner({
                       partIcon(part)
                     )}
                     <span className="truncate">{partLabel(part, t)}</span>
-                    <button
-                      className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    <IconButton
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={t("chat.remove_attachment", {
+                        name: partLabel(part, t),
+                      })}
+                      title={t("chat.remove_attachment", {
+                        name: partLabel(part, t),
+                      })}
+                      className="size-auto rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                       onClick={async () => {
                         if (!ready || disabled || isGenerating || submitting) return;
 
@@ -569,29 +578,31 @@ function ChatInputInner({
 
                         await onRemovePart(index, part);
                       }}
-                      type="button"
                     >
-                      <X className="size-3" />
-                    </button>
+                      <X className="size-3" aria-hidden="true" />
+                    </IconButton>
                   </div>
                 );
               })}
             </div>
           ) : null}
 
-          <Textarea
-            ref={textareaRef}
-            value={value}
-            onChange={handleTextChange}
-            onKeyDown={handleKeyDown}
-            onPaste={(event) => {
-              void handlePaste(event);
-            }}
-            placeholder={placeholder}
-            disabled={!ready || disabled}
-            className="min-h-[64px] max-h-[200px] resize-none border-0 bg-transparent dark:bg-transparent p-2 text-sm shadow-none focus-visible:focus-ring-none"
-            rows={2}
-          />
+          <FieldLabel className="sr-only">{t("chat.message_input_label")}</FieldLabel>
+          <FieldControl>
+            <Textarea
+              ref={textareaRef}
+              value={value}
+              onChange={handleTextChange}
+              onKeyDown={handleKeyDown}
+              onPaste={(event) => {
+                void handlePaste(event);
+              }}
+              placeholder={placeholder}
+              disabled={!ready || disabled}
+              className="min-h-[64px] max-h-[200px] resize-none border-0 bg-transparent dark:bg-transparent p-2 text-sm shadow-none focus-visible:focus-ring-none"
+              rows={2}
+            />
+          </FieldControl>
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-0.5">
               <DropdownMenu open={uploadMenuOpen} onOpenChange={setUploadMenuOpen}>
@@ -611,16 +622,19 @@ function ChatInputInner({
                   type="file"
                 />
                 <DropdownMenuTrigger asChild>
-                  <Button
+                  <IconButton
                     variant="ghost"
                     size="icon"
+                    aria-label={t("chat.attach_or_more")}
+                    title={t("chat.attach_or_more")}
                     disabled={!canUpload}
                     className="size-8 rounded-full text-muted-foreground hover:text-foreground"
                   >
                     <Plus
+                      aria-hidden="true"
                       className={cn("size-4 transition-transform", uploadMenuOpen && "rotate-45")}
                     />
-                  </Button>
+                  </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent className="min-w-36" side="top" align="start">
                   <DropdownMenuItem
@@ -677,7 +691,7 @@ function ChatInputInner({
                 conversation={conversation}
               />
               <ReasoningPickerButton disabled={!canSwitchModel} conversation={conversation} />
-              <Button
+              <IconButton
                 aria-label={canStop ? t("chat.stop_generation") : t("chat.send_message")}
                 title={sendHint}
                 onClick={() => {
@@ -693,19 +707,19 @@ function ChatInputInner({
                 )}
               >
                 {submitting || uploading ? (
-                  <LoaderCircle className="size-4 animate-spin" />
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
                 ) : isGenerating ? (
-                  <Square className="size-4" />
+                  <Square className="size-4" aria-hidden="true" />
                 ) : (
-                  <ArrowUp className="size-4" />
+                  <ArrowUp className="size-4" aria-hidden="true" />
                 )}
-              </Button>
+              </IconButton>
             </div>
           </div>
         </div>
-        <p className="sr-only">{sendHint}</p>
+        <FieldDescription className="sr-only">{sendHint}</FieldDescription>
         {error ? <p className="mt-1 text-center text-xs text-destructive">{error}</p> : null}
-      </div>
+      </Field>
     </div>
   );
 }
@@ -729,6 +743,8 @@ function QuickMessageButton({
   disabled = false,
   onSelect,
 }: QuickMessageButtonProps) {
+  const { t } = useTranslation("input");
+
   if (quickMessages.length === 0) {
     return null;
   }
@@ -736,15 +752,17 @@ function QuickMessageButton({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
+        <IconButton
           type="button"
           variant="ghost"
           size="icon"
+          aria-label={t("chat.insert_quick_message")}
+          title={t("chat.insert_quick_message")}
           disabled={disabled}
           className="size-8 rounded-full text-muted-foreground hover:text-foreground"
         >
-          <Zap className="size-4" />
-        </Button>
+          <Zap className="size-4" aria-hidden="true" />
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         className="w-[min(92vw,20rem)] max-h-64 overflow-y-auto"

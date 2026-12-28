@@ -21,6 +21,7 @@ internal data class AnchorBlock(
     val dedupKeys: Set<String> = emptySet(),
     val sourcePaths: Set<String> = emptySet(),
     val contentHash: String = sha256Hex(text),
+    val invalidationEpoch: Long = 0L,
 )
 
 internal data class RenderedAnchor(
@@ -52,6 +53,7 @@ class ConversationAnchorStore internal constructor(
         val slotScopes: MutableMap<AnchorSlot, String> = mutableMapOf(),
         val blocks: MutableList<AnchorBlock> = mutableListOf(),
         val frozenTurnBySlot: MutableMap<AnchorSlot, Uuid> = mutableMapOf(),
+        val slotEpochs: MutableMap<AnchorSlot, Long> = mutableMapOf(),
         var turnDepthUserId: Uuid? = null,
         val turnDepthAnchors: MutableMap<String, String> = mutableMapOf(),
     ) {
@@ -60,6 +62,7 @@ class ConversationAnchorStore internal constructor(
             slotScopes = HashMap(slotScopes),
             blocks = blocks.toMutableList(),
             frozenTurnBySlot = HashMap(frozenTurnBySlot),
+            slotEpochs = HashMap(slotEpochs),
             turnDepthUserId = turnDepthUserId,
             turnDepthAnchors = HashMap(turnDepthAnchors),
         )
@@ -107,6 +110,7 @@ class ConversationAnchorStore internal constructor(
                 state.blocks.clear()
                 state.slotScopes.clear()
                 state.frozenTurnBySlot.clear()
+                state.slotEpochs.clear()
                 state.turnDepthUserId = null
                 state.turnDepthAnchors.clear()
             }
@@ -124,6 +128,7 @@ class ConversationAnchorStore internal constructor(
             if (prev != null && prev != scopeKey) {
                 state.blocks.removeAll { it.slot == slot }
                 state.frozenTurnBySlot.remove(slot)
+                state.slotEpochs.remove(slot)
             }
             state.slotScopes[slot] = scopeKey
         }
@@ -165,23 +170,14 @@ class ConversationAnchorStore internal constructor(
     }
 
     private fun invalidateMemory(memoryId: String, paths: Set<String>?) = synchronized(lock) {
-        fun update(state: ConversationState): Boolean {
-            var changed = false
-            for (slot in listOf(AnchorSlot.MEMORY_STATE, AnchorSlot.MEMORY_RECALL)) {
-                if (!scopeMatchesMemoryId(state.slotScopes[slot], memoryId)) continue
-                val removed = state.blocks.removeAll { block ->
-                    block.slot == slot && (paths == null || block.sourcePaths.any { it in paths })
-                }
-                if (removed || paths == null) {
-                    val unfrozen = state.frozenTurnBySlot.remove(slot) != null
-                    changed = changed || removed || unfrozen
-                }
-            }
-            return changed
+        persistence?.recordMemoryInvalidation(memoryId, paths)
+        conversations.values.forEach { state ->
+            invalidateMemoryStateInPlace(state, memoryId, paths)
         }
-        conversations.values.forEach { update(it) }
-        persistence?.updateAllAnchors(::update)
     }
+
+    private fun currentInvalidationEpoch(slot: AnchorSlot): Long =
+        if (slot in MEMORY_ANCHOR_SLOTS) persistence?.currentInvalidationEpoch() ?: 0L else 0L
 
     internal fun activeDedupKeys(conversationId: String, slot: AnchorSlot): Set<String> = synchronized(lock) {
         val state = findState(conversationId) ?: return@synchronized emptySet()
@@ -215,6 +211,7 @@ class ConversationAnchorStore internal constructor(
             if (prev != null && prev != scopeKey) {
                 state.blocks.removeAll { it.slot == slot }
                 state.frozenTurnBySlot.remove(slot)
+                state.slotEpochs.remove(slot)
             }
             state.slotScopes[slot] = scopeKey
         }
@@ -222,19 +219,23 @@ class ConversationAnchorStore internal constructor(
         if (!active) {
             state.blocks.removeAll { it.slot == slot }
             state.frozenTurnBySlot.remove(slot)
+            state.slotEpochs.remove(slot)
             return@updateState true
         }
         val latestUserId = latestRealUserId(messages) ?: return@updateState false
+        val epoch = currentInvalidationEpoch(slot)
         val normalized = text?.trim().orEmpty()
         if (normalized.isEmpty()) {
             state.blocks.removeAll { it.slot == slot }
             state.frozenTurnBySlot[slot] = latestUserId
+            if (slot in MEMORY_ANCHOR_SLOTS) state.slotEpochs[slot] = epoch
             return@updateState true
         }
         val hash = sha256Hex(normalized)
         val existing = state.blocks.filter { it.slot == slot }
         if (existing.isNotEmpty() && existing.last().contentHash == hash) {
             state.frozenTurnBySlot[slot] = latestUserId
+            if (slot in MEMORY_ANCHOR_SLOTS) state.slotEpochs[slot] = epoch
             return@updateState true
         }
         if (existing.isNotEmpty() && state.frozenTurnBySlot[slot] == latestUserId) {
@@ -247,6 +248,7 @@ class ConversationAnchorStore internal constructor(
                 text = normalized,
                 sourcePaths = sourcePaths.toSet(),
                 contentHash = hash,
+                invalidationEpoch = epoch,
             )
         )
         val slotBlocks = state.blocks.filter { it.slot == slot }
@@ -263,6 +265,7 @@ class ConversationAnchorStore internal constructor(
             }
         }
         state.frozenTurnBySlot[slot] = latestUserId
+        if (slot in MEMORY_ANCHOR_SLOTS) state.slotEpochs[slot] = epoch
         state.blocks.any { it.slot == slot }
     }
 
@@ -289,6 +292,7 @@ class ConversationAnchorStore internal constructor(
             if (prev != null && prev != scopeKey) {
                 state.blocks.removeAll { it.slot == slot }
                 state.frozenTurnBySlot.remove(slot)
+                state.slotEpochs.remove(slot)
             }
             state.slotScopes[slot] = scopeKey
         }
@@ -297,6 +301,7 @@ class ConversationAnchorStore internal constructor(
         if (state.frozenTurnBySlot[slot] == latestUserId) {
             return@updateState true
         }
+        val epoch = currentInvalidationEpoch(slot)
         val alreadyInjected = state.blocks
             .asSequence()
             .filter { it.slot == slot }
@@ -351,11 +356,13 @@ class ConversationAnchorStore internal constructor(
                         text = bestRendered.text,
                         dedupKeys = bestRendered.includedKeys.toSet(),
                         sourcePaths = bestRendered.sourcePaths.toSet(),
+                        invalidationEpoch = epoch,
                     )
                 )
             }
         }
         state.frozenTurnBySlot[slot] = latestUserId
+        if (slot in MEMORY_ANCHOR_SLOTS) state.slotEpochs[slot] = epoch
         true
     }
 
@@ -365,6 +372,7 @@ class ConversationAnchorStore internal constructor(
             state.blocks.removeAll { it.slot == slot }
             state.slotScopes.remove(slot)
             state.frozenTurnBySlot.remove(slot)
+            state.slotEpochs.remove(slot)
         }
     }
 
@@ -580,8 +588,59 @@ object ConversationContextAnchors {
     fun clear(conversationId: String? = null) = defaultStore.clear(conversationId)
 }
 
+private val MEMORY_ANCHOR_SLOTS = listOf(AnchorSlot.MEMORY_STATE, AnchorSlot.MEMORY_RECALL)
+
+private fun extractMemoryId(scope: String?): String? =
+    scope?.substringBefore('|')?.takeIf { it.isNotEmpty() }
+
 private fun scopeMatchesMemoryId(scope: String?, memoryId: String): Boolean =
     scope != null && (scope == memoryId || scope.startsWith("$memoryId|"))
+
+private fun invalidateMemoryStateInPlace(
+    state: ConversationAnchorStore.ConversationState,
+    memoryId: String,
+    paths: Set<String>?,
+): Boolean {
+    var changed = false
+    for (slot in MEMORY_ANCHOR_SLOTS) {
+        if (!scopeMatchesMemoryId(state.slotScopes[slot], memoryId)) continue
+        val removed = state.blocks.removeAll { block ->
+            block.slot == slot && (paths == null || block.sourcePaths.any { it in paths })
+        }
+        if (removed || paths == null) {
+            val unfrozen = state.frozenTurnBySlot.remove(slot) != null
+            changed = changed || removed || unfrozen
+        }
+    }
+    return changed
+}
+
+internal fun reconcileMemoryAnchors(
+    state: ConversationAnchorStore.ConversationState,
+    epochs: MemoryInvalidationEpochs,
+): Boolean {
+    if (epochs.isEmpty()) return false
+    var changed = false
+    for (slot in MEMORY_ANCHOR_SLOTS) {
+        val memoryId = extractMemoryId(state.slotScopes[slot]) ?: continue
+        val libEpoch = epochs.libraryEpoch(memoryId)
+        val removed = state.blocks.removeAll { block ->
+            if (block.slot != slot) return@removeAll false
+            if (block.invalidationEpoch < libEpoch) return@removeAll true
+            block.sourcePaths.any { path -> block.invalidationEpoch < epochs.pathEpoch(memoryId, path) }
+        }
+        val slotEpoch = state.slotEpochs[slot] ?: 0L
+        val libraryInvalidated = libEpoch > 0L && slotEpoch < libEpoch
+        if (removed || libraryInvalidated) {
+            val unfrozen = state.frozenTurnBySlot.remove(slot) != null
+            if (libraryInvalidated) {
+                state.slotEpochs[slot] = maxOf(slotEpoch, libEpoch)
+            }
+            changed = changed || removed || unfrozen || libraryInvalidated
+        }
+    }
+    return changed
+}
 
 internal fun sha256Hex(text: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))

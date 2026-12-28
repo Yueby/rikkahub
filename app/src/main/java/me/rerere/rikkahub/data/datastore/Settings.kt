@@ -91,7 +91,7 @@ data class Settings(
     val webServerPort: Int = me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig.DEFAULT_WEB_SERVER_PORT,
     val webServerJwtEnabled: Boolean = false,
     val webServerAccessPassword: String = "",
-    val webServerLocalhostOnly: Boolean = false,
+    val webServerLocalhostOnly: Boolean = true,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {

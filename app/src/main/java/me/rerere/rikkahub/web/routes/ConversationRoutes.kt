@@ -10,26 +10,37 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.sse.heartbeat
 import io.ktor.server.sse.sse
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import me.rerere.rikkahub.web.dto.ConversationDto
 import me.rerere.rikkahub.web.dto.ConversationNodeUpdateEvent
+import me.rerere.rikkahub.web.dto.ConversationPartDeltaEvent
 import me.rerere.rikkahub.web.dto.ConversationSnapshotEvent
 import me.rerere.rikkahub.web.dto.EditMessageRequest
 import me.rerere.rikkahub.web.dto.ErrorEvent
 import me.rerere.rikkahub.web.dto.ForkConversationRequest
 import me.rerere.rikkahub.web.dto.ForkConversationResponse
+import me.rerere.rikkahub.web.dto.MessageNodeDto
+import me.rerere.rikkahub.web.dto.MessageSearchResultDto
 import me.rerere.rikkahub.web.dto.MoveConversationRequest
 import me.rerere.rikkahub.web.dto.MoveConversationToFolderRequest
 import me.rerere.rikkahub.web.dto.PagedResult
@@ -37,13 +48,11 @@ import me.rerere.rikkahub.web.dto.RegenerateRequest
 import me.rerere.rikkahub.web.dto.SelectMessageNodeRequest
 import me.rerere.rikkahub.web.dto.SendMessageRequest
 import me.rerere.rikkahub.web.dto.ToolApprovalRequest
-import me.rerere.rikkahub.web.dto.MessageSearchResultDto
 import me.rerere.rikkahub.web.dto.UpdateConversationConfigRequest
 import me.rerere.rikkahub.web.dto.UpdateConversationInjectionsRequest
 import me.rerere.rikkahub.web.dto.UpdateConversationTitleRequest
 import me.rerere.rikkahub.web.dto.toDto
 import me.rerere.rikkahub.web.dto.toListDto
-import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
@@ -390,20 +399,7 @@ fun Route.conversationRoutes(
                     period = 1.seconds
                 }
 
-                var sequence = 0L
-                var previousDto: ConversationDto? = null
-
                 val knownErrorIds = chatService.errors.value.map { it.id }.toMutableSet()
-
-                val conversationEvents = combine(
-                    chatService.getConversationFlow(uuid),
-                    chatService
-                        .getGenerationJobStateFlow(uuid)
-                        .map { it != null }
-                        .distinctUntilChanged()
-                ) { conversation, isGenerating ->
-                    ConversationStreamPayload.Conversation(conversation.toDto(isGenerating))
-                }
 
                 val errorEvents = chatService.errors.map { errors ->
                     errors
@@ -414,50 +410,14 @@ fun Route.conversationRoutes(
                                 ?: chatError.error.toString()
                         }
                         .toList()
-                }.map { events ->
-                    ConversationStreamPayload.BatchErrors(events)
                 }
 
-                merge(conversationEvents, errorEvents).collect { payload ->
-                    when (payload) {
-                        is ConversationStreamPayload.Conversation -> {
-                            sequence += 1
-                            val currentDto = payload.value
-                            val nodeDiff = previousDto?.singleNodeDiffOrNull(currentDto)
-                            if (nodeDiff != null) {
-                                val json = JsonInstant.encodeToString(
-                                    ConversationNodeUpdateEvent(
-                                        seq = sequence,
-                                        conversationId = currentDto.id,
-                                        nodeId = nodeDiff.node.id,
-                                        nodeIndex = nodeDiff.nodeIndex,
-                                        node = nodeDiff.node,
-                                        updateAt = currentDto.updateAt,
-                                        isGenerating = currentDto.isGenerating
-                                    )
-                                )
-                                send(data = json, event = "node_update")
-                            } else {
-                                val json = JsonInstant.encodeToString(
-                                    ConversationSnapshotEvent(
-                                        seq = sequence,
-                                        conversation = currentDto
-                                    )
-                                )
-                                send(data = json, event = "snapshot")
-                            }
-                            previousDto = currentDto
-                        }
-
-                        is ConversationStreamPayload.BatchErrors -> {
-                            payload.messages.forEach { message ->
-                                val json = JsonInstant.encodeToString(
-                                    ErrorEvent(message = message)
-                                )
-                                send(data = json, event = "error")
-                            }
-                        }
-                    }
+                encodeConversationStreamEvents(
+                    conversationFlow = chatService.getConversationFlow(uuid),
+                    isGeneratingFlow = chatService.getGenerationJobStateFlow(uuid).map { it != null },
+                    errorsFlow = errorEvents,
+                ).collect { sseEvent ->
+                    send(data = sseEvent.data, event = sseEvent.event)
                 }
             } finally {
                 chatService.removeConversationReference(uuid)
@@ -466,9 +426,201 @@ fun Route.conversationRoutes(
     }
 }
 
-private sealed interface ConversationStreamPayload {
-    data class Conversation(val value: ConversationDto) : ConversationStreamPayload
-    data class BatchErrors(val messages: List<String>) : ConversationStreamPayload
+private const val STREAM_PART_DELTA_SAMPLE_WINDOW_MS = 50L
+
+internal data class EncodedSseEvent(
+    val event: String,
+    val data: String,
+)
+
+private data class ConversationStreamState(
+    val conversation: Conversation,
+    val isGenerating: Boolean,
+)
+
+internal fun encodeConversationStreamEvents(
+    conversationFlow: Flow<Conversation>,
+    isGeneratingFlow: Flow<Boolean>,
+    errorsFlow: Flow<List<String>>,
+    sampleWindowMs: Long = STREAM_PART_DELTA_SAMPLE_WINDOW_MS,
+    nowMs: () -> Long = System::currentTimeMillis,
+    conversationToDto: (Conversation, Boolean) -> ConversationDto = { conv, generating -> conv.toDto(generating) },
+    nodeToDto: (MessageNode) -> MessageNodeDto = { it.toDto() },
+): Flow<EncodedSseEvent> = channelFlow {
+    val stateChannel = Channel<ConversationStreamState>(Channel.CONFLATED)
+    val errorChannel = Channel<List<String>>(Channel.UNLIMITED)
+
+    launch {
+        try {
+            combine(
+                conversationFlow,
+                isGeneratingFlow.distinctUntilChanged(),
+                ::ConversationStreamState,
+            ).collect { state ->
+                stateChannel.send(state)
+            }
+        } finally {
+            stateChannel.close()
+        }
+    }
+
+    launch {
+        try {
+            errorsFlow.collect { messages ->
+                if (messages.isNotEmpty()) {
+                    errorChannel.send(messages)
+                }
+            }
+        } finally {
+            errorChannel.close()
+        }
+    }
+
+    var sequence = 0L
+    var lastEmitted: ConversationStreamState? = null
+    var lastEmitTimeMs = Long.MIN_VALUE
+    var pendingState: ConversationStreamState? = null
+    var stateClosed = false
+    var errorClosed = false
+
+    suspend fun emitState(
+        state: ConversationStreamState,
+        precomputedDiff: ConversationDiff? = null,
+    ) {
+        val previous = lastEmitted
+        val diff = precomputedDiff ?: previous?.conversation?.diffTo(state.conversation) ?: ConversationDiff.Snapshot
+        sequence += 1
+        val event = when (diff) {
+            is ConversationDiff.PartDelta -> EncodedSseEvent(
+                event = "part_delta",
+                data = JsonInstant.encodeToString(
+                    ConversationPartDeltaEvent(
+                        seq = sequence,
+                        conversationId = state.conversation.id.toString(),
+                        nodeId = diff.nodeId,
+                        nodeIndex = diff.nodeIndex,
+                        messageId = diff.messageId,
+                        partIndex = diff.partIndex,
+                        partType = diff.partType,
+                        delta = diff.delta,
+                        updateAt = state.conversation.updateAt.toEpochMilli(),
+                        isGenerating = state.isGenerating,
+                        serverTime = nowMs(),
+                    )
+                ),
+            )
+
+            is ConversationDiff.NodeUpdate -> EncodedSseEvent(
+                event = "node_update",
+                data = JsonInstant.encodeToString(
+                    ConversationNodeUpdateEvent(
+                        seq = sequence,
+                        conversationId = state.conversation.id.toString(),
+                        nodeId = diff.node.id.toString(),
+                        nodeIndex = diff.nodeIndex,
+                        node = nodeToDto(diff.node),
+                        updateAt = state.conversation.updateAt.toEpochMilli(),
+                        isGenerating = state.isGenerating,
+                        serverTime = nowMs(),
+                    )
+                ),
+            )
+
+            ConversationDiff.Snapshot -> EncodedSseEvent(
+                event = "snapshot",
+                data = JsonInstant.encodeToString(
+                    ConversationSnapshotEvent(
+                        seq = sequence,
+                        conversation = conversationToDto(state.conversation, state.isGenerating),
+                        serverTime = nowMs(),
+                    )
+                ),
+            )
+        }
+        send(event)
+        lastEmitted = state
+        lastEmitTimeMs = nowMs()
+        pendingState = null
+    }
+
+    suspend fun flushPending() {
+        val pending = pendingState ?: return
+        emitState(pending)
+    }
+
+    suspend fun handleState(state: ConversationStreamState) {
+        val previous = lastEmitted
+        if (previous == null) {
+            emitState(state, ConversationDiff.Snapshot)
+            return
+        }
+        if (previous.conversation === state.conversation && previous.isGenerating == state.isGenerating) {
+            pendingState = null
+            return
+        }
+
+        val diff = previous.conversation.diffTo(state.conversation)
+        val isActivePartDelta =
+            diff is ConversationDiff.PartDelta && state.isGenerating && previous.isGenerating
+        if (!isActivePartDelta || sampleWindowMs <= 0L) {
+            emitState(state, diff)
+            return
+        }
+
+        val elapsed = nowMs() - lastEmitTimeMs
+        if (elapsed >= sampleWindowMs) {
+            emitState(state, diff)
+        } else {
+            pendingState = state
+        }
+    }
+
+    while (!stateClosed || !errorClosed || pendingState != null) {
+        if (stateClosed && pendingState != null) {
+            flushPending()
+            continue
+        }
+
+        select<Unit> {
+            if (!errorClosed) {
+                errorChannel.onReceiveCatching { result ->
+                    val messages = result.getOrNull()
+                    if (messages == null) {
+                        errorClosed = true
+                    } else {
+                        flushPending()
+                        messages.forEach { message ->
+                            send(
+                                EncodedSseEvent(
+                                    event = "error",
+                                    data = JsonInstant.encodeToString(ErrorEvent(message = message)),
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!stateClosed) {
+                stateChannel.onReceiveCatching { result ->
+                    val state = result.getOrNull()
+                    if (state == null) {
+                        stateClosed = true
+                        flushPending()
+                    } else {
+                        handleState(state)
+                    }
+                }
+            }
+
+            if (pendingState != null) {
+                val remaining = (sampleWindowMs - (nowMs() - lastEmitTimeMs)).coerceAtLeast(0L)
+                onTimeout(remaining) {
+                    flushPending()
+                }
+            }
+        }
+    }
 }
 
 private data class ConversationInjectionIds(

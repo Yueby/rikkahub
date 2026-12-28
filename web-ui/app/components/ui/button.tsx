@@ -61,4 +61,31 @@ function Button({
   )
 }
 
-export { Button, buttonVariants }
+type AccessibleIconButtonLabel =
+  | { "aria-label": string; "aria-labelledby"?: string }
+  | { "aria-label"?: string; "aria-labelledby": string }
+
+type IconButtonProps = Omit<
+  React.ComponentProps<typeof Button>,
+  "aria-label" | "aria-labelledby"
+> &
+  AccessibleIconButtonLabel
+
+function IconButton({
+  size = "icon",
+  type,
+  asChild = false,
+  ...props
+}: IconButtonProps) {
+  return (
+    <Button
+      asChild={asChild}
+      size={size}
+      type={asChild ? type : (type ?? "button")}
+      {...props}
+    />
+  )
+}
+
+export { Button, IconButton, buttonVariants }
+export type { IconButtonProps }

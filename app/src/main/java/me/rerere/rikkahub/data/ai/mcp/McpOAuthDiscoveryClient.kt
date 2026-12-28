@@ -23,6 +23,7 @@ private const val TAG = "McpOAuthDiscovery"
 /** MCP 授权规范特有的资源服务器与授权服务器元数据发现。 */
 internal class McpOAuthDiscoveryClient(
     private val httpClient: OkHttpClient,
+    private val loopbackHttpClient: OkHttpClient = buildMcpOAuthLoopbackOkHttpClient(),
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -53,14 +54,17 @@ internal class McpOAuthDiscoveryClient(
      */
     suspend fun discoverProtectedResource(serverUrl: String): ProtectedResourceMetadata =
         withContext(Dispatchers.IO) {
+            validateMcpOAuthUrl(serverUrl, serverUrl)
             val candidates = buildList {
                 probeResourceMetadataUrl(serverUrl)?.let { add(it) }
                 addAll(wellKnownProtectedResourceUrls(serverUrl))
             }.distinct()
             for (url in candidates) {
-                val metadata = runCatching { getJson<ProtectedResourceMetadata>(url) }.getOrNull()
+                val metadata = runCatching {
+                    getJson<ProtectedResourceMetadata>(url, serverUrl)
+                }.getOrNull()
                 if (metadata != null && metadata.authorizationServers.isNotEmpty()) {
-                    Log.i(TAG, "Protected resource metadata: $url -> ${metadata.authorizationServers}")
+                    logInfo("Protected resource metadata: $url -> ${metadata.authorizationServers}")
                     return@withContext metadata
                 }
             }
@@ -68,12 +72,18 @@ internal class McpOAuthDiscoveryClient(
         }
 
     /** 依次尝试 RFC 8414 与 OIDC Discovery 的 well-known 路径。 */
-    suspend fun discoverAuthorizationServer(issuer: String): AuthorizationServerMetadata =
+    suspend fun discoverAuthorizationServer(
+        issuer: String,
+        serverUrl: String? = null,
+    ): AuthorizationServerMetadata =
         withContext(Dispatchers.IO) {
+            validateMcpOAuthUrl(issuer, serverUrl)
             for (url in wellKnownAuthorizationServerUrls(issuer)) {
-                val metadata = runCatching { getJson<AuthorizationServerMetadata>(url) }.getOrNull()
+                val metadata = runCatching {
+                    getJson<AuthorizationServerMetadata>(url, serverUrl)
+                }.getOrNull()
                 if (metadata?.authorizationEndpoint != null && metadata.tokenEndpoint != null) {
-                    Log.i(TAG, "Authorization server metadata: $url")
+                    logInfo("Authorization server metadata: $url")
                     return@withContext metadata
                 }
             }
@@ -81,16 +91,17 @@ internal class McpOAuthDiscoveryClient(
         }
 
     private suspend fun probeResourceMetadataUrl(serverUrl: String): String? {
-        val request = Request.Builder()
-            .url(serverUrl)
-            .header("Accept", "application/json, text/event-stream")
-            .get()
-            .build()
         return runCatching {
-            executeRaw(request).use { response ->
+            executeGetWithRedirects(
+                rawUrl = serverUrl,
+                serverUrl = serverUrl,
+                acceptHeader = "application/json, text/event-stream",
+            ).use { response ->
                 if (response.code != 401) return null
                 val header = response.header("WWW-Authenticate") ?: return null
-                RESOURCE_METADATA_REGEX.find(header)?.groupValues?.getOrNull(1)
+                val metadataUrl = RESOURCE_METADATA_REGEX.find(header)?.groupValues?.getOrNull(1)
+                    ?: return null
+                metadataUrl.takeIf { isAllowedMcpOAuthUrl(it, serverUrl) }
             }
         }.getOrNull()
     }
@@ -127,29 +138,54 @@ internal class McpOAuthDiscoveryClient(
         return if (url.port == defaultPort) "" else ":${url.port}"
     }
 
-    private suspend inline fun <reified T> getJson(url: String): T {
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "application/json")
-            .get()
-            .build()
-        val text = execute(request)
+    private suspend inline fun <reified T> getJson(url: String, serverUrl: String?): T {
+        val text = executeGetWithRedirects(
+            rawUrl = url,
+            serverUrl = serverUrl,
+            acceptHeader = "application/json",
+        ).use { response ->
+            val body = response.body.string()
+            if (!response.isSuccessful) {
+                throw IOException("HTTP ${response.code} for ${response.request.url}: ${body.take(300)}")
+            }
+            body
+        }
         return json.decodeFromString(text)
     }
 
-    private suspend fun execute(request: Request): String {
-        executeRaw(request).use { response ->
-            val body = response.body.string()
-            if (!response.isSuccessful) {
-                throw IOException("HTTP ${response.code} for ${request.url}: ${body.take(300)}")
+    private suspend fun executeGetWithRedirects(
+        rawUrl: String,
+        serverUrl: String?,
+        acceptHeader: String,
+    ): Response {
+        var currentTarget = validateMcpOAuthUrl(rawUrl, serverUrl)
+        repeat(MAX_REDIRECTS + 1) { hop ->
+            val request = Request.Builder()
+                .url(currentTarget.url)
+                .header("Accept", acceptHeader)
+                .get()
+                .build()
+            val client = if (currentTarget.isLoopback) loopbackHttpClient else httpClient
+            val response = executeRaw(client, request)
+            if (response.code in REDIRECT_STATUS_CODES) {
+                val location = response.header("Location")
+                response.close()
+                if (hop >= MAX_REDIRECTS) {
+                    throw IOException("MCP OAuth 发现重定向次数过多")
+                }
+                val resolved = location?.let { currentTarget.url.resolve(it) }
+                    ?: throw IOException("无效的 MCP OAuth 重定向目标")
+                currentTarget = validateMcpOAuthUrl(resolved.toString(), serverUrl)
+            } else {
+                return response
             }
-            return body
         }
+        throw IOException("MCP OAuth 发现重定向次数过多")
     }
 
-    private suspend fun executeRaw(request: Request): Response =
+    private suspend fun executeRaw(client: OkHttpClient, request: Request): Response =
         suspendCancellableCoroutine { continuation ->
-            val call = httpClient.newCall(request)
+            val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -162,7 +198,17 @@ internal class McpOAuthDiscoveryClient(
             })
         }
 
+    private fun logInfo(message: String) {
+        try {
+            Log.i(TAG, message)
+        } catch (_: RuntimeException) {
+            // JVM 单元测试环境下 android.util.Log 未 mock
+        }
+    }
+
     companion object {
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
         private val RESOURCE_METADATA_REGEX = Regex("resource_metadata=\"([^\"]+)\"")
 
         /** 服务器 origin，用于未提供受保护资源元数据时作为授权服务器 issuer。 */

@@ -46,11 +46,14 @@ export function AIIcon({
         className,
       )}
       style={{ width: size, height: size }}
-      aria-label={normalizedName}
+      role={loadFailed ? "img" : undefined}
+      aria-label={loadFailed ? normalizedName : undefined}
       title={normalizedName}
     >
       {loadFailed ? (
-        <span className="text-[10px] font-medium text-muted-foreground">{fallbackText}</span>
+        <span aria-hidden="true" className="text-[10px] font-medium text-muted-foreground">
+          {fallbackText}
+        </span>
       ) : (
         <img
           src={src}
