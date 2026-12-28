@@ -5,6 +5,7 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -173,6 +174,105 @@ class ConversationMessagesTest {
         )
 
         assertNull(conversation.withToolApproval(toolCallId, ToolApprovalState.Approved))
+    }
+
+    @Test
+    fun `approving a pending tool preserves historical results and other branches with the same call id`() {
+        val reply = toolReply(ToolApprovalState.Pending)
+        val tool = reply.getTools().single()
+        val history = reply.copy(
+            id = Uuid.random(),
+            parts = listOf(tool.copy(approvalState = ToolApprovalState.Denied()))
+        )
+        val alternate = reply.copy(id = Uuid.random())
+        val node = MessageNode(messages = listOf(alternate, reply), selectIndex = 1)
+        val conversation = conversationOf(history.toMessageNode(), node)
+
+        val updated = conversation.withToolApproval(tool.toolCallId, ToolApprovalState.Approved)!!
+
+        assertSame(history, updated.currentMessages.first())
+        assertSame(alternate, updated.messageNodes.last().messages.first())
+        assertEquals(ToolApprovalState.Approved, updated.currentMessages.last().getTools().single().approvalState)
+    }
+
+    @Test
+    fun `id only approval rejects multiple matches and a bound approval updates only its own message`() {
+        val first = toolReply(ToolApprovalState.Pending)
+        val second = first.copy(id = Uuid.random())
+        val conversation = conversationOf(first.toMessageNode(), second.toMessageNode())
+        val request = conversation.pendingToolApprovals.last()
+        val toolCallId = request.tool.toolCallId
+
+        assertNull(conversation.withToolApproval(toolCallId, ToolApprovalState.Approved))
+
+        val updated = conversation.withToolApproval(toolCallId, ToolApprovalState.Approved, request)!!
+
+        assertSame(first, updated.currentMessages.first())
+        assertEquals(ToolApprovalState.Approved, updated.currentMessages.last().getTools().single().approvalState)
+        assertTrue(updated.isAwaitingToolApproval)
+        assertNull(updated.withToolApproval(toolCallId, ToolApprovalState.Approved, request))
+        assertFalse(updated.withToolApproval(toolCallId, ToolApprovalState.Denied())!!.isAwaitingToolApproval)
+    }
+
+    @Test
+    fun `even a bound approval rejects duplicate pending call ids in the same message`() {
+        val reply = toolReply(ToolApprovalState.Pending)
+        val tool = reply.getTools().single()
+        val duplicate = reply.copy(parts = listOf(tool, tool.copy(input = "{\"other\":true}")))
+        val conversation = conversationOf(duplicate.toMessageNode())
+
+        val request = conversation.pendingToolApprovals.first()
+
+        assertNull(conversation.findPendingToolApproval(tool.toolCallId, request))
+        assertNull(conversation.withToolApproval(tool.toolCallId, ToolApprovalState.Approved, request))
+    }
+
+    @Test
+    fun `pending approval from a branch is stale after selecting a branch with an identical tool`() {
+        val first = toolReply(ToolApprovalState.Pending)
+        val second = first.copy(id = Uuid.random())
+        val node = MessageNode(messages = listOf(first, second), selectIndex = 0)
+        val conversation = conversationOf(node)
+        val request = conversation.pendingToolApprovals.single()
+        val switched = conversation.selectBranch(node.id, 1)
+
+        assertNull(switched.findPendingToolApproval(request.tool.toolCallId, request))
+        assertNull(switched.withToolApproval(request.tool.toolCallId, ToolApprovalState.Approved, request))
+    }
+
+    @Test
+    fun `bound approval rejects replacement calls reusing the same call id in the same message`() {
+        val reply = toolReply(ToolApprovalState.Pending)
+        val node = reply.toMessageNode()
+        val conversation = conversationOf(node)
+        val request = conversation.pendingToolApprovals.single()
+        val tool = request.tool
+
+        val replacements = listOf(
+            tool.copy(toolName = "other_tool"),
+            tool.copy(input = "{\"path\":\"other\"}"),
+            tool.copy(approvalRevision = "new-revision"),
+            tool.copy(),
+        )
+        for (replacement in replacements) {
+            val updated = conversation.upsertMessage(node.id, reply.copy(parts = listOf(replacement)))
+            assertNull(updated.findPendingToolApproval(tool.toolCallId, request))
+            assertNull(updated.withToolApproval(tool.toolCallId, ToolApprovalState.Approved, request))
+        }
+    }
+
+    @Test
+    fun `bound approval can save an ask user answer`() {
+        val pending = toolReply(ToolApprovalState.Pending)
+        val reply = pending.copy(parts = listOf(pending.getTools().single().copy(toolName = "ask_user")))
+        val conversation = conversationOf(reply.toMessageNode())
+        val request = conversation.pendingToolApprovals.single()
+        val answer = ToolApprovalState.Answered("selected")
+
+        val updated = conversation.withToolApproval(request.tool.toolCallId, answer, request)!!
+
+        assertEquals(answer, updated.currentMessages.single().getTools().single().approvalState)
+        assertFalse(updated.isAwaitingToolApproval)
     }
 
     @Test

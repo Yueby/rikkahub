@@ -25,6 +25,7 @@ import androidx.compose.material3.adaptive.currentWindowDpSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -93,6 +94,7 @@ import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.reliability.PromptDebugSheet
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.SessionActivity
 import me.rerere.rikkahub.ui.components.ai.BackgroundTasksSheet
 import me.rerere.rikkahub.ui.components.ai.ChatAttachmentPickerActions
@@ -128,6 +130,16 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
     )
     val navController = LocalNavController.current
     val scope = rememberCoroutineScope()
+    val routeConversationId = id.toString()
+    if (navController.currentChat?.id == routeConversationId) {
+        val floatingTracker = koinInject<ChatFloatingTracker>()
+        DisposableEffect(floatingTracker, navController, vm.conversation) {
+            val unregister = floatingTracker.registerVisibleConversation {
+                vm.conversation.value.takeIf { navController.currentChat?.id == routeConversationId }
+            }
+            onDispose(unregister)
+        }
+    }
 
     val setting by vm.settings.collectAsStateWithLifecycle()
     val conversation by vm.conversation.collectAsStateWithLifecycle()

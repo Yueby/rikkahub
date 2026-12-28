@@ -43,13 +43,15 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.data.model.generationPhase
 import me.rerere.rikkahub.data.model.getAssistantOf
-import me.rerere.rikkahub.data.model.pendingToolCalls
+import me.rerere.rikkahub.data.model.pendingToolApprovals
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.InboxState
 import me.rerere.rikkahub.ui.components.richtext.rememberWorkspaceUriHandler
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.ui.overlay.OverlayAnimation
 import me.rerere.ui.overlay.OverlayDock
@@ -195,12 +197,17 @@ class ChatFloatingWindows(
             val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
             val conversationFlow = remember(conversationId) { chatService.getConversationFlow(conversationId) }
             val conversation by conversationFlow.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
-            val workspaceId = settings.getAssistantOf(conversation).workspaceId?.toString()
+            val assistant = remember(settings, conversation) { settings.getAssistantOf(conversation) }
+            val workspaceId = assistant.workspaceId?.toString()
             val toaster = rememberToasterState()
             val workspaceUriHandler = rememberWorkspaceUriHandler(workspaceId) { message ->
                 toaster.show(message, type = ToastType.Error)
             }
-            CompositionLocalProvider(LocalUriHandler provides workspaceUriHandler) {
+            CompositionLocalProvider(
+                LocalSettings provides settings,
+                LocalToaster provides toaster,
+                LocalUriHandler provides workspaceUriHandler,
+            ) {
                 Box {
                     ChatFloatingPanel(
                         state = state,
@@ -208,12 +215,16 @@ class ChatFloatingWindows(
                         onCollapse = tracker::collapse,
                         onDismiss = tracker::dismiss,
                         onOpenConversation = { openConversation(conversationId) },
-                        onToolApproval = { toolCallId, approved ->
-                            chatService.handleToolApproval(conversationId, toolCallId, approved)
+                        onToolApproval = { request, approved ->
+                            if (tracker.window.value?.conversationId == conversationId) {
+                                chatService.handleFloatingToolApproval(conversationId, request, approved)
+                            }
                         },
                         onStop = { appScope.launch { chatService.stopGeneration(conversationId) } },
                         onSend = { text -> chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text))) },
                         onResumeQueue = { chatService.resumeInbox(conversationId) },
+                        settings = settings,
+                        assistant = assistant,
                     )
                     Toaster(state = toaster, modifier = Modifier.matchParentSize())
                 }
@@ -298,7 +309,7 @@ internal fun buildFloatingChatUiState(
         preview = text.ifEmpty { reasoning },
         previewIsReasoning = text.isEmpty(),
         // 和 ChatService 判断是否在等审批用同一个条件，否则快速回复会被审批挡住却看不到原因
-        pendingTools = conversation.pendingToolCalls,
+        pendingTools = conversation.pendingToolApprovals,
         queuedCount = queue.items.size,
         queuePaused = queue.paused,
         error = error,

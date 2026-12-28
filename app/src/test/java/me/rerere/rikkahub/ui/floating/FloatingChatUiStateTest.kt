@@ -11,6 +11,7 @@ import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.service.InboxState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Test
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -71,9 +72,10 @@ class FloatingChatUiStateTest {
     fun `pending approval in an earlier node is reported`() {
         val reply = pendingToolReply()
         val conversation = regenerated(reply)
-        assertEquals(listOf("1"), state(conversation, reply.id).pendingTools.map { it.toolCallId })
         // 即使不知道本轮写的是哪条消息，审批也不能漏
-        assertEquals(1, state(conversation, replyMessageId = null).pendingTools.size)
+        val request = state(conversation, replyMessageId = null).pendingTools.single()
+        assertEquals(reply.id, request.messageId)
+        assertSame(reply.getTools().single(), request.tool)
     }
 
     @Test

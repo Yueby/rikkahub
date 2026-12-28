@@ -21,6 +21,31 @@ class ChatFloatingTrackerTest {
     }
 
     @Test
+    fun `visible conversation already waiting for approval before going to background becomes the target`() {
+        val state = reduce(Action.JobsChanged(emptySet(), awaitingApprovalOnEntry = a))
+        assertEquals(FloatingChatWindow(a, expanded = false), state.window)
+    }
+
+    @Test
+    fun `visible pending approval takes priority over existing background jobs`() {
+        val state = reduce(Action.JobsChanged(setOf(b), awaitingApprovalOnEntry = a))
+        assertEquals(FloatingChatWindow(a, expanded = false), state.window)
+    }
+
+    @Test
+    fun `dismissed pending approval does not reopen when existing jobs finish`() {
+        val state = reduce(
+            Action.JobsChanged(setOf(b), awaitingApprovalOnEntry = a),
+            Action.Dismiss,
+            Action.JobsChanged(setOf(b)),
+            Action.JobsChanged(emptySet()),
+        )
+
+        assertNull(state.window)
+        assertEquals(a, state.reduce(Action.JobsChanged(setOf(a))).window?.conversationId)
+    }
+
+    @Test
     fun `target stays after its generation finishes so the user can reply`() {
         val state = reduce(Action.JobsChanged(setOf(a)), Action.JobsChanged(emptySet()))
         assertEquals(a, state.window?.conversationId)

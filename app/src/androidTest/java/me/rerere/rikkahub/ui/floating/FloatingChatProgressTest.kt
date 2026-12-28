@@ -18,6 +18,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.model.GenerationPhase
+import me.rerere.rikkahub.data.model.PendingToolApproval
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
@@ -99,11 +100,13 @@ class FloatingChatProgressTest {
             approvalState = ToolApprovalState.Pending,
         )
         check(
-            finished.copy(pendingTools = listOf(pending)),
+            finished.copy(pendingTools = listOf(PendingToolApproval(Uuid.random(), pending))),
             context.getString(R.string.floating_chat_status_awaiting_approval),
         )
         check(
-            finished.copy(pendingTools = listOf(pending.copy(toolName = ASK_USER_TOOL_NAME))),
+            finished.copy(
+                pendingTools = listOf(PendingToolApproval(Uuid.random(), pending.copy(toolName = ASK_USER_TOOL_NAME)))
+            ),
             context.getString(R.string.floating_chat_status_awaiting_answer),
         )
         check(finished, context.getString(R.string.floating_chat_status_done))

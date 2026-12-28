@@ -271,15 +271,8 @@ class RouteActivity : ComponentActivity() {
             )
             else -> mediaCreationDestination(intent)
                 ?: intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { conversationId ->
-                    val chat = Screen.Chat(conversationId)
-                    val navigator = Navigator(backStack)
-                    // IM 模式下聊天页要紧挨着栈底的 Home，宽屏才能并排显示
-                    if (navigator.isImMode) {
-                        if (navigator.currentChat?.id != conversationId) navigator.navigateToChat(chat)
-                        null
-                    } else {
-                        chat
-                    }
+                    Navigator(backStack).navigateToConversationFromIntent(conversationId)
+                    null
                 }
         }
         if (destination != null && backStack.lastOrNull() != destination) {
