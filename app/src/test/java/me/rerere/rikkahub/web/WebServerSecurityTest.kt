@@ -150,7 +150,7 @@ class WebServerSecurityTest {
             val port = findFreePort()
             val server = startWebServer(port = port, host = "127.0.0.1") {
                 configureWebApi(
-                    context = allocateInstance<ContextWrapper>(),
+                    context = createStubContext(),
                     chatService = createStubChatService(),
                     conversationRepo = createStubConversationRepo(),
                     folderRepo = createStubFolderRepo(),
@@ -251,7 +251,7 @@ class WebServerSecurityTest {
         val port = findFreePort()
         val server = startWebServer(port = port, host = "0.0.0.0") {
             configureWebApi(
-                context = allocateInstance<ContextWrapper>(),
+                context = createStubContext(),
                 chatService = createStubChatService(),
                 conversationRepo = createStubConversationRepo(),
                 folderRepo = createStubFolderRepo(),
@@ -458,6 +458,17 @@ class WebServerSecurityTest {
     }
 
     private fun findFreePort(): Int = ServerSocket(0).use { it.localPort }
+
+    private class StubFilesDirContext : ContextWrapper(null) {
+        lateinit var filesDirectory: File
+
+        override fun getFilesDir(): File = filesDirectory
+    }
+
+    private fun createStubContext(): ContextWrapper =
+        allocateInstance<StubFilesDirContext>().apply {
+            filesDirectory = temp.root
+        }
 
     private fun createStubChatService(): ChatService {
         val sessionManager: ConversationSessionManager = allocateInstance()

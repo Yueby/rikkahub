@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
+import me.rerere.rikkahub.data.db.dao.MessageNodeMessagesRow
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
@@ -369,6 +370,15 @@ private class RecordingMessageNodeDAO : MessageNodeDAO {
 
     override suspend fun hasFileReference(encodedFileUrl: String): Boolean =
         rows.values.any { it.messages.contains(encodedFileUrl) }
+
+    override suspend fun getMessagesBatchAfterRowId(
+        afterRowId: Long,
+        limit: Int,
+    ): List<MessageNodeMessagesRow> =
+        rows.values
+            .mapIndexed { index, entity -> MessageNodeMessagesRow((index + 1).toLong(), entity.messages) }
+            .filter { it.rowId > afterRowId }
+            .take(limit)
 
     override suspend fun getNodesOfConversation(conversationId: String): List<MessageNodeEntity> =
         rows.values.filter { it.conversationId == conversationId }.sortedBy { it.nodeIndex }
