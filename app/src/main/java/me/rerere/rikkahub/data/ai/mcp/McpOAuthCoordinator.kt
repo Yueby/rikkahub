@@ -45,6 +45,7 @@ internal class McpOAuthCoordinator(
     private val callbackServer: OAuthLoopbackCallbackServer,
     private val authorizationLauncher: OAuthAuthorizationLauncher,
     private val updateStatus: (Uuid, McpStatus) -> Unit,
+    private val loopbackOAuthClient: OAuthHttpClient = oauthClient,
 ) {
     private val authorizationJobs = ConcurrentHashMap<Uuid, Job>()
     private val refreshLocks = ConcurrentHashMap<Uuid, Mutex>()
@@ -111,9 +112,10 @@ internal class McpOAuthCoordinator(
             val tokenEndpoint = oauth.tokenEndpoint ?: return@withLock config
             val clientId = oauth.clientId ?: return@withLock config
             runCatching {
-                val token = oauthClient.refreshToken(
+                val validatedTokenEndpoint = validateMcpOAuthUrl(tokenEndpoint, config.serverUrl)
+                val token = clientFor(validatedTokenEndpoint).refreshToken(
                     OAuthHttpClient.RefreshTokenRequest(
-                        tokenEndpoint = tokenEndpoint,
+                        tokenEndpoint = validatedTokenEndpoint.url.toString(),
                         clientId = clientId,
                         clientSecret = oauth.clientSecret,
                         refreshToken = oauth.refreshToken,
@@ -151,6 +153,7 @@ internal class McpOAuthCoordinator(
     private suspend fun authorize(config: McpServerConfig, context: Context) = withContext(Dispatchers.IO) {
         val serverUrl = config.serverUrl
         require(serverUrl.isNotBlank()) { "Server URL 为空，无法授权" }
+        validateMcpOAuthUrl(serverUrl, serverUrl)
 
         // 部分服务器（如 Zomato）不提供 RFC 9728 元数据，按旧版规范退回到服务器 origin 作为授权服务器
         val protectedResource = runCatching { discoveryClient.discoverProtectedResource(serverUrl) }
@@ -159,11 +162,18 @@ internal class McpOAuthCoordinator(
         val issuer = protectedResource?.authorizationServers?.firstOrNull()
             ?: McpOAuthDiscoveryClient.serverOrigin(serverUrl)
             ?: error("无法确定授权服务器")
-        val metadata = discoveryClient.discoverAuthorizationServer(issuer)
-        val authorizationEndpoint = metadata.authorizationEndpoint
+        validateMcpOAuthUrl(issuer, serverUrl)
+        val metadata = discoveryClient.discoverAuthorizationServer(issuer, serverUrl)
+        val rawAuthorizationEndpoint = metadata.authorizationEndpoint
             ?: error("授权服务器缺少 authorization_endpoint")
-        val tokenEndpoint = metadata.tokenEndpoint
+        val rawTokenEndpoint = metadata.tokenEndpoint
             ?: error("授权服务器缺少 token_endpoint")
+        val validatedAuthorizationEndpoint = validateMcpOAuthUrl(rawAuthorizationEndpoint, serverUrl)
+        val validatedTokenEndpoint = validateMcpOAuthUrl(rawTokenEndpoint, serverUrl)
+        val authorizationEndpoint = validatedAuthorizationEndpoint.url.toString()
+        val tokenEndpoint = validatedTokenEndpoint.url.toString()
+        val persistedRegistrationEndpoint = metadata.registrationEndpoint
+            ?.takeIf { isAllowedMcpOAuthUrl(it, serverUrl) }
         val scope = config.commonOptions.oauth?.scope
             ?: protectedResource?.scopesSupported?.joinToString(" ")
             ?: metadata.scopesSupported?.joinToString(" ")
@@ -191,8 +201,9 @@ internal class McpOAuthCoordinator(
             if (clientId.isNullOrBlank()) {
                 val registrationEndpoint = metadata.registrationEndpoint
                     ?: error("授权服务器不支持动态注册，且未预配置 client_id")
-                val registration = oauthClient.registerClient(
-                    registrationEndpoint = registrationEndpoint,
+                val validatedRegistrationEndpoint = validateMcpOAuthUrl(registrationEndpoint, serverUrl)
+                val registration = clientFor(validatedRegistrationEndpoint).registerClient(
+                    registrationEndpoint = validatedRegistrationEndpoint.url.toString(),
                     request = OAuthHttpClient.ClientRegistrationRequest(
                         clientName = config.commonOptions.name.ifBlank { "RikkaHub" },
                         redirectUris = listOf(redirectUri),
@@ -211,7 +222,7 @@ internal class McpOAuthCoordinator(
                     clientSecret = clientSecret,
                     authorizationEndpoint = authorizationEndpoint,
                     tokenEndpoint = tokenEndpoint,
-                    registrationEndpoint = metadata.registrationEndpoint,
+                    registrationEndpoint = persistedRegistrationEndpoint,
                     redirectUri = redirectUri,
                     scope = scope,
                 )
@@ -226,6 +237,7 @@ internal class McpOAuthCoordinator(
                     state = state,
                     scope = scope,
                     resources = listOf(resource),
+                    allowLoopbackHttp = validatedAuthorizationEndpoint.isLoopback,
                 )
             )
             withContext(Dispatchers.Main) {
@@ -237,7 +249,7 @@ internal class McpOAuthCoordinator(
             callback.error?.let { error(buildAuthorizationError(it, callback.errorDescription)) }
             val code = callback.code ?: error("授权失败: 未返回授权码")
 
-            val token = oauthClient.exchangeAuthorizationCode(
+            val token = clientFor(validatedTokenEndpoint).exchangeAuthorizationCode(
                 OAuthHttpClient.AuthorizationCodeTokenRequest(
                     tokenEndpoint = tokenEndpoint,
                     clientId = clientId,
@@ -256,7 +268,7 @@ internal class McpOAuthCoordinator(
                     clientSecret = clientSecret,
                     authorizationEndpoint = authorizationEndpoint,
                     tokenEndpoint = tokenEndpoint,
-                    registrationEndpoint = metadata.registrationEndpoint,
+                    registrationEndpoint = persistedRegistrationEndpoint,
                     redirectUri = redirectUri,
                     scope = token.scope ?: scope,
                     accessToken = token.accessToken,
@@ -270,6 +282,9 @@ internal class McpOAuthCoordinator(
             }
         }
     }
+
+    private fun clientFor(target: ValidatedMcpOAuthUrl): OAuthHttpClient =
+        if (target.isLoopback) loopbackOAuthClient else oauthClient
 
     private fun buildAuthorizationError(error: String, description: String?): String =
         if (description.isNullOrBlank()) "授权失败: $error" else "授权失败: $error ($description)"

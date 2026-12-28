@@ -60,6 +60,9 @@ class McpManager(
         }
     }
 
+    private val oauthPublicOkHttpClient = buildMcpOAuthPublicOkHttpClient(okHttpClient)
+    private val oauthLoopbackOkHttpClient = buildMcpOAuthLoopbackOkHttpClient(okHttpClient)
+
     private val statusStore = McpStatusStore()
     private val oauthCallbackServer = OAuthLoopbackCallbackServer(
         port = MCP_OAUTH_CALLBACK_PORT,
@@ -68,8 +71,12 @@ class McpManager(
     private val oauthCoordinator = McpOAuthCoordinator(
         settingsStore = settingsStore,
         appScope = appScope,
-        oauthClient = OAuthHttpClient(okHttpClient),
-        discoveryClient = McpOAuthDiscoveryClient(okHttpClient),
+        oauthClient = OAuthHttpClient(oauthPublicOkHttpClient),
+        loopbackOAuthClient = OAuthHttpClient(oauthLoopbackOkHttpClient),
+        discoveryClient = McpOAuthDiscoveryClient(
+            httpClient = oauthPublicOkHttpClient,
+            loopbackHttpClient = oauthLoopbackOkHttpClient,
+        ),
         callbackServer = oauthCallbackServer,
         authorizationLauncher = CustomTabsOAuthAuthorizationLauncher,
         updateStatus = statusStore::update,
