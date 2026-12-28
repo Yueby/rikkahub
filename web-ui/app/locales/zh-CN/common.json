@@ -73,7 +73,8 @@
     "switch_assistant_failed": "切换助手失败",
     "current": "当前",
     "switching": "切换中...",
-    "no_assistants_by_tag": "没有符合标签的助手"
+    "no_assistants_by_tag": "没有符合标签的助手",
+    "clear_web_session": "清除网页会话"
   },
   "conversation_search": {
     "search_conversations": "搜索对话",
@@ -120,5 +121,11 @@
     "unlock": "解锁",
     "unlocking": "正在解锁...",
     "unlock_failed": "Web API 解锁失败。"
+  },
+  "ui": {
+    "close": "关闭",
+    "sidebar": "侧边栏",
+    "sidebar_mobile_description": "显示移动端侧边栏。",
+    "toggle_sidebar": "切换侧边栏"
   }
 }

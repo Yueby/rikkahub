@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import {
   isRouteErrorResponse,
   Links,
@@ -8,11 +10,10 @@ import {
 } from "react-router";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import type { Route } from "./+types/root";
 import { useSettingsSubscription } from "~/stores";
 import "./app.css";
-import "./i18n";
+import { normalizeLanguage } from "./i18n";
 import { LiveAnnouncerProvider } from "./components/live-announcer";
 import { Toaster } from "./components/ui/sonner";
 import { ThemeProvider } from "./components/theme-provider";
@@ -25,8 +26,11 @@ export const links: Route.LinksFunction = () => [
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
+  const { i18n } = useTranslation();
+  const lang = normalizeLanguage(i18n.resolvedLanguage ?? i18n.language);
+
   return (
-    <html lang="en">
+    <html lang={lang}>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -86,38 +90,50 @@ export function HydrateFallback() {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  const { t } = useTranslation("page");
   let message = "Oops!";
   let details = "An unexpected error occurred.";
   let stack: string | undefined;
+  const isNotFound = isRouteErrorResponse(error) && error.status === 404;
 
   if (isRouteErrorResponse(error)) {
-    message = error.status === 404 ? "404" : "Error";
-    details =
-      error.status === 404 ? "The requested page could not be found." : error.statusText || details;
+    message = isNotFound ? "404" : "Error";
+    details = isNotFound ? "The requested page could not be found." : error.statusText || details;
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     details = error.message;
     stack = error.stack;
   }
 
+  const pageTitle = isNotFound
+    ? t("error_boundary.not_found_title")
+    : t("error_boundary.error_title");
+
+  useEffect(() => {
+    document.title = pageTitle;
+  }, [pageTitle]);
+
   return (
-    <main className="flex items-center justify-center min-h-screen bg-background p-4">
-      <div className="max-w-md w-full space-y-6 text-center">
-        <div className="space-y-3">
-          <h1 className="text-6xl font-bold text-primary">{message}</h1>
-          <p className="text-lg text-muted-foreground">{details}</p>
+    <>
+      <title>{pageTitle}</title>
+      <main className="flex items-center justify-center min-h-screen bg-background p-4">
+        <div className="max-w-md w-full space-y-6 text-center">
+          <div className="space-y-3">
+            <h1 className="text-6xl font-bold text-primary">{message}</h1>
+            <p className="text-lg text-muted-foreground">{details}</p>
+          </div>
+          {stack && (
+            <pre className="text-left text-xs bg-muted p-4 rounded-lg overflow-x-auto max-h-[400px] overflow-y-auto">
+              <code className="text-muted-foreground">{stack}</code>
+            </pre>
+          )}
+          <button
+            onClick={() => (window.location.href = "/")}
+            className="inline-flex items-center justify-center px-6 py-2.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 transition-colors"
+          >
+            Back to Home
+          </button>
         </div>
-        {stack && (
-          <pre className="text-left text-xs bg-muted p-4 rounded-lg overflow-x-auto max-h-[400px] overflow-y-auto">
-            <code className="text-muted-foreground">{stack}</code>
-          </pre>
-        )}
-        <button
-          onClick={() => (window.location.href = "/")}
-          className="inline-flex items-center justify-center px-6 py-2.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 transition-colors"
-        >
-          Back to Home
-        </button>
-      </div>
-    </main>
+      </main>
+    </>
   );
 }

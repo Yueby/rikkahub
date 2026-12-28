@@ -73,7 +73,8 @@
     "switch_assistant_failed": "Failed to switch assistant",
     "current": "Current",
     "switching": "Switching...",
-    "no_assistants_by_tag": "No assistants match the selected tags"
+    "no_assistants_by_tag": "No assistants match the selected tags",
+    "clear_web_session": "Clear web session"
   },
   "conversation_search": {
     "search_conversations": "Search conversations",
@@ -120,5 +121,11 @@
     "unlock": "Unlock",
     "unlocking": "Unlocking...",
     "unlock_failed": "Failed to unlock Web API access."
+  },
+  "ui": {
+    "close": "Close",
+    "sidebar": "Sidebar",
+    "sidebar_mobile_description": "Displays the mobile sidebar.",
+    "toggle_sidebar": "Toggle Sidebar"
   }
 }
