@@ -375,10 +375,13 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
     // 后台命令尚无退出状态，继续显示实时进度。已成功的卡片仅按需展示轻量编辑预览，全量差异在详情中计算。
     val isCompactCompletedCardRow = style == ChainOfThoughtStyle.CARD && isCompleted && !hasToolError && shellResult == true
-    val baseTitle = mcpServer?.toolDisplayName(tool.toolName) ?: if (isCompactCompletedCardRow) {
-        renderer.compactTitle(context)
-    } else {
-        renderer.title(context)
+    // 审批必须显示实际调用的连接器和工具名，不能由服务器自定义的标题代替。
+    val pendingMcp = isPending && tool.toolName.startsWith("mcp__")
+    val baseTitle = when {
+        pendingMcp -> renderer.title(context)
+        mcpServer != null -> mcpServer.toolDisplayName(tool.toolName)
+        isCompactCompletedCardRow -> renderer.compactTitle(context)
+        else -> renderer.title(context)
     }
     val compactEditPreview = if (isCompactCompletedCardRow) {
         renderer.compactEditPreview(context)?.let { preview ->
@@ -447,7 +450,11 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                     stepLabelColor(failed = failed && !isDenied)
                 },
                 modifier = Modifier.shimmer(isLoading = isExecuting),
-                maxLines = if (isCompactCompletedCardRow) 1 else stepLabelMaxLines,
+                maxLines = when {
+                    pendingMcp -> Int.MAX_VALUE
+                    isCompactCompletedCardRow -> 1
+                    else -> stepLabelMaxLines
+                },
                 overflow = TextOverflow.Ellipsis,
             )
         },

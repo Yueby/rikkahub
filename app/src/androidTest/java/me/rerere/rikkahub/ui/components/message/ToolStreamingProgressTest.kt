@@ -44,6 +44,9 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.mcp.McpCommonOptions
+import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.mcp.McpTool
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.data.datastore.DisplaySetting
@@ -817,7 +820,15 @@ class ToolStreamingProgressTest {
 
     @Test
     fun pendingToolsKeepServerAndExtensionNamesForIdenticalActions() {
-        val names = listOf("mcp__prod__delete", "mcp__test__delete", "ext__local__delete")
+        val servers = listOf("prod", "test").map { server ->
+            McpServerConfig.StreamableHTTPServer(
+                commonOptions = McpCommonOptions(
+                    name = server,
+                    tools = listOf(McpTool(name = "delete", title = "Shared title")),
+                ),
+            )
+        }
+        val names = listOf("mcp__prod__delete", "mcp__test__delete", "mcp__removed__delete", "ext__local__delete")
         val tools = names.map { name ->
             UIMessagePart.Tool(
                 toolCallId = name,
@@ -827,11 +838,37 @@ class ToolStreamingProgressTest {
             )
         }
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = tools)
-        showMessage(ChainOfThoughtStyle.CARD) { MessageNode(messages = listOf(message)) }
+        showMessage(
+            style = ChainOfThoughtStyle.CARD,
+            settings = Settings(
+                displaySetting = DisplaySetting(chainOfThoughtStyle = ChainOfThoughtStyle.CARD),
+                mcpServers = servers,
+            ),
+        ) { MessageNode(messages = listOf(message)) }
         for (name in names) {
             val label = composeRule.activity.getString(R.string.chat_message_tool_call_generic, name)
             composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
         }
+        composeRule.onNodeWithText("Shared title", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun pendingMcpToolKeepsFullIdentityWhenTextRowIsNarrow() {
+        val name = "mcp__production__delete_permanently_without_backup"
+        val tool = UIMessagePart.Tool(
+            toolCallId = "narrow-approval",
+            toolName = name,
+            input = "{}",
+            approvalState = ToolApprovalState.Pending,
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+        showMessage(ChainOfThoughtStyle.TEXT, modifier = Modifier.widthIn(max = 300.dp)) {
+            MessageNode(messages = listOf(message))
+        }
+        val label = composeRule.activity.getString(R.string.chat_message_tool_call_generic, name)
+        val layout = textLayout(label)
+        assertEquals(false, layout.hasVisualOverflow)
+        assertEquals(label.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
     }
 
     @Test
