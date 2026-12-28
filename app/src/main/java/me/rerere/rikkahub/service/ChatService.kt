@@ -427,7 +427,7 @@ class ChatService(
         }
 
     // 只删上次落库时引用、这次落库不再引用的文件；只在内存里出现过的文件宁可漏删也不误删
-    private fun deleteUnreferencedFiles(previous: Conversation, current: Conversation) {
+    private suspend fun deleteUnreferencedFiles(previous: Conversation, current: Conversation) {
         val session = sessionManager.get(current.id)
         val queuedFileUrls = (session?.inbox?.state?.value?.messages.orEmpty() +
             listOfNotNull(session?.submittingMessage))
@@ -1661,7 +1661,7 @@ class ChatService(
         return forkConversation
     }
 
-    private fun copyChatFile(url: String): String =
+    private suspend fun copyChatFile(url: String): String =
         filesManager.createChatFilesByContents(listOf(url.toUri())).firstOrNull()?.toString() ?: url
 
     suspend fun selectMessageNode(

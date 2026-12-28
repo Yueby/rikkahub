@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.UIMessagePart
@@ -56,6 +57,7 @@ internal fun rememberChatAttachmentPickerActions(
     val cameraPermission = rememberPermissionState(PermissionCamera)
     PermissionManager(permissionState = cameraPermission)
 
+    val scope = rememberCoroutineScope()
     var cameraOutputUri by remember { mutableStateOf<Uri?>(null) }
     var cameraOutputFile by remember { mutableStateOf<File?>(null) }
     val launchCameraCrop = useCropLauncher(
@@ -64,26 +66,42 @@ internal fun rememberChatAttachmentPickerActions(
             onAttachmentAdded()
         },
         onCleanup = {
-            cameraOutputFile?.delete()
+            val fileToDelete = cameraOutputFile
             cameraOutputFile = null
             cameraOutputUri = null
+            if (fileToDelete != null) {
+                scope.launch(Dispatchers.IO) { fileToDelete.delete() }
+            }
         }
     )
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captureSuccessful ->
-        if (captureSuccessful && cameraOutputUri != null) {
+        val outputUri = cameraOutputUri
+        val outputFile = cameraOutputFile
+        if (captureSuccessful && outputUri != null) {
             if (setting.displaySetting.skipCropImage) {
-                inputState.addImages(filesManager.createChatFilesByContents(listOf(cameraOutputUri!!)))
-                cameraOutputFile?.delete()
                 cameraOutputFile = null
                 cameraOutputUri = null
-                onAttachmentAdded()
+                scope.launch {
+                    try {
+                        inputState.addImages(filesManager.createChatFilesByContents(listOf(outputUri)))
+                        onAttachmentAdded()
+                    } finally {
+                        if (outputFile != null) {
+                            withContext(NonCancellable + Dispatchers.IO) {
+                                outputFile.delete()
+                            }
+                        }
+                    }
+                }
             } else {
-                launchCameraCrop(cameraOutputUri!!)
+                launchCameraCrop(outputUri)
             }
         } else {
-            cameraOutputFile?.delete()
             cameraOutputFile = null
             cameraOutputUri = null
+            if (outputFile != null) {
+                scope.launch(Dispatchers.IO) { outputFile.delete() }
+            }
         }
     }
     val onTakePicture: () -> Unit = {
@@ -113,8 +131,10 @@ internal fun rememberChatAttachmentPickerActions(
                 if (!setting.displaySetting.skipCropImage && selectedUris.size == 1) {
                     launchImageCrop(selectedUris.first())
                 } else {
-                    inputState.addImages(filesManager.createChatFilesByContents(selectedUris))
-                    onAttachmentAdded()
+                    scope.launch {
+                        inputState.addImages(filesManager.createChatFilesByContents(selectedUris))
+                        onAttachmentAdded()
+                    }
                 }
             } else {
                 Log.d("ImagePickButton", "No images selected")
@@ -124,20 +144,23 @@ internal fun rememberChatAttachmentPickerActions(
     val videoPickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selectedUris ->
             if (selectedUris.isNotEmpty()) {
-                inputState.addVideos(filesManager.createChatFilesByContents(selectedUris))
-                onAttachmentAdded()
+                scope.launch {
+                    inputState.addVideos(filesManager.createChatFilesByContents(selectedUris))
+                    onAttachmentAdded()
+                }
             }
         }
 
     val audioPickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selectedUris ->
             if (selectedUris.isNotEmpty()) {
-                inputState.addAudios(filesManager.createChatFilesByContents(selectedUris))
-                onAttachmentAdded()
+                scope.launch {
+                    inputState.addAudios(filesManager.createChatFilesByContents(selectedUris))
+                    onAttachmentAdded()
+                }
             }
         }
 
-    val scope = rememberCoroutineScope()
     val filePickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             scope.launch {

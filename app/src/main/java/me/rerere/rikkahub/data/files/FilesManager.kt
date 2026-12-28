@@ -6,6 +6,9 @@ import android.net.Uri
 import android.util.Log
 import androidx.core.net.toFile
 import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -20,16 +23,42 @@ import me.rerere.rikkahub.utils.exportImage
 import me.rerere.rikkahub.utils.exportImageFile
 import me.rerere.rikkahub.utils.getActivity
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
-class FilesManager(
+class FilesManager internal constructor(
     private val context: Context,
     private val repository: FilesRepository,
-    private val appScope: AppScope,
+    private val appScope: CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher,
+    private val fileToUri: (File) -> Uri,
+    private val uriToFile: (Uri) -> File,
+    private val resolveFileName: (Uri) -> String?,
+    private val resolveMimeType: (Uri) -> String?,
+    private val openInputStream: (Uri) -> InputStream?,
+    private val buildFileName: (displayName: String?, mimeType: String?) -> String,
+    private val guessFileMimeType: (File, String) -> String,
 ) {
+    constructor(
+        context: Context,
+        repository: FilesRepository,
+        appScope: AppScope,
+    ) : this(
+        context = context,
+        repository = repository,
+        appScope = appScope,
+        ioDispatcher = Dispatchers.IO,
+        fileToUri = { it.toUri() },
+        uriToFile = { it.toFile() },
+        resolveFileName = { FileUtils.getFileNameFromUri(context, it) },
+        resolveMimeType = { FileUtils.getFileMimeType(context, it) },
+        openInputStream = { context.contentResolver.openInputStream(it) },
+        buildFileName = FileUtils::buildUuidFileName,
+        guessFileMimeType = FileUtils::guessMimeType,
+    )
     companion object {
         private const val TAG = "FilesManager"
     }
@@ -101,7 +130,7 @@ class FilesManager(
     fun getFile(entity: ManagedFileEntity): File =
         File(context.filesDir, entity.relativePath)
 
-    fun createChatFilesByContents(uris: List<Uri>): List<Uri> {
+    suspend fun createChatFilesByContents(uris: List<Uri>): List<Uri> = withContext(ioDispatcher) {
         val newUris = mutableListOf<Uri>()
         val dir = context.filesDir.resolve(FileFolders.UPLOAD)
         if (!dir.exists()) {
@@ -116,7 +145,7 @@ class FilesManager(
                 if (!file.exists()) {
                     file.createNewFile()
                 }
-                val inputStream = context.contentResolver.openInputStream(uri)
+                val inputStream = openInputStream(uri)
                     ?: error("Failed to open input stream for $uri")
                 inputStream.use { input ->
                     file.outputStream().use { output ->
@@ -130,8 +159,9 @@ class FilesManager(
                     displayName = sourceName,
                     mimeType = guessedMime
                 )
-                newUris.add(file.toUri())
+                newUris.add(fileToUri(file))
             }.onFailure {
+                if (it is CancellationException) throw it
                 it.printStackTrace()
                 Log.e(TAG, "createChatFilesByContents: Failed to save file from $uri", it)
                 Logging.log(
@@ -140,7 +170,7 @@ class FilesManager(
                 )
             }
         }
-        return newUris
+        newUris
     }
 
     fun createChatFilesByByteArrays(
@@ -184,17 +214,17 @@ class FilesManager(
         createChatFilesByByteArrays(listOf(png)).single().toString()
     }
 
-    fun deleteChatFiles(uris: List<Uri>) {
+    suspend fun deleteChatFiles(uris: List<Uri>): Unit = withContext(ioDispatcher) {
         val relativePaths = mutableSetOf<String>()
         uris.filter { it.toString().startsWith("file:") }.forEach { uri ->
-            val file = uri.toFile()
+            val file = uriToFile(uri)
             getRelativePathInFilesDir(file)?.let { relativePaths.add(it) }
             if (file.exists()) {
                 file.delete()
             }
         }
         if (relativePaths.isNotEmpty()) {
-            appScope.launch(Dispatchers.IO) {
+            appScope.launch(ioDispatcher) {
                 relativePaths.forEach { path ->
                     repository.deleteByPath(path)
                 }
@@ -213,7 +243,7 @@ class FilesManager(
         Pair(count, size)
     }
 
-    fun createChatTextFile(text: String): UIMessagePart.Document {
+    suspend fun createChatTextFile(text: String): UIMessagePart.Document = withContext(ioDispatcher) {
         val dir = context.filesDir.resolve(FileFolders.UPLOAD)
         if (!dir.exists()) {
             dir.mkdirs()
@@ -227,8 +257,8 @@ class FilesManager(
             displayName = "pasted_text.txt",
             mimeType = "text/plain"
         )
-        return UIMessagePart.Document(
-            url = file.toUri().toString(),
+        UIMessagePart.Document(
+            url = fileToUri(file).toString(),
             fileName = "pasted_text.txt",
             mime = "text/plain"
         )
@@ -390,7 +420,7 @@ class FilesManager(
     }
 
     private fun buildUuidFileName(displayName: String?, mimeType: String?): String =
-        FileUtils.buildUuidFileName(displayName, mimeType)
+        buildFileName(displayName, mimeType)
 
     private suspend fun createManagedFileEntity(
         folder: String,
@@ -414,7 +444,7 @@ class FilesManager(
 
     private fun trackManagedFile(folder: String, file: File, displayName: String, mimeType: String) {
         val relativePath = buildRelativePath(folder, file)
-        appScope.launch(Dispatchers.IO) {
+        appScope.launch(ioDispatcher) {
             runCatching {
                 val existing = repository.getByPath(relativePath)
                 if (existing != null) {
@@ -449,13 +479,13 @@ class FilesManager(
         FileUtils.getRelativePathInFilesDir(context.filesDir, file)
 
     fun getFileNameFromUri(uri: Uri): String? =
-        FileUtils.getFileNameFromUri(context, uri)
+        resolveFileName(uri)
 
     fun getFileMimeType(uri: Uri): String? =
-        FileUtils.getFileMimeType(context, uri)
+        resolveMimeType(uri)
 
     private fun guessMimeType(file: File, fileName: String): String =
-        FileUtils.guessMimeType(file, fileName)
+        guessFileMimeType(file, fileName)
 }
 
 data class SyncResult(
