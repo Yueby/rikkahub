@@ -31,17 +31,18 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.mcp.toolDisplayName
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.transformers.quotedText
 import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.activeToolOrNull
 import me.rerere.rikkahub.data.model.isExecuting
 import me.rerere.rikkahub.data.model.isStreamingArguments
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
-import me.rerere.rikkahub.ui.components.message.tools.formatGeneratingToolArguments
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.extractThinkingTitle
 import kotlinx.coroutines.delay
@@ -130,6 +131,7 @@ fun ThinkingStepsSummary(
     steps: List<ThinkingStep>,
     loading: Boolean,
     modifier: Modifier = Modifier,
+    assistant: Assistant? = null,
 ) {
     val activeStep = selectActiveThinkingStep(steps = steps, loading = loading)
     // 只在阶段变化时（换了思考标题、换了工具、从生成参数进入执行、进入汇总）播放切换动画；
@@ -151,17 +153,14 @@ fun ThinkingStepsSummary(
                 val tool = step.tool
                 when {
                     tool.isStreamingArguments -> SummaryText(
-                        text = formatGeneratingToolArguments(
-                            toolName = tool.toolName,
-                            inputChars = tool.streamingInputChars ?: 0,
-                            truncateLabel = true,
-                        ),
+                        text = streamingToolArgumentsLabel(tool, assistant, truncateLabel = true),
                         loading = true,
                         tabularNums = true,
                     )
 
                     tool.isExecuting -> {
-                        val toolTitle = if (tool.toolName == ASK_USER_TOOL_NAME) {
+                        val mcpTitle = rememberMcpServer(tool.toolName, assistant)?.toolDisplayName(tool.toolName)
+                        val toolTitle = mcpTitle ?: if (tool.toolName == ASK_USER_TOOL_NAME) {
                             ToolUIRegistry.genericTitle(tool.toolName)
                         } else {
                             val arguments = remember(tool.toolCallId, tool.input) { tool.inputAsJson() }
@@ -171,6 +170,7 @@ fun ThinkingStepsSummary(
                                     arguments = arguments,
                                     content = null,
                                     loading = true,
+                                    assistant = assistant,
                                 )
                             )
                         }

@@ -1,9 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -13,16 +11,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -59,19 +54,16 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
-import me.rerere.hugeicons.stroke.AlertCircle
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.FileImport
-import me.rerere.hugeicons.stroke.McpServer
-import me.rerere.hugeicons.stroke.MessageBlocked
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.mcp.McpCommonOptions
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpStatus
+import me.rerere.rikkahub.ui.components.ai.McpServerAvatar
 import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.EditorPage
 import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.ItemAction
@@ -278,50 +270,7 @@ private fun McpServerItem(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val isLoading = status == McpStatus.Connecting ||
-                status is McpStatus.Reconnecting ||
-                status == McpStatus.Authorizing
-            if (isLoading) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.5.dp,
-                    )
-                }
-            } else {
-                val (icon, containerColor, contentColor) = when {
-                    !item.commonOptions.enable -> Triple(
-                        HugeIcons.MessageBlocked,
-                        MaterialTheme.colorScheme.surfaceContainerHighest,
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    status == McpStatus.Connected -> Triple(
-                        HugeIcons.McpServer,
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    status is McpStatus.Error || status == McpStatus.NeedsAuthorization -> Triple(
-                        HugeIcons.AlertCircle,
-                        MaterialTheme.colorScheme.errorContainer,
-                        MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                    else -> Triple(
-                        HugeIcons.McpServer,
-                        MaterialTheme.colorScheme.secondaryContainer,
-                        MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-                CardGroupIcon(
-                    icon = icon,
-                    containerColor = containerColor,
-                    contentColor = contentColor,
-                )
-            }
+            McpServerAvatar(server = item, status = status)
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -360,12 +309,16 @@ private fun McpServerItem(
                         modifier = Modifier.clickable { errorDetail = error },
                     )
                 }
-                if (status == McpStatus.NeedsAuthorization) {
+                (status as? McpStatus.NeedsAuthorization)?.let { needsAuthorization ->
+                    val error = needsAuthorization.error
                     val context = LocalContext.current
                     Text(
-                        text = "需要 OAuth 授权",
+                        text = error?.message ?: "需要 OAuth 授权",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (error != null) Modifier.clickable { errorDetail = error } else Modifier,
                     )
                     Button(
                         onClick = { mcpManager.startAuthorization(item, context) },

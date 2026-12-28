@@ -4,25 +4,21 @@ import android.content.Context
 import androidx.core.net.toUri
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.client.plugins.sse.SSE
-import io.ktor.serialization.kotlinx.json.json
-import io.modelcontextprotocol.kotlin.sdk.client.Client
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
-import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
-import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import mcp4k.client.Client
+import mcp4k.types.CallToolResult
+import mcp4k.types.ImageContent
+import mcp4k.types.TextContent
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
 import me.rerere.oauth.OAuthHttpClient
@@ -62,13 +58,6 @@ class McpManager(
         engine {
             preconfigured = okHttpClient
         }
-        install(ContentNegotiation) {
-            json(Json {
-                prettyPrint = true
-                isLenient = true
-            })
-        }
-        install(SSE)
     }
 
     private val statusStore = McpStatusStore()
@@ -126,6 +115,14 @@ class McpManager(
             }
     }
 
+    fun getAvailableSkills(assistant: Assistant): List<McpSkillRef> =
+        settingsStore.settingsFlow.value.mcpServers
+            .filter { it.commonOptions.enable && it.id in assistant.mcpServers }
+            .flatMap { it.availableSkills() }
+
+    suspend fun readSkill(skill: McpSkillRef, path: String?): String =
+        sessionRegistry.readSkill(skill.serverId, skill.uri, path)
+
     suspend fun callTool(serverId: Uuid, toolName: String, args: JsonObject): List<UIMessagePart> =
         executeMcpCall(::convertImageContentToFilePart) { sessionRegistry.callTool(serverId, toolName, args) }
 
@@ -143,9 +140,12 @@ class McpManager(
         oauthCoordinator.cancelAuthorization(config.id)
     }
 
-    suspend fun clearAuthorization(config: McpServerConfig) {
-        val freshConfig = oauthCoordinator.clearAuthorization(config)
-        sessionRegistry.addClient(freshConfig)
+    /** 删除本机保存的授权信息并重新连接；放在 appScope 里，离开页面也能执行完。 */
+    fun clearAuthorization(config: McpServerConfig) {
+        appScope.launch {
+            val freshConfig = oauthCoordinator.clearAuthorization(config)
+            sessionRegistry.addClient(freshConfig)
+        }
     }
 
     private suspend fun convertImageContentToFilePart(image: ImageContent): UIMessagePart.Image {

@@ -25,6 +25,7 @@ data class ConversationConfig(
     val builtInSearch: Boolean = false, // 模型内置搜索，覆盖模型自身的开关
     val mcpServers: Set<Uuid> = emptySet(),
     val workspaceId: Uuid? = null,
+    val extraWorkspaceIds: Set<Uuid> = emptySet(),
     val enabledSkills: Set<String> = emptySet(),
     val enabledExtensionIds: Set<String>? = null, // 旧快照缺省为跟随助手，新快照保存实际集合
 )
@@ -36,6 +37,7 @@ private fun Assistant.toConversationConfig() = ConversationConfig(
     enableWebSearch = enableWebSearch,
     mcpServers = mcpServers,
     workspaceId = workspaceId,
+    extraWorkspaceIds = extraWorkspaceIds,
     enabledSkills = enabledSkills,
     enabledExtensionIds = enabledExtensionIds,
 )
@@ -46,6 +48,7 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
     enableWebSearch = config.enableWebSearch,
     mcpServers = config.mcpServers,
     workspaceId = config.workspaceId,
+    extraWorkspaceIds = config.extraWorkspaceIds,
     enabledSkills = config.enabledSkills,
     enabledExtensionIds = config.enabledExtensionIds ?: enabledExtensionIds,
 )
@@ -84,7 +87,7 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
             lorebookIds = updated.lorebookIds,
         )
     }
-    // 工作目录属于原来的工作区，换工作区后失效
+    // 工作目录属于原来的主工作区，换主工作区后失效
     return if (updated.workspaceId != previous.workspaceId) conversation.copy(workspaceCwd = null) else conversation
 }
 

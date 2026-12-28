@@ -39,10 +39,12 @@ import me.rerere.hugeicons.stroke.FileAdd
 import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.FileView
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.tools.workspaceNameOfLabel
 import me.rerere.rikkahub.enhancement.settingsagent.cleanCompactTargetName
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffFromUnifiedDiff
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactDiffLines
 import me.rerere.rikkahub.enhancement.settingsagent.extractCompactFileName
+import me.rerere.rikkahub.enhancement.settingsagent.redactFreeTextSecrets
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.ui.components.ai.BackgroundTaskLog
@@ -54,6 +56,15 @@ import me.rerere.ui.richtext.DiffView
 import me.rerere.ui.richtext.parseDiffStats
 import me.rerere.ui.theme.semanticColors
 import org.koin.compose.koinInject
+
+internal fun JsonElement.workspaceDisplayName(): String? = getStringContent("workspace")
+    ?.takeIf { it.isNotBlank() }
+    ?.let(::workspaceNameOfLabel)
+    ?.let(::redactFreeTextSecrets)
+
+/** 放在最前面: 标题过长会省略末尾, 而审批时必须看得到要在哪个工作区执行 */
+internal fun ToolUIContext.withWorkspaceName(title: String): String =
+    arguments.workspaceDisplayName()?.let { "$it · $title" } ?: title
 
 /**
  * 工作空间编辑文件: 摘要显示增删统计与精简 diff, 详情为完整 diff view
@@ -70,12 +81,14 @@ object EditFileToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val path = context.arguments.getStringContent("path")
-        return if (path != null) stringResource(R.string.tool_ui_edit_file, path) else stringResource(R.string.tool_ui_edit_file_default)
+        return context.withWorkspaceName(
+            if (path != null) stringResource(R.string.tool_ui_edit_file, path) else stringResource(R.string.tool_ui_edit_file_default)
+        )
     }
 
     @Composable
     override fun compactTitle(context: ToolUIContext): String {
-        val action = stringResource(genericTitleRes)
+        val action = context.withWorkspaceName(stringResource(genericTitleRes))
         val count = context.content?.jsonObjectOrNull?.get("replacements")?.jsonPrimitiveOrNull
             ?.intOrNull?.takeIf { it >= 0 }
         return if (count != null) {
@@ -200,7 +213,7 @@ object EditFileToolUI : ToolUIRenderer {
 
 internal fun compactFileTitle(action: String, context: ToolUIContext): String {
     val path = context.content.getStringContent("path") ?: context.arguments.getStringContent("path")
-    return toolRowTitle(action, extractCompactFileName(path))
+    return context.withWorkspaceName(toolRowTitle(action, extractCompactFileName(path)))
 }
 
 /**
@@ -216,7 +229,9 @@ object ReadFileToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val path = context.arguments.getStringContent("path")
-        return if (path != null) stringResource(R.string.tool_ui_read_file, path) else stringResource(R.string.tool_ui_read_file_default)
+        return context.withWorkspaceName(
+            if (path != null) stringResource(R.string.tool_ui_read_file, path) else stringResource(R.string.tool_ui_read_file_default)
+        )
     }
 
     @Composable
@@ -263,7 +278,9 @@ object WriteFileToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val path = context.arguments.getStringContent("path")
-        return if (path != null) stringResource(R.string.tool_ui_write_file, path) else stringResource(R.string.tool_ui_write_file_default)
+        return context.withWorkspaceName(
+            if (path != null) stringResource(R.string.tool_ui_write_file, path) else stringResource(R.string.tool_ui_write_file_default)
+        )
     }
 
     @Composable
@@ -364,7 +381,8 @@ object ShellToolUI : ToolUIRenderer {
     override fun icon(context: ToolUIContext): ImageVector = HugeIcons.ComputerTerminal01
 
     @Composable
-    override fun title(context: ToolUIContext): String = toolRowTitle(stringResource(genericTitleRes), descriptionOf(context))
+    override fun title(context: ToolUIContext): String =
+        context.withWorkspaceName(toolRowTitle(stringResource(genericTitleRes), descriptionOf(context)))
 
     // 审批时始终展示待执行的命令，成功后原文只保留在详情里。
     override fun hasSummary(context: ToolUIContext): Boolean =
@@ -447,7 +465,11 @@ object ShellToolUI : ToolUIRenderer {
                 ShellExitStatus(content, MaterialTheme.typography.labelMedium)
             }
             HighlightCodeBlock(
-                code = if (cwd.isNullOrBlank()) command else "# cwd: $cwd\n$command",
+                code = buildString {
+                    context.arguments.workspaceDisplayName()?.let { appendLine("# workspace: $it") }
+                    if (!cwd.isNullOrBlank()) appendLine("# cwd: $cwd")
+                    append(command)
+                },
                 language = "bash",
                 modifier = Modifier.fillMaxWidth(),
             )

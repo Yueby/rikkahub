@@ -223,6 +223,12 @@ private fun CardGroupScope.searchServiceOptionItems(
             onUpdateOptions(options.copy(apiKey = it))
         }
         is SearchServiceOptions.KimiOptions -> kimiItems(options, onUpdateOptions)
+        is SearchServiceOptions.AnySearchOptions -> textFieldItem(
+            label = R.string.search_detail_api_key,
+            value = options.apiKey,
+            onValueChange = { onUpdateOptions(options.copy(apiKey = it)) },
+            supportingText = { Text(stringResource(R.string.ex_ext_optional)) },
+        )
         is SearchServiceOptions.CustomJsOptions -> customJsItems(options, onUpdateOptions)
     }
 }

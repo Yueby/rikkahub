@@ -44,7 +44,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
-import kotlin.uuid.Uuid
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
@@ -71,6 +70,7 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.boundWorkspaces
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
@@ -156,14 +156,7 @@ internal fun FilesPicker(
             FilesPickerPage.WORKSPACE -> WorkspaceSelectPage(
                 assistant = assistant,
                 workspaces = workspaces,
-                onSelect = { workspaceId ->
-                    val newId = workspaceId?.let { Uuid.parse(it) }
-                    if (newId != assistant.workspaceId) {
-                        // 会话的工作目录随工作区一并重置
-                        onUpdateAssistant(assistant.copy(workspaceId = newId))
-                    }
-                    page = FilesPickerPage.MAIN
-                },
+                onUpdateAssistant = onUpdateAssistant,
                 onManage = {
                     onDismiss()
                     navController.navigate(Screen.Workspaces)
@@ -439,9 +432,11 @@ private fun WorkspacePickerListItem(
     onNavigateToDetail: (String) -> Unit,
     onNavigateToTerminal: (String) -> Unit,
 ) {
-    val boundWorkspace = remember(workspaces, assistant.workspaceId) {
-        workspaces.find { it.id == assistant.workspaceId?.toString() }
+    val boundWorkspaces = remember(workspaces, assistant.workspaceId, assistant.extraWorkspaceIds) {
+        assistant.boundWorkspaces(workspaces)
     }
+    // 详情和终端入口对应主工作区
+    val boundWorkspace = boundWorkspaces.firstOrNull()
 
     SegmentedListItem(
         onClick = onClick,
@@ -454,7 +449,8 @@ private fun WorkspacePickerListItem(
         },
         supportingContent = {
             Text(
-                text = boundWorkspace?.name ?: stringResource(R.string.assistant_page_workspace_unbound),
+                text = boundWorkspaces.joinToString { it.name }
+                    .ifEmpty { stringResource(R.string.assistant_page_workspace_unbound) },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

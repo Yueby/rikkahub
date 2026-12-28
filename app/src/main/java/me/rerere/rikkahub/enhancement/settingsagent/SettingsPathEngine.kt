@@ -197,7 +197,7 @@ private val uuidLists = setOf(
 )
 private val conversationFields = setOf(
     "chatModelId", "reasoningLevel", "enableWebSearch", "builtInSearch", "mcpServers",
-    "workspaceId", "enabledSkills", "enabledExtensionIds", "modeInjectionIds", "lorebookIds",
+    "workspaceId", "extraWorkspaceIds", "enabledSkills", "enabledExtensionIds", "modeInjectionIds", "lorebookIds",
 )
 
 object SettingsPathEngine {

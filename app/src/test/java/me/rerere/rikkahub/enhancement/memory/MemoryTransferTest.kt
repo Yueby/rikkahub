@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
+import me.rerere.rikkahub.data.export.MemorySerializer
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.repository.FakeMemoryDAO
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -36,6 +37,30 @@ class MemoryTransferTest {
     }
 
     @Test
+    fun `upstream archives keep timestamps and use the preview before committing`() = runBlocking {
+        val files = listOf(MemoryFile("/profile.md", "a".repeat(MemoryFile.MAX_BYTES + 1), updatedAt = 1234))
+        val imported = readMemoryBundle(MemorySerializer.exportToJson(files).byteInputStream())
+        val preview = previewImport(emptyList(), imported)
+        assertEquals(1, preview.counts.added)
+        assertTrue(repository.getFiles("target").isEmpty())
+        importMemories(repository, "target", preview.plan)
+        assertEquals(files, repository.getFiles("target"))
+        assertEquals(files, MemorySerializer.decode(encodeMemoryBundle(imported).decodeToString()))
+    }
+
+    @Test
+    fun `legacy Ex archives still load and unrelated or future envelopes are rejected`() {
+        val old = """{"schemaVersion":1,"exportedAt":"2026-12-23T00:00:00Z","sourceScope":"global","sourceAssistantName":"","files":[{"path":"/a.md","content":"abc"}]}"""
+        assertEquals("abc", readMemoryBundle(old.byteInputStream()).files.single().content)
+        for (invalid in listOf(
+            """{"type":"lorebook","data":$old}""",
+            """{"type":"memory","version":2,"data":$old}""",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { readMemoryBundle(invalid.byteInputStream()) }
+        }
+    }
+
+    @Test
     fun `preview and merge classify entries and preserve unrelated memories and libraries`() = runBlocking {
         val target = "assistant"
         val global = MemoryRepository.GLOBAL_MEMORY_ID
@@ -50,7 +75,7 @@ class MemoryTransferTest {
             ExportedMemoryEntry("profile.md", "updated"),
             ExportedMemoryEntry("/same.md", "same"),
             ExportedMemoryEntry("/topics/../invalid.md", "invalid"),
-            ExportedMemoryEntry("/too-large.md", "界".repeat(MemoryFile.MAX_BYTES / 3 + 1)),
+            ExportedMemoryEntry("/too-large.md", "界".repeat(MemoryRepository.MAX_IMPORT_BYTES / 3 + 1)),
             ExportedMemoryEntry("/topics/new.md", "duplicate"),
         ).copy(sourceScope = MemoryScope.GLOBAL)
         val expected = MemoryImportResult(added = 1, updated = 1, unchanged = 1, skipped = 3)
@@ -76,7 +101,7 @@ class MemoryTransferTest {
 
     @Test
     fun `an entry with the maximum UTF-8 size is accepted`() {
-        val atLimit = "界".repeat(MemoryFile.MAX_BYTES / 3)
+        val atLimit = "a".repeat(MemoryRepository.MAX_IMPORT_BYTES)
         val preview = previewImport(emptyList(), bundle(ExportedMemoryEntry("/limit.md", atLimit)))
         assertEquals(MemoryImportResult(added = 1, updated = 0, unchanged = 0, skipped = 0), preview.counts)
     }
