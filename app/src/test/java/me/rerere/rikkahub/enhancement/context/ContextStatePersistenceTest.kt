@@ -2,6 +2,7 @@ package me.rerere.rikkahub.enhancement.context
 
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
@@ -138,8 +139,14 @@ class ContextStatePersistenceTest {
         initial.flush()
 
         val caller = Thread.currentThread()
+        val ioThreads = CopyOnWriteArrayList<Thread>()
         val scanThreads = CopyOnWriteArrayList<Thread>()
         val monitoredDirectory = object : File(folder.root.path) {
+            override fun mkdirs(): Boolean {
+                ioThreads += Thread.currentThread()
+                return super.mkdirs()
+            }
+
             override fun listFiles(): Array<File>? {
                 scanThreads += Thread.currentThread()
                 return super.listFiles()
@@ -157,15 +164,17 @@ class ContextStatePersistenceTest {
         ContextStatePersistence.init(monitoredDirectory)
         try {
             repository.deleteFile("library", "/deleted.md")
-            assertTrue(scanThreads.isNotEmpty())
-            assertTrue(scanThreads.none { it === caller })
+            assertTrue(ioThreads.isNotEmpty())
+            assertTrue(ioThreads.none { it === caller })
+            assertTrue(scanThreads.isEmpty())
             val afterPath = ConversationAnchorStore(persistence = ContextStatePersistence(folder.root))
             assertFalse("deleted state" in afterPath.apply(conversationId, messages).last().toText())
 
-            scanThreads.clear()
+            ioThreads.clear()
             repository.deleteFilesOfAssistant("library")
-            assertTrue(scanThreads.isNotEmpty())
-            assertTrue(scanThreads.none { it === caller })
+            assertTrue(ioThreads.isNotEmpty())
+            assertTrue(ioThreads.none { it === caller })
+            assertTrue(scanThreads.isEmpty())
             val afterLibrary = ConversationAnchorStore(persistence = ContextStatePersistence(folder.root))
             assertFalse("recall" in afterLibrary.apply(conversationId, messages).last().toText())
         } finally {
@@ -241,6 +250,160 @@ class ContextStatePersistenceTest {
         val secondRead = ContextStatePersistence(folder.root)
         assertEquals(snapshot, secondRead.load(conversationId))
         assertEquals(null, secondRead.load(other)?.pruningWatermark)
+    }
+
+    @Test
+    fun invalidateMemoryPathWith128SnapshotsWritesOnlyEpochManifestAndPrunesLazilyOnLoad() {
+        val stateDir = folder.newFolder("lazy_128")
+        val initial = ContextStatePersistence(stateDir)
+        val initialWatermarks = watermarks(initial)
+        for (i in 0 until 128) {
+            val id = "conv-$i"
+            seed(initial, id = id, library = "library")
+            initialWatermarks.resolveEffectiveCutoff(id, messages, 1)
+        }
+        initial.flush()
+
+        val snapshotFiles = stateDir.listFiles()!!.filter { it.extension == "json" }
+        assertEquals(128, snapshotFiles.size)
+        val beforeContent = snapshotFiles.associate { it.name to it.readText() }
+
+        val restarted = ConversationAnchorStore(persistence = ContextStatePersistence(stateDir))
+        restarted.invalidateMemoryPath("library", "/deleted.md")
+
+        val manifestFile = File(stateDir, ContextStatePersistence.EPOCHS_FILE_NAME)
+        assertTrue(manifestFile.isFile)
+        val afterFiles = stateDir.listFiles()!!.filter { it.extension == "json" }
+        assertEquals(129, afterFiles.size)
+        snapshotFiles.forEach { file ->
+            assertEquals(beforeContent[file.name], file.readText())
+        }
+
+        val reloadedPersistence = ContextStatePersistence(stateDir)
+        val reloaded = ConversationAnchorStore(persistence = reloadedPersistence)
+        val applied = reloaded.apply("conv-0", messages).last().toText()
+        assertFalse("deleted state" in applied)
+        assertTrue("recall" in applied)
+        assertTrue("lore" in applied)
+        assertFalse(reloaded.isTurnFrozen("conv-0", messages, AnchorSlot.MEMORY_STATE))
+        assertTrue(reloaded.isTurnFrozen("conv-0", messages, AnchorSlot.MEMORY_RECALL))
+        assertEquals(
+            1,
+            watermarks(reloadedPersistence, mediaThreshold = 2).resolveEffectiveCutoff("conv-0", messages, 2)
+        )
+
+        ContextStatePersistence.clearAfterRestore(stateDir)
+        assertFalse(stateDir.exists())
+        assertFalse(manifestFile.exists())
+    }
+
+    @Test
+    fun legacySnapshotWithoutEpochFieldsDefaultsToZeroAndReconcilesOnFirstLoad() {
+        val anchorMessageId = messages.last().id
+        val watermarkId = messages.first().id
+        val legacyJson = """
+            {
+              "anchors": {
+                "assistantScope": "assistant",
+                "slotScopes": {
+                  "MEMORY_STATE": "library|state",
+                  "LOREBOOK_DYNAMIC": "lorebook"
+                },
+                "blocks": [
+                  {
+                    "slot": "MEMORY_STATE",
+                    "anchorMessageId": "$anchorMessageId",
+                    "text": "legacy deleted state",
+                    "sourcePaths": ["/deleted.md"]
+                  },
+                  {
+                    "slot": "LOREBOOK_DYNAMIC",
+                    "anchorMessageId": "$anchorMessageId",
+                    "text": "legacy lore",
+                    "dedupKeys": ["lore"]
+                  }
+                ],
+                "frozenTurnBySlot": {
+                  "MEMORY_STATE": "$anchorMessageId",
+                  "LOREBOOK_DYNAMIC": "$anchorMessageId"
+                }
+              },
+              "pruningWatermark": "$watermarkId"
+            }
+        """.trimIndent()
+        val file = File(folder.root, "${conversationId.encodeToByteArray().toHexString()}.json")
+        file.writeText(legacyJson)
+
+        ConversationAnchorStore(persistence = ContextStatePersistence(folder.root))
+            .invalidateMemoryPath("library", "/deleted.md")
+
+        val reloadedPersistence = ContextStatePersistence(folder.root)
+        val reloaded = ConversationAnchorStore(persistence = reloadedPersistence)
+        val text = reloaded.apply(conversationId, messages).last().toText()
+        assertFalse("legacy deleted state" in text)
+        assertTrue("legacy lore" in text)
+        assertFalse(reloaded.isTurnFrozen(conversationId, messages, AnchorSlot.MEMORY_STATE))
+        assertTrue(reloaded.isTurnFrozen(conversationId, messages, AnchorSlot.LOREBOOK_DYNAMIC))
+        assertEquals(
+            1,
+            watermarks(reloadedPersistence, mediaThreshold = 2).resolveEffectiveCutoff(conversationId, messages, 2)
+        )
+    }
+
+    @Test
+    fun pathEpochOverflowFoldsOldestEntriesIntoLibraryEpoch() {
+        val stateDir = folder.newFolder("fold_epochs")
+        val initial = ContextStatePersistence(stateDir, maxPathEpochEntries = 2)
+        seed(initial)
+        initial.flush()
+
+        val invalidator =
+            ConversationAnchorStore(persistence = ContextStatePersistence(stateDir, maxPathEpochEntries = 2))
+        invalidator.invalidateMemoryPath("library", "/old1.md")
+        invalidator.invalidateMemoryPath("library", "/old2.md")
+        invalidator.invalidateMemoryPath("library", "/old3.md")
+
+        val manifest = Json.decodeFromString<MemoryInvalidationEpochs>(
+            File(stateDir, ContextStatePersistence.EPOCHS_FILE_NAME).readText(),
+        )
+        assertTrue(manifest.pathEpochs.values.sumOf { it.size } <= 2)
+        assertTrue(manifest.libraryEpoch("library") >= 1L)
+
+        // Pre-existing blocks from epoch 0 are invalidated by the folded library epoch, while lorebook stays intact.
+        val reloaded = ConversationAnchorStore(persistence = ContextStatePersistence(stateDir, maxPathEpochEntries = 2))
+        val text = reloaded.apply(conversationId, messages).last().toText()
+        assertFalse("deleted state" in text)
+        assertFalse("recall" in text)
+        assertTrue("lore" in text)
+
+        // New memory block anchored after invalidation receives the latest epoch and survives restart.
+        assertTrue(
+            reloaded.syncSnapshot(
+                conversationId,
+                messages,
+                AnchorSlot.MEMORY_STATE,
+                "fresh state",
+                scopeKey = "library|state",
+                sourcePaths = setOf("/old3.md"),
+            ),
+        )
+        val persistenceAfterSave = ContextStatePersistence(stateDir, maxPathEpochEntries = 2)
+        val freshStore = ConversationAnchorStore(persistence = persistenceAfterSave)
+        assertTrue(
+            freshStore.syncSnapshot(
+                conversationId,
+                messages,
+                AnchorSlot.MEMORY_STATE,
+                "fresh state",
+                scopeKey = "library|state",
+                sourcePaths = setOf("/old3.md"),
+            ),
+        )
+        persistenceAfterSave.flush()
+
+        val afterRestart =
+            ConversationAnchorStore(persistence = ContextStatePersistence(stateDir, maxPathEpochEntries = 2))
+        assertTrue("fresh state" in afterRestart.apply(conversationId, messages).last().toText())
     }
 
     private fun seed(

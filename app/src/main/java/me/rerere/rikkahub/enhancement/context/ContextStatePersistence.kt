@@ -10,7 +10,23 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
 
-internal class ContextStatePersistence(private var baseDir: File? = null) {
+@Serializable
+internal data class MemoryInvalidationEpochs(
+    val latestEpoch: Long = 0L,
+    val libraryEpochs: Map<String, Long> = emptyMap(),
+    val pathEpochs: Map<String, Map<String, Long>> = emptyMap(),
+) {
+    fun libraryEpoch(memoryId: String): Long = libraryEpochs[memoryId] ?: 0L
+
+    fun pathEpoch(memoryId: String, path: String): Long = pathEpochs[memoryId]?.get(path) ?: 0L
+
+    fun isEmpty(): Boolean = latestEpoch == 0L && libraryEpochs.isEmpty() && pathEpochs.isEmpty()
+}
+
+internal class ContextStatePersistence(
+    private var baseDir: File? = null,
+    private val maxPathEpochEntries: Int = MAX_PATH_EPOCH_ENTRIES,
+) {
     @Serializable
     internal data class Snapshot(
         val anchors: ConversationAnchorStore.ConversationState? = null,
@@ -22,21 +38,27 @@ internal class ContextStatePersistence(private var baseDir: File? = null) {
     }
     private val pending = mutableMapOf<String, Snapshot>()
     private var flushScheduled = false
+    private var epochs = MemoryInvalidationEpochs()
+    private var epochsLoaded = false
+
+    @Synchronized
+    fun currentInvalidationEpoch(): Long = ensureEpochsLoaded().latestEpoch
 
     @Synchronized
     fun load(conversationId: String): Snapshot? {
         val file = fileFor(conversationId) ?: return null
         return pending[conversationId] ?: cache.getOrPut(conversationId) {
             if (!file.isFile) return@getOrPut Snapshot()
-            try {
+            val decoded = try {
                 Json.decodeFromString<Snapshot>(file.readText())
             } catch (_: IllegalArgumentException) {
                 file.delete()
-                Snapshot()
+                return@getOrPut Snapshot()
             } catch (_: IOException) {
                 file.delete()
-                Snapshot()
+                return@getOrPut Snapshot()
             }
+            reconcileSnapshot(decoded, ensureEpochsLoaded())
         }
     }
 
@@ -89,18 +111,28 @@ internal class ContextStatePersistence(private var baseDir: File? = null) {
     }
 
     @Synchronized
-    fun updateAllAnchors(update: (ConversationAnchorStore.ConversationState) -> Boolean) {
-        val ids = stateFiles().mapTo(mutableSetOf()) { it.nameWithoutExtension.hexToByteArray().decodeToString() }
-        ids.addAll(cache.keys)
-        ids.addAll(pending.keys)
-        ids.forEach { id ->
-            val snapshot = load(id) ?: return@forEach
-            val anchors = snapshot.anchors?.copyForUpdate() ?: return@forEach
-            if (update(anchors)) {
-                save(id, snapshot.copy(anchors = anchors))
+    fun recordMemoryInvalidation(memoryId: String, paths: Set<String>?) {
+        val current = ensureEpochsLoaded()
+        val nextEpoch = current.latestEpoch + 1L
+        val updatedLibraries = current.libraryEpochs.toMutableMap()
+        val updatedPaths = current.pathEpochs.mapValuesTo(mutableMapOf()) { (_, map) -> map.toMutableMap() }
+        if (paths == null) {
+            updatedLibraries[memoryId] = nextEpoch
+            updatedPaths.remove(memoryId)
+        } else {
+            val libPaths = updatedPaths.getOrPut(memoryId) { mutableMapOf() }
+            for (path in paths) {
+                libPaths[path] = nextEpoch
             }
+            foldOverflowPathEpochs(updatedLibraries, updatedPaths, maxPathEpochEntries)
         }
-        flush(discardOnFailure = true)
+        epochs = MemoryInvalidationEpochs(
+            latestEpoch = nextEpoch,
+            libraryEpochs = updatedLibraries,
+            pathEpochs = updatedPaths,
+        )
+        persistEpochs(epochs)
+        reconcileLoadedSnapshots(epochs)
     }
 
     @Synchronized
@@ -108,6 +140,8 @@ internal class ContextStatePersistence(private var baseDir: File? = null) {
         if (conversationId == null) {
             cache.clear()
             pending.clear()
+            epochs = MemoryInvalidationEpochs()
+            epochsLoaded = true
             baseDir?.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
         } else {
             cache.remove(conversationId)
@@ -118,6 +152,106 @@ internal class ContextStatePersistence(private var baseDir: File? = null) {
             }
         }
     }
+
+    private fun ensureEpochsLoaded(): MemoryInvalidationEpochs {
+        if (epochsLoaded) return epochs
+        epochsLoaded = true
+        val file = epochsFile() ?: return epochs
+        if (!file.isFile) return epochs
+        epochs = try {
+            Json.decodeFromString<MemoryInvalidationEpochs>(file.readText())
+        } catch (_: IllegalArgumentException) {
+            file.delete()
+            MemoryInvalidationEpochs()
+        } catch (_: IOException) {
+            file.delete()
+            MemoryInvalidationEpochs()
+        }
+        return epochs
+    }
+
+    private fun persistEpochs(manifest: MemoryInvalidationEpochs) {
+        val dir = baseDir ?: return
+        val file = File(dir, EPOCHS_FILE_NAME)
+        val temp = File(dir, "${file.name}.tmp")
+        try {
+            dir.mkdirs()
+            temp.writeText(Json.encodeToString(manifest))
+            if (!temp.renameTo(file)) {
+                Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (_: IOException) {
+            temp.delete()
+        }
+    }
+
+    private fun reconcileSnapshot(snapshot: Snapshot, currentEpochs: MemoryInvalidationEpochs): Snapshot {
+        val anchors = snapshot.anchors ?: return snapshot
+        if (currentEpochs.isEmpty()) return snapshot
+        val updated = anchors.copyForUpdate()
+        return if (reconcileMemoryAnchors(updated, currentEpochs)) {
+            snapshot.copy(anchors = updated)
+        } else {
+            snapshot
+        }
+    }
+
+    private fun reconcileLoadedSnapshots(currentEpochs: MemoryInvalidationEpochs) {
+        if (currentEpochs.isEmpty()) return
+        for (id in cache.keys.toList()) {
+            val snapshot = cache[id] ?: continue
+            val reconciled = reconcileSnapshot(snapshot, currentEpochs)
+            if (reconciled !== snapshot) {
+                cache[id] = reconciled
+            }
+        }
+        for (id in pending.keys.toList()) {
+            val snapshot = pending[id] ?: continue
+            val reconciled = reconcileSnapshot(snapshot, currentEpochs)
+            if (reconciled !== snapshot) {
+                pending[id] = reconciled
+                cache[id] = reconciled
+            }
+        }
+    }
+
+    private fun foldOverflowPathEpochs(
+        libraryEpochs: MutableMap<String, Long>,
+        pathEpochs: MutableMap<String, MutableMap<String, Long>>,
+        maxEntries: Int,
+    ) {
+        val total = pathEpochs.values.sumOf { it.size }
+        if (total <= maxEntries) return
+        val entries = mutableListOf<Triple<String, String, Long>>()
+        for ((memId, paths) in pathEpochs) {
+            for ((path, epoch) in paths) {
+                entries += Triple(memId, path, epoch)
+            }
+        }
+        entries.sortBy { it.third }
+        val overflowCount = total - maxEntries
+        val touchedLibraries = mutableSetOf<String>()
+        for (i in 0 until overflowCount) {
+            val (memId, path, epoch) = entries[i]
+            val libPaths = pathEpochs[memId]
+            libPaths?.remove(path)
+            if (libPaths != null && libPaths.isEmpty()) {
+                pathEpochs.remove(memId)
+            }
+            libraryEpochs[memId] = maxOf(libraryEpochs[memId] ?: 0L, epoch)
+            touchedLibraries += memId
+        }
+        for (memId in touchedLibraries) {
+            val libEpoch = libraryEpochs[memId] ?: continue
+            val libPaths = pathEpochs[memId] ?: continue
+            libPaths.entries.removeIf { (_, epoch) -> epoch <= libEpoch }
+            if (libPaths.isEmpty()) {
+                pathEpochs.remove(memId)
+            }
+        }
+    }
+
+    private fun epochsFile(): File? = baseDir?.let { File(it, EPOCHS_FILE_NAME) }
 
     private fun fileFor(conversationId: String): File? =
         baseDir?.takeIf { safeId.matches(conversationId) }?.let {
@@ -130,6 +264,8 @@ internal class ContextStatePersistence(private var baseDir: File? = null) {
 
     companion object {
         val app = ContextStatePersistence()
+        internal const val EPOCHS_FILE_NAME = "memory-invalidation-epochs.json"
+        internal const val MAX_PATH_EPOCH_ENTRIES = 512
         private val safeId = Regex("[a-zA-Z0-9_-]{1,120}")
         private val encodedId = Regex("(?:[0-9a-f]{2}){1,120}")
         private val writer by lazy {
@@ -148,6 +284,10 @@ internal class ContextStatePersistence(private var baseDir: File? = null) {
         fun init(baseDir: File?) {
             synchronized(app) {
                 app.baseDir = baseDir
+                app.cache.clear()
+                app.pending.clear()
+                app.epochs = MemoryInvalidationEpochs()
+                app.epochsLoaded = false
             }
         }
     }
