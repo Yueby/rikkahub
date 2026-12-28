@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -25,12 +26,15 @@ private const val TAG = "WebServerManager"
 private const val HOST_ALL_INTERFACES = "0.0.0.0"
 private const val HOST_LOOPBACK = "127.0.0.1"
 
+internal fun canAllowLanWebServer(settings: Settings): Boolean =
+    settings.webServerJwtEnabled && settings.webServerAccessPassword.isNotBlank()
+
 data class WebServerState(
     val isRunning: Boolean = false,
     val isLoading: Boolean = false,
     val port: Int = ExDistributionConfig.DEFAULT_WEB_SERVER_PORT,
     val serviceName: String = DEFAULT_SERVICE_NAME,
-    val localhostOnly: Boolean = false,
+    val localhostOnly: Boolean = true,
     val hostname: String? = null,
     val address: String? = null,
     val error: String? = null
@@ -54,7 +58,7 @@ class WebServerManager(
     fun start(
         port: Int = ExDistributionConfig.DEFAULT_WEB_SERVER_PORT,
         serviceName: String = DEFAULT_SERVICE_NAME,
-        localhostOnly: Boolean = false
+        localhostOnly: Boolean = true
     ) {
         if (server != null) {
             Log.w(TAG, "Server already running")
@@ -62,6 +66,18 @@ class WebServerManager(
         }
 
         appScope.launch {
+            val currentSettings = settingsStore.settingsFlow.value
+            if (!localhostOnly && !canAllowLanWebServer(currentSettings)) {
+                Log.w(TAG, "Refusing to bind LAN interface without JWT authentication and access password")
+                _state.value = WebServerState(
+                    port = port,
+                    serviceName = serviceName,
+                    localhostOnly = true,
+                    error = "LAN access requires authentication and a non-empty access password",
+                )
+                return@launch
+            }
+
             // 仅本机模式绑定回环地址
             val host = if (localhostOnly) HOST_LOOPBACK else HOST_ALL_INTERFACES
             val baseState = WebServerState(
@@ -78,7 +94,15 @@ class WebServerManager(
                     return@launch
                 }
                 server = startWebServer(port = port, host = host) {
-                    configureWebApi(context, chatService, conversationRepo, folderRepo, settingsStore, filesManager)
+                    configureWebApi(
+                        context = context,
+                        chatService = chatService,
+                        conversationRepo = conversationRepo,
+                        folderRepo = folderRepo,
+                        settingsStore = settingsStore,
+                        filesManager = filesManager,
+                        bindHost = host,
+                    )
                 }.start(wait = false)
 
                 _state.value = baseState.copy(isRunning = true)

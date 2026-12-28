@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
+import { Field, FieldControl, FieldLabel } from "~/components/ui/field";
 import { Textarea } from "~/components/ui/textarea";
 import type { CustomThemeCss } from "~/components/theme-provider";
 
@@ -58,18 +59,22 @@ export function CustomThemeDialog({
         </DialogHeader>
 
         <div className="space-y-4">
-          <div className="space-y-2">
-            <div className="text-sm font-medium">{t("custom_theme_dialog.theme_variables")}</div>
-            <Textarea
-              value={cssDraft}
-              onChange={(event) => {
-                setCssDraft(event.target.value);
-              }}
-              placeholder={t("custom_theme_dialog.theme_placeholder")}
-              rows={CUSTOM_THEME_EDITOR_ROWS}
-              className="field-sizing-fixed h-56 max-h-56 overflow-y-auto font-mono text-xs"
-            />
-          </div>
+          <Field className="space-y-2">
+            <FieldLabel className="block text-sm font-medium">
+              {t("custom_theme_dialog.theme_variables")}
+            </FieldLabel>
+            <FieldControl>
+              <Textarea
+                value={cssDraft}
+                onChange={(event) => {
+                  setCssDraft(event.target.value);
+                }}
+                placeholder={t("custom_theme_dialog.theme_placeholder")}
+                rows={CUSTOM_THEME_EDITOR_ROWS}
+                className="field-sizing-fixed h-56 max-h-56 overflow-y-auto font-mono text-xs"
+              />
+            </FieldControl>
+          </Field>
 
           <div className="text-sm text-muted-foreground">
             {t("custom_theme_dialog.tip")}{" "}

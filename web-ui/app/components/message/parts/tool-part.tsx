@@ -21,7 +21,8 @@ import {
 } from "lucide-react";
 
 import Markdown from "~/components/markdown/markdown";
-import { Button } from "~/components/ui/button";
+import { Button, IconButton } from "~/components/ui/button";
+import { Field, FieldControl, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import {
   Drawer,
@@ -32,10 +33,7 @@ import {
 } from "~/components/ui/drawer";
 import { useIsMobile } from "~/hooks/use-mobile";
 import { resolveFileUrl } from "~/lib/files";
-import type {
-  TextPart as UITextPart,
-  ToolPart as UIToolPart,
-} from "~/types";
+import type { TextPart as UITextPart, ToolPart as UIToolPart } from "~/types";
 
 import { ControlledChainOfThoughtStep } from "../chain-of-thought";
 import { AudioPart as AudioPartRenderer } from "./audio-part";
@@ -45,7 +43,12 @@ import { VideoPart as VideoPartRenderer } from "./video-part";
 interface ToolPartProps {
   tool: UIToolPart;
   loading?: boolean;
-  onToolApproval?: (toolCallId: string, approved: boolean, reason: string, answer?: string) => void | Promise<void>;
+  onToolApproval?: (
+    toolCallId: string,
+    approved: boolean,
+    reason: string,
+    answer?: string,
+  ) => void | Promise<void>;
   isFirst?: boolean;
   isLast?: boolean;
 }
@@ -286,13 +289,7 @@ function parseAskUserQuestions(args: unknown): AskUserQuestion[] {
   }
 }
 
-function AskUserToolStep({
-  tool,
-  loading,
-  onToolApproval,
-  isFirst,
-  isLast,
-}: ToolPartProps) {
+function AskUserToolStep({ tool, loading, onToolApproval, isFirst, isLast }: ToolPartProps) {
   const { t } = useTranslation("message");
   const [expanded, setExpanded] = React.useState(true);
 
@@ -370,29 +367,38 @@ function AskUserToolStep({
     >
       <div className="space-y-3 w-full">
         {questions.map((q) => (
-          <div key={q.id} className="space-y-1.5">
-            {questions.length > 1 && (
-              <div className="text-sm text-foreground">{q.question}</div>
-            )}
-
+          <Field key={q.id} className="space-y-1.5">
             {isPending && onToolApproval ? (
               <>
+                <FieldLabel
+                  className={
+                    questions.length > 1 ? "block text-sm font-normal text-foreground" : "sr-only"
+                  }
+                >
+                  {q.question}
+                </FieldLabel>
                 {q.options.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {q.options.map((option) => (
                       <button
                         key={option}
                         type="button"
-                        aria-pressed={q.selectionType === "multi"
-                          ? (multiAnswers[q.id] ?? []).includes(option)
-                          : answers[q.id] === option}
-                        onClick={() => q.selectionType === "multi"
-                          ? toggleOption(q.id, option)
-                          : setAnswer(q.id, option)}
-                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                          (q.selectionType === "multi"
+                        aria-pressed={
+                          q.selectionType === "multi"
                             ? (multiAnswers[q.id] ?? []).includes(option)
-                            : answers[q.id] === option)
+                            : answers[q.id] === option
+                        }
+                        onClick={() =>
+                          q.selectionType === "multi"
+                            ? toggleOption(q.id, option)
+                            : setAnswer(q.id, option)
+                        }
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                          (
+                            q.selectionType === "multi"
+                              ? (multiAnswers[q.id] ?? []).includes(option)
+                              : answers[q.id] === option
+                          )
                             ? "border-primary bg-primary/10 text-primary"
                             : "border-muted-foreground/30 text-muted-foreground hover:border-primary/50"
                         }`}
@@ -402,35 +408,41 @@ function AskUserToolStep({
                     ))}
                   </div>
                 )}
-                <Input
-                  value={answers[q.id] ?? ""}
-                  onChange={(e) => setAnswer(q.id, e.target.value)}
-                  placeholder={q.question}
-                  className="text-sm"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey && allAnswered) {
-                      e.preventDefault();
-                      handleSubmit();
-                    }
-                  }}
-                />
+                <FieldControl>
+                  <Input
+                    value={answers[q.id] ?? ""}
+                    onChange={(e) => setAnswer(q.id, e.target.value)}
+                    placeholder={q.question}
+                    className="text-sm"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && allAnswered) {
+                        e.preventDefault();
+                        handleSubmit();
+                      }
+                    }}
+                  />
+                </FieldControl>
               </>
-            ) : isAnswered ? (
-              <div className="text-sm text-primary">
-                {answeredValues[q.id] ?? tool.approvalState.type === "answered" ? answeredValues[q.id] || "" : ""}
-              </div>
-            ) : null}
-          </div>
+            ) : (
+              <>
+                {questions.length > 1 && (
+                  <div className="text-sm text-foreground">{q.question}</div>
+                )}
+                {isAnswered ? (
+                  <div className="text-sm text-primary">
+                    {(answeredValues[q.id] ?? tool.approvalState.type === "answered")
+                      ? answeredValues[q.id] || ""
+                      : ""}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </Field>
         ))}
 
         {isPending && onToolApproval && (
           <div className="flex justify-end">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!allAnswered}
-              onClick={handleSubmit}
-            >
+            <Button size="sm" variant="secondary" disabled={!allAnswered} onClick={handleSubmit}>
               <Send className="mr-1.5 h-3.5 w-3.5" />
               {t("tool_part.ask_user_submit")}
             </Button>
@@ -533,24 +545,24 @@ export function ToolPart({
         extra={
           isPending && onToolApproval ? (
             <div className="flex items-center gap-1">
-              <Button
+              <IconButton
                 aria-label={t("tool_part.deny")}
+                title={t("tool_part.deny")}
                 onClick={handleDeny}
                 size="icon-xs"
-                type="button"
                 variant="secondary"
               >
-                <X className="h-3.5 w-3.5" />
-              </Button>
-              <Button
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </IconButton>
+              <IconButton
                 aria-label={t("tool_part.approve")}
+                title={t("tool_part.approve")}
                 onClick={handleApprove}
                 size="icon-xs"
-                type="button"
                 variant="secondary"
               >
-                <Check className="h-3.5 w-3.5" />
-              </Button>
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              </IconButton>
             </div>
           ) : undefined
         }
@@ -671,9 +683,12 @@ export function ToolPart({
                         }
                         return <JsonBlock key={i} value={parsed} />;
                       }
-                      if (part.type === "image") return <ImagePartRenderer key={i} url={part.url} />;
-                      if (part.type === "video") return <VideoPartRenderer key={i} url={part.url} />;
-                      if (part.type === "audio") return <AudioPartRenderer key={i} url={part.url} />;
+                      if (part.type === "image")
+                        return <ImagePartRenderer key={i} url={part.url} />;
+                      if (part.type === "video")
+                        return <VideoPartRenderer key={i} url={part.url} />;
+                      if (part.type === "audio")
+                        return <AudioPartRenderer key={i} url={part.url} />;
                       return null;
                     })}
                   </div>

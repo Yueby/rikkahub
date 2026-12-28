@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
+import { Field, FieldControl, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 
 export function WebAuthGate() {
@@ -79,15 +80,20 @@ export function WebAuthGate() {
           <DialogDescription>{t("web_auth_gate.description")}</DialogDescription>
         </DialogHeader>
         <form className="space-y-3" onSubmit={onSubmit}>
-          <Input
-            ref={inputRef}
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder={t("web_auth_gate.password_placeholder")}
-            autoComplete="current-password"
-            disabled={submitting}
-          />
+          <Field>
+            <FieldLabel className="sr-only">{t("web_auth_gate.password_placeholder")}</FieldLabel>
+            <FieldControl>
+              <Input
+                ref={inputRef}
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder={t("web_auth_gate.password_placeholder")}
+                autoComplete="current-password"
+                disabled={submitting}
+              />
+            </FieldControl>
+          </Field>
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
           <Button className="w-full" type="submit" disabled={submitting}>
             {submitting ? t("web_auth_gate.unlocking") : t("web_auth_gate.unlock")}

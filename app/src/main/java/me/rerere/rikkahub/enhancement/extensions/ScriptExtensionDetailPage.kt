@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.enhancement.extensions
 
 import android.content.ClipData
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,9 +98,9 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.ActionMenuPopup
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
-import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
-import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.ItemAction
+import me.rerere.rikkahub.ui.components.ui.PagerTab
+import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -109,15 +113,31 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-private enum class ExtensionDetailTab(
-    val label: Int,
-    val icon: ImageVector,
-) {
-    BASIC_INFO(R.string.ex_ext_basic_info, HugeIcons.GridView),
-    CODE(R.string.ex_ext_code, HugeIcons.Code),
-    KV(R.string.ex_ext_kv_data, HugeIcons.Database02),
-    LOGS(R.string.ex_ext_logs, HugeIcons.ComputerTerminal01),
+internal enum class ExtensionDetailTab(
+    override val icon: ImageVector,
+    @param:StringRes private val labelRes: Int,
+) : PagerTab {
+    BASIC_INFO(HugeIcons.GridView, R.string.ex_ext_basic_info),
+    CODE(HugeIcons.Code, R.string.ex_ext_code),
+    KV(HugeIcons.Database02, R.string.ex_ext_kv_data),
+    LOGS(HugeIcons.ComputerTerminal01, R.string.ex_ext_logs);
+
+    override val label: String
+        @Composable get() = stringResource(labelRes)
 }
+
+internal fun availableExtensionDetailTabs(isLibrary: Boolean): List<ExtensionDetailTab> =
+    if (isLibrary) {
+        listOf(ExtensionDetailTab.BASIC_INFO, ExtensionDetailTab.CODE)
+    } else {
+        ExtensionDetailTab.entries
+    }
+
+internal fun resolveExtensionDetailTab(
+    tabs: List<ExtensionDetailTab>,
+    page: Int,
+): ExtensionDetailTab = tabs.getOrNull(page.coerceIn(0, tabs.lastIndex.coerceAtLeast(0)))
+    ?: ExtensionDetailTab.BASIC_INFO
 
 private val detailCapabilityChoices = listOf(
     ExtensionCapability.RENDER to R.string.ex_ext_render_cards,
@@ -214,7 +234,6 @@ fun ScriptExtensionDetailPage(extensionId: String) {
 
     var hasLoaded by remember(repository) { mutableStateOf(extensions.isNotEmpty()) }
     var isBusy by remember { mutableStateOf(false) }
-    var selectedTab by rememberSaveable(extensionId) { mutableStateOf(ExtensionDetailTab.BASIC_INFO) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var showExportSheet by rememberSaveable(extensionId) { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -337,14 +356,22 @@ fun ScriptExtensionDetailPage(extensionId: String) {
 
     val manifest = extension.manifest
     val isLibrary = manifest.kind == ExtensionKind.LIBRARY
-    val availableTabs = remember(isLibrary) {
-        if (isLibrary) {
-            listOf(ExtensionDetailTab.BASIC_INFO, ExtensionDetailTab.CODE)
-        } else {
-            ExtensionDetailTab.entries
+    val availableTabs = remember(isLibrary) { availableExtensionDetailTabs(isLibrary) }
+    val pagerState = rememberPagerState(pageCount = { availableTabs.size })
+    val codeTabIndex = remember(availableTabs) { availableTabs.indexOf(ExtensionDetailTab.CODE) }
+    val isCodeTabActive = pagerState.currentPage == codeTabIndex
+    val openCodeTab = {
+        if (codeTabIndex >= 0) {
+            scope.launch { pagerState.animateScrollToPage(codeTabIndex) }
         }
     }
-    val effectiveTab = if (selectedTab in availableTabs) selectedTab else ExtensionDetailTab.BASIC_INFO
+
+    LaunchedEffect(availableTabs) {
+        val clamped = pagerState.currentPage.coerceIn(0, availableTabs.lastIndex)
+        if (clamped != pagerState.currentPage) {
+            pagerState.scrollToPage(clamped)
+        }
+    }
 
     val installedLibraries = remember(extensions) {
         extensions.filter { it.manifest.kind == ExtensionKind.LIBRARY }
@@ -606,235 +633,237 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
-            ConnectedChoiceButtons(
-                options = availableTabs,
-                selected = effectiveTab,
-                onSelect = { selectedTab = it },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                minHeight = 42.dp,
-            ) { tab, selected ->
-                ConnectedChoiceLabel(
-                    text = stringResource(tab.label),
-                    selected = selected,
-                    icon = tab.icon,
-                )
-            }
+            PagerTabs(
+                pagerState = pagerState,
+                tabs = availableTabs,
+                modifier = Modifier.padding(vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+            )
 
-            when (effectiveTab) {
-                ExtensionDetailTab.BASIC_INFO -> ExtensionBasicInfoTab(
-                    extension = extension,
-                    draft = draftBasicInfo,
-                    savedDraft = baselineBasicInfo,
-                    workspaceDraft = draftWorkspace,
-                    lockedLibraryStates = lockedLibraryStates,
-                    libraryDependents = libraryDependents,
-                    errorMessage = basicInfoError,
-                    busy = effectiveBusy,
-                    onDraftChange = {
-                        draftBasicInfo = it
-                        if (basicInfoError != null) basicInfoError = null
-                    },
-                    onRestore = {
-                        val latest = BasicInfoDraft.fromManifest(manifest)
-                        draftBasicInfo = latest
-                        baselineBasicInfo = latest
-                        basicInfoError = null
-                    },
-                    onSave = {
-                        if (effectiveBusy) return@ExtensionBasicInfoTab
-                        val trimmedName = draftBasicInfo.name.trim()
-                        val trimmedVersion = draftBasicInfo.version.trim()
-                        val parsedDomains = if (isLibrary) emptyList() else parseAllowedDomains(draftBasicInfo.allowedDomainsText)
-                        val invalidDomain = parsedDomains.firstOrNull { !isValidAllowedDomain(it) }
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) { page ->
+                when (resolveExtensionDetailTab(availableTabs, page)) {
+                    ExtensionDetailTab.BASIC_INFO -> ExtensionBasicInfoTab(
+                        extension = extension,
+                        draft = draftBasicInfo,
+                        savedDraft = baselineBasicInfo,
+                        workspaceDraft = draftWorkspace,
+                        lockedLibraryStates = lockedLibraryStates,
+                        libraryDependents = libraryDependents,
+                        errorMessage = basicInfoError,
+                        busy = effectiveBusy,
+                        onDraftChange = {
+                            draftBasicInfo = it
+                            if (basicInfoError != null) basicInfoError = null
+                        },
+                        onRestore = {
+                            val latest = BasicInfoDraft.fromManifest(manifest)
+                            draftBasicInfo = latest
+                            baselineBasicInfo = latest
+                            basicInfoError = null
+                        },
+                        onSave = {
+                            if (effectiveBusy) return@ExtensionBasicInfoTab
+                            val trimmedName = draftBasicInfo.name.trim()
+                            val trimmedVersion = draftBasicInfo.version.trim()
+                            val parsedDomains = if (isLibrary) emptyList() else parseAllowedDomains(draftBasicInfo.allowedDomainsText)
+                            val invalidDomain = parsedDomains.firstOrNull { !isValidAllowedDomain(it) }
 
-                        when {
-                            trimmedName.isEmpty() -> {
-                                basicInfoError = context.getString(R.string.ex_ext_name_required)
-                                return@ExtensionBasicInfoTab
-                            }
-                            trimmedVersion.isEmpty() -> {
-                                basicInfoError = context.getString(R.string.ex_ext_version_required)
-                                return@ExtensionBasicInfoTab
-                            }
-                            invalidDomain != null -> {
-                                basicInfoError = context.getString(R.string.ex_ext_domain_invalid, invalidDomain)
-                                return@ExtensionBasicInfoTab
-                            }
-                        }
-
-                        val submitted = draftBasicInfo
-                        val baseline = baselineBasicInfo
-                        scope.launch {
-                            isBusy = true
-                            try {
-                                val current = repository.project(manifest.id)
-                                val updatedManifest = submitted.mergeInto(current.manifest, baseline)
-                                val updated = repository.mutateProject(
-                                    id = manifest.id,
-                                    expectedRevision = current.revision,
-                                    confirmedPermissions = updatedManifest.permissions,
-                                    confirmedCapabilities = updatedManifest.capabilities,
-                                ) {
-                                    this.manifest = updatedManifest
+                            when {
+                                trimmedName.isEmpty() -> {
+                                    basicInfoError = context.getString(R.string.ex_ext_name_required)
+                                    return@ExtensionBasicInfoTab
                                 }
-                                if (workspaceBaselineRevision == current.revision) {
-                                    workspaceBaselineRevision = updated.revision
+                                trimmedVersion.isEmpty() -> {
+                                    basicInfoError = context.getString(R.string.ex_ext_version_required)
+                                    return@ExtensionBasicInfoTab
                                 }
-                                val synced = BasicInfoDraft.fromManifest(updated.manifest)
-                                draftBasicInfo = synced
-                                baselineBasicInfo = synced
-                                basicInfoError = null
-                                toaster.show(context.getString(R.string.ex_ext_basic_info_saved))
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: BasicInfoConflictException) {
-                                basicInfoError = context.getString(R.string.ex_ext_basic_info_conflict)
-                            } catch (_: ExtensionRevisionMismatch) {
-                                basicInfoError = context.getString(R.string.ex_ext_basic_info_conflict)
-                            } catch (error: Exception) {
-                                basicInfoError = error.message ?: context.getString(R.string.ex_ext_save_failed)
-                            } finally {
-                                isBusy = false
-                            }
-                        }
-                    },
-                    onOpenCodeTab = { selectedTab = ExtensionDetailTab.CODE },
-                    onCopyLibraryImport = {
-                        val snippet = "import * as lib from '@lib/${manifest.id}';"
-                        scope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("import", snippet)))
-                            toaster.show("已复制 @lib/${manifest.id} 导入语句")
-                        }
-                    },
-                    onRequestAddLibrary = { showLibraryPicker = true },
-                    onRequestUpgradeLibrary = { state -> openLibraryReview(state.id, state.locked) },
-                    onRequestInspectSnapshot = { locked -> inspectLockedLibrary = locked },
-                    onRequestRemoveLibrary = { state -> removeLibraryTarget = state },
-                    onUpgradeSample = { showUpgradeDialog = true },
-                    modifier = Modifier.weight(1f),
-                )
-
-                ExtensionDetailTab.CODE -> ExtensionProjectCodeTab(
-                    extension = extension,
-                    workspace = draftWorkspace,
-                    baseline = baselineWorkspace,
-                    selectedFilePath = selectedFilePath,
-                    currentDirectory = currentDirectory,
-                    errorMessage = codeError,
-                    hasConflict = codeConflict,
-                    busy = effectiveBusy,
-                    libraryUpdateCount = libraryUpdateCount,
-                    onWorkspaceChange = {
-                        draftWorkspace = it
-                        if (codeError != null) codeError = null
-                    },
-                    onSelectFile = { selectedFilePath = it },
-                    onDirectoryChange = { currentDirectory = it },
-                    onRestore = {
-                        edits.syncWorkspaceWithSaved(extension)
-                        codeError = null
-                        codeConflict = false
-                    },
-                    onReloadLatest = {
-                        if (effectiveBusy) return@ExtensionProjectCodeTab
-                        scope.launch {
-                            isBusy = true
-                            try {
-                                val latest = repository.project(manifest.id)
-                                edits.syncWorkspaceWithSaved(latest)
-                                codeError = null
-                                codeConflict = false
-                                toaster.show("已重新载入最新项目内容")
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (error: Exception) {
-                                codeError = error.message ?: "载入失败"
-                            } finally {
-                                isBusy = false
-                            }
-                        }
-                    },
-                    onSave = {
-                        if (effectiveBusy) return@ExtensionProjectCodeTab
-                        val submitted = draftWorkspace
-                        val baseSnapshot = baselineWorkspace
-                        val expectedRev = workspaceBaselineRevision
-                        scope.launch {
-                            isBusy = true
-                            try {
-                                val updated = repository.mutateProject(
-                                    id = manifest.id,
-                                    expectedRevision = expectedRev ?: throw ExtensionRevisionMismatch(),
-                                ) {
-                                    submitted.applyTo(this, baseSnapshot)
+                                invalidDomain != null -> {
+                                    basicInfoError = context.getString(R.string.ex_ext_domain_invalid, invalidDomain)
+                                    return@ExtensionBasicInfoTab
                                 }
-                                if (draftWorkspace == submitted) {
-                                    edits.syncWorkspaceWithSaved(updated)
-                                } else {
-                                    baselineWorkspace = ProjectWorkspaceDraft.fromExtension(updated)
-                                    workspaceBaselineRevision = updated.revision
+                            }
+
+                            val submitted = draftBasicInfo
+                            val baseline = baselineBasicInfo
+                            scope.launch {
+                                isBusy = true
+                                try {
+                                    val current = repository.project(manifest.id)
+                                    val updatedManifest = submitted.mergeInto(current.manifest, baseline)
+                                    val updated = repository.mutateProject(
+                                        id = manifest.id,
+                                        expectedRevision = current.revision,
+                                        confirmedPermissions = updatedManifest.permissions,
+                                        confirmedCapabilities = updatedManifest.capabilities,
+                                    ) {
+                                        this.manifest = updatedManifest
+                                    }
+                                    if (workspaceBaselineRevision == current.revision) {
+                                        workspaceBaselineRevision = updated.revision
+                                    }
+                                    val synced = BasicInfoDraft.fromManifest(updated.manifest)
+                                    draftBasicInfo = synced
+                                    baselineBasicInfo = synced
+                                    basicInfoError = null
+                                    toaster.show(context.getString(R.string.ex_ext_basic_info_saved))
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: BasicInfoConflictException) {
+                                    basicInfoError = context.getString(R.string.ex_ext_basic_info_conflict)
+                                } catch (_: ExtensionRevisionMismatch) {
+                                    basicInfoError = context.getString(R.string.ex_ext_basic_info_conflict)
+                                } catch (error: Exception) {
+                                    basicInfoError = error.message ?: context.getString(R.string.ex_ext_save_failed)
+                                } finally {
+                                    isBusy = false
                                 }
-                                codeError = null
-                                codeConflict = false
-                                toaster.show(context.getString(R.string.ex_ext_script_saved))
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: ExtensionRevisionMismatch) {
-                                codeConflict = true
-                                codeError = "项目已被其他操作修改（版本冲突），请重新载入最新内容后再编辑。"
-                            } catch (error: IllegalArgumentException) {
-                                codeConflict = false
-                                codeError = error.message ?: context.getString(R.string.ex_ext_syntax_failed)
-                            } catch (error: Exception) {
-                                codeConflict = false
-                                codeError = error.message ?: context.getString(R.string.ex_ext_save_failed)
-                            } finally {
-                                isBusy = false
                             }
-                        }
-                    },
-                    onOpenLibrariesSheet = { showLibrariesQuickSheet = true },
-                    modifier = Modifier.weight(1f),
-                )
-
-                ExtensionDetailTab.KV -> ExtensionKvTab(
-                    hasKvPermission = manifest.permissions.kv,
-                    entries = kvEntries,
-                    sessionStorageCount = sessionStorageCount,
-                    busy = effectiveBusy,
-                    onRefresh = { manualKvRefreshTick++ },
-                    onRequestClearAll = { clearKvTarget = "kv" },
-                    onRequestClearSession = { clearKvTarget = "sessionKv" },
-                    onDeleteKey = { key ->
-                        if (effectiveBusy) return@ExtensionKvTab
-                        scope.launch {
-                            isBusy = true
-                            try {
-                                repository.storage.removeKey(extensionId, key)
-                                manualKvRefreshTick++
-                                toaster.show(context.getString(R.string.ex_ext_kv_key_deleted, key))
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (error: Exception) {
-                                toaster.show(context.getString(R.string.ex_ext_delete_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
-                            } finally {
-                                isBusy = false
+                        },
+                        onOpenCodeTab = openCodeTab,
+                        onCopyLibraryImport = {
+                            val snippet = "import * as lib from '@lib/${manifest.id}';"
+                            scope.launch {
+                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("import", snippet)))
+                                toaster.show("已复制 @lib/${manifest.id} 导入语句")
                             }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+                        },
+                        onRequestAddLibrary = { showLibraryPicker = true },
+                        onRequestUpgradeLibrary = { state -> openLibraryReview(state.id, state.locked) },
+                        onRequestInspectSnapshot = { locked -> inspectLockedLibrary = locked },
+                        onRequestRemoveLibrary = { state -> removeLibraryTarget = state },
+                        onUpgradeSample = { showUpgradeDialog = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                ExtensionDetailTab.LOGS -> ExtensionLogsTab(
-                    logs = logs,
-                    onClear = {
-                        ExtensionLogStore.clear(extensionId)
-                        toaster.show(context.getString(R.string.ex_ext_logs_cleared))
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+                    ExtensionDetailTab.CODE -> ExtensionProjectCodeTab(
+                        extension = extension,
+                        workspace = draftWorkspace,
+                        baseline = baselineWorkspace,
+                        selectedFilePath = selectedFilePath,
+                        currentDirectory = currentDirectory,
+                        errorMessage = codeError,
+                        hasConflict = codeConflict,
+                        busy = effectiveBusy,
+                        libraryUpdateCount = libraryUpdateCount,
+                        isActive = isCodeTabActive,
+                        onWorkspaceChange = {
+                            draftWorkspace = it
+                            if (codeError != null) codeError = null
+                        },
+                        onSelectFile = { selectedFilePath = it },
+                        onDirectoryChange = { currentDirectory = it },
+                        onRestore = {
+                            edits.syncWorkspaceWithSaved(extension)
+                            codeError = null
+                            codeConflict = false
+                        },
+                        onReloadLatest = {
+                            if (effectiveBusy) return@ExtensionProjectCodeTab
+                            scope.launch {
+                                isBusy = true
+                                try {
+                                    val latest = repository.project(manifest.id)
+                                    edits.syncWorkspaceWithSaved(latest)
+                                    codeError = null
+                                    codeConflict = false
+                                    toaster.show("已重新载入最新项目内容")
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (error: Exception) {
+                                    codeError = error.message ?: "载入失败"
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        },
+                        onSave = {
+                            if (effectiveBusy) return@ExtensionProjectCodeTab
+                            val submitted = draftWorkspace
+                            val baseSnapshot = baselineWorkspace
+                            val expectedRev = workspaceBaselineRevision
+                            scope.launch {
+                                isBusy = true
+                                try {
+                                    val updated = repository.mutateProject(
+                                        id = manifest.id,
+                                        expectedRevision = expectedRev ?: throw ExtensionRevisionMismatch(),
+                                    ) {
+                                        submitted.applyTo(this, baseSnapshot)
+                                    }
+                                    if (draftWorkspace == submitted) {
+                                        edits.syncWorkspaceWithSaved(updated)
+                                    } else {
+                                        baselineWorkspace = ProjectWorkspaceDraft.fromExtension(updated)
+                                        workspaceBaselineRevision = updated.revision
+                                    }
+                                    codeError = null
+                                    codeConflict = false
+                                    toaster.show(context.getString(R.string.ex_ext_script_saved))
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: ExtensionRevisionMismatch) {
+                                    codeConflict = true
+                                    codeError = "项目已被其他操作修改（版本冲突），请重新载入最新内容后再编辑。"
+                                } catch (error: IllegalArgumentException) {
+                                    codeConflict = false
+                                    codeError = error.message ?: context.getString(R.string.ex_ext_syntax_failed)
+                                } catch (error: Exception) {
+                                    codeConflict = false
+                                    codeError = error.message ?: context.getString(R.string.ex_ext_save_failed)
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        },
+                        onOpenLibrariesSheet = { showLibrariesQuickSheet = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    ExtensionDetailTab.KV -> ExtensionKvTab(
+                        hasKvPermission = manifest.permissions.kv,
+                        entries = kvEntries,
+                        sessionStorageCount = sessionStorageCount,
+                        busy = effectiveBusy,
+                        onRefresh = { manualKvRefreshTick++ },
+                        onRequestClearAll = { clearKvTarget = "kv" },
+                        onRequestClearSession = { clearKvTarget = "sessionKv" },
+                        onDeleteKey = { key ->
+                            if (effectiveBusy) return@ExtensionKvTab
+                            scope.launch {
+                                isBusy = true
+                                try {
+                                    repository.storage.removeKey(extensionId, key)
+                                    manualKvRefreshTick++
+                                    toaster.show(context.getString(R.string.ex_ext_kv_key_deleted, key))
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (error: Exception) {
+                                    toaster.show(context.getString(R.string.ex_ext_delete_failed, error.message ?: context.getString(R.string.ex_ext_unknown_error)))
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    ExtensionDetailTab.LOGS -> ExtensionLogsTab(
+                        logs = logs,
+                        onClear = {
+                            ExtensionLogStore.clear(extensionId)
+                            toaster.show(context.getString(R.string.ex_ext_logs_cleared))
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }
@@ -1064,7 +1093,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
             host = extension,
             libraryStates = lockedLibraryStates,
             busy = effectiveBusy,
-            onSwitchToEsmHint = { selectedTab = ExtensionDetailTab.CODE },
+            onSwitchToEsmHint = openCodeTab,
             onRequestAddLibrary = { showLibraryPicker = true },
             onRequestUpgradeLibrary = { state -> openLibraryReview(state.id, state.locked) },
             onRequestInspectSnapshot = { locked -> inspectLockedLibrary = locked },

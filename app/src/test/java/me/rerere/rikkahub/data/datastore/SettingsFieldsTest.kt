@@ -79,6 +79,7 @@ class SettingsFieldsTest {
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8081, settings.webServerPort)
+        assertEquals(true, settings.webServerLocalhostOnly)
     }
 
     @Test
@@ -181,7 +182,7 @@ private val SAMPLE = Settings(
     webServerPort = 9090,
     webServerJwtEnabled = true,
     webServerAccessPassword = "secret",
-    webServerLocalhostOnly = true,
+    webServerLocalhostOnly = false,
     backupReminderConfig = BackupReminderConfig(enabled = true),
     sponsorAlertDismissedAt = 7,
 )
