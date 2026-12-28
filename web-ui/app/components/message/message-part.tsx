@@ -70,6 +70,15 @@ interface MessagePartsProps {
   onClickCitation?: (id: string) => void;
 }
 
+function getMetadataString(
+  metadata: Record<string, unknown> | null | undefined,
+  key: string,
+): string | undefined {
+  if (!metadata) return undefined;
+  const value = metadata[key];
+  return typeof value === "string" ? value : undefined;
+}
+
 function renderContentPart(
   part: UIMessagePart,
   t: (key: string, options?: Record<string, unknown>) => string,
@@ -80,11 +89,25 @@ function renderContentPart(
     case "text":
       return <TextPart text={part.text} isAnimating={loading} onClickCitation={onClickCitation} />;
     case "image":
-      return <ImagePart url={part.url} />;
+      return <ImagePart url={part.url} alt={getMetadataString(part.metadata, "alt")} />;
     case "video":
-      return <VideoPart url={part.url} />;
+      return (
+        <VideoPart
+          url={part.url}
+          captionsUrl={getMetadataString(part.metadata, "captionsUrl")}
+          captionsLang={getMetadataString(part.metadata, "captionsLang")}
+          captionsLabel={getMetadataString(part.metadata, "captionsLabel")}
+          transcript={getMetadataString(part.metadata, "transcript")}
+        />
+      );
     case "audio":
-      return <AudioPart url={part.url} />;
+      return (
+        <AudioPart
+          url={part.url}
+          title={getMetadataString(part.metadata, "title")}
+          transcript={getMetadataString(part.metadata, "transcript")}
+        />
+      );
     case "document":
       return <DocumentPart url={part.url} fileName={part.fileName} mime={part.mime} />;
     case "reasoning":

@@ -69,6 +69,12 @@
     "video_load_failed": "Failed to load video: {{url}}",
     "open_video_in_new_window": "Open video in new window",
     "audio_load_failed": "Failed to load audio: {{url}}",
-    "open_audio_in_new_window": "Open audio in new window"
+    "open_audio_in_new_window": "Open audio in new window",
+    "image_attachment_alt": "Image attachment",
+    "tool_image_alt": "Image output from {{toolName}}",
+    "audio_attachment_label": "Audio attachment",
+    "unnamed_document": "Unnamed document",
+    "transcript_label": "Transcript",
+    "captions_label": "Captions"
   }
 }

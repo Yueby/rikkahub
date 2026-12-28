@@ -576,10 +576,13 @@ export function ToolPart({
               <div className="flex flex-wrap gap-1">
                 {tool.output.map((part, i) => {
                   if (part.type === "image") {
+                    const imageAlt =
+                      getStringField(part.metadata, "alt")?.trim() ||
+                      t("media_part.tool_image_alt", { toolName: tool.toolName });
                     return (
                       <img
                         key={i}
-                        alt=""
+                        alt={imageAlt}
                         className="h-16 w-auto rounded border border-muted object-contain"
                         src={resolveFileUrl(part.url)}
                       />
@@ -656,9 +659,40 @@ export function ToolPart({
                         }
                         return <JsonBlock key={i} value={parsed} />;
                       }
-                      if (part.type === "image") return <ImagePartRenderer key={i} url={part.url} />;
-                      if (part.type === "video") return <VideoPartRenderer key={i} url={part.url} />;
-                      if (part.type === "audio") return <AudioPartRenderer key={i} url={part.url} />;
+                      if (part.type === "image") {
+                        return (
+                          <ImagePartRenderer
+                            key={i}
+                            url={part.url}
+                            alt={
+                              getStringField(part.metadata, "alt")?.trim() ||
+                              t("media_part.tool_image_alt", { toolName: tool.toolName })
+                            }
+                          />
+                        );
+                      }
+                      if (part.type === "video") {
+                        return (
+                          <VideoPartRenderer
+                            key={i}
+                            url={part.url}
+                            captionsUrl={getStringField(part.metadata, "captionsUrl")}
+                            captionsLang={getStringField(part.metadata, "captionsLang")}
+                            captionsLabel={getStringField(part.metadata, "captionsLabel")}
+                            transcript={getStringField(part.metadata, "transcript")}
+                          />
+                        );
+                      }
+                      if (part.type === "audio") {
+                        return (
+                          <AudioPartRenderer
+                            key={i}
+                            url={part.url}
+                            title={getStringField(part.metadata, "title")}
+                            transcript={getStringField(part.metadata, "transcript")}
+                          />
+                        );
+                      }
                       return null;
                     })}
                   </div>

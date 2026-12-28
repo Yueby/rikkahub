@@ -69,6 +69,12 @@
     "video_load_failed": "加载视频失败：{{url}}",
     "open_video_in_new_window": "在新窗口打开视频",
     "audio_load_failed": "加载音频失败：{{url}}",
-    "open_audio_in_new_window": "在新窗口打开音频"
+    "open_audio_in_new_window": "在新窗口打开音频",
+    "image_attachment_alt": "图片附件",
+    "tool_image_alt": "{{toolName}} 工具输出图片",
+    "audio_attachment_label": "音频附件",
+    "unnamed_document": "未命名文档",
+    "transcript_label": "文字稿",
+    "captions_label": "字幕"
   }
 }
