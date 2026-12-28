@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -257,13 +258,13 @@ class AssistantDetailVM(
         }
     }
 
-    fun checkAvatarDelete(old: Assistant, new: Assistant) {
+    suspend fun checkAvatarDelete(old: Assistant, new: Assistant) {
         if (old.avatar is Avatar.Image && old.avatar != new.avatar) {
             filesManager.deleteChatFiles(listOf(old.avatar.url.toUri()))
         }
     }
 
-    fun checkBackgroundDelete(old: Assistant, new: Assistant) {
+    suspend fun checkBackgroundDelete(old: Assistant, new: Assistant) {
         val oldBackground = old.background
         val newBackground = new.background
 
@@ -274,6 +275,7 @@ class AssistantDetailVM(
                     filesManager.deleteChatFiles(listOf(oldUri))
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.w(TAG, "Failed to delete background file: $oldBackground", e)
             }
         }
