@@ -137,7 +137,7 @@ export function ConversationSearchButton({ onSelect }: ConversationSearchButtonP
           <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <FieldControl>
             <input
-              className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              className="mr-7 flex-1 rounded-sm bg-transparent text-sm outline-none focus-visible:focus-ring placeholder:text-muted-foreground"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);

@@ -121,7 +121,7 @@ function ReasoningSlider({
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-valuetext={ariaValueText}
-        className="block size-7 shrink-0 rounded-lg border-2 border-primary bg-background shadow-md ring-ring/50 transition-[box-shadow] hover:ring-4 focus-visible:ring-4 focus-visible:outline-hidden disabled:pointer-events-none"
+        className="block size-7 shrink-0 rounded-lg border-2 border-primary bg-background shadow-md ring-ring/50 transition-[box-shadow] hover:ring-4 outline-none focus-visible:focus-ring disabled:pointer-events-none"
       />
     </SliderPrimitive.Root>
   );
