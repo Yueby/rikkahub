@@ -562,10 +562,13 @@ function resolveLanguage(language: string): (typeof LANGUAGE_OPTIONS)[number]["v
 }
 
 function LanguageSwitcher() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const currentLanguage = resolveLanguage(i18n.resolvedLanguage ?? i18n.language);
   const currentOption =
     LANGUAGE_OPTIONS.find((option) => option.value === currentLanguage) ?? LANGUAGE_OPTIONS[0];
+  const languageLabel = t("conversation_sidebar.language_label", {
+    label: currentOption.label,
+  });
 
   return (
     <DropdownMenu>
@@ -575,14 +578,14 @@ function LanguageSwitcher() {
           size="icon-sm"
           className="text-foreground"
           type="button"
-          aria-label={`Language: ${currentOption.label}`}
-          title={`Language: ${currentOption.label}`}
+          aria-label={languageLabel}
+          title={languageLabel}
         >
           <Languages className="size-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-40" side="top" align="end">
-        <DropdownMenuLabel>Language</DropdownMenuLabel>
+        <DropdownMenuLabel>{t("conversation_sidebar.language")}</DropdownMenuLabel>
         {LANGUAGE_OPTIONS.map((option) => {
           const selected = option.value === currentLanguage;
           return (
@@ -592,7 +595,9 @@ function LanguageSwitcher() {
                 void i18n.changeLanguage(option.value);
               }}
             >
-              <span className="flex-1">{option.label}</span>
+              <span lang={option.value} className="flex-1">
+                {option.label}
+              </span>
               <Check className={selected ? "size-4" : "size-4 opacity-0"} />
             </DropdownMenuItem>
           );
@@ -892,7 +897,11 @@ export const ConversationSidebar = React.memo(
     }, [conversations.length]);
 
     return (
-      <Sidebar collapsible="offcanvas" variant="sidebar">
+      <Sidebar
+        collapsible="offcanvas"
+        variant="sidebar"
+        aria-label={t("page:conversations.sidebar.nav_label")}
+      >
         <SidebarHeader>
           <div className="flex items-center gap-3 rounded-lg px-2.5 py-2.5">
             <UIAvatar
@@ -1140,8 +1149,8 @@ export const ConversationSidebar = React.memo(
                 className="text-foreground"
                 type="button"
                 onClick={handleWebLogout}
-                aria-label="Clear web session"
-                title="Clear web session"
+                aria-label={t("conversation_sidebar.clear_web_session")}
+                title={t("conversation_sidebar.clear_web_session")}
               >
                 <LogOut className="size-4" />
               </Button>

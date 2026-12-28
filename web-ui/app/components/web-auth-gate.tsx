@@ -4,7 +4,13 @@ import { useTranslation } from "react-i18next";
 import { extractErrorMessage } from "~/lib/error";
 import { onWebAuthRequired, requestWebAuthToken } from "~/services/api";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 
 export function WebAuthGate() {
@@ -14,6 +20,7 @@ export function WebAuthGate() {
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const prevSubmittingRef = React.useRef(false);
 
   React.useEffect(() => {
     return onWebAuthRequired(() => {
@@ -25,9 +32,11 @@ export function WebAuthGate() {
   }, []);
 
   React.useEffect(() => {
-    if (!open) return;
-    inputRef.current?.focus();
-  }, [open]);
+    if (open && prevSubmittingRef.current && !submitting) {
+      inputRef.current?.focus();
+    }
+    prevSubmittingRef.current = submitting;
+  }, [open, submitting]);
 
   const onSubmit = React.useCallback(
     async (event: React.FormEvent<HTMLFormElement>) => {
@@ -52,33 +61,39 @@ export function WebAuthGate() {
     [password, t],
   );
 
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle>{t("web_auth_gate.title")}</CardTitle>
-          <CardDescription>{t("web_auth_gate.description")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form className="space-y-3" onSubmit={onSubmit}>
-            <Input
-              ref={inputRef}
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder={t("web_auth_gate.password_placeholder")}
-              autoComplete="current-password"
-              disabled={submitting}
-            />
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
-            <Button className="w-full" type="submit" disabled={submitting}>
-              {submitting ? t("web_auth_gate.unlocking") : t("web_auth_gate.unlock")}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+    <Dialog open={open}>
+      <DialogContent
+        aria-modal="true"
+        showCloseButton={false}
+        className="sm:max-w-sm"
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          inputRef.current?.focus();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>{t("web_auth_gate.title")}</DialogTitle>
+          <DialogDescription>{t("web_auth_gate.description")}</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-3" onSubmit={onSubmit}>
+          <Input
+            ref={inputRef}
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder={t("web_auth_gate.password_placeholder")}
+            autoComplete="current-password"
+            disabled={submitting}
+          />
+          {error ? <p className="text-sm text-destructive">{error}</p> : null}
+          <Button className="w-full" type="submit" disabled={submitting}>
+            {submitting ? t("web_auth_gate.unlocking") : t("web_auth_gate.unlock")}
+          </Button>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

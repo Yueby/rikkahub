@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { cn } from "~/lib/utils";
 import { getCodePreviewLanguage } from "~/components/workbench/code-preview-language";
 import { useOptionalWorkbench } from "~/components/workbench/workbench-context";
@@ -20,6 +21,7 @@ import "streamdown/styles.css";
 type StreamdownProps = React.ComponentProps<typeof Streamdown>;
 type RehypePlugins = StreamdownProps["rehypePlugins"];
 type StreamdownComponents = NonNullable<StreamdownProps["components"]>;
+type SanitizeSchema = NonNullable<Parameters<typeof rehypeSanitize>[0]>;
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const STREAMDOWN_PLUGINS: StreamdownProps["plugins"] = { cjk };
@@ -44,6 +46,153 @@ const MarkdownRenderContext = React.createContext<MarkdownRenderContextValue>({
   showLineNumbers: false,
   wrapLines: false,
 });
+
+const ALLOWED_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+const SAFE_INLINE_STYLE_REGEX =
+  /^(?!.*(?:url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding)).*$/i;
+const SAFE_CLASS_TOKEN_REGEX = /^[A-Za-z0-9_-]+$/;
+
+const KATEX_MATHML_TAGS = [
+  "math",
+  "semantics",
+  "mrow",
+  "mi",
+  "mn",
+  "mo",
+  "ms",
+  "mtext",
+  "mspace",
+  "msup",
+  "msub",
+  "msubsup",
+  "mfrac",
+  "msqrt",
+  "mroot",
+  "mover",
+  "munder",
+  "munderover",
+  "mtable",
+  "mtr",
+  "mtd",
+  "mpadded",
+  "mphantom",
+  "mstyle",
+  "menclose",
+  "annotation",
+];
+
+const KATEX_SVG_TAGS = ["svg", "path", "line", "rect", "g"];
+
+const SANITIZE_SCHEMA: SanitizeSchema = {
+  ...defaultSchema,
+  strip: [...(defaultSchema.strip ?? []), "style"],
+  tagNames: [...(defaultSchema.tagNames ?? []), ...KATEX_MATHML_TAGS, ...KATEX_SVG_TAGS],
+  protocols: {
+    ...defaultSchema.protocols,
+    href: ["http", "https", "mailto"],
+  },
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [["className", /^language-./, "math-inline", "math-display"]],
+    span: [
+      ...(defaultSchema.attributes?.span ?? []),
+      "ariaHidden",
+      ["className", SAFE_CLASS_TOKEN_REGEX],
+      ["style", SAFE_INLINE_STYLE_REGEX],
+    ],
+    math: ["xmlns", "display"],
+    annotation: ["encoding"],
+    mo: [
+      "fence",
+      "form",
+      "lspace",
+      "rspace",
+      "stretchy",
+      "symmetric",
+      "maxsize",
+      "minsize",
+      "movablelimits",
+      "accent",
+      "separator",
+    ],
+    mi: ["mathvariant"],
+    mn: ["mathvariant"],
+    mtext: ["mathvariant"],
+    ms: ["mathvariant"],
+    mspace: ["width", "height", "depth"],
+    mpadded: ["width", "height", "depth", "lspace", "voffset"],
+    mstyle: ["displaystyle", "scriptlevel", "mathcolor", "mathbackground", "mathvariant"],
+    mfrac: ["linethickness"],
+    mtable: ["columnalign", "rowalign", "columnspacing", "rowspacing"],
+    mtd: ["columnalign", "rowalign", "columnspan", "rowspan"],
+    menclose: ["notation"],
+    svg: [
+      "xmlns",
+      "width",
+      "height",
+      "viewBox",
+      "preserveAspectRatio",
+      "focusable",
+      "ariaHidden",
+      ["style", SAFE_INLINE_STYLE_REGEX],
+    ],
+    path: ["d"],
+    line: ["x1", "y1", "x2", "y2", "strokeWidth"],
+    rect: ["x", "y", "width", "height"],
+  },
+};
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getSafeHref(href?: string): string | undefined {
+  if (!href) return undefined;
+  const trimmed = href.trim();
+  if (!trimmed) return undefined;
+
+  // 拒绝包含 ASCII 控制字符的 URL（防止通过制表符/换行符绕过协议校验）
+  if (hasControlChar(trimmed)) {
+    return undefined;
+  }
+
+  // 拒绝协议相对 URL（如 //evil.com）和反斜杠开头路径
+  if (trimmed.startsWith("//") || trimmed.startsWith("\\")) {
+    return undefined;
+  }
+
+  // 允许页内锚点与显式相对路径
+  if (
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("./") ||
+    trimmed.startsWith("../")
+  ) {
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed, "https://example.invalid");
+    if (!ALLOWED_LINK_PROTOCOLS.has(parsed.protocol)) {
+      return undefined;
+    }
+    return trimmed;
+  } catch {
+    return undefined;
+  }
+}
+
+export function createRehypePlugins(enableLatex: boolean): RehypePlugins {
+  return enableLatex
+    ? [rehypeRaw, [rehypeKatex, { trust: false, strict: false }], [rehypeSanitize, SANITIZE_SCHEMA]]
+    : [rehypeRaw, [rehypeSanitize, SANITIZE_SCHEMA]];
+}
 
 // Regex patterns for preprocessing
 const INLINE_LATEX_REGEX = /\\\((.+?)\\\)/g;
@@ -165,11 +314,12 @@ const MarkdownLink: StreamdownComponents["a"] = ({ href, children, ...props }) =
       );
     }
 
-    if (href) {
+    const safeCitationHref = getSafeHref(href);
+    if (safeCitationHref) {
       return (
         <a
           className="citation-badge"
-          href={href}
+          href={safeCitationHref}
           target="_blank"
           rel="noopener noreferrer"
           title={domain}
@@ -179,10 +329,21 @@ const MarkdownLink: StreamdownComponents["a"] = ({ href, children, ...props }) =
         </a>
       );
     }
+
+    return (
+      <span className="citation-badge" title={domain}>
+        {domain}
+      </span>
+    );
+  }
+
+  const safeHref = getSafeHref(href);
+  if (!safeHref) {
+    return <span>{children}</span>;
   }
 
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+    <a href={safeHref} target="_blank" rel="noopener noreferrer" {...props}>
       {children}
     </a>
   );
@@ -215,7 +376,7 @@ const Markdown = React.memo(function Markdown({
     (state) => state.settings?.displaySetting?.codeBlockAutoWrap ?? false,
   );
   const rehypePlugins = React.useMemo<RehypePlugins>(
-    () => (enableLatex ? [[rehypeKatex, { trust: true, strict: false }], rehypeRaw] : [rehypeRaw]),
+    () => createRehypePlugins(enableLatex),
     [enableLatex],
   );
   const processedContent = React.useMemo(() => preProcess(content), [content]);
