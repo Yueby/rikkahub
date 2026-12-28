@@ -1,0 +1,121 @@
+name: Auto Merge
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types:
+      - completed
+
+permissions: {}
+
+concurrency:
+  group: auto-merge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    name: Auto Merge PR
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Validate and squash-merge eligible PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_PRS: ${{ toJson(github.event.workflow_run.pull_requests) }}
+        run: |
+          set -euo pipefail
+
+          # 1. 查找与本次通过 CI 的 head_sha 关联的 PR：优先读取 workflow_run.pull_requests，为空时回退查询开放 PR
+          PR_NUMBER="$(
+            jq -r --arg sha "$HEAD_SHA" '
+              ([.[] | select(.head.sha == $sha) | .number] + [.[0].number])
+              | map(select(. != null))
+              | .[0] // empty
+            ' <<< "$WORKFLOW_RUN_PRS"
+          )"
+
+          if [[ -z "$PR_NUMBER" ]]; then
+            echo "workflow_run.pull_requests is empty; falling back to GitHub API lookup for head_sha=${HEAD_SHA}."
+            PR_NUMBER="$(
+              gh api --paginate --slurp "repos/${REPO}/pulls?state=open&per_page=100" \
+                | jq -r --arg sha "$HEAD_SHA" '
+                    (add // [])
+                    | [.[] | select(.head.sha == $sha) | .number]
+                    | .[0] // empty
+                  '
+            )"
+          fi
+
+          if [[ -z "$PR_NUMBER" ]]; then
+            echo "No open PR found for head_sha=${HEAD_SHA}; skipping auto-merge."
+            exit 0
+          fi
+
+          # 2. 获取 PR 实时元数据，执行严格安全与白名单校验
+          PR_JSON="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")"
+
+          PR_STATE="$(jq -r '.state // ""' <<< "$PR_JSON" | tr '[:lower:]' '[:upper:]')"
+          PR_DRAFT="$(jq -r 'if .draft == false then "false" else "true" end' <<< "$PR_JSON")"
+          PR_BASE_REF="$(jq -r '.base.ref // ""' <<< "$PR_JSON")"
+          PR_HEAD_SHA="$(jq -r '.head.sha // ""' <<< "$PR_JSON")"
+          PR_AUTHOR="$(jq -r '.user.login // ""' <<< "$PR_JSON")"
+          PR_BASE_REPO="$(jq -r '.base.repo.full_name // ""' <<< "$PR_JSON")"
+          PR_HEAD_REPO="$(jq -r '.head.repo.full_name // ""' <<< "$PR_JSON")"
+
+          echo "Inspecting PR #${PR_NUMBER}: state=${PR_STATE}, draft=${PR_DRAFT}, base=${PR_BASE_REF}, author=${PR_AUTHOR}, head_sha=${PR_HEAD_SHA}"
+
+          if [[ "$PR_STATE" != "OPEN" ]]; then
+            echo "Skipping PR #${PR_NUMBER}: PR state is '${PR_STATE}', expected 'OPEN'."
+            exit 0
+          fi
+
+          if [[ "$PR_DRAFT" != "false" ]]; then
+            echo "Skipping PR #${PR_NUMBER}: PR is a draft."
+            exit 0
+          fi
+
+          if [[ "$PR_BASE_REF" != "master" ]]; then
+            echo "Skipping PR #${PR_NUMBER}: base branch is '${PR_BASE_REF}', expected 'master'."
+            exit 0
+          fi
+
+          if [[ "$PR_HEAD_SHA" != "$HEAD_SHA" ]]; then
+            echo "Skipping PR #${PR_NUMBER}: latest head SHA '${PR_HEAD_SHA}' does not match verified CI head SHA '${HEAD_SHA}'."
+            exit 0
+          fi
+
+          # 严格限定作者白名单（同时兼容 REST API 的 user.login 与 gh pr view 的 author.login 格式）
+          case "$PR_AUTHOR" in
+            "Yueby"|"google-labs-stitch[bot]"|"app/google-labs-stitch")
+              ;;
+            *)
+              echo "Skipping PR #${PR_NUMBER}: author '${PR_AUTHOR}' is not in the auto-merge allowlist."
+              exit 0
+              ;;
+          esac
+
+          # 3. 执行 squash 合并；同仓库分支附加 --delete-branch，跨 Fork PR 安全跳过 --delete-branch
+          MERGE_ARGS=(
+            pr merge "$PR_NUMBER"
+            --repo "$REPO"
+            --squash
+            --match-head-commit "$HEAD_SHA"
+          )
+
+          if [[ -n "$PR_HEAD_REPO" && "$PR_HEAD_REPO" == "$PR_BASE_REPO" ]]; then
+            MERGE_ARGS+=(--delete-branch)
+          else
+            echo "Cross-fork PR detected (head='${PR_HEAD_REPO}', base='${PR_BASE_REPO}'); skipping --delete-branch."
+          fi
+
+          echo "Auto-merging PR #${PR_NUMBER} at commit ${HEAD_SHA}..."
+          gh "${MERGE_ARGS[@]}"
