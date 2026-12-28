@@ -470,8 +470,7 @@ class ChatService(
         appScope.launch {
             try {
                 // 未打开的会话及未选中的分支也可能引用同一附件。
-                val persistedReferences =
-                    candidates.filter { conversationRepo.hasFileReference(it) }.toSet()
+                val persistedReferences = conversationRepo.findReferencedFileUrls(candidates)
                 // 数据库查询挂起期间队列可能已推进，删除前重新读取内存引用。
                 val currentSessions = sessionManager.snapshot()
                 val unusedFiles = unreferencedQueuedAttachmentUrls(
