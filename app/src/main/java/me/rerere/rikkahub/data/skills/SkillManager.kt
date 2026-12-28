@@ -9,30 +9,61 @@ import me.rerere.rikkahub.data.files.FileFolders
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 
-class SkillManager(
-    private val context: Context,
+class SkillManager internal constructor(
+    private val filesDirProvider: () -> File,
     private val settingsStore: SettingsStore,
+    private val extractBuiltinSkills: (File) -> Unit,
+    private val skillDirParser: (File, Boolean) -> Result<SkillMetadata> = ::parseSkillDir,
 ) {
+    constructor(
+        context: Context,
+        settingsStore: SettingsStore,
+    ) : this(
+        filesDirProvider = { context.filesDir },
+        settingsStore = settingsStore,
+        extractBuiltinSkills = { targetDir -> BuiltinSkills.extractIfNeeded(context, targetDir) },
+    )
+
     companion object {
         private const val TAG = "SkillManager"
         private const val MAX_TOOL_SKILL_FILE_BYTES = 256 * 1024
         private val TOOL_SKILL_NAME = Regex("[a-z0-9-]{1,64}")
     }
 
+    private data class SkillDirFingerprint(
+        val dirName: String,
+        val dirLastModified: Long,
+        val skillFileExists: Boolean,
+        val skillFileLastModified: FileTime?,
+        val skillFileSize: Long,
+    )
+
+    private data class UserSkillsCache(
+        val fingerprint: List<SkillDirFingerprint>,
+        val skills: List<SkillMetadata>,
+    )
+
     private val builtinLock = Any()
+    private val cacheLock = Any()
 
     @Volatile
     private var builtinExtracted = false
 
+    private var builtinSkillsCache: List<SkillMetadata>? = null
+    private var userSkillsCache: UserSkillsCache? = null
+    private var userCacheVersion: Long = 0L
+
     fun getSkillsDir(): File {
-        val dir = context.filesDir.resolve(FileFolders.SKILLS)
+        val dir = filesDirProvider().resolve(FileFolders.SKILLS)
         if (!dir.exists()) dir.mkdirs()
         return dir
     }
 
     fun getBuiltinSkillsDir(): File {
-        val dir = context.filesDir.resolve(FileFolders.BUILTIN_SKILLS)
+        val dir = filesDirProvider().resolve(FileFolders.BUILTIN_SKILLS)
         if (!dir.exists()) dir.mkdirs()
         return dir
     }
@@ -45,7 +76,7 @@ class SkillManager(
         synchronized(builtinLock) {
             if (builtinExtracted) return
             runCatching {
-                BuiltinSkills.extractIfNeeded(context, getBuiltinSkillsDir())
+                extractBuiltinSkills(getBuiltinSkillsDir())
             }.onFailure {
                 Log.w(TAG, "ensureBuiltinSkillsExtracted: Failed to extract builtin skills", it)
             }
@@ -57,7 +88,7 @@ class SkillManager(
      * 列出所有可用技能：用户技能 + 内置技能，同名时用户技能覆盖内置技能。
      */
     fun listSkills(): List<SkillMetadata> = mergeWithBuiltinSkills(
-        local = listSkillsIn(getSkillsDir(), builtin = false),
+        local = listUserSkills(),
         builtin = listBuiltinSkills(),
     )
 
@@ -65,11 +96,64 @@ class SkillManager(
 
     private fun listBuiltinSkills(): List<SkillMetadata> {
         ensureBuiltinSkillsExtracted()
-        return listSkillsIn(getBuiltinSkillsDir(), builtin = true)
+        synchronized(cacheLock) {
+            builtinSkillsCache
+        }?.let { return it }
+
+        val parsed = listSkillsIn(getBuiltinSkillsDir(), builtin = true)
+        return synchronized(cacheLock) {
+            builtinSkillsCache ?: parsed.also { builtinSkillsCache = it }
+        }
     }
 
+    private fun listUserSkills(): List<SkillMetadata> {
+        val (version, cached) = synchronized(cacheLock) {
+            userCacheVersion to userSkillsCache
+        }
+        val dirs = skillDirsIn(getSkillsDir())
+        val fingerprint = fingerprintOf(dirs)
+        if (cached != null && cached.fingerprint == fingerprint) {
+            return cached.skills
+        }
+
+        val parsed = parseSkillDirs(dirs, builtin = false)
+        synchronized(cacheLock) {
+            if (userCacheVersion == version) {
+                userSkillsCache = UserSkillsCache(fingerprint = fingerprint, skills = parsed)
+            }
+        }
+        return parsed
+    }
+
+    private fun invalidateUserSkillsCache() {
+        synchronized(cacheLock) {
+            userSkillsCache = null
+            userCacheVersion++
+        }
+    }
+
+    private fun fingerprintOf(dirs: List<File>): List<SkillDirFingerprint> = dirs
+        .sortedBy { it.name }
+        .map { dir ->
+            val skillFile = dir.resolve("SKILL.md")
+            val attrs = runCatching {
+                Files.readAttributes(skillFile.toPath(), BasicFileAttributes::class.java)
+            }.getOrNull()
+            val isFile = attrs?.isRegularFile == true
+            SkillDirFingerprint(
+                dirName = dir.name,
+                dirLastModified = dir.lastModified(),
+                skillFileExists = isFile,
+                skillFileLastModified = if (isFile) attrs.lastModifiedTime() else null,
+                skillFileSize = if (isFile) attrs.size() else -1L,
+            )
+        }
+
     private fun listSkillsIn(root: File, builtin: Boolean): List<SkillMetadata> =
-        skillDirsIn(root).mapNotNull { parseSkillDir(it, builtin).getOrNull() }
+        parseSkillDirs(skillDirsIn(root), builtin)
+
+    private fun parseSkillDirs(dirs: List<File>, builtin: Boolean): List<SkillMetadata> =
+        dirs.mapNotNull { skillDirParser(it, builtin).getOrNull() }
 
     /**
      * 列出用户技能目录下无法识别为技能的目录，如空目录、缺少 SKILL.md 或 frontmatter 不完整。
@@ -90,8 +174,10 @@ class SkillManager(
         val dir = SkillPaths.resolveSkillDir(getSkillsDir(), dirName) ?: return@withContext false
         if (!dir.isDirectory) return@withContext false
         // 列表展示期间目录可能已在工作区里补全成有效技能，删除前再确认一次
-        if (parseSkillDir(dir, builtin = false).isSuccess) return@withContext false
-        dir.deleteRecursively()
+        if (skillDirParser(dir, false).isSuccess) return@withContext false
+        val deleted = dir.deleteRecursively()
+        if (deleted) invalidateUserSkillsCache()
+        deleted
     }
 
     // 跳过隐藏目录，如原子写入残留的 .<name>.staging.N.tmp
@@ -104,8 +190,9 @@ class SkillManager(
         if (!saveSkillFileBytesAtomically(name, mapOf("SKILL.md" to content.toByteArray()))) {
             return null
         }
+        invalidateUserSkillsCache()
         val skillDir = resolveSkillDir(name) ?: return null
-        return parseSkillDir(skillDir, builtin = false).getOrNull()
+        return skillDirParser(skillDir, false).getOrNull()
     }
 
     suspend fun deleteSkill(skill: SkillMetadata): Boolean = withContext(Dispatchers.IO) {
@@ -117,6 +204,7 @@ class SkillManager(
         // 目录不存在时 deleteRecursively 也返回 true，需提前拦截，避免误清理启用状态
         if (!skillDir.exists()) return@withContext false
         val deleted = skillDir.deleteRecursively()
+        if (deleted) invalidateUserSkillsCache()
         // 还有同名技能（被覆盖的内置技能或另一个同名用户技能）会继续生效，保留启用状态
         if (deleted && listSkills().none { it.name == name }) {
             settingsStore.update { settings ->
@@ -141,6 +229,7 @@ class SkillManager(
      * 导致 enabledSkills 残留"幽灵"技能名，使扩展入口角标计数偏大。
      */
     suspend fun pruneOrphanedEnabledSkills(): List<SkillMetadata> = withContext(Dispatchers.IO) {
+        invalidateUserSkillsCache()
         val skills = listSkills()
         val existing = skills.mapTo(HashSet()) { it.name }
         settingsStore.update { settings ->
@@ -221,6 +310,7 @@ class SkillManager(
             Files.write(temp, bytes)
             if (keepExecutable) temp.toFile().setExecutable(true, false)
             Files.move(temp, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            invalidateUserSkillsCache()
         } finally {
             Files.deleteIfExists(temp)
         }
@@ -237,7 +327,9 @@ class SkillManager(
         return try {
             if (!parent.exists() && !parent.mkdirs()) return false
             tempFile.writeText(content)
-            tempFile.renameTo(target)
+            tempFile.renameTo(target).also { saved ->
+                if (saved) invalidateUserSkillsCache()
+            }
         } catch (e: Exception) {
             Log.w(TAG, "saveSkillFile: Failed to save $skillName/$relativePath", e)
             false
@@ -288,6 +380,7 @@ class SkillManager(
             }
             return false
         } finally {
+            invalidateUserSkillsCache()
             if (stagingDir.exists()) {
                 stagingDir.deleteRecursively()
             }
@@ -300,7 +393,9 @@ class SkillManager(
     fun deleteSkillFile(skillName: String, relativePath: String): Boolean {
         val skillDir = resolveSkillDir(skillName) ?: return false
         val target = SkillPaths.resolveSkillFile(skillDir, relativePath) ?: return false
-        return target.delete()
+        return target.delete().also { deleted ->
+            if (deleted) invalidateUserSkillsCache()
+        }
     }
 
     private fun resolveSkillDir(skillName: String): File? {
