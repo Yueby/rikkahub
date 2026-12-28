@@ -61,6 +61,16 @@ class ConversationRepository(
     suspend fun hasFileReference(fileUrl: String): Boolean =
         messageNodeDAO.hasFileReference(JsonInstant.encodeToString(fileUrl))
 
+    suspend fun findReferencedFileUrls(fileUrls: Collection<String>): Set<String> {
+        if (fileUrls.isEmpty()) return emptySet()
+        val candidateTokensByUrl = fileUrls.distinct().associateWith { setOf(JsonInstant.encodeToString(it)) }
+        return messageNodeDAO.findReferencedKeys(candidateTokensByUrl)
+    }
+
+    suspend fun findReferencedMessageTokens(
+        candidateTokensByKey: Map<String, Set<String>>,
+    ): Set<String> = messageNodeDAO.findReferencedKeys(candidateTokensByKey)
+
     suspend fun getRecentConversations(assistantId: Uuid, limit: Int = 10): List<Conversation> {
         return conversationDAO.getRecentConversationsOfAssistant(
             assistantId = assistantId.toString(),
