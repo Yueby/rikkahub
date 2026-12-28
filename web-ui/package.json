@@ -9,7 +9,8 @@
     "typecheck": "react-router typegen && tsc",
     "lint": "oxlint app --fix",
     "fmt": "oxfmt app",
-    "fmt:check": "oxfmt app --check"
+    "fmt:check": "oxfmt app --check",
+    "contrast:check": "node scripts/check-contrast.mjs"
   },
   "dependencies": {
     "@react-router/node": "7.13.0",
