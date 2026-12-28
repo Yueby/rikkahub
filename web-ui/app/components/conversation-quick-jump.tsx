@@ -151,6 +151,7 @@ export function ConversationQuickJump({ items }: ConversationQuickJumpProps) {
                   <TooltipTrigger asChild>
                     <button
                       type="button"
+                      aria-current={isActive ? "true" : undefined}
                       className="flex min-h-6 w-8 shrink-0 items-center justify-center gap-1 transition-colors"
                       aria-label={t("quick_jump.jump_to_message", {
                         index: index + 1,
@@ -189,7 +190,7 @@ export function ConversationQuickJump({ items }: ConversationQuickJumpProps) {
               );
             })}
           </div>
-          <div className="mt-1 w-8 shrink-0 text-center text-[10px] text-muted-foreground/80 tabular-nums">
+          <div className="mt-1 w-8 shrink-0 text-center text-[10px] text-muted-foreground tabular-nums">
             {activeIndex}/{items.length}
           </div>
         </div>

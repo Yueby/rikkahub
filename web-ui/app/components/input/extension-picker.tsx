@@ -14,12 +14,8 @@ import api from "~/services/api";
 import type { ConversationDto, LorebookProfile, ModeInjectionProfile, QuickMessage } from "~/types";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTitle,
-  PopoverTrigger,
-} from "~/components/ui/popover";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 
 import { PickerErrorAlert } from "./picker-error-alert";
 
@@ -382,64 +378,51 @@ export function ExtensionPickerButton({
         </Button>
       </PopoverTrigger>
 
-      <PopoverContent side="top" align="end" sideOffset={8} className="w-[min(92vw,20rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto space-y-3 p-4">
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={8}
+        className="w-[min(92vw,20rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto space-y-3 p-4"
+      >
         <PopoverTitle className="text-sm">{t("injection.title")}</PopoverTitle>
 
         <div className="space-y-3">
           <PickerErrorAlert error={error} />
 
-          <div className="bg-muted flex flex-wrap rounded-xl p-1">
-            {quickMessages.length > 0 && (
-              <button
-                type="button"
-                className={cn(
-                  "rounded-full px-3 py-1 text-xs transition",
-                  activeTab === "quickmessages"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground",
-                )}
-                onClick={() => {
-                  setActiveTab("quickmessages");
-                }}
+          <Tabs
+            value={activeTab}
+            onValueChange={(value) => {
+              setActiveTab(value as ActiveTab);
+            }}
+            className="gap-3"
+          >
+            <TabsList className="bg-muted flex h-auto w-full flex-wrap justify-start rounded-xl p-1">
+              {quickMessages.length > 0 && (
+                <TabsTrigger
+                  value="quickmessages"
+                  className="h-auto flex-none rounded-full border-0 px-3 py-1 text-xs font-normal text-muted-foreground shadow-none transition data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+                >
+                  {t("injection.tab_quickmessages")}
+                </TabsTrigger>
+              )}
+              <TabsTrigger
+                value="mode"
+                disabled={modeInjections.length === 0}
+                className="h-auto flex-none rounded-full border-0 px-3 py-1 text-xs font-normal text-muted-foreground shadow-none transition data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
               >
-                {t("injection.tab_quickmessages")}
-              </button>
-            )}
-            <button
-              type="button"
-              className={cn(
-                "rounded-full px-3 py-1 text-xs transition",
-                activeTab === "mode"
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground",
-              )}
-              onClick={() => {
-                setActiveTab("mode");
-              }}
-              disabled={modeInjections.length === 0}
-            >
-              {t("injection.tab_mode")}
-            </button>
-            <button
-              type="button"
-              className={cn(
-                "rounded-full px-3 py-1 text-xs transition",
-                activeTab === "lorebook"
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground",
-              )}
-              onClick={() => {
-                setActiveTab("lorebook");
-              }}
-              disabled={lorebooks.length === 0}
-            >
-              {t("injection.tab_lorebook")}
-            </button>
-          </div>
+                {t("injection.tab_mode")}
+              </TabsTrigger>
+              <TabsTrigger
+                value="lorebook"
+                disabled={lorebooks.length === 0}
+                className="h-auto flex-none rounded-full border-0 px-3 py-1 text-xs font-normal text-muted-foreground shadow-none transition data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+              >
+                {t("injection.tab_lorebook")}
+              </TabsTrigger>
+            </TabsList>
 
-          <div className="max-h-64 overflow-y-auto">
-            {activeTab === "quickmessages" ? (
-              quickMessages.length > 0 ? (
+            <TabsContent value="quickmessages" className="mt-0 max-h-64 overflow-y-auto">
+              {quickMessages.length > 0 ? (
                 <div className="space-y-2">
                   {quickMessages.map((item) => {
                     const checked = selectedQuickMessageIds.includes(item.id);
@@ -487,18 +470,19 @@ export function ExtensionPickerButton({
                 <div className="px-2 py-4 text-center text-sm text-muted-foreground">
                   {t("injection.empty_quickmessages")}
                 </div>
-              )
-            ) : activeTab === "mode" ? (
-              modeInjections.length > 0 ? (
+              )}
+            </TabsContent>
+
+            <TabsContent value="mode" className="mt-0 max-h-64 overflow-y-auto">
+              {modeInjections.length > 0 ? (
                 <div className="space-y-2">
                   {modeInjections.map((item) => {
                     const checked = selectedModeInjectionIds.includes(item.id);
-                    const switching =
-                      conversation
-                        ? updateConversationInjectionsMutation.isPending &&
-                          updateConversationInjectionsMutation.variables?.key === `mode:${item.id}`
-                        : updateAssistantExtensionsMutation.isPending &&
-                          updateAssistantExtensionsMutation.variables?.key === `mode:${item.id}`;
+                    const switching = conversation
+                      ? updateConversationInjectionsMutation.isPending &&
+                        updateConversationInjectionsMutation.variables?.key === `mode:${item.id}`
+                      : updateAssistantExtensionsMutation.isPending &&
+                        updateAssistantExtensionsMutation.variables?.key === `mode:${item.id}`;
 
                     return (
                       <label
@@ -541,68 +525,71 @@ export function ExtensionPickerButton({
                 <div className="px-2 py-4 text-center text-sm text-muted-foreground">
                   {t("injection.empty_mode")}
                 </div>
-              )
-            ) : lorebooks.length > 0 ? (
-              <div className="space-y-2">
-                {lorebooks.map((item) => {
-                  const checked = selectedLorebookIds.includes(item.id);
-                  const switching =
-                    conversation
+              )}
+            </TabsContent>
+
+            <TabsContent value="lorebook" className="mt-0 max-h-64 overflow-y-auto">
+              {lorebooks.length > 0 ? (
+                <div className="space-y-2">
+                  {lorebooks.map((item) => {
+                    const checked = selectedLorebookIds.includes(item.id);
+                    const switching = conversation
                       ? updateConversationInjectionsMutation.isPending &&
                         updateConversationInjectionsMutation.variables?.key ===
                           `lorebook:${item.id}`
                       : updateAssistantExtensionsMutation.isPending &&
                         updateAssistantExtensionsMutation.variables?.key === `lorebook:${item.id}`;
 
-                  return (
-                    <label
-                      key={item.id}
-                      className={cn(
-                        "flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 transition hover:bg-muted",
-                        checked && "bg-primary/5",
-                      )}
-                    >
-                      <Checkbox
-                        ref={setCheckboxRef(`lorebook:${item.id}`)}
-                        checked={checked}
-                        disabled={disabled || isUpdating}
-                        aria-busy={switching}
-                        onCheckedChange={(nextChecked) => {
-                          handleToggleLorebook(item.id, Boolean(nextChecked));
-                        }}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium">
-                          {getDisplayName(item.name, t("injection.unnamed_lorebook"))}
-                        </div>
-                        {typeof item.description === "string" &&
-                        item.description.trim().length > 0 ? (
-                          <div className="text-muted-foreground mt-0.5 line-clamp-1 text-xs">
-                            {item.description}
-                          </div>
-                        ) : null}
-                        {item.enabled === false ? (
-                          <div className="text-muted-foreground mt-0.5 text-xs">
-                            {t("injection.disabled")}
-                          </div>
-                        ) : null}
-                      </div>
-                      {switching ? (
-                        <LoaderCircle
-                          aria-hidden="true"
-                          className="text-muted-foreground size-4 shrink-0 animate-spin"
+                    return (
+                      <label
+                        key={item.id}
+                        className={cn(
+                          "flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 transition hover:bg-muted",
+                          checked && "bg-primary/5",
+                        )}
+                      >
+                        <Checkbox
+                          ref={setCheckboxRef(`lorebook:${item.id}`)}
+                          checked={checked}
+                          disabled={disabled || isUpdating}
+                          aria-busy={switching}
+                          onCheckedChange={(nextChecked) => {
+                            handleToggleLorebook(item.id, Boolean(nextChecked));
+                          }}
                         />
-                      ) : null}
-                    </label>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="px-2 py-4 text-center text-sm text-muted-foreground">
-                {t("injection.empty_lorebook")}
-              </div>
-            )}
-          </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium">
+                            {getDisplayName(item.name, t("injection.unnamed_lorebook"))}
+                          </div>
+                          {typeof item.description === "string" &&
+                          item.description.trim().length > 0 ? (
+                            <div className="text-muted-foreground mt-0.5 line-clamp-1 text-xs">
+                              {item.description}
+                            </div>
+                          ) : null}
+                          {item.enabled === false ? (
+                            <div className="text-muted-foreground mt-0.5 text-xs">
+                              {t("injection.disabled")}
+                            </div>
+                          ) : null}
+                        </div>
+                        {switching ? (
+                          <LoaderCircle
+                            aria-hidden="true"
+                            className="text-muted-foreground size-4 shrink-0 animate-spin"
+                          />
+                        ) : null}
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="px-2 py-4 text-center text-sm text-muted-foreground">
+                  {t("injection.empty_lorebook")}
+                </div>
+              )}
+            </TabsContent>
+          </Tabs>
         </div>
       </PopoverContent>
     </Popover>

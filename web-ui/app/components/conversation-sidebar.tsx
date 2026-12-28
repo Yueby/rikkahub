@@ -42,6 +42,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -586,27 +588,23 @@ function LanguageSwitcher() {
           aria-label={languageLabel}
           title={languageLabel}
         >
-          <Languages className="size-4" />
+          <Languages className="size-4" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-40" side="top" align="end">
         <DropdownMenuLabel>{t("conversation_sidebar.language")}</DropdownMenuLabel>
-        {LANGUAGE_OPTIONS.map((option) => {
-          const selected = option.value === currentLanguage;
-          return (
-            <DropdownMenuItem
-              key={option.value}
-              onClick={() => {
-                void i18n.changeLanguage(option.value);
-              }}
-            >
-              <span lang={option.value} className="flex-1">
-                {option.label}
-              </span>
-              <Check className={selected ? "size-4" : "size-4 opacity-0"} />
-            </DropdownMenuItem>
-          );
-        })}
+        <DropdownMenuRadioGroup
+          value={currentLanguage}
+          onValueChange={(value) => {
+            void i18n.changeLanguage(value);
+          }}
+        >
+          {LANGUAGE_OPTIONS.map((option) => (
+            <DropdownMenuRadioItem key={option.value} value={option.value}>
+              <span lang={option.value}>{option.label}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -680,6 +678,7 @@ function FolderBar({
     >
       <button
         type="button"
+        aria-pressed={selectedFolderId === null}
         onClick={() => onSelect(null)}
         className={cn(
           "inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition",
@@ -710,13 +709,14 @@ function FolderBar({
             >
               <button
                 type="button"
+                aria-pressed={selected}
                 onClick={() => onSelect(folder.id)}
                 className={cn(
                   "inline-flex min-h-6 cursor-pointer items-center gap-1 py-1 pl-3 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   hasActions ? "rounded-l-full pr-1" : "rounded-full pr-3",
                 )}
               >
-                <Folder className="size-3 shrink-0" />
+                <Folder className="size-3 shrink-0" aria-hidden="true" />
                 <span className="max-w-[8rem] truncate">{folder.name}</span>
               </button>
               {hasActions && (
@@ -733,7 +733,7 @@ function FolderBar({
                         : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
                     )}
                   >
-                    <MoreHorizontal className="size-3" />
+                    <MoreHorizontal className="size-3" aria-hidden="true" />
                   </Button>
                 </DropdownMenuTrigger>
               )}
@@ -1089,6 +1089,7 @@ export const ConversationSidebar = React.memo(
                           type="button"
                           size="sm"
                           variant={selected ? "default" : "outline"}
+                          aria-pressed={selected}
                           onClick={() => toggleTag(tag.id)}
                         >
                           {tag.name}
@@ -1183,27 +1184,27 @@ export const ConversationSidebar = React.memo(
                     label: t(`conversation_sidebar.${currentThemeOption.labelKey}`),
                   })}
                 >
-                  <CurrentThemeIcon className="size-4" />
+                  <CurrentThemeIcon className="size-4" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="w-44" side="top" align="end">
                 <DropdownMenuLabel>{t("conversation_sidebar.theme_mode")}</DropdownMenuLabel>
-                {THEME_OPTIONS.map((option) => {
-                  const selected = option.value === currentTheme;
-                  const ThemeOptionIcon = option.icon;
-                  return (
-                    <DropdownMenuItem
-                      key={option.value}
-                      onClick={() => {
-                        setTheme(option.value);
-                      }}
-                    >
-                      <ThemeOptionIcon className="size-4" />
-                      <span className="flex-1">{t(`conversation_sidebar.${option.labelKey}`)}</span>
-                      <Check className={selected ? "size-4" : "size-4 opacity-0"} />
-                    </DropdownMenuItem>
-                  );
-                })}
+                <DropdownMenuRadioGroup
+                  value={currentTheme}
+                  onValueChange={(value) => {
+                    setTheme(value as Theme);
+                  }}
+                >
+                  {THEME_OPTIONS.map((option) => {
+                    const ThemeOptionIcon = option.icon;
+                    return (
+                      <DropdownMenuRadioItem key={option.value} value={option.value}>
+                        <ThemeOptionIcon className="size-4" aria-hidden="true" />
+                        <span>{t(`conversation_sidebar.${option.labelKey}`)}</span>
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
+                </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -1221,25 +1222,23 @@ export const ConversationSidebar = React.memo(
                     label: t(`conversation_sidebar.${currentColorThemeOption.labelKey}`),
                   })}
                 >
-                  <Palette className="size-4" />
+                  <Palette className="size-4" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="w-44" side="top" align="end">
                 <DropdownMenuLabel>{t("conversation_sidebar.theme_color")}</DropdownMenuLabel>
-                {COLOR_THEME_OPTIONS.map((option) => {
-                  const selected = option.value === colorTheme;
-                  return (
-                    <DropdownMenuItem
-                      key={option.value}
-                      onClick={() => {
-                        setColorTheme(option.value);
-                      }}
-                    >
-                      <span className="flex-1">{t(`conversation_sidebar.${option.labelKey}`)}</span>
-                      <Check className={selected ? "size-4" : "size-4 opacity-0"} />
-                    </DropdownMenuItem>
-                  );
-                })}
+                <DropdownMenuRadioGroup
+                  value={colorTheme}
+                  onValueChange={(value) => {
+                    setColorTheme(value as ColorTheme);
+                  }}
+                >
+                  {COLOR_THEME_OPTIONS.map((option) => (
+                    <DropdownMenuRadioItem key={option.value} value={option.value}>
+                      {t(`conversation_sidebar.${option.labelKey}`)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onClick={() => {
@@ -1255,7 +1254,7 @@ export const ConversationSidebar = React.memo(
               href="https://rikka-ai.com"
               target="_blank"
               rel="noopener noreferrer"
-              className="ml-auto text-xs font-normal text-foreground/80 hover:text-foreground transition-colors"
+              className="ml-auto text-xs font-normal text-sidebar-foreground hover:text-foreground transition-colors"
             >
               RikkaHub
             </a>
