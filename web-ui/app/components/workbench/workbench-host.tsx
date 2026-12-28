@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 
 import Markdown from "~/components/markdown/markdown";
 import { Button } from "~/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { cn } from "~/lib/utils";
 
 import { buildCodePreviewSrcDoc, getCodePreviewSandbox } from "./code-preview-document";
@@ -28,7 +29,6 @@ function readStringField(payload: Record<string, unknown>, key: string): string 
 
 function CodePreviewPanel({ panel }: { panel: WorkbenchPanel }) {
   const { t } = useTranslation();
-  const [mode, setMode] = React.useState<"preview" | "source">("preview");
 
   const language = readStringField(panel.payload, "language");
   const normalizedLanguage = getCodePreviewLanguage(language);
@@ -39,6 +39,11 @@ function CodePreviewPanel({ panel }: { panel: WorkbenchPanel }) {
     normalizedLanguage === "svg" ||
     normalizedLanguage === "markdown" ||
     normalizedLanguage === "mermaid";
+
+  const [mode, setMode] = React.useState<"preview" | "source">(() =>
+    canRenderPreview ? "preview" : "source",
+  );
+  const effectiveMode = canRenderPreview ? mode : "source";
 
   React.useEffect(() => {
     setMode(canRenderPreview ? "preview" : "source");
@@ -51,34 +56,36 @@ function CodePreviewPanel({ panel }: { panel: WorkbenchPanel }) {
   const iframeSandbox = getCodePreviewSandbox(normalizedLanguage);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 border-b px-3 py-2">
-        <Button
-          type="button"
-          size="sm"
-          variant={mode === "preview" ? "secondary" : "ghost"}
+    <Tabs
+      value={effectiveMode}
+      onValueChange={(value) => {
+        setMode(value as "preview" | "source");
+      }}
+      className="flex h-full min-h-0 flex-col gap-0"
+    >
+      <TabsList className="flex h-auto w-full items-center justify-start gap-2 rounded-none border-b bg-transparent px-3 py-2">
+        <TabsTrigger
+          value="preview"
           disabled={!canRenderPreview}
-          onClick={() => {
-            setMode("preview");
-          }}
+          className="h-8 flex-none rounded-md border-0 bg-transparent px-3 text-sm font-medium text-foreground shadow-none hover:bg-accent hover:text-accent-foreground data-[state=active]:bg-secondary data-[state=active]:text-secondary-foreground data-[state=active]:shadow-none"
         >
           {t("workbench.preview")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={mode === "source" ? "secondary" : "ghost"}
-          onClick={() => {
-            setMode("source");
-          }}
+        </TabsTrigger>
+        <TabsTrigger
+          value="source"
+          className="h-8 flex-none rounded-md border-0 bg-transparent px-3 text-sm font-medium text-foreground shadow-none hover:bg-accent hover:text-accent-foreground data-[state=active]:bg-secondary data-[state=active]:text-secondary-foreground data-[state=active]:shadow-none"
         >
           {t("workbench.source_code")}
-        </Button>
-      </div>
+        </TabsTrigger>
+      </TabsList>
 
-      <div className="flex-1 min-h-0">
-        {mode === "preview" && canRenderPreview ? (
-          normalizedLanguage === "markdown" ? (
+      {canRenderPreview ? (
+        <TabsContent
+          value="preview"
+          forceMount
+          className="mt-0 flex-1 min-h-0 data-[state=inactive]:hidden"
+        >
+          {normalizedLanguage === "markdown" ? (
             <div className="h-full overflow-auto p-4">
               <Markdown content={code} allowCodePreview={false} />
             </div>
@@ -91,14 +98,18 @@ function CodePreviewPanel({ panel }: { panel: WorkbenchPanel }) {
               srcDoc={iframeDoc}
               className="h-full w-full border-0"
             />
-          )
-        ) : (
-          <pre className="h-full overflow-auto bg-muted/30 p-4 text-xs">
-            {code || t("workbench.empty_content")}
-          </pre>
-        )}
-      </div>
-    </div>
+          )}
+        </TabsContent>
+      ) : (
+        <TabsContent value="preview" className="mt-0 flex-1 min-h-0" />
+      )}
+
+      <TabsContent value="source" className="mt-0 flex-1 min-h-0">
+        <pre className="h-full overflow-auto bg-muted/30 p-4 text-xs">
+          {code || t("workbench.empty_content")}
+        </pre>
+      </TabsContent>
+    </Tabs>
   );
 }
 
@@ -120,13 +131,19 @@ const PANEL_RENDERERS: Record<string, WorkbenchPanelRenderer> = {
 
 export function WorkbenchHost({ panel, onClose, className }: WorkbenchHostProps) {
   const { t } = useTranslation();
+  const titleId = React.useId();
   const renderer = PANEL_RENDERERS[panel.type];
 
   return (
-    <section className={cn("flex h-full min-h-0 flex-col border-l", className)}>
+    <section
+      aria-labelledby={titleId}
+      className={cn("flex h-full min-h-0 flex-col border-l", className)}
+    >
       <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
         <div className="min-w-0">
-          <div className="truncate font-medium text-sm">{panel.title}</div>
+          <h2 id={titleId} className="truncate font-medium text-sm">
+            {panel.title}
+          </h2>
           <div className="truncate text-muted-foreground text-xs">
             {t("workbench.type_label", { type: panel.type })}
           </div>
@@ -138,7 +155,7 @@ export function WorkbenchHost({ panel, onClose, className }: WorkbenchHostProps)
           variant="ghost"
           onClick={onClose}
         >
-          <X className="size-4" />
+          <X className="size-4" aria-hidden="true" />
         </Button>
       </div>
 

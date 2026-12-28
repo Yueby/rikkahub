@@ -284,6 +284,7 @@ export function SearchPickerButton({
                         <button
                           key={service.id}
                           type="button"
+                          aria-pressed={selected}
                           className={cn(
                             "hover:bg-muted flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition",
                             selected && "bg-primary/5",
@@ -310,9 +311,9 @@ export function SearchPickerButton({
                             </div>
                           </div>
                           {switching ? (
-                            <LoaderCircle className="size-3.5 animate-spin" />
+                            <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
                           ) : selected ? (
-                            <Check className="size-3.5 text-primary" />
+                            <Check className="size-3.5 text-primary" aria-hidden="true" />
                           ) : null}
                         </button>
                       );

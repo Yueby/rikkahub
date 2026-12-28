@@ -71,6 +71,7 @@ function ModelOptionRow({
       <button
         type="button"
         disabled={disabled}
+        aria-pressed={selected}
         className="focus-visible:ring-ring/50 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left outline-none focus-visible:ring-[3px] disabled:pointer-events-none"
         onClick={() => {
           if (disabled) {
@@ -363,7 +364,7 @@ export function ModelList({
             imageClassName="h-full w-full"
           />
           <span className="min-w-0 flex-1 truncate text-left">{currentModelLabel}</span>
-          <ChevronDown className="size-3.5 shrink-0" />
+          <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
 
@@ -412,6 +413,7 @@ export function ModelList({
                     {favoriteModels.length > 0 && (
                       <button
                         type="button"
+                        aria-pressed={isFavoriteSectionSelected}
                         className={cn(
                           "bg-muted/60 hover:bg-muted inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition",
                           isFavoriteSectionSelected && "border-primary bg-primary/10 text-primary",
@@ -422,6 +424,7 @@ export function ModelList({
                       >
                         <Heart
                           className={cn("size-3", isFavoriteSectionSelected && "fill-current")}
+                          aria-hidden="true"
                         />
                         <span>{t("model_list.favorites")}</span>
                       </button>
@@ -433,6 +436,7 @@ export function ModelList({
                         <button
                           key={section.providerId}
                           type="button"
+                          aria-pressed={selected}
                           className={cn(
                             "bg-muted/60 hover:bg-muted inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition",
                             selected && "border-primary bg-primary/10 text-primary",
