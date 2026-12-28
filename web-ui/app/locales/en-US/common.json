@@ -111,6 +111,10 @@
   "infinite_scroll": {
     "load_more": "Loading more..."
   },
+  "conversation": {
+    "scroll_to_bottom": "Scroll to bottom",
+    "download": "Download conversation"
+  },
   "web_auth_gate": {
     "title": "Web API is locked",
     "description": "Enter your access password to continue using the embedded web client.",

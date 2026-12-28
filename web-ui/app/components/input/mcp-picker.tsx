@@ -14,6 +14,12 @@ import api from "~/services/api";
 import type { ConversationDto, McpToolOption } from "~/types";
 import { Button } from "~/components/ui/button";
 import {
+  Field,
+  FieldControl,
+  FieldDescription,
+  FieldLabel,
+} from "~/components/ui/field";
+import {
   Popover,
   PopoverContent,
   PopoverTitle,
@@ -184,7 +190,7 @@ export function McpPickerButton({
                   const tools = getEnabledToolsCount(server.commonOptions?.tools);
 
                   return (
-                    <div
+                    <Field
                       key={server.id}
                       className={cn(
                         "flex items-center gap-2 rounded-lg px-2 py-2 transition hover:bg-muted",
@@ -193,33 +199,35 @@ export function McpPickerButton({
                     >
                       <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted">
                         {switching ? (
-                          <LoaderCircle className="size-3 animate-spin" />
+                          <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
                         ) : (
-                          <Terminal className="size-3" />
+                          <Terminal className="size-3" aria-hidden="true" />
                         )}
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium leading-tight">
+                        <FieldLabel className="block cursor-pointer truncate text-sm font-medium leading-tight">
                           {getDisplayName(server.commonOptions?.name, t("mcp.unnamed_server"))}
-                        </div>
-                        <div className="text-muted-foreground text-xs leading-tight">
+                        </FieldLabel>
+                        <FieldDescription className="text-muted-foreground text-xs leading-tight">
                           {t("mcp.tools_enabled", {
                             enabled: tools.enabled,
                             total: tools.total,
                           })}
-                        </div>
+                        </FieldDescription>
                       </div>
 
-                      <Switch
-                        size="sm"
-                        checked={selected}
-                        disabled={disabled || updateMcpMutation.isPending}
-                        onCheckedChange={(nextChecked) => {
-                          handleToggleServer(server.id, nextChecked);
-                        }}
-                      />
-                    </div>
+                      <FieldControl>
+                        <Switch
+                          size="sm"
+                          checked={selected}
+                          disabled={disabled || updateMcpMutation.isPending}
+                          onCheckedChange={(nextChecked) => {
+                            handleToggleServer(server.id, nextChecked);
+                          }}
+                        />
+                      </FieldControl>
+                    </Field>
                   );
                 })}
               </div>

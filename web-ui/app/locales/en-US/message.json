@@ -63,7 +63,9 @@
     "ask_user_title": "Ask User",
     "ask_user_questions_count": "Ask {{count}} questions",
     "ask_user_submit": "Submit",
-    "ask_user_answered": "Answered"
+    "ask_user_answered": "Answered",
+    "approve_tool": "Approve tool call",
+    "deny_tool": "Deny tool call"
   },
   "media_part": {
     "video_load_failed": "Failed to load video: {{url}}",

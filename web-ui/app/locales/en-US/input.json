@@ -25,6 +25,9 @@
   "reasoning": {
     "title": "Reasoning",
     "description": "Configure reasoning intensity and budget for current assistant",
+    "trigger_label": "Reasoning level: {{level}}",
+    "slider_label": "Reasoning level",
+    "slider_value_text": "{{label}}, {{description}}",
     "faster": "Faster",
     "smarter": "Smarter",
     "update_failed": "Failed to update reasoning budget",
@@ -74,7 +77,9 @@
     "description": "Switch the chat model used by this assistant",
     "search_placeholder": "Search models",
     "empty": "No models available",
-    "favorites": "Favorites"
+    "favorites": "Favorites",
+    "favorite_model": "Favorite model {{name}}",
+    "unfavorite_model": "Remove {{name}} from favorites"
   },
   "search": {
     "default_service_label": "Search",
@@ -113,6 +118,12 @@
     "placeholder_not_ready": "Please select a conversation first",
     "send_hint_enter": "Press Enter to send, Shift + Enter for newline",
     "send_hint_newline": "Press Shift + Enter to send, Enter for newline",
-    "long_text_as_file": "Long text converted to file attachment"
+    "long_text_as_file": "Long text converted to file attachment",
+    "message_input_label": "Message input",
+    "remove_attachment": "Remove attachment {{name}}",
+    "attach_or_more": "Attach files or more actions",
+    "insert_quick_message": "Insert quick message",
+    "send_message": "Send message",
+    "stop_generating": "Stop generating"
   }
 }

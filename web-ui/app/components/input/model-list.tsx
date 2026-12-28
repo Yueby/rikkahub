@@ -10,7 +10,8 @@ import { cn } from "~/lib/utils";
 import api from "~/services/api";
 import type { ConversationDto, ProviderModel } from "~/types";
 import { AIIcon } from "~/components/ui/ai-icon";
-import { Button } from "~/components/ui/button";
+import { Button, IconButton } from "~/components/ui/button";
+import { Field, FieldControl, FieldLabel } from "~/components/ui/field";
 import {
   Popover,
   PopoverContent,
@@ -58,6 +59,11 @@ function ModelOptionRow({
   onSelect,
   onToggleFavorite,
 }: ModelOptionRowProps) {
+  const { t } = useTranslation("input");
+  const modelName = getModelDisplayName(model.displayName, model.modelId);
+  const favoriteLabel = favorite
+    ? t("model_list.unfavorite_model", { name: modelName })
+    : t("model_list.favorite_model", { name: modelName });
 
   return (
     <div
@@ -100,20 +106,27 @@ function ModelOptionRow({
       </div>
 
       {updating ? (
-        <LoaderCircle className="text-muted-foreground size-3.5 animate-spin" />
+        <LoaderCircle className="text-muted-foreground size-3.5 animate-spin" aria-hidden="true" />
       ) : selected ? (
-        <Check className="text-primary size-3.5" />
+        <Check className="text-primary size-3.5" aria-hidden="true" />
       ) : (
-        <button
-          type="button"
-          className={favorite ? "text-primary" : "text-muted-foreground hover:text-primary"}
+        <IconButton
+          variant="ghost"
+          size="icon-xs"
+          aria-label={favoriteLabel}
+          title={favoriteLabel}
+          aria-pressed={favorite}
+          className={cn(
+            "size-auto p-0.5 hover:bg-transparent dark:hover:bg-transparent",
+            favorite ? "text-primary" : "text-muted-foreground hover:text-primary",
+          )}
           onClick={(event) => {
             event.stopPropagation();
             void onToggleFavorite(model);
           }}
         >
-          <Heart className={cn("size-3.5", favorite && "fill-current")} />
-        </button>
+          <Heart className={cn("size-3.5", favorite && "fill-current")} aria-hidden="true" />
+        </IconButton>
       )}
     </div>
   );
@@ -357,17 +370,25 @@ export function ModelList({
         <PopoverTitle className="text-sm">{t("model_list.title")}</PopoverTitle>
 
         <div className="space-y-3">
-          <div className="relative">
-            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2" />
-            <Input
-              value={searchKeywords}
-              onChange={(event) => {
-                setSearchKeywords(event.target.value);
-              }}
-              placeholder={t("model_list.search_placeholder")}
-              className="h-8 pl-7 text-xs"
+          <Field className="relative">
+            <FieldLabel className="sr-only">
+              {t("model_list.search_placeholder")}
+            </FieldLabel>
+            <Search
+              aria-hidden="true"
+              className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2"
             />
-          </div>
+            <FieldControl>
+              <Input
+                value={searchKeywords}
+                onChange={(event) => {
+                  setSearchKeywords(event.target.value);
+                }}
+                placeholder={t("model_list.search_placeholder")}
+                className="h-8 pl-7 text-xs"
+              />
+            </FieldControl>
+          </Field>
 
           {error ? (
             <div className="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">

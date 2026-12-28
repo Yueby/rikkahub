@@ -25,6 +25,9 @@
   "reasoning": {
     "title": "推理",
     "description": "配置当前助手的推理强度和预算",
+    "trigger_label": "推理强度：{{level}}",
+    "slider_label": "推理强度",
+    "slider_value_text": "{{label}}，{{description}}",
     "faster": "更快",
     "smarter": "更智能",
     "update_failed": "更新推理预算失败",
@@ -74,7 +77,9 @@
     "description": "切换当前助手使用的聊天模型",
     "search_placeholder": "搜索模型",
     "empty": "没有可用模型",
-    "favorites": "收藏"
+    "favorites": "收藏",
+    "favorite_model": "收藏模型 {{name}}",
+    "unfavorite_model": "取消收藏模型 {{name}}"
   },
   "search": {
     "default_service_label": "搜索",
@@ -113,6 +118,12 @@
     "placeholder_not_ready": "请先选择会话",
     "send_hint_enter": "按 Enter 发送，Shift + Enter 换行",
     "send_hint_newline": "按 Shift + Enter 发送，Enter 换行",
-    "long_text_as_file": "长文本已转为文件附件"
+    "long_text_as_file": "长文本已转为文件附件",
+    "message_input_label": "消息输入框",
+    "remove_attachment": "移除附件 {{name}}",
+    "attach_or_more": "附加文件或更多操作",
+    "insert_quick_message": "插入快捷消息",
+    "send_message": "发送消息",
+    "stop_generating": "停止生成"
   }
 }

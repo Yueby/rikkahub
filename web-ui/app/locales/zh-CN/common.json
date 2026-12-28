@@ -111,6 +111,10 @@
   "infinite_scroll": {
     "load_more": "加载更多..."
   },
+  "conversation": {
+    "scroll_to_bottom": "滚动到底部",
+    "download": "下载对话"
+  },
   "web_auth_gate": {
     "title": "Web API 已锁定",
     "description": "请输入访问密码以继续使用内置网页客户端。",

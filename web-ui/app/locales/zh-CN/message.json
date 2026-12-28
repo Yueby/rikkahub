@@ -63,7 +63,9 @@
     "ask_user_title": "询问用户",
     "ask_user_questions_count": "询问 {{count}} 个问题",
     "ask_user_submit": "提交",
-    "ask_user_answered": "已回答"
+    "ask_user_answered": "已回答",
+    "approve_tool": "批准工具调用",
+    "deny_tool": "拒绝工具调用"
   },
   "media_part": {
     "video_load_failed": "加载视频失败：{{url}}",

@@ -306,10 +306,17 @@ const ConversationListRow = React.memo(
               {conversation.isPinned && <Pin className="size-3 text-primary" aria-hidden />}
               {conversation.isGenerating && (
                 <span
-                  className="inline-block size-2 rounded-full bg-emerald-500"
-                  aria-label={t("conversation_sidebar.generating")}
+                  className="inline-flex items-center"
                   title={t("conversation_sidebar.generating")}
-                />
+                >
+                  <span
+                    className="inline-block size-2 rounded-full bg-emerald-500"
+                    aria-hidden="true"
+                  />
+                  <span className="sr-only">
+                    {t("conversation_sidebar.generating")}
+                  </span>
+                </span>
               )}
             </span>
           </SidebarMenuButton>
