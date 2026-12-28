@@ -149,15 +149,15 @@
 .code-block-content {
   --code-fg: #383a42;
   --code-keyword: #a626a4;
-  --code-string: #50a14f;
-  --code-number: #c18401;
-  --code-comment: #9ca0a4;
-  --code-function: #4078f2;
-  --code-operator: #0184bc;
-  --code-class: #c18401;
-  --code-property: #e45649;
-  --code-attr-name: #c18401;
-  --code-attr-value: #50a14f;
+  --code-string: #237725;
+  --code-number: #8c5f04;
+  --code-comment: #64686c;
+  --code-function: #2b60d8;
+  --code-operator: #036e9e;
+  --code-class: #8c5f04;
+  --code-property: #c0332a;
+  --code-attr-name: #8c5f04;
+  --code-attr-value: #237725;
 }
 
 .dark .code-block-content {
@@ -165,7 +165,7 @@
   --code-keyword: #c678dd;
   --code-string: #98c379;
   --code-number: #d19a66;
-  --code-comment: #5c6370;
+  --code-comment: #878f9d;
   --code-function: #61afef;
   --code-operator: #56b6c2;
   --code-class: #e5c07b;

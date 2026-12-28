@@ -1249,7 +1249,7 @@ export const ConversationSidebar = React.memo(
               href="https://rikka-ai.com"
               target="_blank"
               rel="noopener noreferrer"
-              className="ml-auto text-xs font-normal text-foreground/80 hover:text-foreground transition-colors"
+              className="ml-auto text-xs font-normal text-sidebar-foreground hover:text-foreground transition-colors"
             >
               RikkaHub
             </a>

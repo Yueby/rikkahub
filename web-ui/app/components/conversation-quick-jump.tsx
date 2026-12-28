@@ -187,7 +187,7 @@ export function ConversationQuickJump({ items }: ConversationQuickJumpProps) {
               </Tooltip>
             );
           })}
-          <div className="mt-1 w-5 text-center text-[10px] text-muted-foreground/80 tabular-nums">
+          <div className="mt-1 w-5 text-center text-[10px] text-muted-foreground tabular-nums">
             {activeIndex}/{items.length}
           </div>
         </div>
