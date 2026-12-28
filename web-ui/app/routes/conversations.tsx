@@ -22,7 +22,7 @@ import {
 import { ChatInput } from "~/components/input/chat-input";
 import { ChatMessage } from "~/components/message/chat-message";
 import { Button } from "~/components/ui/button";
-import { Drawer, DrawerContent } from "~/components/ui/drawer";
+import { Drawer, DrawerContent, DrawerTitle } from "~/components/ui/drawer";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "~/components/ui/resizable";
 import { TypingIndicator } from "~/components/ui/typing-indicator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "~/components/ui/sidebar";
@@ -1287,6 +1287,7 @@ function ConversationsPageInner() {
             direction="bottom"
           >
             <DrawerContent className="h-[85vh] max-h-[85vh]">
+              <DrawerTitle className="sr-only">{panel.title.trim() || panel.type}</DrawerTitle>
               <WorkbenchHost panel={panel} onClose={closePanel} className="border-l-0" />
             </DrawerContent>
           </Drawer>
