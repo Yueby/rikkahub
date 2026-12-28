@@ -459,6 +459,18 @@ class WebServerSecurityTest {
 
     private fun findFreePort(): Int = ServerSocket(0).use { it.localPort }
 
+    private fun createStubContext(): ContextWrapper {
+        val context: StubContext = allocateInstance()
+        context.stubFilesDir = temp.root
+        return context
+    }
+
+    private class StubContext : ContextWrapper(null) {
+        lateinit var stubFilesDir: File
+
+        override fun getFilesDir(): File = stubFilesDir
+    }
+
     private fun createStubChatService(): ChatService {
         val sessionManager: ConversationSessionManager = allocateInstance()
         setField(sessionManager, "sessions", MutableStateFlow<Map<Uuid, Any>>(emptyMap()))
@@ -491,18 +503,6 @@ class WebServerSecurityTest {
             arrayOf(ConversationDAO::class.java),
         ) { _, _, _ -> null } as ConversationDAO
         return FolderRepository(folderDao, conversationDao)
-    }
-
-    private fun createStubContext(): ContextWrapper {
-        val context: StubFilesDirContext = allocateInstance()
-        context.stubFilesDir = temp.root
-        return context
-    }
-
-    private class StubFilesDirContext : ContextWrapper(null) {
-        lateinit var stubFilesDir: File
-
-        override fun getFilesDir(): File = stubFilesDir
     }
 
     @Suppress("UNCHECKED_CAST")

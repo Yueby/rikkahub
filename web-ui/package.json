@@ -7,10 +7,10 @@
     "dev": "react-router dev",
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc",
+    "test": "node --import tsx --test \"app/**/*.test.ts\"",
     "lint": "oxlint --jsx-a11y-plugin app --fix",
     "fmt": "oxfmt app",
-    "fmt:check": "oxfmt app --check",
-    "test": "node --import tsx --test app/**/*.test.ts"
+    "fmt:check": "oxfmt app --check"
   },
   "dependencies": {
     "@react-router/node": "7.13.0",
