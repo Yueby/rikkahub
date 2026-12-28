@@ -29,6 +29,7 @@ import me.rerere.oauth.OAuthHttpClient
 import me.rerere.oauth.OAuthLoopbackCallbackServer
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.withoutRequestLogging
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.withChatGPTRegistration
 import me.rerere.rikkahub.utils.JsonInstant
@@ -65,10 +66,11 @@ sealed interface AccountLoginStatus {
 class ProviderAccountManager(
     private val settingsStore: SettingsStore,
     private val appScope: AppScope,
-    private val client: OkHttpClient,
+    client: OkHttpClient,
 ) : AccountCredentialProvider {
-    // 走应用的 OkHttpClient，授权和刷新请求也能用上设置里的代理
-    private val oauthClient = OAuthHttpClient(client)
+    // 账号请求（包括带 Bearer 令牌的用户信息查询）复用代理设置，跳过 HTTP 日志。
+    private val accountClient = client.withoutRequestLogging()
+    private val oauthClient = OAuthHttpClient(accountClient)
     private val chatGPTCallbackServer = OAuthLoopbackCallbackServer(
         port = ChatGPTAuth.CALLBACK_PORT,
         callbackPath = ChatGPTAuth.CALLBACK_PATH,
@@ -318,7 +320,7 @@ class ProviderAccountManager(
 
     private suspend fun fetchChatGPTJwks(): JsonObject {
         val request = Request.Builder().url(ChatGPTAuth.JWKS_URL).header("Accept", "application/json").build()
-        return client.newCall(request).await().use { response ->
+        return accountClient.newCall(request).await().use { response ->
             check(response.isSuccessful) { "Failed to fetch signing keys: HTTP ${response.code}" }
             JsonInstant.parseToJsonElement(response.body.string()).jsonObject
         }
@@ -351,7 +353,7 @@ class ProviderAccountManager(
             .header("Authorization", "Bearer ${credential.accessToken}")
             .header("Accept", "application/json")
             .build()
-        client.newCall(request).await().use { response ->
+        accountClient.newCall(request).await().use { response ->
             if (!response.isSuccessful) return@use null
             JsonInstant.parseToJsonElement(response.body.string()).jsonObject.claimString("email")
         }

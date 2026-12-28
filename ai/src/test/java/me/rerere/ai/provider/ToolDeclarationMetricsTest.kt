@@ -1,8 +1,13 @@
 package me.rerere.ai.provider
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.providers.chatgpt.CHATGPT_CAPABILITIES
 import me.rerere.ai.provider.providers.openai.ChatCompletionsAPI
+import me.rerere.ai.provider.providers.openai.ResponseAPI
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.util.KeyRoulette
 import me.rerere.ai.util.json
@@ -35,6 +40,47 @@ class ToolDeclarationMetricsTest {
         }
         val bytes = tools.toString().encodeToByteArray().size
         assertEquals(List(2) { ToolDeclarationMetrics(2, bytes, (bytes + 3) / 4, 1) }, reports)
+    }
+
+    @Test
+    fun chatGptMeasuresBothToolLocationsInFinalRequest() {
+        val api = ResponseAPI(OkHttpClient())
+        val original = params.copy(
+            model = params.model.copy(abilities = listOf(ModelAbility.TOOL)),
+            tools = listOf(
+                Tool(name = "first", description = "查询", execute = { emptyList() }),
+                Tool(name = "second", description = "查询", execute = { emptyList() }),
+            ),
+        )
+        val topLevel = Json.parseToJsonElement(
+            """[{"type":"function","name":"custom","description":"查询"},{"type":"web_search"}]""",
+        ).jsonArray
+
+        for (topLevelTools in listOf(null, topLevel)) {
+            val request = original.copy(customBody = listOfNotNull(topLevelTools?.let { CustomBody("tools", it) }))
+            val reports = mutableListOf<ToolDeclarationMetrics>()
+            fun build(params: TextGenerationParams) = api.buildRequestBody(
+                CHATGPT_CAPABILITIES,
+                listOf(UIMessage.user("question")),
+                params,
+                stream = true,
+            )
+
+            val body = build(request.copy(onToolDeclarations = { reports.add(it) }))
+            assertEquals(json.encodeToString(build(request)), json.encodeToString(body))
+            assertEquals(topLevelTools, body["tools"])
+            val additional = body.getValue("input").jsonArray.first().jsonObject
+            assertEquals("additional_tools", additional.getValue("type").jsonPrimitive.content)
+            val nested = additional.getValue("tools").jsonArray
+            assertEquals(listOf("first", "second"), nested.map { it.jsonObject.getValue("name").jsonPrimitive.content })
+            val bytes = listOfNotNull(nested, topLevelTools).sumOf { it.toString().encodeToByteArray().size }
+            val expected = if (topLevelTools == null) {
+                ToolDeclarationMetrics(2, bytes, (bytes + 3) / 4, 1)
+            } else {
+                ToolDeclarationMetrics(4, bytes, (bytes + 3) / 4, 2)
+            }
+            assertEquals(listOf(expected), reports)
+        }
     }
 
     @Test

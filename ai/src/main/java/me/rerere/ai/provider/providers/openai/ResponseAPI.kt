@@ -331,7 +331,7 @@ class ResponseAPI(
             }
             if (topLevelTools.isNotEmpty()) put("tools", topLevelTools)
         }.mergeCustomBody(params.customBody)
-            .also { params.reportToolDeclarations(it) }
+            .also { params.reportToolDeclarations(it, includeAdditionalTools = capabilities.functionToolsInInput) }
     }
 
     private fun buildFunctionTools(params: TextGenerationParams): JsonArray = buildJsonArray {
