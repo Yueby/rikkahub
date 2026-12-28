@@ -17,9 +17,33 @@ import "katex/dist/contrib/mhchem.mjs";
 import "./markdown.css";
 import "streamdown/styles.css";
 
-type RehypePlugins = React.ComponentProps<typeof Streamdown>["rehypePlugins"];
+type StreamdownProps = React.ComponentProps<typeof Streamdown>;
+type RehypePlugins = StreamdownProps["rehypePlugins"];
+type StreamdownComponents = NonNullable<StreamdownProps["components"]>;
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const STREAMDOWN_PLUGINS: StreamdownProps["plugins"] = { cjk };
+const STREAMDOWN_ANIMATED: StreamdownProps["animated"] = {
+  animation: "fadeIn",
+  sep: "word",
+  duration: 150,
+};
+const STREAMDOWN_CONTROLS: StreamdownProps["controls"] = {
+  code: false,
+  mermaid: false,
+};
+
+interface MarkdownRenderContextValue {
+  showLineNumbers: boolean;
+  wrapLines: boolean;
+  onPreviewCode?: (language: string, code: string) => void;
+  onClickCitation?: (id: string) => void;
+}
+
+const MarkdownRenderContext = React.createContext<MarkdownRenderContextValue>({
+  showLineNumbers: false,
+  wrapLines: false,
+});
 
 // Regex patterns for preprocessing
 const INLINE_LATEX_REGEX = /\\\((.+?)\\\)/g;
@@ -81,7 +105,96 @@ function getNodeText(node: React.ReactNode): string {
   return "";
 }
 
-export default function Markdown({
+const MarkdownPre: StreamdownComponents["pre"] = ({ children }) => <>{children}</>;
+
+const MarkdownCode: StreamdownComponents["code"] = ({ className, children, ...props }) => {
+  const { showLineNumbers, wrapLines, onPreviewCode } = React.useContext(MarkdownRenderContext);
+  const isMathInline = className?.includes("math-inline") ?? false;
+  const isMathDisplay = className?.includes("math-display") ?? false;
+  const match = isMathDisplay ? ["", "latex"] : /language-([A-Za-z0-9_-]+)/.exec(className || "");
+  const code = String(children).replace(/\n$/, "");
+  const isBlock = code.includes("\n");
+  const language = match?.[1] || "";
+
+  const handlePreview = React.useCallback(() => {
+    onPreviewCode?.(language, code);
+  }, [code, language, onPreviewCode]);
+
+  // 未启用 KaTeX 时 remark-math 输出的公式节点：行内公式按行内代码显示，块级公式按 latex 代码块显示
+  if (isMathInline) {
+    return (
+      <code className="inline-code" {...props}>
+        {children}
+      </code>
+    );
+  }
+
+  if (match || isBlock) {
+    return (
+      <CodeBlock
+        language={language}
+        code={code}
+        showLineNumbers={showLineNumbers}
+        wrapLines={wrapLines}
+        onPreview={onPreviewCode ? handlePreview : undefined}
+      />
+    );
+  }
+
+  return (
+    <code className="inline-code" {...props}>
+      {children}
+    </code>
+  );
+};
+
+const MarkdownLink: StreamdownComponents["a"] = ({ href, children, ...props }) => {
+  const { onClickCitation } = React.useContext(MarkdownRenderContext);
+  const childText = getNodeText(children).trim();
+
+  // Citation format: [citation,domain](id)
+  if (childText.startsWith("citation,")) {
+    const domain = childText.substring("citation,".length);
+    const id = (href || "").trim();
+
+    if (id.length === 6) {
+      return (
+        <span className="citation-badge" onClick={() => onClickCitation?.(id)} title={domain}>
+          {domain}
+        </span>
+      );
+    }
+
+    if (href) {
+      return (
+        <a
+          className="citation-badge"
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={domain}
+          {...props}
+        >
+          {domain}
+        </a>
+      );
+    }
+  }
+
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+      {children}
+    </a>
+  );
+};
+
+const STREAMDOWN_COMPONENTS: StreamdownComponents = {
+  pre: MarkdownPre,
+  code: MarkdownCode,
+  a: MarkdownLink,
+};
+
+const Markdown = React.memo(function Markdown({
   content,
   className,
   onClickCitation,
@@ -90,22 +203,39 @@ export default function Markdown({
 }: MarkdownProps) {
   const { t } = useTranslation("markdown");
   const workbench = useOptionalWorkbench();
-  const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
+  const openWorkbenchPanel = workbench?.openPanel;
   // 与 App 端一致：关闭 LaTeX 渲染时仍解析公式语法，但不交给 KaTeX，而是以等宽字体显示源码
-  const enableLatex = displaySetting?.enableLatexRendering ?? true;
+  const enableLatex = useSettingsStore(
+    (state) => state.settings?.displaySetting?.enableLatexRendering ?? true,
+  );
+  const showLineNumbers = useSettingsStore(
+    (state) => state.settings?.displaySetting?.showLineNumbers ?? false,
+  );
+  const wrapLines = useSettingsStore(
+    (state) => state.settings?.displaySetting?.codeBlockAutoWrap ?? false,
+  );
   const rehypePlugins = React.useMemo<RehypePlugins>(
     () => (enableLatex ? [[rehypeKatex, { trust: true, strict: false }], rehypeRaw] : [rehypeRaw]),
     [enableLatex],
   );
   const processedContent = React.useMemo(() => preProcess(content), [content]);
+
+  const onClickCitationRef = React.useRef(onClickCitation);
+  React.useEffect(() => {
+    onClickCitationRef.current = onClickCitation;
+  }, [onClickCitation]);
+  const handleClickCitation = React.useCallback((id: string) => {
+    onClickCitationRef.current?.(id);
+  }, []);
+
   const handlePreviewCode = React.useCallback(
     (language: string, code: string) => {
-      if (!allowCodePreview || !workbench) return;
+      if (!allowCodePreview || !openWorkbenchPanel) return;
 
       const previewLanguage = getCodePreviewLanguage(language);
       if (!previewLanguage) return;
 
-      workbench.openPanel({
+      openWorkbenchPanel({
         type: "code-preview",
         title: t("markdown.code_preview_title", {
           language: previewLanguage.toUpperCase(),
@@ -116,107 +246,41 @@ export default function Markdown({
         },
       });
     },
-    [allowCodePreview, t, workbench],
+    [allowCodePreview, openWorkbenchPanel, t],
+  );
+
+  const onPreviewCode = allowCodePreview && openWorkbenchPanel ? handlePreviewCode : undefined;
+
+  const renderContextValue = React.useMemo<MarkdownRenderContextValue>(
+    () => ({
+      showLineNumbers,
+      wrapLines,
+      onPreviewCode,
+      onClickCitation: handleClickCitation,
+    }),
+    [handleClickCitation, onPreviewCode, showLineNumbers, wrapLines],
   );
 
   return (
     <div className={cn("markdown", className)}>
-      <Streamdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={rehypePlugins}
-        plugins={{ cjk: cjk }}
-        animated={{ animation: "fadeIn", sep: "word", duration: 150 }}
-        isAnimating={isAnimating}
-        controls={{ code: false, mermaid: false }}
-        components={{
-          pre: ({ children }) => <>{children}</>,
-          code: ({ className, children, ...props }) => {
-            // 未启用 KaTeX 时 remark-math 输出的公式节点：行内公式按行内代码显示，块级公式按 latex 代码块显示
-            if (className?.includes("math-inline")) {
-              return (
-                <code className="inline-code" {...props}>
-                  {children}
-                </code>
-              );
-            }
-            const isMathDisplay = className?.includes("math-display") ?? false;
-            const match = isMathDisplay
-              ? ["", "latex"]
-              : /language-([A-Za-z0-9_-]+)/.exec(className || "");
-            const code = String(children).replace(/\n$/, "");
-            const isBlock = code.includes("\n");
-
-            if (match || isBlock) {
-              const language = match?.[1] || "";
-              return (
-                <CodeBlock
-                  language={language}
-                  code={code}
-                  showLineNumbers={displaySetting?.showLineNumbers ?? false}
-                  wrapLines={displaySetting?.codeBlockAutoWrap ?? false}
-                  onPreview={
-                    allowCodePreview && workbench
-                      ? () => {
-                          handlePreviewCode(language, code);
-                        }
-                      : undefined
-                  }
-                />
-              );
-            }
-
-            return (
-              <code className="inline-code" {...props}>
-                {children}
-              </code>
-            );
-          },
-          a: ({ href, children, ...props }) => {
-            const childText = getNodeText(children).trim();
-
-            // Citation format: [citation,domain](id)
-            if (childText.startsWith("citation,")) {
-              const domain = childText.substring("citation,".length);
-              const id = (href || "").trim();
-
-              if (id.length === 6) {
-                return (
-                  <span
-                    className="citation-badge"
-                    onClick={() => onClickCitation?.(id)}
-                    title={domain}
-                  >
-                    {domain}
-                  </span>
-                );
-              }
-
-              if (href) {
-                return (
-                  <a
-                    className="citation-badge"
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={domain}
-                    {...props}
-                  >
-                    {domain}
-                  </a>
-                );
-              }
-            }
-
-            return (
-              <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
-                {children}
-              </a>
-            );
-          },
-        }}
-      >
-        {processedContent}
-      </Streamdown>
+      <MarkdownRenderContext.Provider value={renderContextValue}>
+        <Streamdown
+          key={enableLatex ? "latex" : "raw"}
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={rehypePlugins}
+          plugins={STREAMDOWN_PLUGINS}
+          animated={STREAMDOWN_ANIMATED}
+          isAnimating={isAnimating}
+          controls={STREAMDOWN_CONTROLS}
+          components={STREAMDOWN_COMPONENTS}
+        >
+          {processedContent}
+        </Streamdown>
+      </MarkdownRenderContext.Provider>
     </div>
   );
-}
+});
+
+Markdown.displayName = "Markdown";
+
+export default Markdown;
