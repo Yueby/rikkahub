@@ -4,7 +4,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -13,6 +15,7 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
@@ -26,12 +29,14 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 // 输出为空的工具会被当成没执行过，之后每一步都会再执行一次，所以换成占位文本
 private const val EMPTY_TOOL_OUTPUT = "(no output)"
 private const val MAX_PARALLEL_READS = 3
+internal val DEFAULT_PREVIEW_INTERVAL: Duration = 40.milliseconds
 
 private class StreamChunkHandlingException(override val cause: Throwable) : RuntimeException(cause)
 
@@ -39,6 +44,8 @@ internal class AgentLoop(
     private val request: AgentRequest,
     private val hooks: AgentHooks,
     private val events: FlowCollector<AgentEvent>,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
+    private val previewInterval: Duration = DEFAULT_PREVIEW_INTERVAL,
 ) {
     private val history: List<UIMessage>
 
@@ -163,21 +170,65 @@ internal class AgentLoop(
                 // 每次重试都从本步开始时的消息重新合并，不会把重试的响应接在已经展示的半截回复后面；
                 // 各次尝试共用同一个消息 id，调用方直接覆盖即可。
                 val handler = StreamChunkHandler(params.model)
-                var attempt = stepStart
+                var hasChunks = false
+                var hasUnflushedChanges = false
+                var firstVisibleEmitted = false
                 var firstChunk: TimeMark? = null
-                request.provider.streamText(request.providerSetting, messages, params).collect { chunk ->
-                    try {
-                        val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
-                        attempt = handler.handle(listOf(attempt), chunk).single()
-                        preview(attempt.withStepStats(base, mark.elapsedNow()), newPartsFrom = base.parts.size)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        // 合并失败或下游处理失败都不是网络故障，不能重放模型请求
-                        throw StreamChunkHandlingException(e)
+                var lastPreviewMark: TimeMark? = null
+
+                suspend fun flushPreview(mark: TimeMark) {
+                    hasUnflushedChanges = false
+                    lastPreviewMark = timeSource.markNow()
+                    preview(handler.snapshot().withStepStats(base, mark.elapsedNow()), newPartsFrom = base.parts.size)
+                }
+
+                try {
+                    request.provider.streamText(request.providerSetting, messages, params).collect { chunk ->
+                        try {
+                            val mark = firstChunk ?: timeSource.markNow().also { firstChunk = it }
+                            handler.ingest(stepStart, chunk)
+                            hasChunks = true
+                            hasUnflushedChanges = true
+                            if (chunk === StreamChunk.ResetAttempt) {
+                                firstVisibleEmitted = false
+                            }
+                            val shouldFlush = when {
+                                chunk.triggersImmediatePreview() -> true
+                                !firstVisibleEmitted && chunk.hasVisibleContent() -> {
+                                    firstVisibleEmitted = true
+                                    true
+                                }
+                                else -> {
+                                    val anchor = lastPreviewMark ?: mark
+                                    anchor.elapsedNow() >= previewInterval
+                                }
+                            }
+                            if (shouldFlush) {
+                                flushPreview(mark)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            // 合并失败或下游处理失败都不是网络故障，不能重放模型请求
+                            throw StreamChunkHandlingException(e)
+                        }
+                    }
+                } finally {
+                    if (hasUnflushedChanges && currentCoroutineContext().isActive) {
+                        val mark = firstChunk
+                        if (mark != null) {
+                            try {
+                                flushPreview(mark)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                throw StreamChunkHandlingException(e)
+                            }
+                        }
                     }
                 }
-                attempt.withoutStreamingTools().withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO)
+                val finalAttempt = if (hasChunks) handler.snapshot() else stepStart
+                finalAttempt.withoutStreamingTools().withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO)
             }
         } catch (e: StreamChunkHandlingException) {
             throw e.cause
@@ -353,5 +404,30 @@ private fun UIMessage.withStepStats(stepBase: UIMessage, stepTime: Duration): UI
     lastUsage = usage ?: stepBase.lastUsage,
     stepCount = (stepBase.stepCount ?: 0) + 1,
 )
+
+private fun StreamChunk.triggersImmediatePreview(): Boolean = when (this) {
+    is StreamChunk.ToolCallStart,
+    is StreamChunk.ToolCallEnd,
+    is StreamChunk.ToolCallOutput,
+    is StreamChunk.ServerToolStart,
+    is StreamChunk.ServerToolEnd,
+    is StreamChunk.ReasoningEnd,
+    is StreamChunk.ImageSnapshot,
+    is StreamChunk.Annotations,
+    is StreamChunk.ResetAttempt,
+    is StreamChunk.Finish,
+    -> true
+
+    else -> false
+}
+
+private fun StreamChunk.hasVisibleContent(): Boolean = when (this) {
+    is StreamChunk.TextDelta -> text.isNotEmpty()
+    is StreamChunk.ReasoningDelta -> text.isNotEmpty()
+    is StreamChunk.ImageDelta -> data.isNotEmpty()
+    is StreamChunk.ToolCallDelta ->
+        toolNameDelta.isNotEmpty() || inputDelta.isNotEmpty() || (inputChars != null && inputChars > 0)
+    else -> false
+}
 
 private fun now() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())

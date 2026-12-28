@@ -52,6 +52,8 @@
     "tool_call_with_name": "Tool call: {{toolName}}",
     "search_query_label": "Query: {{query}}",
     "empty": "(empty)",
+    "approve": "Approve tool call",
+    "deny": "Deny tool call",
     "deny_reason_prompt": "Enter a rejection reason (optional)",
     "search_results_count": "{{count}} results found",
     "denied": "Denied",

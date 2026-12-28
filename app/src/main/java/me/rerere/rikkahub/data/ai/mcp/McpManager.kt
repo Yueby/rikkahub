@@ -21,6 +21,7 @@ import mcp4k.types.ImageContent
 import mcp4k.types.TextContent
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
+import me.rerere.oauth.OAuthAuthorizationLauncher
 import me.rerere.oauth.OAuthHttpClient
 import me.rerere.oauth.OAuthLoopbackCallbackServer
 import me.rerere.rikkahub.AppScope
@@ -60,6 +61,9 @@ class McpManager(
         }
     }
 
+    private val oauthPublicOkHttpClient = buildMcpOAuthPublicOkHttpClient(okHttpClient)
+    private val oauthLoopbackOkHttpClient = buildMcpOAuthLoopbackOkHttpClient(okHttpClient)
+
     private val statusStore = McpStatusStore()
     private val oauthCallbackServer = OAuthLoopbackCallbackServer(
         port = MCP_OAUTH_CALLBACK_PORT,
@@ -68,10 +72,17 @@ class McpManager(
     private val oauthCoordinator = McpOAuthCoordinator(
         settingsStore = settingsStore,
         appScope = appScope,
-        oauthClient = OAuthHttpClient(okHttpClient),
-        discoveryClient = McpOAuthDiscoveryClient(okHttpClient),
+        oauthClient = OAuthHttpClient(oauthPublicOkHttpClient),
+        loopbackOAuthClient = OAuthHttpClient(oauthLoopbackOkHttpClient),
+        discoveryClient = McpOAuthDiscoveryClient(
+            httpClient = oauthPublicOkHttpClient,
+            loopbackHttpClient = oauthLoopbackOkHttpClient,
+        ),
         callbackServer = oauthCallbackServer,
         authorizationLauncher = CustomTabsOAuthAuthorizationLauncher,
+        loopbackAuthorizationLauncher = OAuthAuthorizationLauncher { context, url ->
+            CustomTabsOAuthAuthorizationLauncher.launch(context, url, allowLoopbackHttp = true)
+        },
         updateStatus = statusStore::update,
     )
     private val sessionRegistry = McpSessionRegistry(

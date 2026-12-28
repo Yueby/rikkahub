@@ -64,7 +64,11 @@ class WorkspaceManager(
 
     fun workspaceDir(root: String): File {
         requireValidRoot(root)
-        return File(baseDir, root)
+        val dir = File(baseDir, root)
+        require(dir.canonicalFile.parentFile == baseDir.canonicalFile) {
+            "Workspace root escapes base directory: $root"
+        }
+        return dir
     }
 
     fun filesDir(root: String): File = File(workspaceDir(root), FILES_DIR)
@@ -318,8 +322,11 @@ class WorkspaceManager(
         )
     }
 
+    private fun isValidRoot(root: String): Boolean =
+        root != "." && root != ".." && root.matches(ROOT_NAME_REGEX) && root.any { it.isLetterOrDigit() }
+
     private fun requireValidRoot(root: String) {
-        require(root.matches(ROOT_NAME_REGEX)) {
+        require(isValidRoot(root)) {
             "Invalid workspace root name: $root"
         }
     }
@@ -333,7 +340,7 @@ class WorkspaceManager(
         val roots = baseDir.listFiles()?.filter { it.isDirectory } ?: return
         for (dir in roots) {
             val root = dir.name
-            if (!root.matches(ROOT_NAME_REGEX)) continue
+            if (!isValidRoot(root)) continue
             // PRoot temp files
             tempDir(root).let { if (it.exists()) it.deleteRecursively() }
             // Rootfs /tmp and /var/tmp

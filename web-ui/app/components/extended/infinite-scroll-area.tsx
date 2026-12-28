@@ -61,7 +61,11 @@ function InfiniteScrollArea({
       ref={containerRef}
       data-slot="infinite-scroll-area"
       id={scrollTargetId}
-      className={cn("styled-scrollbar min-h-0 flex-1 overflow-y-auto", className)}
+      tabIndex={0}
+      className={cn(
+        "styled-scrollbar min-h-0 flex-1 overflow-y-auto outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+        className,
+      )}
       {...props}
     >
       <InfiniteScroll

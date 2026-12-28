@@ -1,15 +1,27 @@
 package me.rerere.rikkahub.data.repository
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
+import me.rerere.rikkahub.enhancement.context.ContextStatePersistence
+import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class MemoryRepositoryTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
     private val dao = FakeMemoryDAO()
     private val repository = MemoryRepository(dao)
     private val assistant = "assistant"
@@ -284,5 +296,49 @@ class MemoryRepositoryTest {
             """.trimIndent(),
             file.displayBody.trim(),
         )
+    }
+
+    @Test
+    fun `concurrent write does not wait for anchor invalidation IO`() = runBlocking {
+        create("/topics/a.md", "to delete")
+        val invalidationStarted = CountDownLatch(1)
+        val allowInvalidationFinish = CountDownLatch(1)
+        val blockingDir = object : File(folder.root.path) {
+            override fun mkdirs(): Boolean {
+                invalidationStarted.countDown()
+                allowInvalidationFinish.await(5, TimeUnit.SECONDS)
+                return super.mkdirs()
+            }
+        }
+        ContextStatePersistence.init(blockingDir)
+        try {
+            val deleteJob = launch(Dispatchers.Default) {
+                val deleted = repository.deleteFile(assistant, "/topics/a.md")
+                assertEquals(MemoryWriteResult.Success(null), deleted)
+            }
+            assertTrue(
+                "Expected deleteFile to enter anchor invalidation I/O",
+                invalidationStarted.await(5, TimeUnit.SECONDS),
+            )
+
+            // writeLock must already be released even while deleteFile is blocked in invalidation I/O.
+            val concurrentWrite = repository.writeFile(
+                assistant,
+                "/topics/b.md",
+                "concurrent content",
+                MemoryRepository.NEW_FILE_VERSION,
+            )
+            assertTrue(concurrentWrite is MemoryWriteResult.Success)
+            assertEquals("concurrent content", repository.getFile(assistant, "/topics/b.md")?.content)
+            assertTrue("deleteFile should still be blocked in invalidation I/O", deleteJob.isActive)
+
+            allowInvalidationFinish.countDown()
+            deleteJob.join()
+            assertNull(repository.getFile(assistant, "/topics/a.md"))
+        } finally {
+            allowInvalidationFinish.countDown()
+            ConversationContextAnchors.clear()
+            ContextStatePersistence.init(null)
+        }
     }
 }

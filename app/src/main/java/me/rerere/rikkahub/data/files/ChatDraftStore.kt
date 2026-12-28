@@ -67,7 +67,7 @@ class ChatDraftStore(
         }
     }
 
-    private fun discardLocked(file: File, current: ChatDraft?) {
+    private suspend fun discardLocked(file: File, current: ChatDraft?) {
         val draft = current ?: read(file)
         val urls = draft?.ownedFileUrls().orEmpty()
         if (urls.isNotEmpty()) filesManager.deleteChatFiles(urls.map { it.toUri() })
