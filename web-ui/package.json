@@ -7,11 +7,11 @@
     "dev": "react-router dev",
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc",
+    "test": "node --import tsx --test \"app/**/*.test.ts\"",
     "lint": "oxlint app --fix",
     "fmt": "oxfmt app",
     "fmt:check": "oxfmt app --check",
-    "contrast:check": "node scripts/check-contrast.mjs",
-    "test": "tsx --test app/components/markdown/markdown.test.ts"
+    "contrast:check": "node scripts/check-contrast.mjs"
   },
   "dependencies": {
     "@react-router/node": "7.13.0",

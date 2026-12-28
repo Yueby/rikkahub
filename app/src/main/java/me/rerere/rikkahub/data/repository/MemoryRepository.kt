@@ -106,21 +106,26 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
         assistantId: String,
         path: String,
         ifVersion: String? = null,
-    ): MemoryWriteResult = writeLock.withLock {
-        val normalized = MemoryFile.normalizePath(path) ?: return invalidPath(path)
-        val current = memoryDAO.getFile(assistantId, normalized)?.toMemoryFile()
-        if (current == null || (ifVersion != null && ifVersion != current.version)) {
-            return MemoryWriteResult.Conflict(current)
+    ): MemoryWriteResult {
+        val normalized = writeLock.withLock {
+            val normalized = MemoryFile.normalizePath(path) ?: return invalidPath(path)
+            val current = memoryDAO.getFile(assistantId, normalized)?.toMemoryFile()
+            if (current == null || (ifVersion != null && ifVersion != current.version)) {
+                return MemoryWriteResult.Conflict(current)
+            }
+            memoryDAO.deleteFile(assistantId, normalized)
+            normalized
         }
-        memoryDAO.deleteFile(assistantId, normalized)
         withContext(Dispatchers.IO + NonCancellable) {
             ConversationContextAnchors.invalidateMemoryPath(assistantId, normalized)
         }
-        MemoryWriteResult.Success(null)
+        return MemoryWriteResult.Success(null)
     }
 
-    suspend fun deleteFilesOfAssistant(assistantId: String): Unit = writeLock.withLock {
-        memoryDAO.deleteFilesOfAssistant(assistantId)
+    suspend fun deleteFilesOfAssistant(assistantId: String) {
+        writeLock.withLock {
+            memoryDAO.deleteFilesOfAssistant(assistantId)
+        }
         withContext(Dispatchers.IO + NonCancellable) {
             ConversationContextAnchors.invalidateMemoryLibrary(assistantId)
         }
@@ -140,42 +145,49 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
         assistantId: String,
         writes: List<MemoryBatchWrite>,
         shouldCommit: () -> Boolean = { true },
-    ): Set<String> = writeLock.withLock {
-        if (writes.isEmpty()) return@withLock emptySet()
-        currentCoroutineContext().ensureActive()
-        val existingByPath = memoryDAO.getFilesOfAssistant(assistantId)
-            .associate { it.path to it.toMemoryFile() }
-        val now = System.currentTimeMillis()
-        val entities = mutableListOf<MemoryFileEntity>()
-        val seenPaths = mutableSetOf<String>()
-        for (write in writes) {
+    ): Set<String> {
+        val writtenPaths = writeLock.withLock {
+            if (writes.isEmpty()) return@withLock emptySet()
             currentCoroutineContext().ensureActive()
-            val normalized = MemoryFile.normalizePath(write.path) ?: continue
-            if (!seenPaths.add(normalized)) continue
-            val current = existingByPath[normalized]
-            val versionMatches = when (write.ifVersion) {
-                null -> true
-                NEW_FILE_VERSION -> current == null
-                else -> current?.version == write.ifVersion
+            val existingByPath = memoryDAO.getFilesOfAssistant(assistantId)
+                .associate { it.path to it.toMemoryFile() }
+            val now = System.currentTimeMillis()
+            val entities = mutableListOf<MemoryFileEntity>()
+            val seenPaths = mutableSetOf<String>()
+            for (write in writes) {
+                currentCoroutineContext().ensureActive()
+                val normalized = MemoryFile.normalizePath(write.path) ?: continue
+                if (!seenPaths.add(normalized)) continue
+                val current = existingByPath[normalized]
+                val versionMatches = when (write.ifVersion) {
+                    null -> true
+                    NEW_FILE_VERSION -> current == null
+                    else -> current?.version == write.ifVersion
+                }
+                if (!versionMatches) continue
+                val size = write.content.toByteArray().size
+                if (size > MAX_IMPORT_BYTES) continue
+                entities += MemoryFileEntity(
+                    assistantId = assistantId,
+                    path = normalized,
+                    content = write.content,
+                    updatedAt = write.updatedAt.takeIf { it in 1..now } ?: now,
+                )
             }
-            if (!versionMatches) continue
-            val size = write.content.toByteArray().size
-            if (size > MAX_IMPORT_BYTES) continue
-            entities += MemoryFileEntity(
-                assistantId = assistantId,
-                path = normalized,
-                content = write.content,
-                updatedAt = write.updatedAt.takeIf { it in 1..now } ?: now,
-            )
+            if (entities.isEmpty() || !shouldCommit()) return@withLock emptySet()
+            currentCoroutineContext().ensureActive()
+            val paths = entities.mapTo(linkedSetOf()) { it.path }
+            withContext(Dispatchers.IO + NonCancellable) {
+                memoryDAO.upsertFiles(entities)
+            }
+            paths
         }
-        if (entities.isEmpty() || !shouldCommit()) return@withLock emptySet()
-        currentCoroutineContext().ensureActive()
-        val writtenPaths = entities.mapTo(linkedSetOf()) { it.path }
-        withContext(Dispatchers.IO + NonCancellable) {
-            memoryDAO.upsertFiles(entities)
-            ConversationContextAnchors.invalidateMemoryPaths(assistantId, writtenPaths)
+        if (writtenPaths.isNotEmpty()) {
+            withContext(Dispatchers.IO + NonCancellable) {
+                ConversationContextAnchors.invalidateMemoryPaths(assistantId, writtenPaths)
+            }
         }
-        writtenPaths
+        return writtenPaths
     }
 
     /**
@@ -183,36 +195,45 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
      *
      * 不按 [MemoryFile.MAX_BYTES] 拦截：旧版本迁移来的记忆可能本来就超限，换设备时不能把它丢掉。
      */
-    suspend fun importFiles(assistantId: String, files: List<MemoryFile>): MemoryImportResult = writeLock.withLock {
-        val existing = memoryDAO.getFilesOfAssistant(assistantId).associateBy { it.path }
-        val now = System.currentTimeMillis()
-        val incoming = files.mapNotNull { file ->
-            val path = MemoryFile.normalizePath(file.path) ?: return@mapNotNull null
-            if (file.content.toByteArray().size > MAX_IMPORT_BYTES) return@mapNotNull null
-            MemoryFileEntity(
-                assistantId = assistantId,
-                path = path,
-                content = file.content,
-                updatedAt = file.updatedAt.takeIf { it in 1..now } ?: now,
+    suspend fun importFiles(assistantId: String, files: List<MemoryFile>): MemoryImportResult {
+        val (changedPaths, result) = writeLock.withLock {
+            val existing = memoryDAO.getFilesOfAssistant(assistantId).associateBy { it.path }
+            val now = System.currentTimeMillis()
+            val incoming = files.mapNotNull { file ->
+                val path = MemoryFile.normalizePath(file.path) ?: return@mapNotNull null
+                if (file.content.toByteArray().size > MAX_IMPORT_BYTES) return@mapNotNull null
+                MemoryFileEntity(
+                    assistantId = assistantId,
+                    path = path,
+                    content = file.content,
+                    updatedAt = file.updatedAt.takeIf { it in 1..now } ?: now,
+                )
+            }
+            val distinct = incoming.associateBy { it.path }.values
+            val changed = distinct.filter { it.content != existing[it.path]?.content }
+            if (changed.isNotEmpty()) {
+                currentCoroutineContext().ensureActive()
+                withContext(Dispatchers.IO + NonCancellable) {
+                    memoryDAO.upsertFiles(changed)
+                }
+            }
+
+            val updated = changed.count { it.path in existing }
+            val changedPaths = changed.mapTo(linkedSetOf()) { it.path }
+            val importResult = MemoryImportResult(
+                added = changed.size - updated,
+                updated = updated,
+                unchanged = distinct.size - changed.size,
+                skipped = files.size - incoming.size,
             )
+            changedPaths to importResult
         }
-        val distinct = incoming.associateBy { it.path }.values
-        val changed = distinct.filter { it.content != existing[it.path]?.content }
-        if (changed.isNotEmpty()) {
-            currentCoroutineContext().ensureActive()
+        if (changedPaths.isNotEmpty()) {
             withContext(Dispatchers.IO + NonCancellable) {
-                memoryDAO.upsertFiles(changed)
-                ConversationContextAnchors.invalidateMemoryPaths(assistantId, changed.mapTo(linkedSetOf()) { it.path })
+                ConversationContextAnchors.invalidateMemoryPaths(assistantId, changedPaths)
             }
         }
-
-        val updated = changed.count { it.path in existing }
-        MemoryImportResult(
-            added = changed.size - updated,
-            updated = updated,
-            unchanged = distinct.size - changed.size,
-            skipped = files.size - incoming.size,
-        )
+        return result
     }
 
     private sealed interface Edit {

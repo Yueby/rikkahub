@@ -59,9 +59,11 @@ fun Application.configureWebApi(
     conversationRepo: ConversationRepository,
     folderRepo: FolderRepository,
     settingsStore: SettingsStore,
-    filesManager: FilesManager
+    filesManager: FilesManager,
+    bindHost: String? = null,
 ) {
-    val jwtEnabled = settingsStore.settingsFlow.value.webServerJwtEnabled
+    val effectiveBindHost = bindHost ?: attributes.getOrNull(WebServerHostAttributeKey) ?: "127.0.0.1"
+    val requireAuthForNonLocalhost = !isLoopbackHost(effectiveBindHost)
 
     install(ContentNegotiation) {
         json(JsonInstant)
@@ -82,41 +84,45 @@ fun Application.configureWebApi(
         }
     }
 
-    if (jwtEnabled) {
-        install(Authentication) {
-            provider(WEB_AUTH_PROVIDER) {
-                authenticate { context ->
-                    // Dynamically read the current password on each request so that
-                    // tokens signed after a password change are validated correctly.
-                    val currentPassword = settingsStore.settingsFlow.value.webServerAccessPassword
-                    val token = extractAccessToken(
-                        authorizationHeader = context.call.request.headers[HttpHeaders.Authorization],
-                        queryToken = context.call.request.queryParameters[WEB_ACCESS_TOKEN_QUERY_KEY]
-                    )
-                    // Keep protected routes closed when jwt is enabled but password is missing.
-                    if (token != null && currentPassword.isNotBlank() && verifyWebJwt(token, currentPassword)) {
-                        context.principal(WEB_AUTH_PROVIDER, UserIdPrincipal(WEB_JWT_SUBJECT))
-                        return@authenticate
-                    }
-                    val cause = if (token == null) {
-                        AuthenticationFailedCause.NoCredentials
+    install(Authentication) {
+        provider(WEB_AUTH_PROVIDER) {
+            authenticate { context ->
+                // Dynamically read auth settings on every request so runtime toggles
+                // and password changes take effect immediately without server restart.
+                val settings = settingsStore.settingsFlow.value
+                val authRequired = requireAuthForNonLocalhost || settings.webServerJwtEnabled
+                if (!authRequired) {
+                    context.principal(WEB_AUTH_PROVIDER, UserIdPrincipal(WEB_JWT_SUBJECT))
+                    return@authenticate
+                }
+                val currentPassword = settings.webServerAccessPassword
+                val token = extractAccessToken(
+                    authorizationHeader = context.call.request.headers[HttpHeaders.Authorization],
+                    queryToken = context.call.request.queryParameters[WEB_ACCESS_TOKEN_QUERY_KEY]
+                )
+                // Keep protected routes closed when auth is required but password is missing.
+                if (token != null && currentPassword.isNotBlank() && verifyWebJwt(token, currentPassword)) {
+                    context.principal(WEB_AUTH_PROVIDER, UserIdPrincipal(WEB_JWT_SUBJECT))
+                    return@authenticate
+                }
+                val cause = if (token == null) {
+                    AuthenticationFailedCause.NoCredentials
+                } else {
+                    AuthenticationFailedCause.InvalidCredentials
+                }
+                context.challenge(WEB_AUTH_PROVIDER, cause) { challenge, call ->
+                    if (currentPassword.isBlank()) {
+                        call.respond(
+                            HttpStatusCode.Forbidden,
+                            ErrorResponse("Access password is not configured", HttpStatusCode.Forbidden.value)
+                        )
                     } else {
-                        AuthenticationFailedCause.InvalidCredentials
+                        call.respond(
+                            HttpStatusCode.Unauthorized,
+                            ErrorResponse("Unauthorized", HttpStatusCode.Unauthorized.value)
+                        )
                     }
-                    context.challenge(WEB_AUTH_PROVIDER, cause) { challenge, call ->
-                        if (currentPassword.isBlank()) {
-                            call.respond(
-                                HttpStatusCode.Forbidden,
-                                ErrorResponse("Access password is not configured", HttpStatusCode.Forbidden.value)
-                            )
-                        } else {
-                            call.respond(
-                                HttpStatusCode.Unauthorized,
-                                ErrorResponse("Unauthorized", HttpStatusCode.Unauthorized.value)
-                            )
-                        }
-                        challenge.complete()
-                    }
+                    challenge.complete()
                 }
             }
         }
@@ -126,7 +132,8 @@ fun Application.configureWebApi(
         route("/api") {
             post("/auth/token") {
                 val settings = settingsStore.settingsFlow.value
-                if (!settings.webServerJwtEnabled) {
+                val authRequired = requireAuthForNonLocalhost || settings.webServerJwtEnabled
+                if (!authRequired) {
                     throw BadRequestException("JWT auth is disabled")
                 }
 
@@ -152,16 +159,7 @@ fun Application.configureWebApi(
 
             aiIconRoutes(context)
 
-            if (jwtEnabled) {
-                authenticate(WEB_AUTH_PROVIDER) {
-                    conversationRoutes(chatService, conversationRepo, folderRepo, settingsStore)
-                    folderRoutes(chatService, folderRepo, settingsStore)
-                    eventsRoutes(chatService, conversationRepo, folderRepo, settingsStore)
-                    settingsRoutes(settingsStore)
-                    filesRoutes(filesManager, context)
-                    assetsRoutes(context)
-                }
-            } else {
+            authenticate(WEB_AUTH_PROVIDER) {
                 conversationRoutes(chatService, conversationRepo, folderRepo, settingsStore)
                 folderRoutes(chatService, folderRepo, settingsStore)
                 eventsRoutes(chatService, conversationRepo, folderRepo, settingsStore)
@@ -171,6 +169,14 @@ fun Application.configureWebApi(
             }
         }
     }
+}
+
+internal fun isLoopbackHost(host: String): Boolean {
+    val normalized = host.trim().lowercase()
+    return normalized == "127.0.0.1" ||
+        normalized == "localhost" ||
+        normalized == "::1" ||
+        normalized == "[::1]"
 }
 
 private fun createWebJwt(secret: String): Pair<String, Long> {

@@ -186,7 +186,7 @@ class ChatVM(
         }
     }
 
-    private fun createIncomingParts(files: List<Uri>): List<UIMessagePart> {
+    private suspend fun createIncomingParts(files: List<Uri>): List<UIMessagePart> {
         val localFiles = filesManager.createChatFilesByContents(files)
         val contentTypes = files.mapNotNull { file -> filesManager.getFileMimeType(file) }
         return buildList {
@@ -296,7 +296,7 @@ class ChatVM(
     }
 
     // 检查用户头像删除
-    private fun checkUserAvatarDelete(oldSettings: Settings, newSettings: Settings) {
+    private suspend fun checkUserAvatarDelete(oldSettings: Settings, newSettings: Settings) {
         val oldAvatar = oldSettings.displaySetting.userAvatar
         val newAvatar = newSettings.displaySetting.userAvatar
 

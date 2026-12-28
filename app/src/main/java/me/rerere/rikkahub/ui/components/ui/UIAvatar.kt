@@ -112,7 +112,7 @@ fun UIAvatar(
     val filesManager: FilesManager = koinInject()
     var showPickOption by remember { mutableStateOf(false) }
 
-    fun saveAvatarImage(uri: Uri) {
+    suspend fun saveAvatarImage(uri: Uri) {
         val localUris = filesManager.createChatFilesByContents(listOf(uri))
         localUris.firstOrNull()?.let { localUri ->
             onUpdate?.invoke(Avatar.Image(localUri.toString()))

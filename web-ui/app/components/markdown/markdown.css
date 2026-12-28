@@ -138,7 +138,7 @@
 }
 
 .markdown .code-block-content pre {
-  @apply !m-0 !rounded-none !border-0 p-3 text-sm;
+  @apply !m-0 !rounded-none !border-0 !overflow-visible min-w-fit p-3 text-sm;
 }
 
 .markdown .code-block-content pre code {
@@ -340,5 +340,5 @@
 
 /* Citation Badge */
 .markdown .citation-badge {
-  @apply inline-flex items-center justify-center rounded-full bg-primary/15 px-1.5 py-1 text-[10px] leading-none font-mono text-primary no-underline cursor-pointer hover:bg-primary/25 transition-colors;
+  @apply inline-flex items-center justify-center rounded-full border-0 bg-primary/15 px-1.5 py-1 text-[10px] leading-none font-mono text-primary no-underline cursor-pointer hover:bg-primary/25 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background;
 }

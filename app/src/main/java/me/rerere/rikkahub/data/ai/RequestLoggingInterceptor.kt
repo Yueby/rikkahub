@@ -7,6 +7,31 @@ import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.logging.HttpLoggingInterceptor
 import okio.Buffer
+import java.util.Collections
+
+internal val SENSITIVE_HTTP_HEADERS: Set<String> = Collections.unmodifiableSet(
+    sortedSetOf(
+        String.CASE_INSENSITIVE_ORDER,
+        "Authorization",
+        "Proxy-Authorization",
+        "Cookie",
+        "Set-Cookie",
+        "x-api-key",
+        "api-key",
+        "x-goog-api-key",
+    )
+)
+
+internal fun createHttpLoggingInterceptor(
+    isDebug: Boolean,
+    logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT,
+): HttpLoggingInterceptor? {
+    if (!isDebug) return null
+    return HttpLoggingInterceptor(logger).apply {
+        SENSITIVE_HTTP_HEADERS.forEach(::redactHeader)
+        level = HttpLoggingInterceptor.Level.HEADERS
+    }
+}
 
 internal fun OkHttpClient.withoutRequestLogging(): OkHttpClient = newBuilder().apply {
     interceptors().removeAll { it is RequestLoggingInterceptor || it is HttpLoggingInterceptor }
@@ -71,7 +96,7 @@ class RequestLoggingInterceptor : Interceptor {
 
     private fun okhttp3.Headers.toMap(): Map<String, String> {
         return names().associateWith { name ->
-            if (name.equals("Proxy-Authorization", ignoreCase = true)) {
+            if (name in SENSITIVE_HTTP_HEADERS) {
                 "██"
             } else {
                 get(name) ?: ""

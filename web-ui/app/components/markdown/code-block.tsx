@@ -171,8 +171,9 @@ export function CodeBlockContent({
 
   return (
     <div
+      tabIndex={0}
       className={cn(
-        "code-block-content relative",
+        "code-block-content relative outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
         wrapLines ? "overflow-y-auto overflow-x-hidden" : "overflow-auto",
       )}
     >

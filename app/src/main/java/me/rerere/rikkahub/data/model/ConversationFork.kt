@@ -22,11 +22,11 @@ internal fun forkConversationTitle(sourceTitle: String, existingTitles: Set<Stri
  * 继承助手、系统提示词、提示词注入、会话配置、工作目录和文件夹，标题在 [existingTitles] 中顺延编号。
  * 节点换新 id；本地附件经 [copyFile] 复制一份，两个会话之后各删各的文件，互不影响。
  */
-internal fun Conversation.fork(
+internal suspend fun Conversation.fork(
     messageId: Uuid,
     existingTitles: Set<String>,
     fromLastCompression: Boolean = false,
-    copyFile: (url: String) -> String,
+    copyFile: suspend (url: String) -> String,
 ): Conversation? {
     val nodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
     if (nodeIndex == -1) return null

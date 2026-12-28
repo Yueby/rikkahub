@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.ai.tools.local
 import android.content.Context
 import android.util.Log
 import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
@@ -88,7 +89,7 @@ class LocalTools(
         }.await()
     }
 
-    private fun cleanupAssistantFiles(deleted: Assistant, remaining: List<Assistant>) {
+    private suspend fun cleanupAssistantFiles(deleted: Assistant, remaining: List<Assistant>) {
         val retainedUrls = buildSet {
             remaining.forEach { other ->
                 (other.avatar as? Avatar.Image)?.let { add(it.url) }
@@ -101,7 +102,10 @@ class LocalTools(
         }
         if (uris.isNotEmpty()) {
             runCatching { filesManager.deleteChatFiles(uris) }
-                .onFailure { Log.w(TAG, "Failed to delete files for assistant ${deleted.id}", it) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    Log.w(TAG, "Failed to delete files for assistant ${deleted.id}", it)
+                }
         }
     }
 

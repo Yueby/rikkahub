@@ -74,7 +74,9 @@
     "description": "切换当前助手使用的聊天模型",
     "search_placeholder": "搜索模型",
     "empty": "没有可用模型",
-    "favorites": "收藏"
+    "favorites": "收藏",
+    "add_favorite": "收藏 {{model}}",
+    "remove_favorite": "取消收藏 {{model}}"
   },
   "search": {
     "default_service_label": "搜索",
