@@ -213,30 +213,45 @@ fun SettingWebPage() {
                             enabled = !serverState.isRunning,
                         )
                     }
+                    val canAllowLan = settings.webServerJwtEnabled && accessPasswordText.isNotBlank()
                     switchItem(
                         checked = settings.webServerLocalhostOnly,
                         onCheckedChange = { checked ->
+                            if (!checked && !canAllowLan) return@switchItem
                             scope.launch {
-                                settingsStore.update {
-                                    it.copy(webServerLocalhostOnly = checked)
+                                settingsStore.update { current ->
+                                    if (!checked && (!current.webServerJwtEnabled || current.webServerAccessPassword.isBlank())) {
+                                        current
+                                    } else {
+                                        current.copy(webServerLocalhostOnly = checked)
+                                    }
                                 }
                             }
                         },
-                        // 运行中不允许切换 需重启服务生效
-                        enabled = !serverState.isRunning,
+                        // 运行中不允许切换 需重启服务生效；关闭仅本机模式前必须开启鉴权并设置非空密码
+                        enabled = !serverState.isRunning && (!settings.webServerLocalhostOnly || canAllowLan),
                         headlineContent = { Text(stringResource(R.string.setting_page_web_server_localhost_only)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_localhost_only_desc)) },
                     )
                     switchItem(
                         checked = settings.webServerJwtEnabled,
                         onCheckedChange = { checked ->
+                            if (!checked && !settings.webServerLocalhostOnly) return@switchItem
                             scope.launch {
-                                settingsStore.update {
-                                    it.copy(webServerJwtEnabled = checked)
+                                settingsStore.update { current ->
+                                    if (!checked && !current.webServerLocalhostOnly) {
+                                        current
+                                    } else {
+                                        current.copy(webServerJwtEnabled = checked)
+                                    }
                                 }
                             }
                         },
-                        enabled = settings.webServerJwtEnabled || accessPasswordText.isNotBlank(),
+                        enabled = if (settings.webServerJwtEnabled) {
+                            settings.webServerLocalhostOnly
+                        } else {
+                            accessPasswordText.isNotBlank()
+                        },
                         headlineContent = { Text(stringResource(R.string.setting_page_web_server_jwt_enable)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_jwt_enable_desc)) },
                     )
@@ -251,9 +266,11 @@ fun SettingWebPage() {
                                 accessPasswordText = value
                                 scope.launch {
                                     settingsStore.update {
+                                        val jwtEnabled = it.webServerJwtEnabled && value.isNotBlank()
                                         it.copy(
                                             webServerAccessPassword = value,
-                                            webServerJwtEnabled = it.webServerJwtEnabled && value.isNotBlank()
+                                            webServerJwtEnabled = jwtEnabled,
+                                            webServerLocalhostOnly = if (jwtEnabled) it.webServerLocalhostOnly else true,
                                         )
                                     }
                                 }
