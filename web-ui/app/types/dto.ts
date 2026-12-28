@@ -134,6 +134,21 @@ export interface ConversationNodeUpdateEventDto {
   serverTime: number;
 }
 
+export interface ConversationPartDeltaEventDto {
+  type: "part_delta";
+  seq: number;
+  conversationId: string;
+  nodeId: string;
+  nodeIndex: number;
+  messageId: string;
+  partIndex: number;
+  partType: "text" | "reasoning";
+  delta: string;
+  updateAt: number;
+  isGenerating: boolean;
+  serverTime: number;
+}
+
 export interface ConversationErrorEventDto {
   type: "error";
   message: string;

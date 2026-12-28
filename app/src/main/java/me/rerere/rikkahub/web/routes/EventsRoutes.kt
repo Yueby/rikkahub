@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.withoutChatGPTCredentials
 import me.rerere.rikkahub.data.repository.ConversationInvalidationMeta
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
@@ -19,6 +18,7 @@ import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.web.dto.ConversationListInvalidateEvent
 import me.rerere.rikkahub.web.dto.FolderListEvent
 import me.rerere.rikkahub.web.dto.toDto
+import me.rerere.rikkahub.web.redactedForWeb
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
@@ -47,7 +47,7 @@ fun Route.eventsRoutes(
 
         // Full settings snapshot; StateFlow emits the current value immediately on connect.
         val settingsEvents = settingsStore.settingsFlow.map { settings ->
-            EventPayload(event = "settings", json = JsonInstant.encodeToString(settings.withoutChatGPTCredentials()))
+            EventPayload(event = "settings", json = JsonInstant.encodeToString(settings.redactedForWeb()))
         }
 
         // Conversation list invalidation, scoped to the currently selected assistant.

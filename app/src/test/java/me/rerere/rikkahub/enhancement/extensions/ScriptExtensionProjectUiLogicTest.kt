@@ -584,4 +584,35 @@ class ScriptExtensionProjectUiLogicTest {
             (invalid as SnapshotVerificationResult.Unverified).reason,
         )
     }
+
+    @Test
+    fun detailTabsMatchExtensionKindAndResolveSafelyWithinBounds() {
+        val libraryTabs = availableExtensionDetailTabs(isLibrary = true)
+        assertEquals(listOf(ExtensionDetailTab.BASIC_INFO, ExtensionDetailTab.CODE), libraryTabs)
+
+        val scriptTabs = availableExtensionDetailTabs(isLibrary = false)
+        assertEquals(
+            listOf(
+                ExtensionDetailTab.BASIC_INFO,
+                ExtensionDetailTab.CODE,
+                ExtensionDetailTab.KV,
+                ExtensionDetailTab.LOGS,
+            ),
+            scriptTabs,
+        )
+
+        assertEquals(ExtensionDetailTab.BASIC_INFO, resolveExtensionDetailTab(libraryTabs, -1))
+        assertEquals(ExtensionDetailTab.BASIC_INFO, resolveExtensionDetailTab(libraryTabs, 0))
+        assertEquals(ExtensionDetailTab.CODE, resolveExtensionDetailTab(libraryTabs, 1))
+        assertEquals(ExtensionDetailTab.CODE, resolveExtensionDetailTab(libraryTabs, 3))
+        assertEquals(ExtensionDetailTab.BASIC_INFO, resolveExtensionDetailTab(emptyList(), 2))
+    }
+
+    @Test
+    fun formatProjectDirectoryPathUsesSlashRootAndPrefixedSubdirectories() {
+        assertEquals("/", formatProjectDirectoryPath(""))
+        assertEquals("/", formatProjectDirectoryPath("   "))
+        assertEquals("/src", formatProjectDirectoryPath("src"))
+        assertEquals("/src/components/cards", formatProjectDirectoryPath("src/components/cards"))
+    }
 }
