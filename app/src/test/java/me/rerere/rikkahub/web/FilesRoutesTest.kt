@@ -9,6 +9,7 @@ import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.web.routes.filePathRoute
 import me.rerere.rikkahub.web.routes.resolveAllowedWebFile
 import org.junit.After
@@ -70,7 +71,20 @@ class FilesRoutesTest {
                 route("/api/files") {
                     filePathRoute(
                         filesDirProvider = { filesDir },
-                        resolveManagedFileMime = { relativePath -> managedMimeTypes[relativePath] },
+                        resolveManagedFile = { relativePath ->
+                            managedMimeTypes[relativePath]?.let { mimeType ->
+                                ManagedFileEntity(
+                                    id = 1L,
+                                    folder = relativePath.substringBefore('/'),
+                                    relativePath = relativePath,
+                                    displayName = relativePath.substringAfterLast('/'),
+                                    mimeType = mimeType,
+                                    sizeBytes = 0L,
+                                    createdAt = 0L,
+                                    updatedAt = 0L,
+                                )
+                            }
+                        },
                     )
                 }
             }
@@ -132,7 +146,7 @@ class FilesRoutesTest {
         val uploadRes = get("/api/files/path/upload/${uploadFile.name}?token=test-auth")
         assertEquals(200, uploadRes.statusCode)
         assertEquals("upload-ok", uploadRes.body)
-        assertTrue(uploadRes.contentType.orEmpty().startsWith("text/plain"))
+        assertEquals("application/octet-stream", uploadRes.contentType)
 
         val imageRes = get("/api/files/path/images/avatar.png")
         assertEquals(200, imageRes.statusCode)

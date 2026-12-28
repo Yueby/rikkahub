@@ -3,13 +3,15 @@ package me.rerere.rikkahub.web.routes
 import android.content.Context
 import androidx.core.net.toUri
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.PartData
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.http.content.LocalFileContent
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveMultipart
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondOutputStream
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -30,6 +32,64 @@ import java.io.File
 import java.io.IOException
 
 private const val MAX_UPLOAD_FILE_SIZE_BYTES = 20 * 1024 * 1024 // 20 MB
+private const val DEFAULT_MIME_TYPE = "application/octet-stream"
+internal const val FILE_SECURITY_CSP = "default-src 'none'; sandbox"
+
+private val MIME_TYPE_REGEX = Regex("^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$")
+
+private val SAFE_INLINE_MIME_TYPES = setOf(
+    // Bitmap images
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+    // Audio
+    "audio/mpeg",
+    "audio/wav",
+    "audio/ogg",
+    // Video
+    "video/mp4",
+    "video/webm",
+)
+
+private val EXECUTABLE_DOCUMENT_MIME_TYPES = setOf(
+    "text/html",
+    "image/svg+xml",
+    "application/xhtml+xml",
+    "text/xml",
+    "application/xml",
+)
+
+internal interface FilesRouteStore {
+    suspend fun saveUpload(bytes: ByteArray, displayName: String, mimeType: String): UploadedFileDto
+    suspend fun delete(id: Long): Boolean
+    suspend fun get(id: Long): ManagedFileEntity?
+    suspend fun getByRelativePath(relativePath: String): ManagedFileEntity?
+    fun getFile(entity: ManagedFileEntity): File
+}
+
+private class FilesManagerRouteStore(
+    private val filesManager: FilesManager,
+) : FilesRouteStore {
+    override suspend fun saveUpload(bytes: ByteArray, displayName: String, mimeType: String): UploadedFileDto {
+        val entity = filesManager.saveUploadFromBytes(
+            bytes = bytes,
+            displayName = displayName,
+            mimeType = mimeType,
+        )
+        return entity.toUploadedFileDto(filesManager)
+    }
+
+    override suspend fun delete(id: Long): Boolean = filesManager.delete(id, deleteFromDisk = true)
+
+    override suspend fun get(id: Long): ManagedFileEntity? = filesManager.get(id)
+
+    override suspend fun getByRelativePath(relativePath: String): ManagedFileEntity? =
+        filesManager.getByRelativePath(relativePath)
+
+    override fun getFile(entity: ManagedFileEntity): File = filesManager.getFile(entity)
+}
 
 private val ALLOWED_WEB_FILE_FOLDERS = setOf(
     FileFolders.UPLOAD,
@@ -40,6 +100,16 @@ private val ALLOWED_WEB_FILE_FOLDERS = setOf(
 fun Route.filesRoutes(
     filesManager: FilesManager,
     context: Context
+) {
+    filesRoutes(
+        store = FilesManagerRouteStore(filesManager),
+        filesDir = context.filesDir,
+    )
+}
+
+internal fun Route.filesRoutes(
+    store: FilesRouteStore,
+    filesDir: File,
 ) {
     route("/files") {
         // POST /api/files/upload - Upload files
@@ -56,18 +126,18 @@ fun Route.filesRoutes(
                                 ?.takeIf { it.isNotBlank() }
                                 ?: "file"
                             val displayName = sanitizeDisplayName(originalFileName)
-                            val mimeType = part.contentType?.toString() ?: "application/octet-stream"
+                            val mimeType = sanitizeUploadedMimeType(part.contentType?.toString())
                             val bytes = readPartBytes(part, MAX_UPLOAD_FILE_SIZE_BYTES)
                             if (bytes.isEmpty()) {
                                 throw BadRequestException("Uploaded file is empty")
                             }
 
-                            val entity = filesManager.saveUploadFromBytes(
+                            val uploaded = store.saveUpload(
                                 bytes = bytes,
                                 displayName = displayName,
                                 mimeType = mimeType,
                             )
-                            uploadedFiles.add(entity.toUploadedFileDto(filesManager))
+                            uploadedFiles.add(uploaded)
                         }
 
                         else -> {
@@ -96,7 +166,7 @@ fun Route.filesRoutes(
             val id = idParam.toLongOrNull()
                 ?: throw BadRequestException("Invalid file id")
 
-            val deleted = filesManager.delete(id, deleteFromDisk = true)
+            val deleted = store.delete(id)
             if (!deleted) {
                 throw NotFoundException("File not found")
             }
@@ -111,31 +181,32 @@ fun Route.filesRoutes(
             val id = idParam.toLongOrNull()
                 ?: throw BadRequestException("Invalid file id")
 
-            val entity = filesManager.get(id)
+            val entity = store.get(id)
                 ?: throw NotFoundException("File not found")
 
-            val file = filesManager.getFile(entity)
+            val file = store.getFile(entity)
             if (!file.exists()) {
                 throw NotFoundException("File not found on disk")
             }
 
-            call.response.header("Content-Type", entity.mimeType)
-            call.respondFile(file)
+            call.respondSafeFile(
+                file = file,
+                rawMimeType = entity.mimeType,
+                downloadFileName = entity.displayName.ifBlank { file.name },
+            )
         }
 
         // GET /api/files/path/{...} - Get file by relative path
         filePathRoute(
-            filesDirProvider = { context.filesDir },
-            resolveManagedFileMime = { relativePath ->
-                filesManager.getByRelativePath(relativePath)?.mimeType
-            },
+            filesDirProvider = { filesDir },
+            resolveManagedFile = { relativePath -> store.getByRelativePath(relativePath) },
         )
     }
 }
 
 internal fun Route.filePathRoute(
     filesDirProvider: () -> File,
-    resolveManagedFileMime: suspend (String) -> String?,
+    resolveManagedFile: suspend (String) -> ManagedFileEntity?,
 ) {
     get("/path/{path...}") {
         val rawRelativePath = call.request.path().substringAfter("/path/", missingDelimiterValue = "")
@@ -153,7 +224,8 @@ internal fun Route.filePathRoute(
         )
 
         // Use managed file MIME type first because on-disk file names are UUID-only.
-        val managedFileMime = resolveManagedFileMime(relativePath)
+        val managedFile = resolveManagedFile(relativePath)
+        val managedFileMime = managedFile?.mimeType
         val contentType = if (!managedFileMime.isNullOrBlank()) {
             managedFileMime
         } else {
@@ -162,6 +234,7 @@ internal fun Route.filePathRoute(
                 "png" -> ContentType.Image.PNG.toString()
                 "gif" -> ContentType.Image.GIF.toString()
                 "webp" -> ContentType("image", "webp").toString()
+                "avif" -> ContentType("image", "avif").toString()
                 "svg" -> ContentType.Image.SVG.toString()
                 "pdf" -> ContentType.Application.Pdf.toString()
                 "json" -> ContentType.Application.Json.toString()
@@ -185,8 +258,11 @@ internal fun Route.filePathRoute(
             }
         }
 
-        call.response.header("Content-Type", contentType)
-        call.respondFile(canonicalFile)
+        call.respondSafeFile(
+            file = canonicalFile,
+            rawMimeType = contentType,
+            downloadFileName = managedFile?.displayName?.ifBlank { canonicalFile.name } ?: canonicalFile.name,
+        )
     }
 }
 
@@ -246,6 +322,68 @@ internal fun resolveAllowedWebFile(
     }
 
     return relativePath to canonicalFile
+}
+
+internal fun normalizeMimeType(rawMimeType: String?): String {
+    val candidate = rawMimeType
+        ?.substringBefore(';')
+        ?.trim()
+        ?.lowercase()
+        .orEmpty()
+    return if (candidate.isNotEmpty() && MIME_TYPE_REGEX.matches(candidate)) {
+        candidate
+    } else {
+        DEFAULT_MIME_TYPE
+    }
+}
+
+internal fun sanitizeUploadedMimeType(rawMimeType: String?): String {
+    val normalized = normalizeMimeType(rawMimeType)
+    return if (normalized in EXECUTABLE_DOCUMENT_MIME_TYPES) {
+        DEFAULT_MIME_TYPE
+    } else {
+        normalized
+    }
+}
+
+internal fun sanitizeContentDispositionFilename(fileName: String): String {
+    val baseName = fileName
+        .substringAfterLast('/')
+        .substringAfterLast('\\')
+    val cleaned = buildString(baseName.length) {
+        for (ch in baseName) {
+            if (ch in '\u0020'..'\u007E' && ch != '"' && ch != '\\' && ch != '/') {
+                append(ch)
+            }
+        }
+    }.trim()
+    return cleaned.ifBlank { "file" }
+}
+
+private suspend fun ApplicationCall.respondSafeFile(
+    file: File,
+    rawMimeType: String?,
+    downloadFileName: String,
+) {
+    val normalizedMime = normalizeMimeType(rawMimeType)
+    val isSafeInline = normalizedMime in SAFE_INLINE_MIME_TYPES
+    val responseContentType = if (isSafeInline) {
+        ContentType.parse(normalizedMime)
+    } else {
+        ContentType.Application.OctetStream
+    }
+
+    response.header("X-Content-Type-Options", "nosniff")
+    response.header("Content-Security-Policy", FILE_SECURITY_CSP)
+    if (!isSafeInline) {
+        val safeFileName = sanitizeContentDispositionFilename(downloadFileName)
+        response.header(
+            HttpHeaders.ContentDisposition,
+            "attachment; filename=\"$safeFileName\"",
+        )
+    }
+
+    respond(LocalFileContent(file, responseContentType))
 }
 
 // GET /api/assets/{...} - Get file from app assets

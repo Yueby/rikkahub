@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-ui:
+    name: Web UI Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web-ui dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        working-directory: web-ui
+        run: pnpm run typecheck
+
+      # 与根项目 spotless 的 ratchetFrom("origin/master") 策略保持一致，
+      # 仅校验相对目标分支有变更的 web-ui/app 源码文件，避免受历史未格式化文件阻塞。
+      - name: Format check (changed files)
+        working-directory: web-ui
+        env:
+          BASE_REF: ${{ github.base_ref || 'master' }}
+        run: |
+          mapfile -t CHANGED_FILES < <(
+            git diff --name-only --relative --diff-filter=ACMRTUXB "origin/${BASE_REF}...HEAD" -- \
+              'app/**/*.ts' 'app/**/*.tsx' 'app/**/*.js' 'app/**/*.jsx' 'app/**/*.css' 'app/**/*.json'
+          )
+          if [ "${#CHANGED_FILES[@]}" -eq 0 ]; then
+            echo "No changed files under web-ui/app, skipping oxfmt check."
+          else
+            pnpm exec oxfmt --check "${CHANGED_FILES[@]}"
+          fi
+
+      # package.json 中的 lint 脚本带有 --fix，CI 中直接调用 oxlint 做只读检查
+      - name: Lint (oxlint)
+        working-directory: web-ui
+        run: pnpm exec oxlint app
+
+      - name: Build
+        working-directory: web-ui
+        run: pnpm run build
+
+  android:
+    name: Android Check & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      # spotless 配置了 ratchetFrom("origin/master")，必须保留完整历史以解析 origin/master
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 与 Android Studio 自带的 JetBrains Runtime 21 及现有工作流保持一致
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: jetbrains
+          java-version: '21'
+        env:
+          # jetbrains 安装器通过 GitHub API 查询版本，带上默认 GITHUB_TOKEN 避免被限流
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # :web 模块的 preBuild 会触发 :web:buildWebUi（执行 pnpm run build），需提前准备 Node 与 pnpm 依赖
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web-ui dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Spotless format check
+        run: |
+          chmod +x gradlew
+          ./gradlew spotlessCheck --stacktrace
+
+      # 覆盖所有在无 Secrets 环境下稳定通过的模块 JVM 单元测试
+      # 注：:mediagen:testDebugUnitTest 当前在 master 上存在 AliyunMediaGenerationProviderTest 既有失败，修复后可纳入
+      - name: Run unit tests
+        run: |
+          ./gradlew \
+            :ai:testDebugUnitTest \
+            :app:testGithubDebugUnitTest \
+            :common:testDebugUnitTest \
+            :document:testDebugUnitTest \
+            :material3:testDebugUnitTest \
+            :oauth:testDebugUnitTest \
+            :search:testDebugUnitTest \
+            :speech:testDebugUnitTest \
+            :terminal:testDebugUnitTest \
+            :ui:testDebugUnitTest \
+            :web:testDebugUnitTest \
+            :workspace:testDebugUnitTest \
+            --stacktrace
+
+      # 使用免密 githubDebug 变体校验完整 Debug APK 构建与 AndroidTest Kotlin 编译
+      - name: Build GithubDebug & compile AndroidTest Kotlin
+        run: |
+          ./gradlew :app:assembleGithubDebug :app:compileGithubDebugAndroidTestKotlin --stacktrace
