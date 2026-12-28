@@ -110,8 +110,10 @@ fun ChatList(
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     onQuoteText: ((String) -> Unit)? = null,
 ) {
-    val activeReplyNodeId = replyMessageId?.let { id ->
-        conversation.messageNodes.firstOrNull { node -> node.messages.any { it.id == id } }?.id
+    val activeReplyNodeId = remember(replyMessageId, conversation.messageNodes) {
+        replyMessageId?.let { id ->
+            conversation.messageNodes.firstOrNull { node -> node.messages.any { it.id == id } }?.id
+        }
     }
     val previewProgress = rememberPreviewSwipeProgress(previewMode)
     val scope = rememberCoroutineScope()
@@ -405,6 +407,16 @@ private fun ChatListNormal(
                         selectedKeys = selectedItems,
                         enabled = selectionState.selecting,
                     ) {
+                        val onShare = remember(selectionState, node.id) {
+                            {
+                                // 默认选中从第一条到这一条
+                                val nodes = conversationUpdated.messageNodes
+                                val targetIndex = nodes.indexOfFirst { it.id == node.id }
+                                if (targetIndex >= 0) {
+                                    selectionState.start(nodes.take(targetIndex + 1).map { it.id })
+                                }
+                            }
+                        }
                         ChatMessage(
                             node = node,
                             conversationId = conversation.id.toString(),
@@ -429,13 +441,7 @@ private fun ChatListNormal(
                             onMultiSelect = {
                                 selectionState.start(listOf(node.id))
                             },
-                            onShare = {
-                                // 默认选中从第一条到这一条
-                                selectionState.start(
-                                    conversation.messageNodes.map { it.id }
-                                        .subList(0, conversation.messageNodes.indexOf(node) + 1)
-                                )
-                            },
+                            onShare = onShare,
                             onUpdate = {
                                 onUpdateMessage(it)
                             },
@@ -508,14 +514,17 @@ private fun ChatListNormal(
             )
 
             // 完成选择
+            val allIds = remember(conversation.messageNodes) {
+                conversation.messageNodes.map { it.id }
+            }
             ChatSelectionToolbar(
                 state = selectionState,
-                allIds = conversation.messageNodes.map { it.id },
+                allIds = allIds,
                 onDelete = onDeleteSelected,
                 canDelete = !loading,
                 onConfirm = {
                     selectionState.selecting = false
-                    if (conversation.messageNodes.any { it.id in selectedItems }) {
+                    if (conversationUpdated.messageNodes.any { it.id in selectedItems }) {
                         showExportSheet = true
                     }
                 },
@@ -532,8 +541,12 @@ private fun ChatListNormal(
                     selectedItems.clear()
                 },
                 conversation = conversation,
-                selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
-                    .map { it.currentMessage }
+                selectedMessages = if (showExportSheet) {
+                    conversation.messageNodes.filter { it.id in selectedItems }
+                        .map { it.currentMessage }
+                } else {
+                    emptyList()
+                }
             )
 
             val captureProgress = LocalScrollCaptureInProgress.current

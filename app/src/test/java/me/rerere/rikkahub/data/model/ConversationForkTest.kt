@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.model
 
+import kotlinx.coroutines.test.runTest
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.ui.UIMessage
@@ -13,7 +14,7 @@ import kotlin.uuid.Uuid
 
 class ConversationForkTest {
     @Test
-    fun `fork inherits folder and workspace context`() {
+    fun `fork inherits folder and workspace context`() = runTest {
         val message = UIMessage.user("hello")
         val source = Conversation(
             assistantId = Uuid.random(),
@@ -46,7 +47,7 @@ class ConversationForkTest {
     }
 
     @Test
-    fun `fork keeps nodes up to the message with new ids and the same branches`() {
+    fun `fork keeps nodes up to the message with new ids and the same branches`() = runTest {
         val question = UIMessage.user("question")
         val first = UIMessage.assistant("first")
         val second = UIMessage.assistant("second")
@@ -65,7 +66,7 @@ class ConversationForkTest {
     }
 
     @Test
-    fun `fork strips unfinished tools from every retained branch without mutating the source`() {
+    fun `fork strips unfinished tools from every retained branch without mutating the source`() = runTest {
         val text = UIMessagePart.Text("answer")
         val completed = UIMessagePart.Tool("done", "read", "{}", output = listOf(UIMessagePart.Text("ok")))
         val preview = UIMessagePart.Tool("open", "write", "{", streamingInputChars = 1)
@@ -89,7 +90,7 @@ class ConversationForkTest {
     }
 
     @Test
-    fun `fork copies local attachments including files inside tool results`() {
+    fun `fork copies local attachments including files inside tool results`() = runTest {
         val local = "file:///data/upload/a.png"
         val nested = "file:///data/upload/b.png"
         val remote = "https://example.com/c.png"
@@ -118,7 +119,7 @@ class ConversationForkTest {
     }
 
     @Test
-    fun `compact fork starts at last selected checkpoint before target and only copies retained attachments`() {
+    fun `compact fork starts at last selected checkpoint before target and only copies retained attachments`() = runTest {
         val oldFile = "file:///data/upload/old.png"
         val retainedFile = "file:///data/upload/retained.png"
         val oldMessage = UIMessage.user("old").copy(parts = listOf(UIMessagePart.Image(oldFile)))
@@ -156,7 +157,7 @@ class ConversationForkTest {
     }
 
     @Test
-    fun `compact fork keeps only the checkpoint when it is the target`() {
+    fun `compact fork keeps only the checkpoint when it is the target`() = runTest {
         val checkpoint = UIMessage.user("summary").copy(isContextCheckpoint = true)
         val source = Conversation.ofId(
             Uuid.random(),
@@ -169,7 +170,7 @@ class ConversationForkTest {
     }
 
     @Test
-    fun `compact fork keeps the entire prefix when only later checkpoints exist`() {
+    fun `compact fork keeps the entire prefix when only later checkpoints exist`() = runTest {
         val question = UIMessage.user("question")
         val target = UIMessage.assistant("answer")
         val checkpoint = UIMessage.user("later summary").copy(isContextCheckpoint = true)
@@ -184,7 +185,7 @@ class ConversationForkTest {
     }
 
     @Test
-    fun `fork at a missing message gives nothing`() {
+    fun `fork at a missing message gives nothing`() = runTest {
         val source = Conversation.ofId(Uuid.random(), messages = listOf(UIMessage.user("hi").toMessageNode()))
 
         assertNull(source.fork(Uuid.random(), emptySet()) { error("Must not copy files") })
