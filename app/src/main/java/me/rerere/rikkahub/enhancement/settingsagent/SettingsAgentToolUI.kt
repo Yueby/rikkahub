@@ -1611,12 +1611,12 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
                             else -> stringResource(R.string.ex_agent_keep_disabled)
                         },
                         containerColor = if (enabled) {
-                            MaterialTheme.colorScheme.primaryContainer
+                            MaterialTheme.semanticColors.success.container
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHighest
                         },
                         contentColor = if (enabled) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
+                            MaterialTheme.semanticColors.success.foreground
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -1625,13 +1625,13 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
                 if (effectiveKv) {
                     StatusPill(
                         text = if (existing?.manifest?.permissions?.kv == true) stringResource(R.string.ex_agent_kv_permission) else stringResource(R.string.ex_agent_grant_kv_permission),
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        containerColor = MaterialTheme.semanticColors.warning.container,
+                        contentColor = MaterialTheme.semanticColors.warning.foreground,
                     )
                 }
             }
             if (!context.tool.isExecuted && missingExtensionPermissionDeclaration(existing, manifestArgs, source)) {
-                Text(stringResource(R.string.ex_agent_undeclared_permissions), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.ex_agent_undeclared_permissions), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.semanticColors.error.foreground)
             } else if (!context.tool.isExecuted && existingRisks.isNotEmpty() && replacingSource) {
                 Text(stringResource(R.string.ex_agent_replace_extension_permissions, existingRisks.joinToString(permissionSeparator)), style = MaterialTheme.typography.labelSmall)
             } else if (!context.tool.isExecuted && grantedPermissions.isNotEmpty()) {
@@ -1991,15 +1991,15 @@ private object SkillWriteToolUI : ToolUIRenderer {
             if (overridesBuiltin) {
                 StatusPill(
                     text = stringResource(R.string.ex_agent_override_builtin_skill),
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    containerColor = MaterialTheme.semanticColors.warning.container,
+                    contentColor = MaterialTheme.semanticColors.warning.foreground,
                 )
             }
             if (existing.second) {
                 StatusPill(
                     text = stringResource(R.string.ex_agent_overwrite_user_skill),
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    containerColor = MaterialTheme.semanticColors.warning.container,
+                    contentColor = MaterialTheme.semanticColors.warning.foreground,
                 )
             }
         }
@@ -2390,8 +2390,8 @@ private fun PatchOpBadge(
     val (bg, fg) = when (op.lowercase()) {
         "add" -> colors.success.container to colors.success.foreground
         "remove" -> colors.error.container to colors.error.foreground
-        "replace" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-        "merge" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        "replace" -> colors.warning.container to colors.warning.foreground
+        "merge" -> colors.info.container to colors.info.foreground
         else -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(

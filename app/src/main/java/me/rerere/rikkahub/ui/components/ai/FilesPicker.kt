@@ -83,6 +83,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.modifier.maxHeightFraction
 import me.rerere.rikkahub.utils.formatNumber
+import me.rerere.ui.theme.semanticColors
 import me.rerere.workspace.WorkspaceShellStatus
 import org.koin.compose.koinInject
 
@@ -618,8 +619,8 @@ internal fun CountBadge(count: Int) {
 @Composable
 private fun ContextUsageRing(fraction: Float) {
     val color = when {
-        fraction >= 0.9f -> MaterialTheme.colorScheme.error
-        fraction >= 0.7f -> MaterialTheme.colorScheme.tertiary
+        fraction >= 0.9f -> MaterialTheme.semanticColors.error.foreground
+        fraction >= 0.7f -> MaterialTheme.semanticColors.warning.foreground
         else -> MaterialTheme.colorScheme.primary
     }
     CircularProgressIndicator(

@@ -1617,17 +1617,18 @@ private fun PreviewEditHunkCard(
 
 @Composable
 private fun EditHunkKindBadge(kind: EditHunkKind) {
+    val colors = MaterialTheme.semanticColors
     val (labelRes, bg, fg) = when (kind) {
         EditHunkKind.DELETE -> Triple(
             R.string.ex_agent_edit_op_delete,
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer,
+            colors.error.container,
+            colors.error.foreground,
         )
 
         EditHunkKind.REPLACE -> Triple(
             R.string.ex_agent_edit_op_replace,
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.onTertiaryContainer,
+            colors.warning.container,
+            colors.warning.foreground,
         )
 
         EditHunkKind.NO_OP -> Triple(

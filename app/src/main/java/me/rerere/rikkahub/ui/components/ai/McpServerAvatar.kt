@@ -28,6 +28,7 @@ import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpStatus
 import me.rerere.rikkahub.data.ai.mcp.forTheme
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.ui.theme.semanticColors
 
 @Composable
 fun McpServerAvatar(
@@ -89,15 +90,17 @@ fun McpServerIcon(
 
 @Composable
 private fun McpStatusDot(status: McpStatus, modifier: Modifier = Modifier) {
+    val semantic = MaterialTheme.semanticColors
     val color = when (status) {
         McpStatus.Idle -> MaterialTheme.colorScheme.outline
-        McpStatus.Connected -> MaterialTheme.colorScheme.primary
+        McpStatus.Connected -> semantic.success.foreground
         McpStatus.Connecting,
         is McpStatus.Reconnecting,
-        McpStatus.Authorizing -> MaterialTheme.colorScheme.secondary
+        McpStatus.Authorizing -> semantic.info.foreground
 
-        is McpStatus.NeedsAuthorization -> MaterialTheme.colorScheme.tertiary
-        is McpStatus.Error -> MaterialTheme.colorScheme.error
+        is McpStatus.NeedsAuthorization ->
+            if (status.error == null) semantic.warning.foreground else semantic.error.foreground
+        is McpStatus.Error -> semantic.error.foreground
     }
     Box(
         modifier = modifier

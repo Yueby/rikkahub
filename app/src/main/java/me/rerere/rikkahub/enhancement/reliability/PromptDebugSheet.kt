@@ -60,6 +60,7 @@ import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.ui.theme.semanticColors
 import kotlin.math.roundToInt
 
 @Composable
@@ -171,7 +172,7 @@ fun PromptDebugSheet(
                                 Text(
                                     text = stringResource(R.string.ex_reliability_divergence_position, idx),
                                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.error,
+                                    color = MaterialTheme.semanticColors.warning.foreground,
                                 )
                             }
                         }
@@ -280,14 +281,7 @@ private fun PromptDebugEmptyState(modifier: Modifier = Modifier) {
 @Composable
 private fun PromptDebugOverviewCard(diagnosis: PromptCacheDiagnosis) {
     val badge = divergenceBadgeStyle(diagnosis.divergenceKind)
-    val hitRateColor = when (diagnosis.divergenceKind) {
-        PrefixDivergenceKind.APPEND_ONLY -> MaterialTheme.colorScheme.primary
-        PrefixDivergenceKind.PREFIX_APPENDED -> MaterialTheme.colorScheme.tertiary
-        PrefixDivergenceKind.FIRST_REQUEST -> MaterialTheme.colorScheme.onSurface
-        PrefixDivergenceKind.CONTENT_CHANGED,
-        PrefixDivergenceKind.INSERTED_OR_REMOVED,
-        -> MaterialTheme.colorScheme.error
-    }
+    val hitRateColor = badge.contentColor
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -651,16 +645,16 @@ private fun PromptDebugDiffCard(
                 DiffSnippetBlock(
                     label = stringResource(R.string.ex_reliability_previous),
                     snippet = beforeSnippet,
-                    badgeContainerColor = MaterialTheme.colorScheme.errorContainer,
-                    badgeContentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    badgeContainerColor = MaterialTheme.semanticColors.error.container,
+                    badgeContentColor = MaterialTheme.semanticColors.error.foreground,
                 )
             }
             if (afterSnippet != null) {
                 DiffSnippetBlock(
                     label = stringResource(R.string.ex_reliability_current),
                     snippet = afterSnippet,
-                    badgeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    badgeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    badgeContainerColor = MaterialTheme.semanticColors.success.container,
+                    badgeContentColor = MaterialTheme.semanticColors.success.foreground,
                 )
             }
         }
@@ -711,19 +705,11 @@ private fun DiagnosedMessageCard(
     onToggleExpand: () -> Unit,
 ) {
     val shape = cardGroupItemShape(index = index, count = count)
-    val missContainer = if (isDivergencePoint) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val missContent = if (isDivergencePoint) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val colors = MaterialTheme.semanticColors
+    val matchColor = if (item.matchesPrefix) colors.success else colors.warning
 
     val containerColor = if (isDivergencePoint) {
-        MaterialTheme.colorScheme.errorContainer
+        colors.warning.container
             .copy(alpha = 0.35f)
             .compositeOver(CustomColors.listItemColors.containerColor)
     } else {
@@ -772,16 +758,8 @@ private fun DiagnosedMessageCard(
                 Spacer(Modifier.weight(1f))
                 StatusBadge(
                     text = if (item.matchesPrefix) stringResource(R.string.ex_reliability_prefix_matched) else stringResource(R.string.ex_reliability_prefix_missed),
-                    containerColor = if (item.matchesPrefix) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        missContainer
-                    },
-                    contentColor = if (item.matchesPrefix) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        missContent
-                    },
+                    containerColor = matchColor.container,
+                    contentColor = matchColor.foreground,
                 )
                 Icon(
                     imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
@@ -883,27 +861,27 @@ private data class DivergenceBadgeStyle(
 private fun divergenceBadgeStyle(kind: PrefixDivergenceKind): DivergenceBadgeStyle = when (kind) {
     PrefixDivergenceKind.FIRST_REQUEST -> DivergenceBadgeStyle(
         label = stringResource(R.string.ex_reliability_first_request),
-        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        containerColor = MaterialTheme.semanticColors.info.container,
+        contentColor = MaterialTheme.semanticColors.info.foreground,
     )
     PrefixDivergenceKind.APPEND_ONLY -> DivergenceBadgeStyle(
         label = stringResource(R.string.ex_reliability_full_prefix_match),
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        containerColor = MaterialTheme.semanticColors.success.container,
+        contentColor = MaterialTheme.semanticColors.success.foreground,
     )
     PrefixDivergenceKind.PREFIX_APPENDED -> DivergenceBadgeStyle(
         label = stringResource(R.string.ex_reliability_prefix_extended),
-        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        containerColor = MaterialTheme.semanticColors.info.container,
+        contentColor = MaterialTheme.semanticColors.info.foreground,
     )
     PrefixDivergenceKind.CONTENT_CHANGED -> DivergenceBadgeStyle(
         label = stringResource(R.string.ex_reliability_content_changed),
-        containerColor = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        containerColor = MaterialTheme.semanticColors.warning.container,
+        contentColor = MaterialTheme.semanticColors.warning.foreground,
     )
     PrefixDivergenceKind.INSERTED_OR_REMOVED -> DivergenceBadgeStyle(
         label = stringResource(R.string.ex_reliability_messages_added_removed),
-        containerColor = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        containerColor = MaterialTheme.semanticColors.warning.container,
+        contentColor = MaterialTheme.semanticColors.warning.foreground,
     )
 }

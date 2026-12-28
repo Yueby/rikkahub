@@ -56,6 +56,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.EditorPage
 import me.rerere.rikkahub.ui.components.ui.EditorSheet
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.ui.theme.semanticColors
 import java.io.File
 
 @Composable
@@ -91,7 +92,10 @@ internal fun WorkspaceStorageMountCard(
         if (!hasPermission) {
             item(
                 onClick = { context.openAllFilesAccessSettings() },
-                leadingContent = { CardGroupIcon(HugeIcons.Alert02) },
+                leadingContent = {
+                    val warning = MaterialTheme.semanticColors.warning
+                    CardGroupIcon(HugeIcons.Alert02, containerColor = warning.container, contentColor = warning.foreground)
+                },
                 headlineContent = { Text(stringResource(R.string.workspace_detail_storage_permission_missing)) },
                 supportingContent = {
                     Text(stringResource(R.string.workspace_detail_storage_permission_missing_desc))
@@ -238,7 +242,10 @@ private fun StorageMountEditorSheet(
                 CardGroup {
                     item(
                         onClick = onRequestPermission,
-                        leadingContent = { CardGroupIcon(HugeIcons.Alert02) },
+                        leadingContent = {
+                            val warning = MaterialTheme.semanticColors.warning
+                            CardGroupIcon(HugeIcons.Alert02, containerColor = warning.container, contentColor = warning.foreground)
+                        },
                         headlineContent = { Text(stringResource(R.string.workspace_detail_storage_permission_missing)) },
                         supportingContent = {
                             Text(stringResource(R.string.workspace_detail_storage_permission_missing_desc))

@@ -57,7 +57,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +108,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.ui.components.Switch
+import me.rerere.ui.theme.semanticColors
 import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -657,7 +657,9 @@ private fun McpOAuthGroup(server: McpServerConfig, status: McpStatus) {
             item(
                 onClick = { mcpManager.cancelAuthorization(server) },
                 leadingContent = { CardGroupIcon(HugeIcons.Cancel01) },
-                supportingContent = { Text("正在授权，请在浏览器中完成…") },
+                supportingContent = {
+                    Text("正在授权，请在浏览器中完成…", color = MaterialTheme.semanticColors.info.foreground)
+                },
                 headlineContent = { Text("取消授权") },
             )
         }
@@ -669,7 +671,11 @@ private fun McpOAuthGroup(server: McpServerConfig, status: McpStatus) {
                 supportingContent = {
                     Text(
                         text = error?.message ?: "需要授权才能使用这个服务器",
-                        color = if (error != null) MaterialTheme.colorScheme.error else Color.Unspecified,
+                        color = if (error == null) {
+                            MaterialTheme.semanticColors.warning.foreground
+                        } else {
+                            MaterialTheme.semanticColors.error.foreground
+                        },
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )

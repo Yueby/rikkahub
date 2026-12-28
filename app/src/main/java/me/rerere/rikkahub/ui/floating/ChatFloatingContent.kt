@@ -100,6 +100,8 @@ import me.rerere.rikkahub.ui.components.ui.drawAppLogo
 import me.rerere.rikkahub.ui.components.ui.logoMorphShape
 import me.rerere.rikkahub.ui.components.ui.rememberAppLogoLayers
 import me.rerere.rikkahub.ui.components.richtext.MaterialMarkdown
+import me.rerere.ui.theme.SemanticColor
+import me.rerere.ui.theme.semanticColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -141,8 +143,6 @@ fun ChatFloatingBubble(state: FloatingChatUiState, onClick: () -> Unit) {
     FloatingBubbleIcon(
         generating = state.generating,
         status = status,
-        showBadge = state.generating || state.failed || state.pendingTools.isNotEmpty() || state.hasReply,
-        needsAttention = state.failed || state.pendingTools.isNotEmpty(),
         onClick = onClick,
     )
 }
@@ -151,11 +151,8 @@ fun ChatFloatingBubble(state: FloatingChatUiState, onClick: () -> Unit) {
 private fun FloatingBubbleIcon(
     generating: Boolean,
     status: FloatingStatus,
-    showBadge: Boolean,
-    needsAttention: Boolean,
     onClick: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val logoLayers = rememberAppLogoLayers()
     val shapePosition = remember { Animatable(0f) }
     val spin = remember { Animatable(0f) }
@@ -196,11 +193,11 @@ private fun FloatingBubbleIcon(
                 .semantics { contentDescription = status.text }
                 .drawAppLogo(logoLayers)
         )
-        if (showBadge) {
+        status.color?.let { color ->
             StatusBadge(
                 status.icon,
-                if (needsAttention) colors.error else colors.primary,
-                if (needsAttention) colors.onError else colors.onPrimary,
+                color.container,
+                color.foreground,
             )
         }
     }
@@ -324,13 +321,13 @@ private fun PanelHeader(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(if (state.failed) colors.errorContainer else colors.primaryContainer),
+                .background(status.color?.container ?: colors.primaryContainer),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = status.icon,
                 contentDescription = null,
-                tint = if (state.failed) colors.onErrorContainer else colors.onPrimaryContainer,
+                tint = status.color?.foreground ?: colors.onPrimaryContainer,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -344,7 +341,7 @@ private fun PanelHeader(
             Text(
                 text = status.text,
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = if (state.failed) colors.error else colors.onSurfaceVariant,
+                color = status.color?.foreground ?: colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -534,39 +531,43 @@ private fun ReplyBar(
     }
 }
 
-private data class FloatingStatus(val icon: ImageVector, val text: String)
+private data class FloatingStatus(val icon: ImageVector, val text: String, val color: SemanticColor?)
 
 @Composable
 private fun FloatingChatUiState.status(): FloatingStatus {
+    val colors = MaterialTheme.semanticColors
     if (!generating && error != null) {
         return FloatingStatus(
             HugeIcons.Alert01,
             error.title ?: error.error.message ?: stringResource(R.string.floating_chat_status_failed),
+            colors.error,
         )
     }
     if (pendingTools.any { it.toolName == ASK_USER_TOOL_NAME }) {
-        return FloatingStatus(HugeIcons.BubbleChatQuestion, stringResource(R.string.floating_chat_status_awaiting_answer))
+        return FloatingStatus(HugeIcons.BubbleChatQuestion, stringResource(R.string.floating_chat_status_awaiting_answer), colors.warning)
     }
     if (pendingTools.isNotEmpty()) {
-        return FloatingStatus(HugeIcons.Shield01, stringResource(R.string.floating_chat_status_awaiting_approval))
+        return FloatingStatus(HugeIcons.Shield01, stringResource(R.string.floating_chat_status_awaiting_approval), colors.warning)
     }
     if (!generating) {
-        return if (hasReply) FloatingStatus(HugeIcons.Tick01, stringResource(R.string.floating_chat_status_done))
-        else FloatingStatus(HugeIcons.Sparkles, stringResource(R.string.floating_chat_status_idle))
+        return if (hasReply) FloatingStatus(HugeIcons.Tick01, stringResource(R.string.floating_chat_status_done), colors.success)
+        else FloatingStatus(HugeIcons.Sparkles, stringResource(R.string.floating_chat_status_idle), null)
     }
-    processingStatus?.let { return FloatingStatus(HugeIcons.Refresh01, it) }
+    processingStatus?.let { return FloatingStatus(HugeIcons.Refresh01, it, colors.info) }
     return when (phase) {
         is GenerationPhase.GeneratingToolArguments -> FloatingStatus(
             HugeIcons.Code,
             formatGeneratingToolArguments(phase.toolName, phase.inputChars, truncateLabel = true),
+            colors.info,
         )
         is GenerationPhase.RunningTool -> FloatingStatus(
             HugeIcons.Wrench01,
             stringResource(R.string.notification_live_update_tool, phase.displayName()),
+            colors.info,
         )
-        is GenerationPhase.Thinking -> FloatingStatus(HugeIcons.Idea01, stringResource(R.string.notification_live_update_thinking))
-        is GenerationPhase.Writing -> FloatingStatus(HugeIcons.Edit03, stringResource(R.string.notification_live_update_writing))
-        GenerationPhase.Waiting -> FloatingStatus(HugeIcons.Clock01, stringResource(R.string.notification_live_update_title))
+        is GenerationPhase.Thinking -> FloatingStatus(HugeIcons.Idea01, stringResource(R.string.notification_live_update_thinking), colors.info)
+        is GenerationPhase.Writing -> FloatingStatus(HugeIcons.Edit03, stringResource(R.string.notification_live_update_writing), colors.info)
+        GenerationPhase.Waiting -> FloatingStatus(HugeIcons.Clock01, stringResource(R.string.notification_live_update_title), colors.info)
     }
 }
 

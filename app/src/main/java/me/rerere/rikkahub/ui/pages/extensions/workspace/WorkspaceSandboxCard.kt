@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.theme.semanticColors
 import me.rerere.workspace.sandbox.SandboxStatus
 
 @Composable
@@ -39,10 +40,10 @@ internal fun WorkspaceSandboxCard(
             supportingContent = {
                 Text(
                     text = state.error?.text() ?: state.status.label(),
-                    color = if (state.error != null) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        state.error != null || state.status == SandboxStatus.LOST -> MaterialTheme.semanticColors.error.foreground
+                        state.status == SandboxStatus.RUNNING -> MaterialTheme.semanticColors.success.foreground
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
             },

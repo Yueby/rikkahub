@@ -59,6 +59,7 @@ import me.rerere.rikkahub.ui.components.ui.ActionMenuPopup
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.utils.mirrorForRtl
 import me.rerere.rikkahub.utils.toLocalString
+import me.rerere.ui.theme.semanticColors
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.uuid.Uuid
@@ -352,7 +353,7 @@ private fun ConversationItem(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(MaterialTheme.semanticColors.info.foreground)
                         .size(4.dp)
                         .semantics {
                             contentDescription = generatingLabel

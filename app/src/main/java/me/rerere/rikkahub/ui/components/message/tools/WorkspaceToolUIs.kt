@@ -486,7 +486,7 @@ object ShellToolUI : ToolUIRenderer {
                 Text(
                     text = "stderr",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.semanticColors.error.foreground,
                 )
                 HighlightCodeBlock(
                     code = stderr,

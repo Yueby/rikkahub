@@ -137,6 +137,7 @@ import me.rerere.rikkahub.utils.fileSizeToString
 import me.rerere.rikkahub.utils.writeClipboardText
 import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.ui.components.SimpleInputDialog
+import me.rerere.ui.theme.semanticColors
 import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstallStage
 import me.rerere.workspace.WorkspaceFileEntry
@@ -620,9 +621,11 @@ private fun SshConnectionCard(
 @Composable
 private fun ShellStatusBadge(status: String?) {
     val colorScheme = MaterialTheme.colorScheme
+    val colors = MaterialTheme.semanticColors
     val (containerColor, contentColor) = when (status) {
-        WorkspaceShellStatus.READY.name -> colorScheme.primaryContainer to colorScheme.onPrimaryContainer
-        WorkspaceShellStatus.BROKEN.name -> colorScheme.errorContainer to colorScheme.onErrorContainer
+        WorkspaceShellStatus.READY.name -> colors.success.container to colors.success.foreground
+        WorkspaceShellStatus.BROKEN.name -> colors.error.container to colors.error.foreground
+        WorkspaceShellStatus.INSTALLING.name -> colors.info.container to colors.info.foreground
         else -> colorScheme.secondaryContainer to colorScheme.onSecondaryContainer
     }
     Surface(

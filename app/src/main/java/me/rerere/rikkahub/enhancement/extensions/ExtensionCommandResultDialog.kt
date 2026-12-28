@@ -52,6 +52,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.ui.theme.semanticColors
 
 @Composable
 internal fun ExtensionCommandResultDialog(
@@ -108,8 +109,8 @@ private fun UnavailableCommandContent(outcome: ExtensionCommandOutcome.Unavailab
         ) {
             CardGroupIcon(
                 icon = HugeIcons.Alert02,
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                containerColor = MaterialTheme.semanticColors.error.container,
+                contentColor = MaterialTheme.semanticColors.error.foreground,
             )
             Text(stringResource(R.string.ex_ext_command_unavailable, outcome.target), style = MaterialTheme.typography.titleLargeEmphasized)
         }
@@ -140,16 +141,8 @@ private fun ExecutedCommandContent(
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
 
-    val badgeContainerColor = if (outcome.isError) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.primaryContainer
-    }
-    val badgeContentColor = if (outcome.isError) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    }
+    val colors = MaterialTheme.semanticColors
+    val resultColor = if (outcome.isError) colors.error else colors.success
     val displayOutput = outcome.output.ifBlank { stringResource(R.string.ex_ext_command_no_output) }
 
     Column(
@@ -163,8 +156,8 @@ private fun ExecutedCommandContent(
         ) {
             CardGroupIcon(
                 icon = if (outcome.isError) HugeIcons.Alert02 else HugeIcons.Code,
-                containerColor = badgeContainerColor,
-                contentColor = badgeContentColor,
+                containerColor = resultColor.container,
+                contentColor = resultColor.foreground,
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -200,12 +193,12 @@ private fun ExecutedCommandContent(
                 .heightIn(min = 56.dp, max = 320.dp),
             shape = RoundedCornerShape(16.dp),
             color = if (outcome.isError) {
-                MaterialTheme.colorScheme.errorContainer
+                resultColor.container
             } else {
                 MaterialTheme.colorScheme.surfaceContainerLow
             },
             contentColor = if (outcome.isError) {
-                MaterialTheme.colorScheme.onErrorContainer
+                resultColor.foreground
             } else {
                 MaterialTheme.colorScheme.onSurface
             },
@@ -221,8 +214,8 @@ private fun ExecutedCommandContent(
                         text = displayOutput,
                         style = MaterialTheme.typography.bodyMedium,
                         color = when {
+                            outcome.isError -> resultColor.foreground
                             outcome.output.isBlank() -> MaterialTheme.colorScheme.onSurfaceVariant
-                            outcome.isError -> MaterialTheme.colorScheme.onErrorContainer
                             else -> MaterialTheme.colorScheme.onSurface
                         },
                     )

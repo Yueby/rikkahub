@@ -65,6 +65,7 @@ import me.rerere.rikkahub.utils.onError
 import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.rikkahub.utils.onSuccess
 import me.rerere.rikkahub.utils.toLocalDateTime
+import me.rerere.ui.theme.semanticColors
 import me.rerere.ui.toast.ToastType
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
@@ -76,6 +77,7 @@ import kotlin.time.toJavaInstant
 fun UpdateCard(state: UiState<UpdateInfo>) {
     val updateChecker = koinInject<UpdateChecker>()
     val downloadState by updateChecker.downloadState.collectAsState()
+    val colors = MaterialTheme.semanticColors
     state.onError {
         Card {
             Column(
@@ -87,12 +89,12 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                 Text(
                     text = stringResource(R.string.update_card_check_failed),
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.error
+                    color = colors.error.foreground
                 )
                 Text(
                     text = it.message ?: stringResource(R.string.update_card_unknown_error),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error
+                    color = colors.error.foreground
                 )
             }
         }
@@ -139,14 +141,14 @@ fun UpdateCard(state: UiState<UpdateInfo>) {
                             Text(
                                 text = stringResource(R.string.ex_update_downloading_progress, pct),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = colors.info.foreground,
                             )
                         }
                         is UpdateDownloadState.ReadyToInstall -> {
                             Text(
                                 text = stringResource(R.string.ex_update_download_complete_prompt),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = colors.success.foreground,
                             )
                         }
                         else -> Unit
@@ -391,10 +393,12 @@ private fun InAppDownloadProgressCard(
     state: UpdateDownloadState.Downloading,
     onCancel: () -> Unit,
 ) {
+    val info = MaterialTheme.semanticColors.info
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = info.container,
+        contentColor = info.foreground,
     ) {
         Column(
             modifier = Modifier
@@ -409,7 +413,6 @@ private fun InAppDownloadProgressCard(
             Text(
                 text = state.download.name,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -418,9 +421,10 @@ private fun InAppDownloadProgressCard(
                 LinearWavyProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth(),
+                    color = info.foreground,
                 )
             } else {
-                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth(), color = info.foreground)
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -438,7 +442,6 @@ private fun InAppDownloadProgressCard(
                 Text(
                     text = progressText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FilledTonalButton(onClick = onCancel) {
                     Text(stringResource(R.string.ex_update_cancel_download))
@@ -458,8 +461,8 @@ private fun InAppInstallReadyCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        color = MaterialTheme.semanticColors.success.container,
+        contentColor = MaterialTheme.semanticColors.success.foreground,
     ) {
         Column(
             modifier = Modifier
@@ -503,8 +506,8 @@ private fun InAppDownloadFailedCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        color = MaterialTheme.semanticColors.error.container,
+        contentColor = MaterialTheme.semanticColors.error.foreground,
     ) {
         Column(
             modifier = Modifier

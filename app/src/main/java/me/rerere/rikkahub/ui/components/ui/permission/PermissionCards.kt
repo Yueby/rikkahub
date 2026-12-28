@@ -25,6 +25,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.rikkahub.R
+import me.rerere.ui.theme.semanticColors
 
 /**
  * 本地网络权限状态, Android 17 以下不需要这个权限, 返回 null
@@ -98,8 +99,8 @@ private fun PermissionRequestCard(
         onClick = { permissionState.requestPermissions() },
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        color = MaterialTheme.semanticColors.warning.container,
+        contentColor = MaterialTheme.semanticColors.warning.foreground,
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -109,14 +110,14 @@ private fun PermissionRequestCard(
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .background(MaterialTheme.colorScheme.tertiary, MaterialShapes.Cookie9Sided.toShape()),
+                    .background(MaterialTheme.semanticColors.warning.foreground.copy(alpha = 0.12f), MaterialShapes.Cookie9Sided.toShape()),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
-                    tint = MaterialTheme.colorScheme.onTertiary,
+                    tint = MaterialTheme.semanticColors.warning.foreground,
                 )
             }
             Column(

@@ -41,6 +41,7 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.ActionMenuPopup
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
+import me.rerere.ui.theme.semanticColors
 import me.rerere.ui.webview.WEB_VIEW_BASE_URL
 import me.rerere.ui.webview.WebView
 import me.rerere.ui.webview.WebViewContentCache
@@ -181,8 +182,8 @@ fun WebViewPage(url: String, contentId: String) {
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp),
                                 color = when (message.messageLevel().name) {
-                                    "ERROR" -> MaterialTheme.colorScheme.error
-                                    "WARNING" -> MaterialTheme.colorScheme.secondary
+                                    "ERROR" -> MaterialTheme.semanticColors.error.foreground
+                                    "WARNING" -> MaterialTheme.semanticColors.warning.foreground
                                     else -> MaterialTheme.colorScheme.onSurface
                                 }
                             )

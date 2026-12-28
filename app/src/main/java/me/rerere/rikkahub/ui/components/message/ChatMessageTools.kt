@@ -1090,7 +1090,7 @@ private fun ToolStatusIcon(
         }
     )
     val tint = when (status) {
-        ToolCompletionStatus.FAILED -> MaterialTheme.colorScheme.error
+        ToolCompletionStatus.FAILED -> MaterialTheme.semanticColors.error.foreground
         ToolCompletionStatus.DENIED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Icon(

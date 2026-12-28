@@ -75,6 +75,7 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.writeClipboardText
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.theme.semanticColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
@@ -303,7 +304,7 @@ private fun McpServerItem(
                     Text(
                         text = error.message,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = MaterialTheme.semanticColors.error.foreground,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable { errorDetail = error },
@@ -315,7 +316,11 @@ private fun McpServerItem(
                     Text(
                         text = error?.message ?: "需要 OAuth 授权",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = if (error == null) {
+                            MaterialTheme.semanticColors.warning.foreground
+                        } else {
+                            MaterialTheme.semanticColors.error.foreground
+                        },
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         modifier = if (error != null) Modifier.clickable { errorDetail = error } else Modifier,
@@ -331,6 +336,7 @@ private fun McpServerItem(
                     Text(
                         text = "正在授权，请在浏览器中完成…",
                         style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.semanticColors.info.foreground,
                     )
                     TextButton(
                         onClick = { mcpManager.cancelAuthorization(item) },

@@ -53,6 +53,7 @@ import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.utils.JsonInstantPretty
+import me.rerere.ui.theme.semanticColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -213,9 +214,9 @@ private fun RequestLogCard(log: LogEntry.RequestLog, onClick: () -> Unit) {
                         text = "Status: $code",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (code in 200..299) {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.semanticColors.success.foreground
                         } else {
-                            MaterialTheme.colorScheme.error
+                            MaterialTheme.semanticColors.error.foreground
                         }
                     )
                 }
@@ -232,7 +233,7 @@ private fun RequestLogCard(log: LogEntry.RequestLog, onClick: () -> Unit) {
                 Text(
                     text = "Error: $error",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.semanticColors.error.foreground
                 )
             }
         }
