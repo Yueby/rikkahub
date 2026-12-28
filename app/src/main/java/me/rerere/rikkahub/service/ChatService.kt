@@ -207,7 +207,7 @@ class ChatService(
             if (previous == null && !conversationRepo.existsConversationById(current.id)) {
                 conversationRepo.insertConversation(current)
             } else {
-                conversationRepo.updateConversation(current)
+                conversationRepo.updateConversation(current, previous)
             }
             if (previous != null && previous.messageNodes !== current.messageNodes) {
                 withContext(Dispatchers.IO) { deleteUnreferencedFiles(previous, current) }
