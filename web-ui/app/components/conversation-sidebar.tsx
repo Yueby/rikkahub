@@ -681,7 +681,7 @@ function FolderBar({
         aria-pressed={selectedFolderId === null}
         onClick={() => onSelect(null)}
         className={cn(
-          "inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition",
+          "inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition",
           selectedFolderId === null
             ? "bg-primary text-primary-foreground"
             : "bg-muted text-muted-foreground hover:bg-muted/80",
@@ -712,23 +712,29 @@ function FolderBar({
                 aria-pressed={selected}
                 onClick={() => onSelect(folder.id)}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1 py-1 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  hasActions ? "rounded-l-full pr-1.5" : "rounded-full pr-3",
+                  "inline-flex min-h-6 cursor-pointer items-center gap-1 py-1 pl-3 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  hasActions ? "rounded-l-full pr-1" : "rounded-full pr-3",
                 )}
               >
-                <Folder className="size-3" aria-hidden="true" />
+                <Folder className="size-3 shrink-0" aria-hidden="true" />
                 <span className="max-w-[8rem] truncate">{folder.name}</span>
               </button>
               {hasActions && (
                 <DropdownMenuTrigger asChild>
-                  <button
+                  <Button
                     type="button"
-                    tabIndex={0}
+                    variant="ghost"
+                    size="icon-xs"
                     aria-label={t("conversation_sidebar.folder_actions")}
-                    className="inline-flex cursor-pointer items-center rounded-r-full py-1 pl-1 pr-2.5 opacity-70 outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+                    className={cn(
+                      "cursor-pointer rounded-full opacity-70 hover:opacity-100 focus-visible:opacity-100",
+                      selected
+                        ? "text-primary-foreground hover:bg-primary-foreground/15 hover:text-primary-foreground"
+                        : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
+                    )}
                   >
                     <MoreHorizontal className="size-3" aria-hidden="true" />
-                  </button>
+                  </Button>
                 </DropdownMenuTrigger>
               )}
             </div>
@@ -756,7 +762,7 @@ function FolderBar({
           onClick={handleCreate}
           aria-label={t("conversation_sidebar.folder_create")}
           title={t("conversation_sidebar.folder_create")}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted/80"
+          className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted/80"
         >
           <FolderPlus className="size-3.5" />
         </button>

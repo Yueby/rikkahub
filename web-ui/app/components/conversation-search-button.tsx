@@ -130,7 +130,7 @@ export function ConversationSearchButton({ onSelect }: ConversationSearchButtonP
           {t("conversation_search.search_conversations")}
         </DialogTitle>
 
-        <Field className="flex items-center gap-2 border-b px-4 py-3">
+        <Field className="flex items-center gap-2 border-b py-3 pl-4 pr-12">
           <FieldLabel className="sr-only">
             {t("conversation_search.search_conversations")}
           </FieldLabel>
