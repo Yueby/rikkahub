@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.components.message
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -39,10 +38,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEachIndexed
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
@@ -107,7 +110,6 @@ import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.ui.components.DotLoading
 import me.rerere.ui.components.FormItem
 import me.rerere.ui.components.SimpleInputDialog
-import me.rerere.ui.theme.SemanticColor
 import me.rerere.ui.theme.semanticColors
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -607,14 +609,33 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 }
 
 @Composable
-private fun CompactToolEditPreview(preview: ToolCompactEditPreview) {
+internal fun CompactToolEditPreview(preview: ToolCompactEditPreview) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val primary = MaterialTheme.colorScheme.primary
+    val targetStyle = remember(onSurface) {
+        SpanStyle(color = onSurface, fontWeight = FontWeight.Medium)
+    }
+    val oldValueStyle = remember {
+        SpanStyle(textDecoration = TextDecoration.LineThrough)
+    }
+    val newValueStyle = remember(primary) {
+        SpanStyle(color = primary, fontWeight = FontWeight.SemiBold)
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         preview.target?.let { target ->
+            val styledTarget = remember(target, targetStyle) {
+                val head = target.substringBeforeLast(" · ")
+                buildAnnotatedString {
+                    withStyle(targetStyle) { append(head) }
+                    append(target.substring(head.length))
+                }
+            }
             Text(
-                text = target,
+                text = styledTarget,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -641,52 +662,48 @@ private fun CompactToolEditPreview(preview: ToolCompactEditPreview) {
             )
         }
         if (preview.hasDiff) {
-            val colors = MaterialTheme.semanticColors
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(vertical = 2.dp),
+            val addLabel = stringResource(R.string.add)
+            val deleteLabel = stringResource(R.string.ex_agent_edit_op_delete)
+            val diffText = remember(
+                preview.removedLine,
+                preview.addedLine,
+                addLabel,
+                deleteLabel,
+                oldValueStyle,
+                newValueStyle,
             ) {
-                preview.removedLine?.let { line ->
-                    CompactDiffSnippetLine(
-                        prefix = "-",
-                        text = line,
-                        color = colors.error,
-                    )
-                }
-                preview.addedLine?.let { line ->
-                    CompactDiffSnippetLine(
-                        prefix = "+",
-                        text = line,
-                        color = colors.success,
-                    )
+                buildAnnotatedString {
+                    when {
+                        preview.removedLine != null && preview.addedLine != null -> {
+                            withStyle(oldValueStyle) { append(preview.removedLine) }
+                            append("\u2002")
+                            withStyle(newValueStyle) { append(preview.addedLine) }
+                        }
+
+                        preview.removedLine != null -> {
+                            append(deleteLabel)
+                            append("\u2002")
+                            withStyle(oldValueStyle) { append(preview.removedLine) }
+                        }
+
+                        preview.addedLine != null -> {
+                            append(addLabel)
+                            append("\u2002")
+                            withStyle(newValueStyle) { append(preview.addedLine) }
+                        }
+                    }
                 }
             }
+            Text(
+                text = diffText,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
-}
-
-@Composable
-private fun CompactDiffSnippetLine(
-    prefix: String,
-    text: String,
-    color: SemanticColor,
-) {
-    Text(
-        text = "$prefix$text",
-        color = color.foreground,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(color.container)
-            .padding(horizontal = 8.dp, vertical = 1.dp),
-    )
 }
 
 /**

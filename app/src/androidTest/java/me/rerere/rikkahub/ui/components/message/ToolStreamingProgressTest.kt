@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
+import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -31,8 +32,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
@@ -57,13 +61,17 @@ import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsPathEngine
+import me.rerere.rikkahub.enhancement.settingsagent.SettingsPatchOperation
 import me.rerere.rikkahub.enhancement.settingsagent.encodeSettingsJson
+import me.rerere.rikkahub.enhancement.settingsagent.patchDisplayMetadata
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
+import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.ui.toast.rememberToasterState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -165,15 +173,18 @@ class ToolStreamingProgressTest {
         val title = "$action · $count"
         assertSingleLineToolRow(title)
         composeRule.onNodeWithText("山谷气候").assertIsDisplayed().assertHasClickAction()
-        composeRule.onNodeWithText("-山中深秋").assertIsDisplayed().assertHasClickAction()
-        composeRule.onNodeWithText("+山中初冬").assertIsDisplayed().assertHasClickAction()
+        val preview = "山中深秋\u2002山中初冬"
+        composeRule.onNodeWithText(preview).assertIsDisplayed().assertHasClickAction()
+        val spans = textLayout(preview).layoutInput.text.spanStyles
+        assertEquals(TextDecoration.LineThrough, spans.first().item.textDecoration)
+        assertEquals(FontWeight.SemiBold, spans.last().item.fontWeight)
 
         val cardHidden = listOf(
             "北境档案",
             bookId.toString().take(8),
             reason,
-            "-谷底薄雾",
-            "+谷底初雪",
+            "谷底薄雾",
+            "谷底初雪",
             snapshot.take(8),
             restore,
         )
@@ -182,7 +193,8 @@ class ToolStreamingProgressTest {
         }
 
         // 点击紧凑预览区域同样打开原详情并展示全量差异、说明与快照还原
-        composeRule.onNodeWithText("+山中初冬").performClick()
+        composeRule.onNodeWithText(preview).performClick()
+        assertNoDiffHeader()
         val details = listOf(reason, "-山中深秋", "+山中初冬", "-谷底薄雾", "+谷底初雪", snapshot.take(8), restore)
         for (text in details) {
             composeRule.onNode(
@@ -253,9 +265,49 @@ class ToolStreamingProgressTest {
         )
         val diff = "@@ -1,3 +1,3 @@\n A\n-actual\n+replacement\n Z"
         showCompletedTools(edit.copy(output = listOf(UIMessagePart.Text(result, metadata = DiffMetadata(diff = diff).toMetadata()))))
-        composeRule.onNodeWithText("-actual").assertIsDisplayed()
-        composeRule.onNodeWithText("+replacement").assertIsDisplayed()
-        composeRule.onNodeWithText("-expected", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("actual\u2002replacement").assertIsDisplayed()
+        composeRule.onNodeWithText("expected", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("actual\u2002replacement").performClick()
+        assertNoDiffHeader()
+        for (line in listOf("-actual", "+replacement")) {
+            composeRule.onNode(hasText(line) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun failedWorkspaceWriteShowsTheErrorInsteadOfTheRequestedFileContents() {
+        val path = "/workspace/test.txt"
+        val error = "Workspace architecture mismatch"
+        val draft = "unsaved-draft-marker"
+        showCompletedTools(
+            completedTool(
+                "workspace_write_file",
+                """{"error":"$error","code":"tool_execution_failed"}""",
+                """{"path":"$path","text":"$draft"}""",
+            ),
+        )
+        composeRule.onNodeWithText(draft, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText(path, substring = true).performClick()
+        composeRule.onNode(hasText(error, substring = true) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun incompatibleShellShowsLocalizedArchitectureGuidance() {
+        val app = composeRule.activity
+        val guidance = app.getString(R.string.workspace_rootfs_architecture_mismatch, "arm64", "amd64")
+        showCompletedTools(
+            completedTool(
+                "workspace_shell",
+                """{"error":"unsupported image","code":"rootfs_architecture_mismatch","imageArch":"arm64","requiredArch":"amd64"}""",
+                """{"command":"pwd"}""",
+            ),
+        )
+        composeRule.onNodeWithText(guidance, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.workspace_detail_tool_shell)).performClick()
+        composeRule.onNode(hasText(guidance) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -287,17 +339,18 @@ class ToolStreamingProgressTest {
 
         // workspace_edit_file 展示文件名（非原始路径）与纯删除单行
         composeRule.onNodeWithText("App.kt").assertIsDisplayed().assertHasClickAction()
-        composeRule.onNodeWithText("-debugLog();").assertIsDisplayed().assertHasClickAction()
+        val delete = composeRule.activity.getString(R.string.ex_agent_edit_op_delete)
+        composeRule.onNodeWithText("$delete\u2002debugLog();").assertIsDisplayed().assertHasClickAction()
         composeRule.onNodeWithText("/workspace/src", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("+line1", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("line1", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
         // extension_edit 与 skill_edit（纯新增仅一行）
         composeRule.onNodeWithText("sample-kit").assertIsDisplayed().assertHasClickAction()
-        composeRule.onNodeWithText("-const v = 1;").assertIsDisplayed()
-        composeRule.onNodeWithText("+const v = 2;").assertIsDisplayed()
+        composeRule.onNodeWithText("const v = 1;\u2002const v = 2;").assertIsDisplayed()
         composeRule.onNodeWithText("travel/notes.md").assertIsDisplayed().assertHasClickAction()
-        composeRule.onNodeWithText("+新增规则二").assertIsDisplayed()
-        composeRule.onNodeWithText("-规则一", useUnmergedTree = true).assertDoesNotExist()
+        val add = composeRule.activity.getString(R.string.add)
+        composeRule.onNodeWithText("$add\u2002新增规则二").assertIsDisplayed()
+        composeRule.onNodeWithText("规则一", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
         // lorebook_upsert_entry 无前后内容仅展示目标名，不编造对比
         composeRule.onNodeWithText("雪山小径").assertIsDisplayed().assertHasClickAction()
@@ -474,7 +527,7 @@ class ToolStreamingProgressTest {
         val action = composeRule.activity.getString(R.string.ex_agent_edit_target, prompt)
         val count = composeRule.activity.getString(R.string.ex_agent_edit_hunk_count, 1)
         assertSingleLineToolRow("$action · $count")
-        for (line in listOf(title, "-旧标题", "+新标题", "状态面板", "-const n = 1;", "+const n = 2;")) {
+        for (line in listOf(title, "旧标题\u2002新标题", "状态面板", "const n = 1;\u2002const n = 2;")) {
             composeRule.onNodeWithText(line).assertIsDisplayed().assertHasClickAction()
         }
     }
@@ -628,6 +681,165 @@ class ToolStreamingProgressTest {
     }
 
     @Test
+    fun batchPatchShowsLatePromptChangesInChatAndFullDiffsInDetails() {
+        val context = """
+            以当前场景为起点，通过人物的动作和感官描写推动叙事。
+            延续已经建立的人物关系和背景，遵守前文给出的世界规则。
+            人物做决定时应有清楚的动机，并为决定承担合理的后果。
+            每段对话都应符合说话者的性格、经历和当时的处境。
+            环境细节随人物的观察自然出现，避免集中罗列背景设定。
+            让视角人物先观察，再根据信息判断眼前发生的事情。
+            保留没有解释的线索，等人物有机会核实后再揭示答案。
+            新人物出场时，先用一个具体动作交代身份或态度。
+            描写地点时交代可见的出口和场景中值得注意的物件。
+            通过段落长短调整节奏，在行动之间保留适当的停顿。
+            转入下一幕之前确认人物的位置、目标和随身物品。
+            对后续有影响的承诺或约定，应在场景结束前落定。
+        """.trimIndent()
+        val replacements = listOf(
+            "用旁白交代动机" to "用对话揭示动机",
+            "先写村口木桥" to "先写牧场晨钟",
+            "旁观者视角" to "主角第一人称",
+            "收尾概括战况" to "收尾留下线索",
+        )
+        val oldEnding = "以一句总结结束本幕"
+        val newEnding = "以人物的下一个行动收束本幕"
+        fun prompt(change: String, ending: String) = "$context\n$change\n记录本幕的结果。\n$ending"
+
+        val novel = Assistant(name = "小说", systemPrompt = prompt(replacements[0].first, oldEnding))
+        val ranch = Assistant(name = "异世界奶牛娘", systemPrompt = prompt(replacements[1].first, oldEnding))
+        val viewpoint = PromptInjection.ModeInjection(name = "叙事视角", content = prompt(replacements[2].first, oldEnding))
+        val pacing = PromptInjection.ModeInjection(name = "章节节奏", content = prompt(replacements[3].first, oldEnding))
+        val settings = Settings(
+            init = false,
+            assistants = listOf(novel, ranch),
+            modeInjections = listOf(viewpoint, pacing),
+            displaySetting = DisplaySetting(chainOfThoughtStyle = ChainOfThoughtStyle.CARD),
+        )
+        val paths = listOf(
+            "/assistants/[id=${novel.id}]/systemPrompt",
+            "/assistants/[id=${ranch.id}]/systemPrompt",
+            "/modeInjections/[id=${viewpoint.id}]/content",
+            "/modeInjections/[id=${pacing.id}]/content",
+        )
+        val operations = paths.zip(replacements) { path, (_, after) ->
+            SettingsPatchOperation("replace", path, JsonPrimitive(prompt(after, newEnding)))
+        }
+        val result = SettingsPathEngine.applyPatch(settings, operations, false)
+        val snapshot = "d571bf30-b507-4f66-98c8-d23193250071"
+        val resultJson = buildJsonObject {
+            put("snapshotId", snapshot)
+            put("summary", "调整写作助手和模式的叙事规则")
+            put("diff", JsonInstant.encodeToJsonElement(result.diff))
+        }.toString()
+        val input = buildJsonObject { put("operations", JsonInstant.encodeToJsonElement(operations)) }.toString()
+        val tool = completedTool("settings_patch", resultJson, input).copy(
+            output = listOf(UIMessagePart.Text(resultJson, metadata = result.patchDisplayMetadata())),
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+        showMessage(ChainOfThoughtStyle.CARD, settings = result.settings) { MessageNode(messages = listOf(message)) }
+
+        val activity = composeRule.activity
+        val categories = listOf(R.string.ex_agent_path_assistants, R.string.ex_agent_path_mode_injections)
+            .map { activity.getString(it) }
+        val label = ListFormatter.getInstance(activity.resources.configuration.locales[0]).format(categories)
+        val title = activity.getString(R.string.ex_agent_change_target_count, label, 4)
+        val restore = activity.getString(R.string.ex_agent_open_restore)
+        assertSingleLineToolRow(title)
+        for ((before, after) in replacements) {
+            for (value in listOf(before, after)) {
+                composeRule.onNodeWithText(value, substring = true, useUnmergedTree = true).assertIsDisplayed()
+            }
+        }
+        for (hidden in context.lines() + listOf(oldEnding, newEnding, "@@", snapshot.take(8), restore)) {
+            composeRule.onNodeWithText(hidden, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        }
+        composeRule.onNodeWithText("…", useUnmergedTree = true).assertDoesNotExist()
+
+        composeRule.onNodeWithText(title).performClick()
+        val dialog = hasAnyAncestor(isDialog())
+        val changedLines = replacements.flatMap { (before, after) -> listOf("-$before", "+$after") }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            changedLines.all { line ->
+                composeRule.onAllNodes(hasText(line) and dialog, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+            }
+        }
+        for (line in changedLines) {
+            composeRule.onNode(hasText(line) and dialog, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        }
+        for (line in listOf("-$oldEnding", "+$newEnding")) {
+            composeRule.onAllNodes(hasText(line) and dialog, useUnmergedTree = true).assertCountEquals(4)
+        }
+        val firstContext = hasText(context.lineSequence().first(), substring = true) and dialog
+        composeRule.onNode(firstContext, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onAllNodes(hasText("展开省略的", substring = true) and dialog)[0]
+            .performScrollTo().performClick()
+        composeRule.onNode(firstContext, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasText("收起未变更上下文") and dialog).performScrollTo().performClick()
+        composeRule.onNode(firstContext, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNode(hasText(title) and dialog, useUnmergedTree = true).assertExists()
+        composeRule.onNode(hasText(snapshot.take(8)) and dialog, useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasText(restore) and dialog).assertHasClickAction()
+        composeRule.onNode(hasText("…") and dialog, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun legacyPatchWithIncompleteSummariesShowsTargetsWithoutGuessingValues() {
+        val viewpoint = PromptInjection.ModeInjection(name = "叙事视角")
+        val pacing = PromptInjection.ModeInjection(name = "章节节奏")
+        val settings = Settings(
+            modeInjections = listOf(viewpoint, pacing),
+            displaySetting = DisplaySetting(chainOfThoughtStyle = ChainOfThoughtStyle.CARD),
+        )
+        val viewpointPath = "/modeInjections/[id=${viewpoint.id}]/content"
+        val pacingPath = "/modeInjections/[id=${pacing.id}]/content"
+        val prefix = "人物只能根据已经观察到的情况行动，并用对话交代自己的判断。\n".repeat(8)
+        val cutSummary = JsonPrimitive(prefix).toString().take(160)
+        val requestedViewpoint = "改用主角第一人称"
+        val requestedPacing = "将线索留到下一幕"
+        val input = """{"operations":[
+            {"op":"replace","path":"$viewpointPath","value":${JsonPrimitive(prefix + requestedViewpoint)}},
+            {"op":"replace","path":"$pacingPath","value":${JsonPrimitive(requestedPacing)}}
+        ]}"""
+        val result = """{"diff":[
+            {"op":"replace","path":"$viewpointPath","beforeSummary":${JsonPrimitive(cutSummary)},"afterSummary":${JsonPrimitive(cutSummary)}},
+            {"op":"replace","path":"$pacingPath","beforeSummary":${JsonPrimitive(cutSummary)}}
+        ]}"""
+        val tool = completedTool("settings_patch", result, input)
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+        showMessage(ChainOfThoughtStyle.CARD, settings = settings) { MessageNode(messages = listOf(message)) }
+
+        val activity = composeRule.activity
+        val field = activity.getString(R.string.ex_agent_path_content)
+        val unchanged = activity.getString(R.string.ex_agent_patch_unchanged)
+        val targets = listOf("${viewpoint.name} · $field", "${pacing.name} · $field")
+        val title = patchTitle(R.string.ex_agent_path_mode_injections, 2)
+        val hidden = listOf(unchanged, requestedViewpoint, requestedPacing, prefix.lineSequence().first(), "@@")
+        for (target in targets) {
+            composeRule.onNodeWithText(target, useUnmergedTree = true).assertIsDisplayed()
+        }
+        for (value in hidden) {
+            composeRule.onNodeWithText(value, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        }
+        composeRule.onNodeWithText("…", useUnmergedTree = true).assertDoesNotExist()
+
+        composeRule.onNodeWithText(title).performClick()
+        val dialog = hasAnyAncestor(isDialog())
+        for (target in targets) {
+            composeRule.onNode(hasText(target) and dialog, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        }
+        for (value in hidden) {
+            composeRule.onNode(hasText(value, substring = true) and dialog, useUnmergedTree = true).assertDoesNotExist()
+        }
+        for (ellipsis in listOf("…", "-…", "+…")) {
+            composeRule.onNode(hasText(ellipsis) and dialog, useUnmergedTree = true).assertDoesNotExist()
+        }
+        composeRule.onAllNodes(hasText("此记录未保留完整对比内容") and dialog, useUnmergedTree = true)
+            .assertCountEquals(2)
+    }
+
+    @Test
     fun batchPatchShowsAllFourTargetsAndReadableModelChangesInDetails() {
         val assistants = listOf(Assistant(name = "小说"), Assistant(name = "异世界奶牛娘"))
         val old = Model(modelId = "gemini-4-neon-preview")
@@ -679,20 +891,16 @@ class ToolStreamingProgressTest {
             composeRule.onNode(hasText(target) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
                 .performScrollTo().assertIsDisplayed()
         }
-        val comparison = "${old.modelId}\u2002${new.modelId}"
-        for (value in listOf(comparison, activity.getString(R.string.reasoning_medium), unchanged)) {
-            composeRule.onAllNodes(hasText(value) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
-                .assertCountEquals(2)
+        val modelLines = listOf("-${old.modelId}", "+${new.modelId}")
+        val dialog = hasAnyAncestor(isDialog())
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            modelLines.all { line ->
+                composeRule.onAllNodes(hasText(line) and dialog, useUnmergedTree = true).fetchSemanticsNodes().size == 2
+            }
         }
-        val detailValues = composeRule.onAllNodes(
-            hasText(comparison) and hasAnyAncestor(isDialog()), useUnmergedTree = true,
-        ).fetchSemanticsNodes()
-        for (node in detailValues) {
-            val text = node.config[SemanticsProperties.Text].single()
-            val spans = text.spanStyles
-            assertEquals(listOf(old.modelId, new.modelId), spans.map { text.text.substring(it.start, it.end) })
-            assertEquals(TextDecoration.LineThrough, spans.first().item.textDecoration)
-            assertEquals(FontWeight.SemiBold, spans.last().item.fontWeight)
+        for (value in modelLines + listOf(activity.getString(R.string.reasoning_medium), unchanged)) {
+            composeRule.onAllNodes(hasText(value) and dialog, useUnmergedTree = true)
+                .assertCountEquals(2)
         }
         composeRule.onNodeWithText("→", substring = true, useUnmergedTree = true).assertDoesNotExist()
         val raw = activity.getString(R.string.ex_agent_redacted_arguments)
@@ -740,6 +948,44 @@ class ToolStreamingProgressTest {
         for (text in listOf(id, "hidden-description", "· object")) {
             composeRule.onNodeWithText(text, substring = true, useUnmergedTree = true).assertDoesNotExist()
         }
+        composeRule.onNodeWithText("$action · 第二版").performClick()
+        composeRule.onAllNodes(hasText("第二版", substring = true) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+            .assertCountEquals(1)
+        composeRule.onNodeWithText(id, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("hidden-description", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.ex_agent_edit_raw_details))
+            .performScrollTo().performClick()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.ex_agent_redacted_arguments))
+            .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun allReportedMatchesFitEvenWhenTheTextHasAnotherPage() {
+        showCompletedTools(
+            completedTool(
+                "extension_get",
+                """{"name":"雾港时钟","source":{"length":8,"hasMore":true,"hits":[{"offset":0,"text":"hourhour","matchOffsets":[0,4]}]}}""",
+                """{"query":"hour"}""",
+            ),
+        )
+        composeRule.onNodeWithText("雾港时钟", substring = true).performClick()
+        composeRule.onNode(hasText("hourhour") and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("还有更多匹配未显示", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun metadataOnlySkillReadDoesNotClaimAQueryMiss() {
+        showCompletedTools(
+            completedTool(
+                "skill_get",
+                """{"name":"mist-check","content":{"length":120,"offset":0,"hasMore":true,"text":""}}""",
+                """{"name":"mist-check","limit":0,"query":"渡口"}""",
+            ),
+        )
+        composeRule.onNodeWithText("mist-check", substring = true).performClick()
+        composeRule.onNodeWithText("本次仅读取技能元信息", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("未找到匹配", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -974,9 +1220,10 @@ class ToolStreamingProgressTest {
         val count = composeRule.activity.getString(R.string.ex_agent_edit_hunk_count, 1)
         composeRule.onNodeWithText("$action · $count").performClick()
         composeRule.onNodeWithText("+line-512", useUnmergedTree = true).assertDoesNotExist()
-        // 去掉文件头后，区块头、删除行与 512 个新增行共 514 行。
+        assertNoDiffHeader()
+        // 隐藏文件头和区块头，剩下 1 行删除与 512 行新增。
         composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex), useUnmergedTree = true)
-            .performScrollToIndex(513)
+            .performScrollToIndex(512)
         composeRule.onNodeWithText("+line-512", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
     }
 
@@ -1013,6 +1260,10 @@ class ToolStreamingProgressTest {
         return layouts.single()
     }
 
+    private fun assertNoDiffHeader() {
+        composeRule.onNodeWithText("@@ ", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
     private fun checkTextEdit(name: String, target: String, style: ChainOfThoughtStyle) {
         val tool = UIMessagePart.Tool(
             toolCallId = "partial-edit",
@@ -1024,6 +1275,7 @@ class ToolStreamingProgressTest {
         showMessage(style) { MessageNode(messages = listOf(message)) }
         composeRule.onNodeWithText("-冬雨", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("+春雨", useUnmergedTree = true).assertIsDisplayed()
+        assertNoDiffHeader()
         val approve = composeRule.activity.getString(R.string.chat_message_tool_approve)
         composeRule.onNodeWithContentDescription(approve, useUnmergedTree = true).assertIsDisplayed()
     }

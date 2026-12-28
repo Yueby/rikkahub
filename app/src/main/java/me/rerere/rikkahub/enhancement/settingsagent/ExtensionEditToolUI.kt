@@ -92,12 +92,10 @@ internal object ExtensionEditToolUI : ToolUIRenderer {
         val grants = remember(context.arguments, context.loading, context.tool.isPending, context.tool.isExecuted) {
             parseExtensionEditGrants(context)
         }
-        val diffPath = remember(id) { "${id ?: "extension"}.js" }
 
         AgentTextEditSummary(
             context = context,
             parsed = parsed,
-            diffPath = diffPath,
             metaHeader = {
                 AgentTextEditMetaHeader(
                     targetChip = id,
@@ -121,13 +119,11 @@ internal object ExtensionEditToolUI : ToolUIRenderer {
         val grants = remember(context.arguments, context.loading, context.tool.isPending, context.tool.isExecuted) {
             parseExtensionEditGrants(context)
         }
-        val diffPath = remember(id) { "${id ?: "extension"}.js" }
 
         AgentTextEditPreview(
             renderer = this,
             context = context,
             parsed = parsed,
-            diffPath = diffPath,
             metaHeader = {
                 AgentTextEditMetaHeader(
                     targetChip = id,

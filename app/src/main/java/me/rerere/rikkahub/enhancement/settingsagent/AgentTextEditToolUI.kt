@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -23,11 +24,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -36,6 +39,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
+import androidx.compose.ui.util.fastForEachIndexed
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -59,15 +65,15 @@ import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRenderer
 import me.rerere.rikkahub.ui.components.message.tools.toolDetailSize
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
+import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
-import me.rerere.rikkahub.utils.generateUnifiedDiff
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
+import me.rerere.ui.components.DotLoading
 import me.rerere.ui.components.FormItem
-import me.rerere.ui.richtext.DiffView
-import me.rerere.ui.richtext.parseDiffStats
+import me.rerere.ui.richtext.ExpandableDiffView
 import me.rerere.ui.theme.semanticColors
 
 private const val MAX_INLINE_EDIT_HUNKS = 3
@@ -114,12 +120,6 @@ internal data class ParsedAgentTextEdits(
     val edits: List<AgentEditHunk>,
     val editCount: Int?,
     val resultLength: Int?,
-)
-
-internal data class ComputedEditHunkDiff(
-    val diff: String?,
-    val additions: Int,
-    val deletions: Int,
 )
 
 internal data class CompactDiffLines(
@@ -872,19 +872,13 @@ internal object SettingsEditToolUI : ToolUIRenderer {
                 null
             }
         }
-        val diffPath = remember(resolved?.stablePath) {
-            resolved?.stablePath?.trimStart('/')?.ifBlank { "settings" } ?: "settings"
-        }
-
         AgentTextEditSummary(
             context = context,
             parsed = parsed,
-            diffPath = diffPath,
             metaHeader = {
                 SettingsEditMetaHeader(
                     resolved = resolved,
                     parsed = parsed,
-                    showStablePathAlongsideFriendly = false,
                 )
             },
             extraHeader = noteText?.let { note ->
@@ -935,20 +929,14 @@ internal object SettingsEditToolUI : ToolUIRenderer {
                 null
             }
         }
-        val diffPath = remember(resolved?.stablePath) {
-            resolved?.stablePath?.trimStart('/')?.ifBlank { "settings" } ?: "settings"
-        }
-
         AgentTextEditPreview(
             renderer = this,
             context = context,
             parsed = parsed,
-            diffPath = diffPath,
             metaHeader = {
                 SettingsEditMetaHeader(
                     resolved = resolved,
                     parsed = parsed,
-                    showStablePathAlongsideFriendly = true,
                 )
             },
             extraHeader = noteText?.let { note ->
@@ -1028,12 +1016,10 @@ internal object SkillEditToolUI : ToolUIRenderer {
         val parsed = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
             parseAgentTextEdits(context)
         }
-        val diffPath = fileTarget ?: "SKILL.md"
 
         AgentTextEditSummary(
             context = context,
             parsed = parsed,
-            diffPath = diffPath,
             metaHeader = {
                 AgentTextEditMetaHeader(
                     targetChip = fileTarget,
@@ -1051,13 +1037,11 @@ internal object SkillEditToolUI : ToolUIRenderer {
         val parsed = remember(context.arguments, context.content, context.loading, context.tool.isPending, context.tool.isExecuted) {
             parseAgentTextEdits(context)
         }
-        val diffPath = fileTarget ?: "SKILL.md"
 
         AgentTextEditPreview(
             renderer = this,
             context = context,
             parsed = parsed,
-            diffPath = diffPath,
             metaHeader = {
                 AgentTextEditMetaHeader(
                     targetChip = fileTarget,
@@ -1108,7 +1092,6 @@ private fun extractSkillEditFileTarget(context: ToolUIContext): String? {
 private fun SettingsEditMetaHeader(
     resolved: ResolvedSettingsEditTarget?,
     parsed: ParsedAgentTextEdits?,
-    showStablePathAlongsideFriendly: Boolean,
 ) {
     val editCount = parsed?.editCount ?: parsed?.edits?.size ?: 0
     val hasItems = resolved != null || editCount > 0 || parsed?.revision != null || parsed?.resultLength != null
@@ -1147,9 +1130,6 @@ private fun SettingsEditMetaHeader(
             parsed?.revision?.let { rev ->
                 MonospaceChip(text = "rev ${shortEditRevision(rev)}")
             }
-        }
-        if (showStablePathAlongsideFriendly && resolved != null && resolved.isFriendly) {
-            MonospaceChip(text = resolved.stablePath)
         }
     }
 }
@@ -1195,7 +1175,6 @@ internal fun AgentTextEditMetaHeader(
 internal fun AgentTextEditSummary(
     context: ToolUIContext,
     parsed: ParsedAgentTextEdits?,
-    diffPath: String,
     metaHeader: @Composable () -> Unit,
     extraHeader: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
@@ -1230,7 +1209,6 @@ internal fun AgentTextEditSummary(
         visibleEdits.fastForEach { hunk ->
             InlineEditHunkCard(
                 hunk = hunk,
-                diffPath = diffPath,
                 showIndex = parsed.edits.size > 1,
             )
         }
@@ -1252,7 +1230,6 @@ internal fun AgentTextEditPreview(
     renderer: ToolUIRenderer,
     context: ToolUIContext,
     parsed: ParsedAgentTextEdits?,
-    diffPath: String,
     metaHeader: @Composable () -> Unit,
     extraHeader: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
@@ -1319,13 +1296,14 @@ internal fun AgentTextEditPreview(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    parsed.edits.fastForEach { hunk ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    parsed.edits.fastForEachIndexed { position, hunk ->
                         val isExpanded = hunk.index in expandedIndices
                         PreviewEditHunkCard(
+                            toolCallId = context.tool.toolCallId,
                             hunk = hunk,
-                            diffPath = diffPath,
                             showIndex = parsed.edits.size > 1,
+                            shape = cardGroupItemShape(index = position, count = parsed.edits.size),
                             expanded = isExpanded,
                             onToggle = {
                                 expandedIndices = if (isExpanded) {
@@ -1372,48 +1350,31 @@ private fun countEditLines(text: String): Int {
     return lines
 }
 
-private fun normalizeDiffLines(text: String): List<String> {
-    if (text.isEmpty()) return emptyList()
-    if (text == "\n" || text == "\r\n") return listOf("")
-    return text.removeSuffix("\r\n").removeSuffix("\n").lines()
+private sealed interface EditHunkDiffState {
+    data object Loading : EditHunkDiffState
+    data class Ready(val document: TextDiffDocument?) : EditHunkDiffState
 }
 
-internal fun computeEditHunkDiff(hunk: AgentEditHunk, path: String): ComputedEditHunkDiff {
-    if (hunk.oldText == hunk.newText) {
-        return ComputedEditHunkDiff(diff = null, additions = 0, deletions = 0)
-    }
-    val diff = when {
-        // 大段整体替换直接按旧、新片段展示，避免在主线程上对海量行逐对比较。
-        hunk.newText.isEmpty() || hunk.oldLineCount + hunk.newLineCount > 400 -> {
-            val removed = normalizeDiffLines(hunk.oldText)
-            val added = normalizeDiffLines(hunk.newText)
-            buildString {
-                appendLine("--- a/$path")
-                appendLine("+++ b/$path")
-                append("@@ -1,${removed.size} +1,${added.size} @@")
-                removed.forEach { append("\n-").append(it) }
-                added.forEach { append("\n+").append(it) }
-            }
-        }
-
-        else -> generateUnifiedDiff(hunk.oldText, hunk.newText, path)
-    }
-    val stats = diff?.let(::parseDiffStats)
-    return ComputedEditHunkDiff(
-        diff = diff,
-        additions = stats?.additions ?: 0,
-        deletions = stats?.deletions ?: 0,
+internal fun buildEditHunkDiff(hunk: AgentEditHunk): TextDiffDocument? =
+    buildExpandableTextDiff(
+        before = hunk.oldText.ifEmpty { null },
+        after = hunk.newText.ifEmpty { null },
     )
-}
 
 @Composable
 private fun InlineEditHunkCard(
     hunk: AgentEditHunk,
-    diffPath: String,
     showIndex: Boolean,
 ) {
-    val computed = remember(hunk, diffPath) { computeEditHunkDiff(hunk, diffPath) }
-    val colors = MaterialTheme.semanticColors
+    val doc = remember(hunk) { buildEditHunkDiff(hunk) }
+    var expandedIds by remember(hunk) { mutableStateOf(emptySet<Int>()) }
+    val allRows = remember(doc, expandedIds) {
+        doc?.toDisplayRows(expandedIds, contextLines = 2).orEmpty()
+    }
+    val visibleRows = remember(allRows, expandedIds) {
+        if (expandedIds.isEmpty()) allRows.take(INLINE_EDIT_DIFF_MAX_LINES) else allRows
+    }
+    val truncated = (allRows.size - visibleRows.size).coerceAtLeast(0)
 
     Column(
         modifier = Modifier
@@ -1429,54 +1390,27 @@ private fun InlineEditHunkCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (showIndex) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ) {
-                    Text(
-                        text = "#${hunk.index + 1}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontFeatureSettings = "tnum",
-                            fontSize = 10.sp,
-                        ),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
+                DiffIndexChip(index = hunk.index)
             }
 
             EditHunkKindBadge(kind = hunk.kind)
 
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (computed.additions > 0 || hunk.kind != EditHunkKind.DELETE) {
-                    Text(
-                        text = "+${computed.additions}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = colors.success.foreground,
-                    )
-                }
-                if (computed.deletions > 0) {
-                    Text(
-                        text = "-${computed.deletions}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = colors.error.foreground,
-                    )
-                }
-            }
+            Spacer(modifier = Modifier.weight(1f))
+
+            DiffStatsRow(
+                additions = doc?.additions ?: 0,
+                deletions = doc?.deletions ?: 0,
+                showZeroAdditions = hunk.kind != EditHunkKind.DELETE,
+            )
         }
 
-        val diff = computed.diff
-        if (diff != null) {
-            DiffView(
-                diff = diff,
+        if (visibleRows.isNotEmpty()) {
+            ExpandableDiffView(
+                rows = visibleRows,
+                onExpandContext = { id -> expandedIds = expandedIds + id },
                 modifier = Modifier.fillMaxWidth(),
-                maxLines = INLINE_EDIT_DIFF_MAX_LINES,
-                showFileHeader = false,
+                softWrap = true,
+                footerText = if (truncated > 0) "… +$truncated lines" else null,
             )
         } else {
             Text(
@@ -1491,49 +1425,58 @@ private fun InlineEditHunkCard(
 
 @Composable
 private fun PreviewEditHunkCard(
+    toolCallId: String,
     hunk: AgentEditHunk,
-    diffPath: String,
     showIndex: Boolean,
+    shape: Shape,
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    // 折叠态不触发 unified diff 计算，展开后再按需计算完整差异。
-    val computed = if (expanded) {
-        remember(hunk, diffPath) { computeEditHunkDiff(hunk, diffPath) }
-    } else {
-        null
+    // 折叠态不触发 diff 计算；短文本同步计算，大段局部修改放到后台线程，复用批量补丁的可展开差异视图。
+    val fastSync = remember(hunk) {
+        hunk.oldText == hunk.newText ||
+            hunk.newText.isEmpty() ||
+            isFastSyncDiff(hunk.oldText, hunk.newText)
     }
+    val diffState: EditHunkDiffState? = if (!expanded) {
+        null
+    } else if (fastSync) {
+        EditHunkDiffState.Ready(remember(hunk) { buildEditHunkDiff(hunk) })
+    } else {
+        val asyncState by produceState<EditHunkDiffState>(
+            initialValue = EditHunkDiffState.Loading,
+            hunk,
+        ) {
+            val computed = withContext(Dispatchers.Default) {
+                buildEditHunkDiff(hunk)
+            }
+            value = EditHunkDiffState.Ready(computed)
+        }
+        asyncState
+    }
+
+    var expandedContextIds by remember(toolCallId, hunk) {
+        mutableStateOf(emptySet<Int>())
+    }
+    val readyDoc = (diffState as? EditHunkDiffState.Ready)?.document
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onToggle)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (showIndex) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ) {
-                        Text(
-                            text = "#${hunk.index + 1}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontFeatureSettings = "tnum",
-                                fontSize = 10.sp,
-                            ),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+                    DiffIndexChip(index = hunk.index)
                 }
 
                 EditHunkKindBadge(kind = hunk.kind)
@@ -1551,22 +1494,12 @@ private fun PreviewEditHunkCard(
                     Spacer(modifier = Modifier.weight(1f))
                 }
 
-                if (computed != null) {
-                    val colors = MaterialTheme.semanticColors
-                    if (computed.additions > 0 || hunk.kind != EditHunkKind.DELETE) {
-                        Text(
-                            text = "+${computed.additions}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = colors.success.foreground,
-                        )
-                    }
-                    if (computed.deletions > 0) {
-                        Text(
-                            text = "-${computed.deletions}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = colors.error.foreground,
-                        )
-                    }
+                if (readyDoc != null) {
+                    DiffStatsRow(
+                        additions = readyDoc.additions,
+                        deletions = readyDoc.deletions,
+                        showZeroAdditions = hunk.kind != EditHunkKind.DELETE,
+                    )
                 } else {
                     Text(
                         text = stringResource(
@@ -1588,26 +1521,64 @@ private fun PreviewEditHunkCard(
                 )
             }
 
-            if (expanded && computed != null) {
+            if (expanded) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                        .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val diff = computed.diff
-                    if (diff != null) {
-                        DiffView(
-                            diff = diff,
-                            modifier = Modifier.fillMaxWidth(),
-                            showFileHeader = false,
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.ex_agent_edit_no_visual_diff),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                        )
+                    when (diffState) {
+                        null, EditHunkDiffState.Loading -> {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                DotLoading(size = 8.dp)
+                                Text(
+                                    text = "正在生成对比…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        is EditHunkDiffState.Ready -> {
+                            val doc = diffState.document
+                            if (doc != null) {
+                                val rows = remember(doc, expandedContextIds) {
+                                    doc.toDisplayRows(expandedContextIds)
+                                }
+                                ExpandableDiffView(
+                                    rows = rows,
+                                    onExpandContext = { contextId ->
+                                        expandedContextIds = expandedContextIds + contextId
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    softWrap = true,
+                                )
+                                if (expandedContextIds.isNotEmpty()) {
+                                    Text(
+                                        text = "收起未变更上下文",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .align(Alignment.End)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { expandedContextIds = emptySet() }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.ex_agent_edit_no_visual_diff),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1638,15 +1609,15 @@ private fun EditHunkKindBadge(kind: EditHunkKind) {
         )
     }
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = CircleShape,
         color = bg,
         contentColor = fg,
     ) {
         Text(
             text = stringResource(labelRes),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
 }

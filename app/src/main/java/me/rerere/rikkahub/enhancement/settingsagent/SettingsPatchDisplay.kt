@@ -38,13 +38,94 @@ private fun String.decodedString(): String? {
     return runCatching { Json.decodeFromString<String>(this) }.getOrNull()
 }
 
-private fun String.isCompletePatchScalar(): Boolean {
+internal fun String.isCompletePatchScalar(): Boolean {
     // SettingsPathEngine.summary() cuts off at 160, even in the middle of a number.
     if (length >= 160) return false
     if (this == "null" || this == "true" || this == "false" || jsonNumber.matches(this)) return true
     val text = decodedString() ?: return false
     return REDACTED_VALUE !in text && "[REDACTED]" !in text && !text.endsWith("…") &&
         !text.endsWith("...") && redactFreeTextSecrets(text) == text
+}
+
+internal fun String.isMissingPatchSummary(): Boolean = isBlank() || this == "(missing)"
+
+internal fun String.isRedactedPatchValue(): Boolean = this == REDACTED_VALUE || this == "[REDACTED]"
+
+internal fun isIncompletePatchValue(summary: String, formatted: String): Boolean =
+    formatted == "…" && summary != "\"…\""
+
+internal fun isStructuralPatchSummary(summary: String): Boolean {
+    if (arraySummary.matches(summary) || objectSummary.matches(summary)) return true
+    if (!summary.startsWith('[') && !summary.startsWith('{')) return false
+    val parsed = runCatching { Json.parseToJsonElement(summary) }.getOrNull()
+    return parsed is JsonArray || parsed is JsonObject
+}
+
+internal fun isSafePatchTextChange(path: String, textChange: PatchTextChange): Boolean {
+    if (isSensitiveSettingsPath(path)) return false
+    fun safe(text: String?): Boolean = text == null ||
+        (!text.containsRedactionMarker() && redactFreeTextSecrets(text) == text)
+    return safe(textChange.before) && safe(textChange.after)
+}
+
+internal fun isEffectivelyUnchangedPatch(
+    diff: SettingDiffItem,
+    textChange: PatchTextChange?,
+): Boolean {
+    if (diff.op != "replace" || isSensitiveSettingsPath(diff.path)) return false
+    if (textChange == PatchTextChange.Unchanged) return true
+    if (textChange != null) return textChange.before != null && textChange.before == textChange.after &&
+        isSafePatchTextChange(diff.path, textChange)
+    return diff.unchanged
+}
+
+private fun samePatchSegment(a: PathSegment, b: PathSegment): Boolean = when {
+    a == b -> true
+    a is PathSegment.Id && b is PathSegment.Key && b.name.toIntOrNull() != null -> true
+    b is PathSegment.Id && a is PathSegment.Key && a.name.toIntOrNull() != null -> true
+    else -> false
+}
+
+internal fun isRepeatedOrOverlappingPatchPath(
+    diffs: List<SettingDiffItem>,
+    index: Int,
+): Boolean = overlappingPatchPathIndices(diffs, index)?.isNotEmpty() ?: true
+
+internal fun hasAmbiguousRepeatedEndpointSummary(
+    diffs: List<SettingDiffItem>,
+    index: Int,
+): Boolean {
+    val overlapping = overlappingPatchPathIndices(diffs, index) ?: return true
+    if (overlapping.isEmpty()) return false
+    val current = diffs[index]
+    return current.unchanged || overlapping.any { otherIndex ->
+        val other = diffs[otherIndex]
+        other.beforeSummary == current.beforeSummary && other.afterSummary == current.afterSummary
+    }
+}
+
+private fun overlappingPatchPathIndices(
+    diffs: List<SettingDiffItem>,
+    index: Int,
+): List<Int>? {
+    if (index !in diffs.indices) return null
+    val target = runCatching { parseSettingsPath(diffs[index].path) }.getOrNull() ?: return null
+    if (diffs.size < 2) return emptyList()
+    val targetIsAppend = diffs[index].op == "add" && target.lastOrNull() == PathSegment.Key("-")
+    return buildList {
+        for (j in diffs.indices) {
+            if (j == index) continue
+            val other = runCatching { parseSettingsPath(diffs[j].path) }.getOrNull() ?: continue
+            // 多次向同一数组末尾追加 ("/-") 对应不同新元素，不是对同一项的重复修改。
+            if (targetIsAppend && diffs[j].op == "add" && other.lastOrNull() == PathSegment.Key("-")) {
+                continue
+            }
+            val sharedLen = minOf(target.size, other.size)
+            if ((0 until sharedLen).all { samePatchSegment(target[it], other[it]) }) {
+                add(j)
+            }
+        }
+    }
 }
 
 internal fun isUnchangedPatchValue(before: String, after: String): Boolean =
@@ -120,6 +201,196 @@ private val previewTextFields = setOf(
 private val previewWhitespace = Regex("\\s+")
 
 internal data class PatchComparison(val before: String, val after: String)
+
+internal sealed interface CompactPatchPreview {
+    data class Replaced(val before: String, val after: String) : CompactPatchPreview
+    data class Added(val value: String) : CompactPatchPreview
+    data class Removed(val value: String) : CompactPatchPreview
+}
+
+private const val PATCH_TEXT_INLINE_MAX_CHARS = 16
+private const val PATCH_TEXT_SINGLE_SIDE_MAX_CHARS = 24
+private const val PATCH_TEXT_CONTEXT_CHARS = 4
+private const val PATCH_TEXT_SHORT_LIMIT = 14
+private const val PATCH_TEXT_MAX_SCAN_LINES = 64
+
+/**
+ * 为 settings_patch 完整原文变更提取紧凑聚焦摘要：
+ * 短单行直接展示，多行或超长单行（含 160 字符之后的变化）定位首处实际差异并裁剪共同前后缀。
+ */
+internal fun compactPatchTextPreview(
+    path: String,
+    before: String,
+    after: String,
+    emptyLabel: String,
+    maxChars: Int = PATCH_TEXT_INLINE_MAX_CHARS,
+    contextChars: Int = PATCH_TEXT_CONTEXT_CHARS,
+): CompactPatchPreview? {
+    if (isSensitiveSettingsPath(path) || before == after) return null
+    if (before.containsRedactionMarker() || after.containsRedactionMarker() ||
+        redactFreeTextSecrets(before) != before || redactFreeTextSecrets(after) != after
+    ) return null
+
+    if (before.isEmpty()) {
+        val added = compactSinglePatchExcerpt(after, maxChars) ?: return null
+        return CompactPatchPreview.Replaced(emptyLabel, added)
+    }
+    if (after.isEmpty()) {
+        val removed = compactSinglePatchExcerpt(before, maxChars) ?: return null
+        return CompactPatchPreview.Replaced(removed, emptyLabel)
+    }
+
+    if ('\n' !in before && '\r' !in before && '\n' !in after && '\r' !in after) {
+        val oldNorm = before.replace(previewWhitespace, " ").trim()
+        val newNorm = after.replace(previewWhitespace, " ").trim()
+        if (oldNorm.isNotEmpty() && newNorm.isNotEmpty() && oldNorm != newNorm &&
+            oldNorm.length <= PATCH_TEXT_SHORT_LIMIT && newNorm.length <= PATCH_TEXT_SHORT_LIMIT
+        ) {
+            return CompactPatchPreview.Replaced(oldNorm, newNorm)
+        }
+    }
+
+    val oldLines = splitComparablePatchLines(before)
+    val newLines = splitComparablePatchLines(after)
+
+    var prefix = 0
+    while (prefix < oldLines.size && prefix < newLines.size && oldLines[prefix] == newLines[prefix]) {
+        prefix++
+    }
+    var oldEnd = oldLines.size
+    var newEnd = newLines.size
+    while (oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] == newLines[newEnd - 1]) {
+        oldEnd--
+        newEnd--
+    }
+    if (prefix == oldEnd && prefix == newEnd) return null
+
+    if (prefix == newEnd) {
+        val removed = firstNonBlankPatchLine(oldLines, prefix, oldEnd) ?: return null
+        return CompactPatchPreview.Removed(truncatePatchExcerpt(removed, PATCH_TEXT_SINGLE_SIDE_MAX_CHARS))
+    }
+    if (prefix == oldEnd) {
+        val added = firstNonBlankPatchLine(newLines, prefix, newEnd) ?: return null
+        return CompactPatchPreview.Added(truncatePatchExcerpt(added, PATCH_TEXT_SINGLE_SIDE_MAX_CHARS))
+    }
+
+    val pairCount = minOf(oldEnd - prefix, newEnd - prefix, PATCH_TEXT_MAX_SCAN_LINES)
+    for (offset in 0 until pairCount) {
+        val rawOld = oldLines[prefix + offset]
+        val rawNew = newLines[prefix + offset]
+        if (rawOld == rawNew) continue
+        focusPatchLinePair(rawOld, rawNew, maxChars, contextChars)?.let { return it }
+    }
+
+    if (pairCount == PATCH_TEXT_MAX_SCAN_LINES) return null
+    if (oldEnd - prefix > pairCount) {
+        firstNonBlankPatchLine(oldLines, prefix + pairCount, oldEnd)?.let {
+            return CompactPatchPreview.Removed(truncatePatchExcerpt(it, PATCH_TEXT_SINGLE_SIDE_MAX_CHARS))
+        }
+    }
+    if (newEnd - prefix > pairCount) {
+        firstNonBlankPatchLine(newLines, prefix + pairCount, newEnd)?.let {
+            return CompactPatchPreview.Added(truncatePatchExcerpt(it, PATCH_TEXT_SINGLE_SIDE_MAX_CHARS))
+        }
+    }
+    return null
+}
+
+private fun splitComparablePatchLines(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+    val trimmedEnd = if (normalized.endsWith('\n')) normalized.dropLast(1) else normalized
+    return if (trimmedEnd.isEmpty()) emptyList() else trimmedEnd.split('\n')
+}
+
+private fun firstNonBlankPatchLine(lines: List<String>, start: Int, end: Int): String? {
+    val limit = minOf(lines.size, end, start + PATCH_TEXT_MAX_SCAN_LINES)
+    for (i in start until limit) {
+        val cleaned = lines[i].replace(previewWhitespace, " ").trim()
+        if (cleaned.isNotEmpty()) return cleaned
+    }
+    return null
+}
+
+private fun compactSinglePatchExcerpt(text: String, maxChars: Int): String? {
+    val lines = splitComparablePatchLines(text)
+    val line = firstNonBlankPatchLine(lines, 0, lines.size) ?: return null
+    return truncatePatchExcerpt(line, maxChars)
+}
+
+private fun truncatePatchExcerpt(text: String, maxChars: Int): String {
+    if (text.length <= maxChars) return text
+    val cut = text.safeTextBoundary((maxChars - 1).coerceAtLeast(1))
+    return text.substring(0, cut) + "…"
+}
+
+private fun focusPatchLinePair(
+    rawOld: String,
+    rawNew: String,
+    maxChars: Int,
+    contextChars: Int,
+): CompactPatchPreview? {
+    val oldNorm = rawOld.replace(previewWhitespace, " ").trim()
+    val newNorm = rawNew.replace(previewWhitespace, " ").trim()
+    if (oldNorm.isEmpty() && newNorm.isEmpty()) return null
+    if (oldNorm.isEmpty()) {
+        return CompactPatchPreview.Added(truncatePatchExcerpt(newNorm, PATCH_TEXT_SINGLE_SIDE_MAX_CHARS))
+    }
+    if (newNorm.isEmpty()) {
+        return CompactPatchPreview.Removed(truncatePatchExcerpt(oldNorm, PATCH_TEXT_SINGLE_SIDE_MAX_CHARS))
+    }
+    if (oldNorm == newNorm) return null
+
+    if (oldNorm.length <= maxChars && newNorm.length <= maxChars) {
+        return CompactPatchPreview.Replaced(oldNorm, newNorm)
+    }
+
+    var commonPrefix = 0
+    val minLen = minOf(oldNorm.length, newNorm.length)
+    while (commonPrefix < minLen && oldNorm[commonPrefix] == newNorm[commonPrefix]) {
+        commonPrefix++
+    }
+    commonPrefix = oldNorm.safeTextBoundary(commonPrefix)
+
+    var commonSuffix = 0
+    val maxSuffix = minLen - commonPrefix
+    while (
+        commonSuffix < maxSuffix &&
+        oldNorm[oldNorm.length - 1 - commonSuffix] == newNorm[newNorm.length - 1 - commonSuffix]
+    ) {
+        commonSuffix++
+    }
+    if (commonSuffix > 0) {
+        val safeStart = oldNorm.safeTextBoundary(oldNorm.length - commonSuffix, forward = true)
+        commonSuffix = (oldNorm.length - safeStart).coerceAtLeast(0)
+    }
+
+    val leadStart = oldNorm.safeTextBoundary((commonPrefix - contextChars).coerceAtLeast(0))
+    val hasLeading = leadStart > 0
+
+    fun sliceFocused(source: String): String {
+        val diffEnd = (source.length - commonSuffix).coerceAtLeast(leadStart)
+        val trailEnd = source.safeTextBoundary(
+            (diffEnd + contextChars).coerceAtMost(source.length),
+            forward = true,
+        )
+        val hasTrailing = trailEnd < source.length
+        val prefixEllipsis = if (hasLeading) "…" else ""
+        val suffixEllipsis = if (hasTrailing) "…" else ""
+        val coreBudget = (maxChars - prefixEllipsis.length).coerceAtLeast(6)
+        val rawSlice = source.substring(leadStart, trailEnd)
+        return if (rawSlice.length + suffixEllipsis.length <= coreBudget) {
+            prefixEllipsis + rawSlice + suffixEllipsis
+        } else {
+            val cut = rawSlice.safeTextBoundary((coreBudget - 1).coerceAtLeast(1))
+            prefixEllipsis + rawSlice.substring(0, cut) + "…"
+        }
+    }
+
+    val from = sliceFocused(oldNorm)
+    val to = sliceFocused(newNorm)
+    return if (from == to) null else CompactPatchPreview.Replaced(from, to)
+}
 
 // Only show a pair when the stored summaries contain both complete, safe values.
 internal fun compactPatchComparison(
