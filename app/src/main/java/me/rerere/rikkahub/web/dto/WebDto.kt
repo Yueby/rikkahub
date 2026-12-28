@@ -4,8 +4,8 @@ import kotlinx.serialization.Serializable
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.ModelSnapshot
-import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationConfig
@@ -291,6 +291,22 @@ data class ConversationNodeUpdateEvent(
     val nodeId: String,
     val nodeIndex: Int,
     val node: MessageNodeDto,
+    val updateAt: Long,
+    val isGenerating: Boolean,
+    val serverTime: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class ConversationPartDeltaEvent(
+    val type: String = "part_delta",
+    val seq: Long,
+    val conversationId: String,
+    val nodeId: String,
+    val nodeIndex: Int,
+    val messageId: String,
+    val partIndex: Int,
+    val partType: String,
+    val delta: String,
     val updateAt: Long,
     val isGenerating: Boolean,
     val serverTime: Long = System.currentTimeMillis()
