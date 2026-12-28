@@ -480,7 +480,7 @@ function ChatInputInner({
       <Field className="mx-auto w-full max-w-3xl px-4 py-4">
         <div
           className={cn(
-            "relative flex flex-col gap-2 rounded-3xl border border-border/60 bg-muted/50 p-2.5 transition-colors focus-within:border-border",
+            "relative flex flex-col gap-2 rounded-3xl border border-border/60 bg-muted/50 p-2.5 transition-colors focus-within:border-border has-[[data-slot=textarea]:focus-visible]:border-ring has-[[data-slot=textarea]:focus-visible]:focus-ring",
             dragActive && "border-primary/40 bg-primary/5 ring-2 ring-primary/30",
           )}
           onDragEnter={handleDragEnter}
@@ -538,7 +538,7 @@ function ChatInputInner({
                 return (
                   <div
                     key={key}
-                    className="group inline-flex max-w-[220px] items-center gap-1 rounded-full border bg-background/80 px-2 py-1 text-xs"
+                    className="group inline-flex max-w-[220px] items-center gap-1 rounded-full border bg-background/80 py-0.5 pl-2 pr-0.5 text-xs"
                   >
                     {part.type === "image" ? (
                       <img
@@ -559,7 +559,7 @@ function ChatInputInner({
                       title={t("chat.remove_attachment", {
                         name: partLabel(part, t),
                       })}
-                      className="size-auto rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      className="rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
                       onClick={async () => {
                         if (!ready || disabled || isGenerating || submitting) return;
 
@@ -600,7 +600,7 @@ function ChatInputInner({
               }}
               placeholder={placeholder}
               disabled={!ready || disabled}
-              className="min-h-[64px] max-h-[200px] resize-none border-0 bg-transparent dark:bg-transparent p-2 text-sm shadow-none focus-visible:ring-0"
+              className="min-h-[64px] max-h-[200px] resize-none border-0 bg-transparent dark:bg-transparent p-2 text-sm shadow-none focus-visible:focus-ring-none"
               rows={2}
             />
           </FieldControl>

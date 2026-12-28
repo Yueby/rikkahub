@@ -65,7 +65,7 @@ function ModelOptionRow({
   return (
     <div
       className={cn(
-        "hover:bg-muted flex w-full items-center gap-2 rounded-lg px-2 py-2 transition",
+        "hover:bg-muted flex w-full items-center gap-1 rounded-lg px-1 py-1 transition",
         disabled && "opacity-60",
         selected && "bg-primary/5",
       )}
@@ -74,7 +74,7 @@ function ModelOptionRow({
         type="button"
         disabled={disabled}
         aria-pressed={selected}
-        className="focus-visible:ring-ring/50 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left outline-none focus-visible:ring-[3px] disabled:pointer-events-none"
+        className="focus-visible:ring-ring/50 flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left outline-none focus-visible:ring-[3px] disabled:pointer-events-none"
         onClick={() => {
           if (disabled) {
             return;
@@ -94,12 +94,16 @@ function ModelOptionRow({
       </button>
 
       {updating ? (
-        <LoaderCircle
-          className="text-muted-foreground size-3.5 shrink-0 animate-spin"
-          aria-hidden="true"
-        />
+        <span className="inline-flex size-6 shrink-0 items-center justify-center">
+          <LoaderCircle
+            className="text-muted-foreground size-3.5 animate-spin"
+            aria-hidden="true"
+          />
+        </span>
       ) : selected ? (
-        <Check className="text-primary size-3.5 shrink-0" aria-hidden="true" />
+        <span className="inline-flex size-6 shrink-0 items-center justify-center">
+          <Check className="text-primary size-3.5" aria-hidden="true" />
+        </span>
       ) : (
         <IconButton
           variant="ghost"
@@ -109,7 +113,7 @@ function ModelOptionRow({
           title={favoriteLabel}
           aria-pressed={favorite}
           className={cn(
-            "size-auto shrink-0 p-0.5 hover:bg-transparent dark:hover:bg-transparent",
+            "shrink-0 cursor-pointer",
             favorite ? "text-primary" : "text-muted-foreground hover:text-primary",
           )}
           onClick={() => {

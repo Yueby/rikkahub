@@ -139,14 +139,14 @@ export function ConversationSearchButton({ onSelect }: ConversationSearchButtonP
           {t("conversation_search.search_conversations")}
         </DialogTitle>
 
-        <Field className="flex items-center gap-2 border-b px-4 py-3">
+        <Field className="flex items-center gap-2 border-b py-3 pl-4 pr-12">
           <FieldLabel className="sr-only">
             {t("conversation_search.search_conversations")}
           </FieldLabel>
           <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <FieldControl>
             <input
-              className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              className="mr-7 flex-1 rounded-sm bg-transparent text-sm outline-none focus-visible:focus-ring placeholder:text-muted-foreground"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
