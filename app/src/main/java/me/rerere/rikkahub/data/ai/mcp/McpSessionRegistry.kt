@@ -3,9 +3,13 @@ package me.rerere.rikkahub.data.ai.mcp
 import android.util.Log
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -18,7 +22,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import mcp4k.client.CacheMode
@@ -50,10 +56,19 @@ private const val BASE_RECONNECT_DELAY_MS = 1000L
 private const val MAX_RECONNECT_DELAY_MS = 30000L
 private val PING_TIMEOUT = 10.seconds
 private val SKILL_LIST_TIMEOUT = 15.seconds
+internal const val SYNC_ALL_MAX_CONCURRENCY = 4
 
 // 列表会随设置一起持久化，服务器可以返回任意多个
 private const val MAX_SKILLS_PER_SERVER = 200
 private const val MAX_SKILL_TEXT_BYTES = 256 * 1024
+
+internal data class FetchedServerMetadata(
+    val serverId: Uuid,
+    val connectionConfig: McpServerConfig,
+    val serverTools: List<Tool>,
+    val serverSkills: List<McpSkill>?,
+    val serverInfo: McpServerInfo?,
+)
 
 /** 单个 MCP Server 的全部运行时状态。 */
 private class McpSession(initialConfig: McpServerConfig) {
@@ -108,6 +123,15 @@ internal class McpSessionRegistry(
     private val httpClient: HttpClient,
     private val oauthCoordinator: McpOAuthCoordinator,
     private val statusStore: McpStatusStore,
+    private val syncMaxConcurrency: Int = SYNC_ALL_MAX_CONCURRENCY,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val connectClientOverride: (suspend (Client, McpServerConfig) -> Unit)? = null,
+    private val fetchMetadataOverride: (suspend (Client, McpServerConfig) -> FetchedServerMetadata)? = null,
+    private val logInfo: (String) -> Unit = { Log.i(TAG, it) },
+    private val logWarn: (String, Throwable?) -> Unit = { msg, e ->
+        if (e != null) Log.w(TAG, msg, e) else Log.w(TAG, msg)
+    },
+    private val logError: (String, Throwable) -> Unit = { msg, e -> Log.e(TAG, msg, e) },
 ) {
     private val sessions = ConcurrentHashMap<Uuid, McpSession>()
 
@@ -218,6 +242,13 @@ internal class McpSessionRegistry(
     }
 
     suspend fun addClient(configInput: McpServerConfig) {
+        addClient(configInput, metadataCollector = null)
+    }
+
+    private suspend fun addClient(
+        configInput: McpServerConfig,
+        metadataCollector: ConcurrentHashMap<Uuid, FetchedServerMetadata>?,
+    ) {
         // SettingsStore 是配置真源。旧任务排队后可能晚于新配置执行，不能再写回旧快照。
         val desiredConfig = settingsStore.settingsFlow.value.mcpServers.find { it.id == configInput.id }
         if (desiredConfig == null) {
@@ -236,6 +267,7 @@ internal class McpSessionRegistry(
             requestedConfig = desiredConfig,
             cancelPendingReconnect = true,
             forceReconnect = false,
+            metadataCollector = metadataCollector,
         )
     }
 
@@ -247,7 +279,34 @@ internal class McpSessionRegistry(
     }
 
     suspend fun syncAll() {
-        sessions.values.toList().forEach { session -> syncSession(session) }
+        val snapshot = sessions.values.toList()
+        if (snapshot.isEmpty()) return
+
+        val metadataCollector = ConcurrentHashMap<Uuid, FetchedServerMetadata>()
+        val semaphore = Semaphore(syncMaxConcurrency.coerceAtLeast(1))
+        try {
+            coroutineScope {
+                snapshot.map { session ->
+                    async {
+                        semaphore.withPermit {
+                            try {
+                                syncSession(session, metadataCollector)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                logError("Failed to sync MCP session ${session.config.id}", e)
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            if (metadataCollector.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    persistMetadataBatch(metadataCollector)
+                }
+            }
+        }
     }
 
     private suspend fun connectSession(
@@ -255,7 +314,8 @@ internal class McpSessionRegistry(
         requestedConfig: McpServerConfig,
         cancelPendingReconnect: Boolean,
         forceReconnect: Boolean,
-    ): ConnectResult = withContext(Dispatchers.IO) {
+        metadataCollector: ConcurrentHashMap<Uuid, FetchedServerMetadata>? = null,
+    ): ConnectResult = withContext(ioDispatcher) {
         session.lifecycleMutex.withLock {
             if (sessions[requestedConfig.id] !== session) return@withLock ConnectResult.Stale
             if (!hasSameConnectionParameters(session.config, requestedConfig)) {
@@ -287,8 +347,8 @@ internal class McpSessionRegistry(
             installCallbacks(config, sdkClient)
 
             try {
-                sdkClient.connect(createTransport(config))
-                val syncedConfig = syncMetadata(session, sdkClient, config)
+                connectClientOverride?.invoke(sdkClient, config) ?: sdkClient.connect(createTransport(config))
+                val syncedConfig = syncMetadata(session, sdkClient, config, metadataCollector)
                 if (sessions[config.id] !== session ||
                     !hasSameConnectionParameters(config, syncedConfig)
                 ) {
@@ -301,14 +361,14 @@ internal class McpSessionRegistry(
                 session.client = sdkClient
                 session.reconnectAttempt = 0
                 statusStore.update(config.id, McpStatus.Connected)
-                Log.i(TAG, "Connected MCP server ${config.id} (${config.commonOptions.name})")
+                logInfo("Connected MCP server ${config.id} (${config.commonOptions.name})")
                 ConnectResult.Success
             } catch (e: CancellationException) {
                 closeClient(sdkClient, config.commonOptions.name)
                 throw e
             } catch (e: Exception) {
                 closeClient(sdkClient, config.commonOptions.name)
-                Log.e(TAG, "Failed to connect MCP server ${config.id}", e)
+                logError("Failed to connect MCP server ${config.id}", e)
                 if (oauthCoordinator.needsAuthorization(config, e)) {
                     statusStore.update(config.id, McpStatus.NeedsAuthorization())
                     ConnectResult.NeedsAuthorization
@@ -320,21 +380,24 @@ internal class McpSessionRegistry(
         }
     }
 
-    private suspend fun syncSession(session: McpSession) {
+    private suspend fun syncSession(
+        session: McpSession,
+        metadataCollector: ConcurrentHashMap<Uuid, FetchedServerMetadata>? = null,
+    ) {
         val config = session.config
         if (session.client == null) {
-            addClient(config)
+            addClient(config, metadataCollector)
             return
         }
 
         var reconnectConfig: McpServerConfig? = null
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             session.lifecycleMutex.withLock {
                 val sdkClient = session.client ?: return@withLock
                 val connectedConfig = session.connectedConfig ?: return@withLock
                 statusStore.update(config.id, McpStatus.Connecting)
                 try {
-                    val syncedConfig = syncMetadata(session, sdkClient, session.config)
+                    val syncedConfig = syncMetadata(session, sdkClient, session.config, metadataCollector)
                     session.config = syncedConfig
                     if (hasSameConnectionParameters(connectedConfig, syncedConfig)) {
                         session.connectedConfig = syncedConfig
@@ -358,32 +421,59 @@ internal class McpSessionRegistry(
                 }
             }
         }
-        reconnectConfig?.let { addClient(it) }
+        reconnectConfig?.let { addClient(it, metadataCollector) }
+    }
+
+    private suspend fun fetchMetadataFromClient(
+        sdkClient: Client,
+        connectionConfig: McpServerConfig,
+    ): FetchedServerMetadata {
+        val serverTools = sdkClient.listTools(cacheMode = CacheMode.Refresh).tools
+        logInfo("Synced ${serverTools.size} tools from ${connectionConfig.id}")
+        val serverSkills = listSkills(sdkClient, connectionConfig)
+        val serverInfo = sdkClient.serverInfo?.toMcpServerInfo()
+        return FetchedServerMetadata(
+            serverId = connectionConfig.id,
+            connectionConfig = connectionConfig,
+            serverTools = serverTools,
+            serverSkills = serverSkills,
+            serverInfo = serverInfo,
+        )
     }
 
     private suspend fun syncMetadata(
         session: McpSession,
         sdkClient: Client,
         connectionConfig: McpServerConfig,
+        metadataCollector: ConcurrentHashMap<Uuid, FetchedServerMetadata>? = null,
     ): McpServerConfig {
-        val serverTools = sdkClient.listTools(cacheMode = CacheMode.Refresh).tools
-        Log.i(TAG, "Synced ${serverTools.size} tools from ${connectionConfig.id}")
-        val serverSkills = listSkills(sdkClient, connectionConfig)
-        val serverInfo = sdkClient.serverInfo?.toMcpServerInfo()
+        val metadata = fetchMetadataOverride?.invoke(sdkClient, connectionConfig)
+            ?: fetchMetadataFromClient(sdkClient, connectionConfig)
+        if (metadataCollector != null) {
+            val storedConfig = settingsStore.settingsFlow.value.mcpServers
+                .find { it.id == connectionConfig.id }
+            val updatedConfig = when {
+                storedConfig == null -> connectionConfig
+                hasSameConnectionParameters(storedConfig, connectionConfig) -> {
+                    metadataCollector[connectionConfig.id] = metadata
+                    storedConfig.applyMetadata(metadata)
+                }
+                else -> storedConfig
+            }
+            session.config = updatedConfig
+            return updatedConfig
+        }
+
         var updatedConfig = connectionConfig
         settingsStore.update { old ->
             old.copy(
                 mcpServers = old.mcpServers.map { storedConfig ->
                     if (storedConfig.id != connectionConfig.id) return@map storedConfig
-                    val tools = mergeTools(storedConfig.commonOptions.tools, serverTools)
-                    storedConfig.clone(
-                        commonOptions = storedConfig.commonOptions.copy(
-                            tools = tools,
-                            skills = serverSkills?.let { mergeSkills(storedConfig.commonOptions.skills, it) }
-                                ?: storedConfig.commonOptions.skills,
-                            serverInfo = serverInfo ?: storedConfig.commonOptions.serverInfo,
-                        )
-                    ).also { updatedConfig = it }
+                    if (!hasSameConnectionParameters(storedConfig, connectionConfig)) {
+                        updatedConfig = storedConfig
+                        return@map storedConfig
+                    }
+                    storedConfig.applyMetadata(metadata).also { updatedConfig = it }
                 }
             )
         }
@@ -391,29 +481,49 @@ internal class McpSessionRegistry(
         return updatedConfig
     }
 
+    private suspend fun persistMetadataBatch(collected: Map<Uuid, FetchedServerMetadata>) {
+        if (collected.isEmpty()) return
+        settingsStore.update { old ->
+            var changed = false
+            val updatedServers = old.mcpServers.map { storedConfig ->
+                val metadata = collected[storedConfig.id] ?: return@map storedConfig
+                if (!hasSameConnectionParameters(storedConfig, metadata.connectionConfig)) {
+                    return@map storedConfig
+                }
+                val merged = storedConfig.applyMetadata(metadata)
+                if (merged != storedConfig) changed = true
+                merged
+            }
+            if (changed) old.copy(mcpServers = updatedServers) else old
+        }
+    }
+
     /** 技能是可选能力，列出失败时返回 null，不影响连接和工具。 */
     private suspend fun listSkills(sdkClient: Client, config: McpServerConfig): List<McpSkill>? = try {
         val listing = SkillsClient(sdkClient, skipInvalid = true)
             .list(options = RequestOptions(timeout = SKILL_LIST_TIMEOUT))
         if (listing.invalid.isNotEmpty()) {
-            Log.w(TAG, "Ignored ${listing.invalid.size} invalid skills from ${config.id}: ${listing.invalid.take(3)}")
+            logWarn(
+                "Ignored ${listing.invalid.size} invalid skills from ${config.id}: ${listing.invalid.take(3)}",
+                null,
+            )
         }
         listing.skills.take(MAX_SKILLS_PER_SERVER).map { it.toMcpSkill() }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(TAG, "Failed to list skills from ${config.id}", e)
+        logWarn("Failed to list skills from ${config.id}", e)
         null
     }
 
     private fun installCallbacks(config: McpServerConfig, sdkClient: Client) {
         sdkClient.onClose = {
-            Log.i(TAG, "Connection closed for ${config.id} (${config.commonOptions.name})")
+            logInfo("Connection closed for ${config.id} (${config.commonOptions.name})")
             requestReconnect(config.id, sdkClient)
         }
         // 后台错误不代表连接已断开，传输会自行恢复，无法恢复时才触发 onClose
         sdkClient.onError = { error ->
-            Log.w(TAG, "Transport error for ${config.id}: ${error.message}")
+            logWarn("Transport error for ${config.id}: ${error.message}", null)
         }
     }
 
@@ -497,7 +607,7 @@ internal class McpSessionRegistry(
         if (retry) requestReconnect(session.config.id, sourceClient = null, retryAfterFailure = true)
     }
 
-    private suspend fun closeSession(session: McpSession) = withContext(Dispatchers.IO) {
+    private suspend fun closeSession(session: McpSession) = withContext(ioDispatcher) {
         session.lifecycleMutex.withLock {
             session.reconnectJob?.cancel()
             session.reconnectJob = null
@@ -511,7 +621,7 @@ internal class McpSessionRegistry(
 
     private suspend fun closeClient(client: Client, serverName: String) {
         runCatching { client.close() }
-            .onFailure { Log.w(TAG, "Failed to close MCP client $serverName", it) }
+            .onFailure { logWarn("Failed to close MCP client $serverName", it) }
     }
 
     private fun createSdkClient(config: McpServerConfig): Client = Client(
@@ -585,6 +695,18 @@ private fun McpServerConfig.resolvedHeaders(): List<Pair<String, String>> {
     } else {
         base
     }
+}
+
+internal fun McpServerConfig.applyMetadata(metadata: FetchedServerMetadata): McpServerConfig {
+    val tools = mergeTools(commonOptions.tools, metadata.serverTools)
+    return clone(
+        commonOptions = commonOptions.copy(
+            tools = tools,
+            skills = metadata.serverSkills?.let { mergeSkills(commonOptions.skills, it) }
+                ?: commonOptions.skills,
+            serverInfo = metadata.serverInfo ?: commonOptions.serverInfo,
+        )
+    )
 }
 
 internal fun mergeTools(storedTools: List<McpTool>, serverTools: List<Tool>): List<McpTool> {

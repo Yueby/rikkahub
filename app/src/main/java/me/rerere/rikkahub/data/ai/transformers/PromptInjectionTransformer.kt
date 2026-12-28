@@ -233,16 +233,29 @@ internal fun collectInjections(
         it.enabled && assistant.lorebookIds.contains(it.id)
     }
     if (enabledLorebooks.isNotEmpty()) {
-        // 提取上下文用于匹配（只取非 SYSTEM 消息）
-        val nonSystemMessages = messages.filter { it.role != MessageRole.SYSTEM }
+        // 惰性过滤非 SYSTEM 消息，仅含禁用或常驻激活条目的世界书可跳过过滤
+        val nonSystemMessages by lazy(LazyThreadSafetyMode.NONE) {
+            messages.filter { it.role != MessageRole.SYSTEM }
+        }
+        val contextByDepth = HashMap<Int, String>()
 
         enabledLorebooks.forEach { lorebook ->
-            lorebook.entries
-                .filter { entry ->
-                    val context = extractContextForMatching(nonSystemMessages, entry.scanDepth)
-                    entry.isTriggered(context)
+            lorebook.entries.forEach { entry ->
+                if (!entry.enabled) return@forEach
+                if (entry.constantActive) {
+                    injections.add(entry)
+                    return@forEach
                 }
-                .forEach { injections.add(it) }
+                if (entry.keywords.isEmpty()) return@forEach
+
+                val normalizedDepth = entry.scanDepth.coerceIn(0, nonSystemMessages.size)
+                val context = contextByDepth.getOrPut(normalizedDepth) {
+                    extractContextForMatching(nonSystemMessages, normalizedDepth)
+                }
+                if (entry.isTriggered(context)) {
+                    injections.add(entry)
+                }
+            }
         }
     }
 

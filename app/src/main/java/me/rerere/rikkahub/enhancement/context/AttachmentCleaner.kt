@@ -45,7 +45,7 @@ data class OrphanCleanResult(
 
 class AttachmentCleaner internal constructor(
     private val filesDir: File,
-    private val hasFileReference: suspend (String) -> Boolean,
+    private val hasFileReference: suspend (String) -> Boolean = { false },
     private val findManagedId: suspend (String) -> Long? = { null },
     private val deleteManaged: suspend (Long) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
@@ -55,6 +55,17 @@ class AttachmentCleaner internal constructor(
     private val favoriteReferencedText: suspend () -> List<String> = { emptyList() },
     private val liveReferencedText: () -> List<String> = ::readLiveReferences,
     private val memoryReferencedText: suspend () -> List<String> = { emptyList() },
+    private val findReferencedInDb: suspend (Map<String, Set<String>>) -> Set<String> = { candidateTokensByKey ->
+        candidateTokensByKey.filterValues { tokens ->
+            tokens.any { token ->
+                if (hasMessageReference === hasFileReference) {
+                    hasFileReference(token)
+                } else {
+                    hasFileReference(token) || hasMessageReference(token)
+                }
+            }
+        }.keys
+    },
 ) {
     constructor(
         context: Context,
@@ -90,7 +101,21 @@ class AttachmentCleaner internal constructor(
                     }
                 }
             },
+            findReferencedInDb = conversationRepository::findReferencedMessageTokens,
         )
+
+    private data class ScanCandidate(
+        val file: File,
+        val relativePath: String,
+        val modified: Long,
+        val references: Set<String>,
+    )
+
+    private data class CleanCandidate(
+        val orphan: OrphanAttachment,
+        val directory: File,
+        val references: Set<String>,
+    )
 
     suspend fun settingsProtectedFileNames(folder: String): Set<String> = withContext(Dispatchers.IO) {
         val directory = checkedFolder(folder) ?: return@withContext emptySet()
@@ -120,18 +145,42 @@ class AttachmentCleaner internal constructor(
         }
         val cutoff = cutoff(minAgeMillis)
         val drafts = readDrafts()
-        val referencedText = readReferencedText() ?: return@withContext OrphanScanResult(emptyList(), files.size, 0)
-        val orphans = buildList {
+        val staticReferencedText = readStaticReferencedText()
+            ?: return@withContext OrphanScanResult(emptyList(), files.size, 0)
+        val referencedText = staticReferencedText + liveReferencedText()
+        val candidates = buildList {
             for (file in files) {
                 val modified = file.lastModified()
                 val path = "$folder/${file.name}"
                 if (modified <= 0 || modified >= cutoff) continue
                 val references = referenceTokens(file, path)
-                if (drafts.references(file) || references.appearIn(referencedText) ||
-                    isReferencedInDb(file, references)) {
+                if (drafts.references(file) || references.appearIn(referencedText)) {
                     continue
                 }
-                add(OrphanAttachment(path, file, file.length(), modified, findManagedId(path)))
+                add(ScanCandidate(file, path, modified, references))
+            }
+        }
+        val dbReferencedPaths = if (candidates.isEmpty()) {
+            emptySet()
+        } else {
+            findReferencedInDb(
+                candidates.associate { candidate ->
+                    candidate.relativePath to dbReferenceTokens(candidate.file, candidate.references)
+                }
+            )
+        }
+        val orphans = buildList {
+            for (candidate in candidates) {
+                if (candidate.relativePath in dbReferencedPaths) continue
+                add(
+                    OrphanAttachment(
+                        relativePath = candidate.relativePath,
+                        file = candidate.file,
+                        sizeBytes = candidate.file.length(),
+                        lastModified = candidate.modified,
+                        managedId = findManagedId(candidate.relativePath),
+                    )
+                )
             }
         }
         OrphanScanResult(orphans, files.size, orphans.sumOf { it.sizeBytes })
@@ -142,24 +191,86 @@ class AttachmentCleaner internal constructor(
         minAgeMillis: Long = DEFAULT_GRACE_MILLIS,
     ): OrphanCleanResult = withContext(Dispatchers.IO) {
         val cutoff = cutoff(minAgeMillis)
+        val uniqueOrphans = orphans.distinctBy { it.relativePath }
+        if (uniqueOrphans.isEmpty()) return@withContext OrphanCleanResult(0, 0L, 0)
         var deleted = 0
         var freed = 0L
         var failed = 0
-        for (orphan in orphans.distinctBy { it.relativePath }) {
-            val file = orphan.file
-            try {
-                val directory = checkedFolder(orphan.relativePath.substringBefore('/'))
-                if (directory == null || orphan.relativePath != "${directory.name}/${file.name}" ||
-                    !isDirectFile(file, directory) || !matchesScan(orphan, cutoff)
-                ) {
+        val validCandidates = buildList {
+            for (orphan in uniqueOrphans) {
+                val file = orphan.file
+                try {
+                    val directory = checkedFolder(orphan.relativePath.substringBefore('/'))
+                    if (directory == null || orphan.relativePath != "${directory.name}/${file.name}" ||
+                        !isDirectFile(file, directory) || !matchesScan(orphan, cutoff)
+                    ) {
+                        failed++
+                        continue
+                    }
+                    add(CleanCandidate(orphan, directory, referenceTokens(file, orphan.relativePath)))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
                     failed++
-                    continue
                 }
+            }
+        }
+        if (validCandidates.isEmpty()) return@withContext OrphanCleanResult(deleted, freed, failed)
+
+        val drafts = try {
+            readDrafts()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@withContext OrphanCleanResult(deleted, freed, failed + validCandidates.size)
+        }
+        val staticReferencedText = try {
+            readStaticReferencedText()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@withContext OrphanCleanResult(deleted, freed, failed + validCandidates.size)
+        }
+        if (drafts.unreadable || staticReferencedText == null) {
+            return@withContext OrphanCleanResult(deleted, freed, failed + validCandidates.size)
+        }
+
+        val remainingCandidates = buildList {
+            for (candidate in validCandidates) {
+                if (drafts.references(candidate.orphan.file) || candidate.references.appearIn(staticReferencedText)) {
+                    failed++
+                } else {
+                    add(candidate)
+                }
+            }
+        }
+        if (remainingCandidates.isEmpty()) return@withContext OrphanCleanResult(deleted, freed, failed)
+
+        val dbReferencedPaths = try {
+            findReferencedInDb(
+                remainingCandidates.associate { candidate ->
+                    candidate.orphan.relativePath to dbReferenceTokens(candidate.orphan.file, candidate.references)
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@withContext OrphanCleanResult(deleted, freed, failed + remainingCandidates.size)
+        }
+
+        for (candidate in remainingCandidates) {
+            val orphan = candidate.orphan
+            val file = orphan.file
+            if (orphan.relativePath in dbReferencedPaths) {
+                failed++
+                continue
+            }
+            try {
                 val managedId = findManagedId(orphan.relativePath)
-                val references = referenceTokens(file, orphan.relativePath)
-                if (isReferencedInDb(file, references) || readDrafts().references(file) ||
-                    readReferencedText()?.let { references.appearIn(it) } != false ||
-                    !isDirectFile(file, directory) || !matchesScan(orphan, cutoff) || !file.delete()
+                if (candidate.references.appearIn(liveReferencedText()) ||
+                    !isDirectFile(file, candidate.directory) ||
+                    !matchesScan(orphan, cutoff) ||
+                    !file.delete()
                 ) {
                     failed++
                     continue
@@ -212,13 +323,14 @@ class AttachmentCleaner internal constructor(
         URLEncoder.encode(file.name, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("%7E", "~"),
     )
 
-    private suspend fun isReferencedInDb(file: File, references: Set<String>): Boolean =
-        hasFileReference(fileUri(file)) || hasFileReference(file.absolutePath) ||
-            references.any { hasMessageReference(it) }
+    private fun dbReferenceTokens(file: File, references: Set<String>): Set<String> = buildSet(references.size + 2) {
+        add(JsonInstant.encodeToString(fileUri(file)))
+        add(JsonInstant.encodeToString(file.absolutePath))
+        addAll(references)
+    }
 
-    private suspend fun readReferencedText(): List<String>? {
-        val references = favoriteReferencedText() + settingsReferencedText() + liveReferencedText() +
-            memoryReferencedText()
+    private suspend fun readStaticReferencedText(): List<String>? {
+        val references = favoriteReferencedText() + settingsReferencedText() + memoryReferencedText()
         val snapshots = try {
             SNAPSHOT_FOLDERS.flatMap { name ->
                 val directory = filesDir.resolve(name)
