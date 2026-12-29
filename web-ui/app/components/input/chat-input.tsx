@@ -24,6 +24,7 @@ import { SearchPickerButton } from "~/components/input/search-picker";
 import { McpPickerButton } from "~/components/input/mcp-picker";
 import { ExtensionPickerButton } from "~/components/input/extension-picker";
 import { useSettingsStore } from "~/stores";
+import { Alert } from "~/components/ui/alert";
 import { Button, IconButton } from "~/components/ui/button";
 import {
   DropdownMenu,
@@ -718,7 +719,15 @@ function ChatInputInner({
           </div>
         </div>
         <FieldDescription className="sr-only">{sendHint}</FieldDescription>
-        {error ? <p className="mt-1 text-center text-xs text-destructive">{error}</p> : null}
+        {error ? (
+          <Alert
+            variant="destructive"
+            size="compact"
+            className="mt-1 border-0 bg-transparent p-0 text-center text-xs text-destructive"
+          >
+            {error}
+          </Alert>
+        ) : null}
       </Field>
     </div>
   );

@@ -22,7 +22,11 @@ export function AudioPart({ url, transcript, title }: AudioPartProps) {
 
   if (error) {
     return (
-      <div className="flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      <div
+        role="alert"
+        aria-atomic="true"
+        className="flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+      >
         <VolumeX aria-hidden="true" className="h-4 w-4" />
         <span>{t("media_part.audio_load_failed", { url: audioUrl })}</span>
       </div>

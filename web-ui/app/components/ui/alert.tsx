@@ -4,17 +4,30 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "~/lib/utils"
 
 const alertVariants = cva(
-  "relative w-full rounded-lg border px-4 py-3 text-sm grid has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] grid-cols-[0_1fr] has-[>svg]:gap-x-3 gap-y-0.5 items-start [&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-current",
+  "relative w-full border [&>svg]:text-current",
   {
     variants: {
       variant: {
         default: "bg-card text-card-foreground",
         destructive:
-          "text-destructive bg-card [&>svg]:text-current *:data-[slot=alert-description]:text-destructive/90",
+          "text-destructive bg-card *:data-[slot=alert-description]:text-destructive/90",
+      },
+      size: {
+        default:
+          "rounded-lg px-4 py-3 text-sm grid has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] grid-cols-[0_1fr] has-[>svg]:gap-x-3 gap-y-0.5 items-start [&>svg]:size-4 [&>svg]:translate-y-0.5",
+        compact: "rounded-md px-3 py-2 text-xs",
       },
     },
+    compoundVariants: [
+      {
+        variant: "destructive",
+        size: "compact",
+        className: "border-destructive/30 bg-destructive/10 text-destructive",
+      },
+    ],
     defaultVariants: {
       variant: "default",
+      size: "default",
     },
   }
 )
@@ -22,13 +35,17 @@ const alertVariants = cva(
 function Alert({
   className,
   variant,
+  size,
+  role,
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof alertVariants>) {
+  const resolvedRole = role ?? (variant === "destructive" ? "alert" : "status")
   return (
     <div
       data-slot="alert"
-      role="alert"
-      className={cn(alertVariants({ variant }), className)}
+      role={resolvedRole}
+      aria-atomic="true"
+      className={cn(alertVariants({ variant, size }), className)}
       {...props}
     />
   )

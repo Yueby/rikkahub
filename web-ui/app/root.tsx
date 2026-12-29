@@ -15,6 +15,7 @@ import type { Route } from "./+types/root";
 import { useSettingsSubscription } from "~/stores";
 import "./app.css";
 import { normalizeLanguage } from "./i18n";
+import { LiveAnnouncerProvider } from "./components/live-announcer";
 import { Toaster } from "./components/ui/sonner";
 import { ThemeProvider } from "./components/theme-provider";
 import { WebAuthGate } from "./components/web-auth-gate";
@@ -50,9 +51,11 @@ function AppContent() {
   useSettingsSubscription();
   return (
     <ThemeProvider defaultTheme="system">
-      <Outlet />
-      <WebAuthGate />
-      <Toaster position="top-center" />
+      <LiveAnnouncerProvider>
+        <Outlet />
+        <WebAuthGate />
+        <Toaster position="top-center" />
+      </LiveAnnouncerProvider>
     </ThemeProvider>
   );
 }
@@ -68,9 +71,15 @@ export default function App() {
 }
 
 export function HydrateFallback() {
+  const { t } = useTranslation();
   return (
-    <div className="flex items-center justify-center h-screen w-screen bg-background">
-      <div className="flex items-center gap-1.5">
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex items-center justify-center h-screen w-screen bg-background"
+    >
+      <span className="sr-only">{t("conversation_sidebar.loading")}</span>
+      <div className="flex items-center gap-1.5" aria-hidden="true">
         {[0, 1, 2].map((i) => (
           <div
             key={i}

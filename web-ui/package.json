@@ -7,7 +7,7 @@
     "dev": "react-router dev",
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc",
-    "test": "node --import tsx --test \"app/**/*.test.ts\"",
+    "test": "vitest run && node --import tsx --test \"app/**/*.test.ts\"",
     "lint": "oxlint --jsx-a11y-plugin app --fix",
     "fmt": "oxfmt app",
     "fmt:check": "oxfmt app --check",
@@ -54,9 +54,11 @@
   "devDependencies": {
     "@react-router/dev": "7.13.0",
     "@tailwindcss/vite": "^4.1.13",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^24.10.13",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "jsdom": "^31.3.0",
     "oxfmt": "^0.32.0",
     "oxlint": "^1.49.0",
     "tailwindcss": "^4.1.13",
@@ -65,6 +67,7 @@
     "typescript": "^5.9.2",
     "vite": "^7.1.7",
     "vite-plugin-svgr": "^4.5.0",
-    "vite-tsconfig-paths": "^5.1.4"
+    "vite-tsconfig-paths": "^5.1.4",
+    "vitest": "^5.1.2"
   }
 }

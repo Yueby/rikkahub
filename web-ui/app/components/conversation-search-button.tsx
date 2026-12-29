@@ -4,6 +4,7 @@ import dayjs from "dayjs";
 import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { useLiveAnnouncer } from "~/components/live-announcer";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "~/components/ui/dialog";
 import { Field, FieldControl, FieldLabel } from "~/components/ui/field";
@@ -61,6 +62,7 @@ function formatRelativeTime(updateAt: number, t: (key: string) => string): strin
 
 export function ConversationSearchButton({ onSelect }: ConversationSearchButtonProps) {
   const { t } = useTranslation();
+  const { announce } = useLiveAnnouncer();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [searching, setSearching] = React.useState(false);
@@ -89,6 +91,7 @@ export function ConversationSearchButton({ onSelect }: ConversationSearchButtonP
     const timer = window.setTimeout(() => {
       setSearching(true);
       setError(null);
+      announce(t("conversation_search.searching"), "polite");
 
       api
         .get<MessageSearchResultDto[]>("conversations/search", {
@@ -97,14 +100,20 @@ export function ConversationSearchButton({ onSelect }: ConversationSearchButtonP
         .then((data) => {
           if (requestId !== requestIdRef.current) return;
           setResults(data);
+          if (data.length === 0) {
+            announce(t("conversation_search.no_results"), "polite");
+          } else {
+            announce(t("conversation_search.results_count", { count: data.length }), "polite");
+          }
         })
         .catch((searchError) => {
           if (requestId !== requestIdRef.current) return;
-          if (searchError instanceof Error) {
-            setError(searchError.message);
-          } else {
-            setError(t("conversation_search.search_failed"));
-          }
+          const message =
+            searchError instanceof Error
+              ? searchError.message
+              : t("conversation_search.search_failed");
+          setError(message);
+          announce(message, "assertive");
         })
         .finally(() => {
           if (requestId !== requestIdRef.current) return;
@@ -115,7 +124,7 @@ export function ConversationSearchButton({ onSelect }: ConversationSearchButtonP
     return () => {
       window.clearTimeout(timer);
     };
-  }, [open, query, t]);
+  }, [announce, open, query, t]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
