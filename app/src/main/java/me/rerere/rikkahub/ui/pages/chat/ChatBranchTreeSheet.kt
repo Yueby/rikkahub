@@ -43,6 +43,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.utils.generateUnifiedDiff
+import me.rerere.ui.components.selectableDropdownMenuItemColors
 import kotlin.uuid.Uuid
 
 internal data class BranchNodeEntry(
@@ -258,10 +259,12 @@ private fun BranchPicker(label: String, index: Int, excluded: Int, count: Int, o
                     shapes = MenuDefaults.groupShape(index = 0, count = 1),
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 ) {
+                    val itemColors = selectableDropdownMenuItemColors()
                     repeat(count) { option ->
                         SelectableDropdownMenuItem(
                             selected = option == index,
                             shapes = MenuDefaults.itemShape(index = option, count = count),
+                            colors = itemColors,
                             text = { Text(stringResource(R.string.chat_page_branch_tree_branch, option + 1)) },
                             enabled = option != excluded,
                             onClick = {

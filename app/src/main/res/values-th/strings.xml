@@ -2031,7 +2031,7 @@
   <string name="ex_core_scripts_title">สคริปต์ส่วนขยาย</string>
   <string name="ex_core_scripts_description">จัดการสคริปต์ QuickJS สำหรับการแสดงผลและเครื่องมือ</string>
   <string name="ex_core_app_settings_extensions">การตั้งค่าแอปและส่วนขยาย</string>
-  <string name="ex_core_app_settings_extensions_description">อ่านและแก้ไขการตั้งค่าแอป สคริปต์ และทักษะ ต้องยืนยันก่อนใช้การเปลี่ยนแปลง</string>
+  <string name="ex_core_app_settings_extensions_description">อ่านและแก้ไขการตั้งค่าแอป สคริปต์ และทักษะ โดยขออนุมัติตามสิทธิ์เครื่องมือที่เลือก</string>
   <string name="ex_core_security_snapshots">นโยบายความปลอดภัยและการกู้คืนสแนปช็อต</string>
   <string name="ex_core_minimum_depth">ความลึกต่ำสุด</string>
   <string name="ex_core_maximum_depth">ความลึกสูงสุด</string>
@@ -2758,4 +2758,6 @@
   <string name="workspace_sandbox_public_access">การเข้าถึงพอร์ตสาธารณะ</string>
   <string name="workspace_sandbox_public_access_desc">ช่วยให้ AI ส่งลิงก์ไปยังหน้าเว็บที่ทำงานอยู่ในแซนด์บ็อกซ์ให้คุณได้ ใครก็ตามที่มีลิงก์สามารถเปิดได้ ลิงก์จะใช้งานไม่ได้เมื่อแซนด์บ็อกซ์ถูกหยุดชั่วคราว</string>
   <string name="workspace_sandbox_locked">รีเซ็ตแซนด์บ็อกซ์ในหน้ารายละเอียดเพื่อเปลี่ยนบริการ เทมเพลต พฤติกรรมการหยุดชั่วคราว หรือการเข้าถึงสาธารณะ</string>
+  <string name="ex_card_fake_ip">รองรับ Fake-IP ของพร็อกซี</string>
+  <string name="ex_card_fake_ip_description">เฉพาะรูปภาพ HTTPS เท่านั้น เปิดใช้เมื่อคุณเชื่อถือให้พร็อกซีระบุที่อยู่ปลายทางเท่านั้น</string>
 </resources>

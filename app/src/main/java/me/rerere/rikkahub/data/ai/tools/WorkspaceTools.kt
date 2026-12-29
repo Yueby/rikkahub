@@ -339,7 +339,7 @@ private fun createEditFileTool(
     name = "workspace_edit_file",
     description = targets.describeFileTool("Edit a UTF-8 text file") +
         " Provide old_text and new_text. By default old_text must occur exactly once; set replace_all=true to replace every occurrence." +
-        " If no exact match is found, whitespace-tolerant line matching is attempted automatically.",
+        " Automatic edits require a unique exact match. Approved edits may also use whitespace-tolerant matching.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -364,7 +364,16 @@ private fun createEditFileTool(
     needsApproval = { input ->
         targets.needsApproval("workspace_edit_file", input) { input.pathOutsideWritableRoots(it.layout, "path") }
     },
-    execute = reportRootfsArchitectureMismatch {
+    executeAuto = editFileExecutor(targets, workspaceRepository, exactOnly = true),
+    execute = editFileExecutor(targets, workspaceRepository, exactOnly = false),
+)
+
+private fun editFileExecutor(
+    targets: WorkspaceTargets,
+    workspaceRepository: WorkspaceRepository,
+    exactOnly: Boolean,
+) =
+    reportRootfsArchitectureMismatch {
         val workspaceId = targets.resolve(it).id
         val params = it.jsonObject
         val path = params.absolutePath("path")
@@ -374,11 +383,19 @@ private fun createEditFileTool(
         require(oldText.isNotEmpty()) { "old_text must not be empty" }
 
         val (original, originalSourceKey) = workspaceRepository.readAbsoluteTextForEdit(workspaceId, path)
-        // 逐级尝试 exact -> line_trimmed -> block_anchor 替换器, 见 TextReplacers.kt
-        val result = try {
-            replaceText(original, oldText, newText, replaceAll)
-        } catch (e: IllegalArgumentException) {
-            error("${e.message} (path: $path)")
+        val result = if (exactOnly) {
+            uniqueExactEdit(original, oldText, newText) ?: return@reportRootfsArchitectureMismatch listOf(
+                UIMessagePart.Text(buildJsonObject {
+                    put("code", "unique_exact_match_required")
+                    put("error", "Read the file again and retry with old_text that matches exactly once, including whitespace.")
+                }.toString())
+            )
+        } else {
+            try {
+                replaceText(original, oldText, newText, replaceAll)
+            } catch (e: IllegalArgumentException) {
+                error("${e.message} (path: $path)")
+            }
         }
         val (entry, sourceKey) = workspaceRepository.writeAbsoluteTextWithSource(
             workspaceId, path, result.updated, overwrite = true, expectedSourceKey = originalSourceKey,
@@ -401,8 +418,20 @@ private fun createEditFileTool(
                 },
             )
         )
-    },
-)
+    }
+
+internal fun uniqueExactEdit(original: String, oldText: String, newText: String): ReplaceTextResult? {
+    if (oldText.isEmpty()) return null
+    val start = original.indexOf(oldText)
+    // 从下一字符继续查找，避免漏掉重叠匹配（如 aaa 中的 aa）。
+    if (start < 0 || original.indexOf(oldText, start + 1) >= 0) return null
+    return ReplaceTextResult(
+        updated = original.replaceRange(start, start + oldText.length, newText),
+        replacements = 1,
+        occurrences = 1,
+        strategy = ExactReplacer.name,
+    )
+}
 
 private class BackgroundShell(val manager: BackgroundShellManager, val conversationId: Uuid)
 

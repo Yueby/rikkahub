@@ -78,7 +78,9 @@ internal class AgentLoop(
             if (current != null && current.getTools().any { !it.isExecuted }) {
                 val pending = requestApprovals(current)
                 if (pending.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(pending))
-                executeTools()
+                if (executeTools()) {
+                    return finish(AgentFinishReason.AwaitingApproval(requestApprovals(checkNotNull(message))))
+                }
                 toolsExecuted = true
             } else if (current != null && steps > 0) {
                 return finish(AgentFinishReason.Completed)
@@ -95,25 +97,23 @@ internal class AgentLoop(
     private suspend fun requestApprovals(current: UIMessage): Set<String> {
         val updated = current.copy(
             parts = current.parts.map { part ->
-                if (part is UIMessagePart.Tool && !part.isExecuted &&
-                    part.approvalState == ToolApprovalState.Auto
-                ) {
-                    val definition = findTool(part.toolName)
-                    if (definition != null && definition.needsApproval(part.inputAsJson())) {
-                        part.copy(
-                            approvalState = ToolApprovalState.Pending,
-                            approvalRevision = definition.approvalRevision,
-                        )
-                    } else {
-                        part
-                    }
-                } else {
-                    part
-                }
+                if (part is UIMessagePart.Tool && !part.isExecuted) pendingApproval(part) ?: part else part
             }
         )
         if (updated != current) update(updated)
         return updated.getTools().filter { it.isPending }.mapTo(LinkedHashSet()) { it.toolCallId }
+    }
+
+    private fun pendingApproval(part: UIMessagePart.Tool): UIMessagePart.Tool? {
+        if (part.approvalState != ToolApprovalState.Auto) return null
+        val definition = findTool(part.toolName) ?: return null
+        if (!definition.needsApproval(part.inputAsJson())) return null
+        return part.copy(
+            approvalState = ToolApprovalState.Pending,
+            approvalRevision = definition.approvalRevision,
+            startedAt = null,
+            finishedAt = null,
+        )
     }
 
     private suspend fun generateStep() {
@@ -310,8 +310,9 @@ internal class AgentLoop(
         return generated
     }
 
-    private suspend fun executeTools() = coroutineScope {
+    private suspend fun executeTools(): Boolean = coroutineScope {
         val reads = mutableMapOf<Int, Deferred<UIMessagePart.Tool>>()
+        var awaitingApproval = false
 
         // 谁先完成就先保存谁，只有父协程按原位置更新消息并发送事件。
         suspend fun finishOneRead() {
@@ -319,6 +320,7 @@ internal class AgentLoop(
                 reads.forEach { (index, read) -> read.onAwait { index to it } }
             }
             reads.remove(index)
+            if (result.isPending) awaitingApproval = true
             updateTool(index, result)
         }
 
@@ -330,6 +332,7 @@ internal class AgentLoop(
             } else if (reads.size == MAX_PARALLEL_READS) {
                 finishOneRead()
             }
+            if (awaitingApproval) break
             if (part !is UIMessagePart.Tool || part.isExecuted) continue
 
             val runs = part.approvalState == ToolApprovalState.Auto || part.approvalState == ToolApprovalState.Approved
@@ -342,10 +345,16 @@ internal class AgentLoop(
             if (parallel) {
                 reads[index] = async { runTool(started) }
             } else {
-                updateTool(index, runTool(started))
+                val result = runTool(started)
+                updateTool(index, result)
+                if (result.isPending) {
+                    awaitingApproval = true
+                    break
+                }
             }
         }
         while (reads.isNotEmpty()) finishOneRead()
+        awaitingApproval
     }
 
     private suspend fun updateTool(index: Int, tool: UIMessagePart.Tool) {
@@ -353,8 +362,11 @@ internal class AgentLoop(
         update(current.copy(parts = current.parts.toMutableList().apply { this[index] = tool }))
     }
 
-    private suspend fun runTool(started: UIMessagePart.Tool) =
-        started.copy(output = execute(started), finishedAt = Clock.System.now())
+    private suspend fun runTool(started: UIMessagePart.Tool): UIMessagePart.Tool {
+        // 批次检查后可能等待前一个工具、事件收集器或并发读取的调度，执行前再读一次当前权限。
+        pendingApproval(started)?.let { return it }
+        return started.copy(output = execute(started), finishedAt = Clock.System.now())
+    }
 
     private suspend fun execute(tool: UIMessagePart.Tool): List<UIMessagePart> =
         when (val state = tool.approvalState) {
@@ -385,7 +397,12 @@ internal class AgentLoop(
             return errorOutput("Invalid tool arguments. Provide valid JSON matching the schema.", "invalid_arguments")
         }
         return try {
-            definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+            val execute = if (tool.approvalState == ToolApprovalState.Auto) {
+                definition.executeAuto ?: definition.execute
+            } else {
+                definition.execute
+            }
+            execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

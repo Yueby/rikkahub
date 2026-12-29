@@ -3,6 +3,7 @@ package me.rerere.rikkahub.enhancement.cards
 import com.dokar.quickjs.quickJs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
+import me.rerere.rikkahub.data.datastore.DisplaySetting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,6 +11,28 @@ import org.junit.Test
 
 class CardDocumentBuilderTest {
     private val theme = CardTheme(true, mapOf("--md-surface" to "#111111"))
+
+    @Test
+    fun proxyCompatibilityRequiresBothSwitchesAndAnEmbeddedImage() {
+        val mode = AssistantHtmlCardMode.FOLLOW_GLOBAL
+        val settings = DisplaySetting(allowHtmlCardExternalResources = true)
+        assertFalse(settings.resolveHtmlCards(mode).allowFakeIp)
+        val optedIn = settings.copy(allowHtmlCardFakeIp = true)
+        assertFalse(optedIn.copy(allowHtmlCardExternalResources = false).resolveHtmlCards(mode).allowFakeIp)
+        val url = "https://images.example.org/avatar?a=1&b=2"
+        val config = optedIn.resolveHtmlCards(mode)
+        val photo = config.forCard("""<img src="https://images.example.org/avatar?a=1&amp;b=2">""")
+        assertTrue(photo.allowFakeIp)
+        assertEquals(setOf(url), photo.allowedImageUrls)
+        assertFalse(config.forCard("""<a href="$url">link</a>""").allowFakeIp)
+        val restricted = config.copy(allowExternalResources = false, allowedImageUrls = setOf(url))
+        assertFalse(restricted.forCard("<div>local</div>").hasNetworkAccess)
+        assertFalse(restricted.forCard("""<img src="https://other.example.org/x">""").hasNetworkAccess)
+        assertEquals(
+            setOf(url),
+            restricted.forCard("""<img srcset="$url 1x, https://other.example.org/x 2x">""").allowedImageUrls
+        )
+    }
 
     @Test
     fun dropsLeadingXmlDeclarationAndStylesTopLevelSvg() {
@@ -111,6 +134,34 @@ class CardDocumentBuilderTest {
         }
         assertTrue(document.indexOf("Content-Security-Policy") < document.indexOf(arbitraryScript))
         assertTrue(CardDocumentBuilder.build("<div>Hi</div>", theme, true).contains("img-src data: blob: https:"))
+    }
+
+    @Test
+    fun imageOnlyModeKeepsOtherNetworkDestinationsDisabled() {
+        val html = CardDocumentBuilder.build("", theme, allowExternalResources = false, allowRemoteImages = true)
+        assertTrue(html.contains("img-src data: blob: https:;"))
+        assertTrue(html.contains("style-src 'unsafe-inline';"))
+        assertTrue(html.contains("font-src data:;"))
+        assertTrue(html.contains("script-src 'unsafe-inline';"))
+        assertTrue(html.contains("connect-src 'none';"))
+    }
+
+    @Test
+    fun restrictedImagesRequireTheExactPublicHttpsRequest() {
+        val allowed = setOf("https://cdn.example/avatar?id=1&size=2")
+        assertTrue(isAllowedCardImage("https://CDN.example:443/avatar?id=1&size=2#face", allowed))
+        assertFalse(isAllowedCardImage(allowed.first(), emptySet()))
+        listOf(
+            "https://cdn.example/avatar",
+            "https://cdn.example/avatar?id=1&size=2&extra=1",
+            "https://cdn.example/avatar?id=1&size=3",
+            "https://cdn.example/avatar?size=2&id=1",
+            "https://cdn.example/new?id=1&size=2",
+            "https://other.example/avatar?id=1&size=2",
+            "http://cdn.example/avatar?id=1&size=2",
+        ).forEach { assertFalse(it, isAllowedCardImage(it, allowed)) }
+        listOf("http://cdn.example/a", "https://localhost/a", "https://127.0.0.1/a", "https://u@cdn.example/a")
+            .forEach { assertFalse(it, isAllowedCardImage(it, setOf(it))) }
     }
 
     @Test

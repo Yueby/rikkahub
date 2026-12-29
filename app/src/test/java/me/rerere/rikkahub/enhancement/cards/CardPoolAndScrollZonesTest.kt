@@ -966,6 +966,13 @@ class CardPoolAndScrollZonesTest {
                 isDestroyed = false,
             ),
         )
+        // A retained WebView must never cross a change in its image permissions.
+        val restricted = webKey.copy(allowedImageUrls = setOf("https://img.example/avatar"))
+        assertFalse(isRetainedCardReusable(webKey, activation, 0, restricted, activation, 0, false))
+        assertFalse(isRetainedCardReusable(restricted, activation, 0, webKey, activation, 0, false))
+        val changed = restricted.copy(allowedImageUrls = setOf("https://img.example/avatar?v=2"))
+        assertFalse(isRetainedCardReusable(restricted, activation, 0, changed, activation, 0, false))
+        assertTrue(isRetainedCardReusable(restricted, activation, 0, restricted.copy(), activation, 0, false))
         // Explicit reload epoch bump, destroyed card, or new activation rejects reuse.
         assertFalse(
             isRetainedCardReusable(

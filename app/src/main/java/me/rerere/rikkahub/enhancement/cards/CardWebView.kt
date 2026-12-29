@@ -33,6 +33,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
+import java.io.IOException
 import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -44,6 +45,8 @@ internal data class CardWebViewKey(
     val interaction: Boolean,
     val communityCompat: Boolean,
     val conversationId: String?,
+    val allowedImageUrls: Set<String> = emptySet(),
+    val allowFakeIp: Boolean = false,
 )
 
 internal class CardWebView(
@@ -54,6 +57,8 @@ internal class CardWebView(
     private val focusManager: FocusManager,
     private val bridge: CardBridgeHandler? = null,
     private val enableCommunityCompat: Boolean = false,
+    private val allowedImageUrls: Set<String> = emptySet(),
+    private val allowFakeIp: Boolean = false,
 ) {
     val view = WebView(context)
     var onResize: ((Int) -> Unit)? = null
@@ -101,7 +106,14 @@ internal class CardWebView(
         currentHtml = html
         view.loadDataWithBaseURL(
             CardDocumentBuilder.ORIGIN,
-            CardDocumentBuilder.build(html, theme, allowExternalResources, bridge != null, enableCommunityCompat),
+            CardDocumentBuilder.build(
+                html,
+                theme,
+                allowExternalResources,
+                bridge != null,
+                enableCommunityCompat,
+                allowRemoteImages = allowedImageUrls.isNotEmpty(),
+            ),
             "text/html",
             "UTF-8",
             null,
@@ -150,12 +162,22 @@ internal class CardWebView(
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url.toString()
                 if (request.url.scheme == "data") return null
-                if (allowExternalResources && !destroyed && !request.isForMainFrame && request.method == "GET" &&
-                    CardDocumentBuilder.isAllowedExternalResourceUrl(url)
-                ) {
-                    return staticResource(url) ?: blocked()
+                if (destroyed || request.isForMainFrame || request.method != "GET") return blocked()
+                val allowedImage = isAllowedCardImage(url, allowedImageUrls)
+                if (allowExternalResources) {
+                    if (!CardDocumentBuilder.isAllowedExternalResourceUrl(url)) return blocked()
+                } else if (!allowedImage) {
+                    return blocked()
                 }
-                return blocked()
+                val useFakeIp = allowFakeIp && allowedImage && request.requestHeaders.entries.none { (name, value) ->
+                    name.equals("Sec-Fetch-Dest", ignoreCase = true) && !value.equals("image", ignoreCase = true)
+                }
+                val resource = staticResource(url, useFakeIp) ?: return blocked()
+                if (!allowExternalResources && !resource.mimeType.orEmpty().startsWith("image/", ignoreCase = true)) {
+                    resource.data?.close()
+                    return blocked()
+                }
+                return resource
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -436,7 +458,10 @@ internal class CardTouchGestureDecider(touchSlopPx: Float) {
     }
 }
 
-private val staticClient by lazy {
+private val staticClient by lazy { cardResourceClient(allowFakeIp = false) }
+private val fakeIpImageClient by lazy { cardResourceClient(allowFakeIp = true) }
+
+private fun cardResourceClient(allowFakeIp: Boolean): OkHttpClient =
     OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .followRedirects(false)
@@ -444,13 +469,16 @@ private val staticClient by lazy {
         .callTimeout(15, TimeUnit.SECONDS)
         .dns { host ->
             Dns.SYSTEM.lookup(host).also { addresses ->
-                if (addresses.any { !CardDocumentBuilder.isPublicAddress(it) }) {
+                if (!areCardResourceAddressesAllowed(addresses, allowFakeIp)) {
                     throw UnknownHostException("Non-public card resource address")
                 }
             }
         }
+        .addInterceptor { chain ->
+            fetchCardStaticResource(chain.request().url, allowFakeIp, chain::proceed)
+                ?: throw IOException("Blocked card resource")
+        }
         .build()
-}
 
 private fun blocked() = WebResourceResponse(
     "text/plain",
@@ -461,29 +489,29 @@ private fun blocked() = WebResourceResponse(
     ByteArrayInputStream(byteArrayOf()),
 )
 
-private fun staticResource(url: String): WebResourceResponse? = runCatching {
-    val response = staticClient.newCall(Request.Builder().url(url).build()).execute()
-    val body = response.body
-    val type = body.contentType()
-    val mime = type?.let { it.type + "/" + it.subtype }.orEmpty()
-    val allowed = type?.type in setOf("image", "font") ||
-        mime in setOf("text/css", "application/font-woff", "application/vnd.ms-fontobject")
-    if (!response.isSuccessful || !allowed) {
+private fun staticResource(url: String, allowFakeIp: Boolean): WebResourceResponse? = runCatching {
+    val client = if (allowFakeIp) fakeIpImageClient else staticClient
+    val response = client.newCall(Request.Builder().url(url).build()).execute()
+    try {
+        val body = response.body
+        val type = body.contentType()
+        val mime = type?.let { it.type + "/" + it.subtype }.orEmpty()
+        val stream = object : FilterInputStream(body.byteStream()) {
+            override fun close() = response.close()
+        }
+        WebResourceResponse(
+            mime,
+            type?.charset()?.name(),
+            200,
+            "OK",
+            mapOf(
+                "Access-Control-Allow-Origin" to CardDocumentBuilder.ORIGIN.removeSuffix("/"),
+                "X-Content-Type-Options" to "nosniff"
+            ),
+            stream,
+        )
+    } catch (error: Throwable) {
         response.close()
-        return null
+        throw error
     }
-    val stream = object : FilterInputStream(body.byteStream()) {
-        override fun close() = response.close()
-    }
-    WebResourceResponse(
-        mime,
-        type?.charset()?.name(),
-        200,
-        "OK",
-        mapOf(
-            "Access-Control-Allow-Origin" to CardDocumentBuilder.ORIGIN.removeSuffix("/"),
-            "X-Content-Type-Options" to "nosniff"
-        ),
-        stream,
-    )
 }.getOrNull()

@@ -9,10 +9,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.enhancement.cards.CardRenderConfig
+import me.rerere.rikkahub.enhancement.extensions.ExtensionMessageRenderer
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRenderResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -90,6 +95,76 @@ class StreamingCardRenderConfigTest {
             isolated,
             resolveStreamingCardRenderConfig(MessageRole.ASSISTANT, false, config, transformed = true),
         )
+    }
+
+    @Test
+    fun onlySelectedAssistantHistoryCanAuthorizeAnAvatar() {
+        val selected = "https://images.example/selected"
+        val previous = MessageNode(
+            messages = listOf(
+                UIMessage.assistant("https://images.example/hidden"),
+                UIMessage.assistant("avatar 阿橘 $selected"),
+            ),
+            selectIndex = 1,
+        )
+        val nodes = listOf(MessageNode.of(UIMessage.user("https://images.example/user")), previous)
+        val history = previousAssistantImageUrls(nodes)
+        assertEquals(setOf(selected), history)
+        val otherBranch = previousAssistantImageUrls(listOf(previous.copy(selectIndex = 0)))
+        assertEquals(setOf("https://images.example/hidden"), otherBranch)
+        val card = """<img src="$selected"><img src="https://images.example/script">"""
+        assertEquals(history, ExtensionMessageRenderer.cardImageUrls("next", card, history, false))
+        assertTrue(ExtensionMessageRenderer.cardImageUrls("next", card, emptySet(), false).isEmpty())
+        assertTrue(ExtensionMessageRenderer.cardImageUrls("next", "<div>local</div>", history, false).isEmpty())
+    }
+
+    @Test
+    fun imagePermissionSurvivesProseButNotRewritesOrDisablingExternalResources() {
+        val url = "https://cdn.example/avatar"
+        val input = "avatar 阿橘 $url\n"
+        val urls = setOf(url)
+        val snapshot = preview(input, "<img src='$url'>").copy(imageUrls = urls)
+        assertEquals(urls, snapshot.imageUrlsFor(input + "more text"))
+        assertTrue(snapshot.imageUrlsFor("new response").isEmpty())
+        val config = enabledConfig.copy(allowExternalResources = true)
+        for (streaming in listOf(true, false)) {
+            val restricted = checkNotNull(
+                resolveStreamingCardRenderConfig(
+                    MessageRole.ASSISTANT,
+                    streaming,
+                    config,
+                    extensionsEnabled = true,
+                    imageUrls = urls,
+                )
+            )
+            assertFalse(restricted.allowExternalResources)
+            assertTrue(restricted.hasNetworkAccess)
+            assertEquals(urls, restricted.allowedImageUrls)
+            assertEquals(
+                restricted,
+                resolveStreamingCardRenderConfig(
+                    MessageRole.ASSISTANT,
+                    streaming,
+                    config,
+                    transformed = true,
+                    imageUrls = urls
+                ),
+            )
+            assertEquals(
+                enabledConfig,
+                resolveStreamingCardRenderConfig(
+                    MessageRole.ASSISTANT,
+                    streaming,
+                    enabledConfig,
+                    true,
+                    imageUrls = urls
+                ),
+            )
+            assertEquals(
+                config,
+                resolveStreamingCardRenderConfig(MessageRole.ASSISTANT, streaming, config, imageUrls = urls),
+            )
+        }
     }
 
     @Test

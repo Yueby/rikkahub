@@ -20,6 +20,7 @@ private val settingsAgentWriteTools = setOf(
     SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY,
     SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY,
     SettingsAgentToolNames.EXTENSION_UPSERT,
+    SettingsAgentToolNames.EXTENSION_BIND,
     SettingsAgentToolNames.EXTENSION_EDIT,
     SettingsAgentToolNames.EXTENSION_FILES,
     SettingsAgentToolNames.EXTENSION_DELETE,
@@ -33,6 +34,7 @@ internal fun settingsAgentToolNeedsApproval(name: String): Boolean = name in set
 class SettingsAgentPolicyStore private constructor(
     private val state: MutableStateFlow<Boolean>,
     private val persist: (Boolean) -> Unit,
+    private val fullAccess: () -> Boolean = { false },
 ) {
     constructor(initialValue: Boolean = false, persist: (Boolean) -> Unit = {}) :
         this(MutableStateFlow(initialValue), persist)
@@ -47,7 +49,11 @@ class SettingsAgentPolicyStore private constructor(
 
     val allowSensitiveWritesFlow = state.asStateFlow()
 
-    fun isAllowSensitiveWrites(): Boolean = state.value
+    fun isAllowSensitiveWrites(): Boolean = state.value || fullAccess()
+
+    // Only the tools of this assistant inherit full access. Never persist it as a global grant.
+    internal fun forAssistant(hasFullAccess: () -> Boolean) =
+        SettingsAgentPolicyStore(state, persist, hasFullAccess)
 
     fun setAllowSensitiveWrites(value: Boolean) = synchronized(state) {
         persist(value)
@@ -80,7 +86,7 @@ private val sensitiveSections = setOf(
     "searchservices", "searchcommonoptions", "searchserviceselected", "ttsproviders",
     "asrproviders", "selectedttsproviderid", "selectedasrproviderid", "mediagenerationproviders",
     "webserverenabled", "webserverport", "webserverjwtenabled", "webserveraccesspassword",
-    "webserverlocalhostonly", "allowhtmlcardexternalresources",
+    "webserverlocalhostonly", "allowhtmlcardexternalresources", "allowhtmlcardfakeip",
 )
 private val publicHeaders = setOf(
     "accept", "accept-language", "content-type", "user-agent", "origin", "referer", "http-referer",
@@ -367,7 +373,7 @@ private fun containsSensitiveFields(value: JsonElement, container: String): Bool
     else -> value.credentialUrl(container)?.credentials()?.isNotEmpty() == true
 }
 
-private const val htmlResources = "allowHtmlCardExternalResources"
+internal val cardNetworkSettings = setOf("allowHtmlCardExternalResources", "allowHtmlCardFakeIp")
 private val assistantGrantFields = setOf("mcpServers", "workspaceId", "extraWorkspaceIds")
 private val privilegedTools = setOf("app_settings", "phone_use")
 
@@ -379,7 +385,7 @@ internal fun isSensitiveSettingsPath(path: String): Boolean {
 private fun containsSensitivePath(segments: List<PathSegment>): Boolean {
     val keys = segments.filterIsInstance<PathSegment.Key>().map { it.name }
     return keys.firstOrNull()?.lowercase() in sensitiveSections ||
-        (keys.firstOrNull() == "displaySetting" && keys.getOrNull(1) == htmlResources) ||
+        (keys.firstOrNull() == "displaySetting" && keys.getOrNull(1) in cardNetworkSettings) ||
         (keys.firstOrNull() == "assistants" && (segments.getOrNull(2) as? PathSegment.Key)?.name in assistantGrantFields) ||
         keys.any(::isSensitiveKey) ||
         keys.zipWithNext().any { (key, next) ->
@@ -419,7 +425,9 @@ private fun JsonObject.privilegedTools(): List<JsonElement> =
 internal fun sensitiveSettingsChanged(before: JsonObject, after: JsonObject): String? {
     val oldDisplay = before["displaySetting"] as? JsonObject
     val newDisplay = after["displaySetting"] as? JsonObject
-    if (oldDisplay?.get(htmlResources) != newDisplay?.get(htmlResources)) return "/displaySetting/$htmlResources"
+    for (key in cardNetworkSettings) {
+        if (oldDisplay?.get(key) != newDisplay?.get(key)) return "/displaySetting/$key"
+    }
 
     val oldAssistants = before.assistantsById()
     val newAssistants = after.assistantsById()

@@ -202,16 +202,26 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
     }
 
     val chatListState = rememberLazyListState()
-    LaunchedEffect(nodeId, conversation.messageNodes.size) {
-        if (!vm.chatListInitialized && conversation.messageNodes.isNotEmpty()) {
+    var chatListInitialized by rememberSaveable(id.toString(), nodeId?.toString()) {
+        mutableStateOf(
             if (nodeId != null) {
-                val index = conversation.messageNodes.indexOfFirst { it.id == nodeId }
-                if (index >= 0) {
-                    chatListState.scrollToItem(index)
-                }
+                false
             } else {
-                chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
-            }
+                vm.chatListInitialized || hasSavedChatScrollPosition(
+                    firstVisibleItemIndex = chatListState.firstVisibleItemIndex,
+                    firstVisibleItemScrollOffset = chatListState.firstVisibleItemScrollOffset,
+                )
+            },
+        )
+    }
+    LaunchedEffect(chatListInitialized, vm) {
+        if (chatListInitialized && !vm.chatListInitialized) {
+            vm.chatListInitialized = true
+        }
+    }
+    val onChatListInitialized = remember(vm, id, nodeId) {
+        {
+            chatListInitialized = true
             vm.chatListInitialized = true
         }
     }
@@ -231,6 +241,9 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                 navController = navController,
                 vm = vm,
                 chatListState = chatListState,
+                initialNodeId = nodeId,
+                chatListInitialized = chatListInitialized,
+                onChatListInitialized = onChatListInitialized,
                 assistant = assistant,
                 currentChatModel = currentChatModel,
                 bigScreen = isHomeTwoPane(),
@@ -264,6 +277,9 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                     navController = navController,
                     vm = vm,
                     chatListState = chatListState,
+                    initialNodeId = nodeId,
+                    chatListInitialized = chatListInitialized,
+                    onChatListInitialized = onChatListInitialized,
                     assistant = assistant,
                     currentChatModel = currentChatModel,
                     bigScreen = true,
@@ -298,6 +314,9 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
                     navController = navController,
                     vm = vm,
                     chatListState = chatListState,
+                    initialNodeId = nodeId,
+                    chatListInitialized = chatListInitialized,
+                    onChatListInitialized = onChatListInitialized,
                     assistant = assistant,
                     currentChatModel = currentChatModel,
                     bigScreen = false,
@@ -328,6 +347,9 @@ private fun ChatPageContent(
     navController: Navigator,
     vm: ChatVM,
     chatListState: LazyListState,
+    initialNodeId: Uuid?,
+    chatListInitialized: Boolean,
+    onChatListInitialized: () -> Unit,
     assistant: Assistant,
     currentChatModel: Model?,
     errors: List<ChatError>,
@@ -395,7 +417,7 @@ private fun ChatPageContent(
     // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上
     // 概览页有自己的列表，切过去后跟着它判断
     val previewListState = rememberLazyListState()
-    val chatScrollAnchor = remember(setting.displaySetting.chatScrollMode) {
+    val chatScrollAnchor = remember(conversation.id, setting.displaySetting.chatScrollMode) {
         ChatScrollAnchorState(followReply = setting.displaySetting.chatScrollMode == ChatScrollMode.FOLLOW_REPLY)
     }
     var pendingCardSend by remember(conversation.id, setting.displaySetting.enableHtmlCardInteraction) {
@@ -653,6 +675,9 @@ private fun ChatPageContent(
                     compressing = sessionActivity == SessionActivity.Compressing,
                     processingStatus = processingStatus,
                     replyMessageId = replyMessageId,
+                    initialNodeId = initialNodeId,
+                    initialPositionInitialized = chatListInitialized,
+                    onInitialPositionInitialized = onChatListInitialized,
                     previewMode = previewMode,
                     onPreviewModeChange = { previewMode = it },
                     settings = setting,

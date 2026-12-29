@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDropdownMenuItem
+import androidx.compose.material3.SelectableMenuItemColors
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +44,22 @@ import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.ui.R
+
+/**
+ * 单选下拉菜单项的统一配色：选中背景使用 [MaterialTheme.colorScheme.primaryContainer]，
+ * 选中文字与常规图标使用 [MaterialTheme.colorScheme.onPrimaryContainer]，
+ * 未选中与禁用态沿用 Material 3 默认语义色。
+ */
+@Composable
+fun selectableDropdownMenuItemColors(): SelectableMenuItemColors {
+    val colorScheme = MaterialTheme.colorScheme
+    return MenuDefaults.selectableItemColors(
+        selectedContainerColor = colorScheme.primaryContainer,
+        selectedTextColor = colorScheme.onPrimaryContainer,
+        selectedLeadingIconColor = colorScheme.onPrimaryContainer,
+        selectedTrailingContentColor = colorScheme.onPrimaryContainer,
+    )
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -216,12 +233,14 @@ private fun <T> SelectOptionsPopup(
             shapes = MenuDefaults.groupShape(index = 0, count = 1),
             modifier = widthModifier.verticalScroll(rememberScrollState()),
         ) {
+            val itemColors = selectableDropdownMenuItemColors()
             options.fastForEachIndexed { index, option ->
                 val optionLabel = optionToString(option)
                 val selected = isOptionSelected(option, optionLabel)
                 SelectableDropdownMenuItem(
                     selected = selected,
                     shapes = MenuDefaults.itemShape(index = index, count = options.size),
+                    colors = itemColors,
                     text = {
                         Text(
                             text = optionLabel,

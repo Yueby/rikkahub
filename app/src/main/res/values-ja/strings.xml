@@ -2031,7 +2031,7 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="ex_core_scripts_title">拡張スクリプト</string>
   <string name="ex_core_scripts_description">QuickJS の描画・ツールスクリプトを管理</string>
   <string name="ex_core_app_settings_extensions">アプリ設定と拡張機能の管理</string>
-  <string name="ex_core_app_settings_extensions_description">アプリ設定、スクリプト、スキルの読み書き（変更時は要確認）</string>
+  <string name="ex_core_app_settings_extensions_description">アプリ設定、スクリプト、スキルの読み書き。選択したツール権限に応じて承認を求めます。</string>
   <string name="ex_core_security_snapshots">セキュリティポリシーとスナップショットの復元</string>
   <string name="ex_core_minimum_depth">最小深度</string>
   <string name="ex_core_maximum_depth">最大深度</string>
@@ -2758,4 +2758,6 @@ mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じ
   <string name="workspace_sandbox_public_access">パブリックポートへのアクセス</string>
   <string name="workspace_sandbox_public_access_desc">AI がサンドボックス内で実行中の Web ページへのリンクを提示できるようにします。リンクを知っている人は誰でも開けます。サンドボックスが一時停止すると、リンクは機能しなくなります</string>
   <string name="workspace_sandbox_locked">サービス、テンプレート、一時停止の動作、パブリックアクセスを変更するには、詳細ページでサンドボックスをリセットしてください</string>
+  <string name="ex_card_fake_ip">プロキシの Fake-IP に対応</string>
+  <string name="ex_card_fake_ip_description">HTTPS 画像のみが対象です。接続先はプロキシが解決するため、信頼できる場合のみ有効にしてください。</string>
 </resources>

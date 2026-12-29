@@ -139,7 +139,7 @@ internal fun resolveExtensionDetailTab(
 ): ExtensionDetailTab = tabs.getOrNull(page.coerceIn(0, tabs.lastIndex.coerceAtLeast(0)))
     ?: ExtensionDetailTab.BASIC_INFO
 
-private val detailCapabilityChoices = listOf(
+internal val detailCapabilityChoices = listOf(
     ExtensionCapability.RENDER to R.string.ex_ext_render_cards,
     ExtensionCapability.TOOLS to R.string.ex_ext_ai_tools,
     ExtensionCapability.PROMPT to R.string.ex_ext_dynamic_prompts,

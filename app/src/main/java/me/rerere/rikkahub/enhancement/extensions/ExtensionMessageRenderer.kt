@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.enhancement.cards.isAllowedCardImage
+import me.rerere.rikkahub.enhancement.cards.publicCardImageUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
@@ -48,6 +50,7 @@ object ExtensionMessageRenderer {
         conversationId: String? = null,
         assistantId: String? = null,
         streaming: Boolean = false,
+        previousImageUrls: Set<String> = emptySet(),
     ): ExtensionRenderResult = withContext(Dispatchers.Default) {
         val initialRevision = revision.value
         val extensions = repository.selected(extensionIds, ExtensionCapability.RENDER)
@@ -62,7 +65,8 @@ object ExtensionMessageRenderer {
                 role,
                 conversationId,
                 assistantId,
-                streaming = true
+                streaming = true,
+                previousImageUrls = previousImageUrls,
             )
         }
         val key = CacheKey(
@@ -73,11 +77,21 @@ object ExtensionMessageRenderer {
             conversationId,
             assistantId,
             MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toList(),
+            previousImageUrls,
         )
         synchronized(cache) {
             if (initialRevision == revision.value) cache[key]?.let { return@withContext it }
         }
-        val rendered = applyExtensions(runtime, extensions, text, depth, role, conversationId, assistantId)
+        val rendered = applyExtensions(
+            runtime,
+            extensions,
+            text,
+            depth,
+            role,
+            conversationId,
+            assistantId,
+            previousImageUrls = previousImageUrls,
+        )
         synchronized(cache) {
             if (initialRevision == revision.value) {
                 cache[key] = rendered
@@ -96,6 +110,7 @@ object ExtensionMessageRenderer {
         conversationId: String? = null,
         assistantId: String? = null,
         streaming: Boolean = false,
+        previousImageUrls: Set<String> = emptySet(),
     ): ExtensionRenderResult {
         var transformed = false
         var output = text
@@ -113,7 +128,7 @@ object ExtensionMessageRenderer {
             transformed = transformed || next != output
             output = next
         }
-        if (transformed) output = stripNewRemoteImages(text, output)
+        if (transformed) output = stripNewRemoteImages(text, output, previousImageUrls)
         return ExtensionRenderResult(output, transformed)
     }
 
@@ -127,6 +142,10 @@ object ExtensionMessageRenderer {
     private val markdownImage = Regex(
         """!\[(?:[^\[\]\\\r\n]*\]\(\s*(?:<([^<>\\\r\n]*)>|([^\s()<>\\]*))(?:[ \t]+(?:"[^"\\\r\n]*"|'[^'\\\r\n]*'))?\s*\))?"""
     )
+    private val originalUrl = Regex(
+        """(?<image>${htmlImage.pattern})|(?<markdown>${markdownImage.pattern})|${remoteUrl.pattern}""",
+        RegexOption.IGNORE_CASE,
+    )
     private val imageOrMarkup = Regex(
         """(?<fence>^ {0,3}(?<marker>`{3,}|~{3,})(?<info>[^\r\n]*))|""" +
             """<(?<raw>script|style)(?=[\s/>])(?:[^'">]++|"[^"]*"|'[^']*')*+>[\s\S]*?</\k<raw>\s*>|""" +
@@ -134,18 +153,38 @@ object ExtensionMessageRenderer {
         setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE),
     )
 
-    private fun stripNewRemoteImages(original: String, output: String): String {
-        val allowed = buildSet {
-            remoteUrl.findAll(original).mapNotNullTo(this) { it.value.toHttpUrlOrNull() }
-            markdownImage.findAll(original)
-                .mapNotNullTo(this) { markdownImageUrl(it)?.toHttpUrlOrNull() }
-            htmlImage.findAll(original).flatMap { htmlImageUrls(it.value) }
-                .mapNotNullTo(this) { it.toHttpUrlOrNull() }
+    private fun originalUrls(original: String, streaming: Boolean): Sequence<String> = sequence {
+        for (match in originalUrl.findAll(original)) {
+            // Parse image markup once. Its raw spelling may include entities or Markdown delimiters.
+            when {
+                match.groups["image"] != null -> yieldAll(htmlImageUrls(match.value))
+                match.groups["markdown"] != null -> markdownImageUrl(
+                    markdownImage.matchEntire(match.value)!!
+                )?.let { yield(it) }
+                // The final token may still be growing a path or signed query.
+                !streaming || match.range.last != original.lastIndex -> yield(match.value)
+            }
         }
-        fun isNewRemote(url: String): Boolean {
+    }
+
+    internal fun originalCardImageUrls(original: String, streaming: Boolean = false): Set<String> {
+        if (!original.contains("https:", ignoreCase = true) && '&' !in original) return emptySet()
+        return originalUrls(original, streaming).mapNotNullTo(mutableSetOf(), ::publicCardImageUrl)
+    }
+
+    internal fun cardImageUrls(source: String, output: String, history: Set<String>, streaming: Boolean): Set<String> {
+        val current = originalCardImageUrls(source, streaming)
+        if (history.isEmpty() || source == output) return current
+        // Unrelated previous links must not disable the private bridge for a local-only card.
+        return current + originalCardImageUrls(output, streaming).intersect(history)
+    }
+
+    private fun stripNewRemoteImages(original: String, output: String, previousImageUrls: Set<String>): String {
+        val allowed = originalUrls(original, streaming = false).mapNotNullTo(mutableSetOf()) { it.toHttpUrlOrNull() }
+        fun isNewRemote(url: String, html: Boolean = false): Boolean {
             val parsed = url.toHttpUrlOrNull()
             return if (parsed != null) {
-                parsed !in allowed
+                parsed !in allowed && !(html && isAllowedCardImage(url, previousImageUrls))
             } else {
                 url.trimStart().startsWith("http:", ignoreCase = true) ||
                     url.trimStart().startsWith("https:", ignoreCase = true)
@@ -165,7 +204,7 @@ object ExtensionMessageRenderer {
                     }
                     match.value
                 }
-                match.groups["image"] != null && htmlImageUrls(match.value).any(::isNewRemote) -> " "
+                match.groups["image"] != null && htmlImageUrls(match.value).any { isNewRemote(it, html = true) } -> " "
                 openFence == null && match.groups["markdown"] != null -> {
                     val url = markdownImageUrl(markdownImage.matchEntire(match.value)!!)
                     // Reference images have destinations defined elsewhere.
@@ -198,5 +237,6 @@ object ExtensionMessageRenderer {
         val conversationId: String?,
         val assistantId: String?,
         val textHash: List<Byte>,
+        val previousImageUrls: Set<String>,
     )
 }

@@ -27,10 +27,12 @@ object CardDocumentBuilder {
         allowExternalResources: Boolean,
         enableInteraction: Boolean = false,
         enableCommunityCompat: Boolean = false,
+        allowRemoteImages: Boolean = false,
     ): String {
         val https = if (allowExternalResources) " https:" else ""
+        val imageHttps = if (allowExternalResources || allowRemoteImages) " https:" else ""
         val csp = "default-src 'none'; script-src 'unsafe-inline'; " +
-            "style-src 'unsafe-inline'$https; img-src data: blob:$https; " +
+            "style-src 'unsafe-inline'$https; img-src data: blob:$imageHttps; " +
             "font-src data:$https; media-src data: blob:; connect-src 'none'; " +
             "frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"
         val withoutDoctype = doctype.replaceFirst(xmlDeclaration.replaceFirst(html.trimStart('\uFEFF'), ""), "")

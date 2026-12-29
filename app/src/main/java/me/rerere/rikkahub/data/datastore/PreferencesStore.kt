@@ -34,6 +34,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalMode
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalModeStore
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV1Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV2Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
@@ -93,8 +95,13 @@ private fun createSettingsDataStore(context: Context): DataStore<Preferences> {
 class SettingsStore internal constructor(
     private val dataStore: DataStore<Preferences>,
     scope: CoroutineScope,
+    private val approvalModes: ToolApprovalModeStore? = null,
 ) {
-    constructor(context: Context, scope: AppScope) : this(context.settingsStore, scope)
+    constructor(context: Context, scope: AppScope) : this(
+        context.settingsStore,
+        scope,
+        ToolApprovalModeStore.forContext(context),
+    )
 
     companion object {
         // 版本号
@@ -192,10 +199,13 @@ class SettingsStore internal constructor(
         // Uses the same DataStore singleton without starting settings flows or requiring Koin.
         internal suspend fun restoreBeforeInitialization(context: Context, settings: Settings, launchCount: Int) {
             require(!settings.init) { "Cannot restore uninitialized settings" }
+            val normalized = settings.normalized()
+            // 备份中的助手可能复用本机 ID。先持久化撤权，避免中断恢复后继承旧权限。
+            ToolApprovalModeStore.forContext(context).resetForSettingsRestore()
             // 启动次数和设置在同一次写入里落盘
             context.settingsStore.edit { preferences ->
                 preferences[LAUNCH_COUNT] = launchCount
-                preferences.putSettings(settings.normalized())
+                preferences.putSettings(normalized)
             }
         }
     }
@@ -267,6 +277,14 @@ class SettingsStore internal constructor(
             }
             // 规整会重建提供商、助手等对象，而界面按引用判断它们有没有变：规整没改动任何东西时保留传入的实例
             val normalized = updated.normalized()
+            // 只撤销规整后确实已删除的助手；发布新状态前同步重置已被工具持有的实时权限。
+            val previous = state.value.assistants
+            if (approvalModes != null && previous !== updated.assistants) {
+                val remaining = normalized.assistants.mapTo(mutableSetOf()) { it.id }
+                previous.forEach { assistant ->
+                    if (assistant.id !in remaining) approvalModes.setMode(assistant.id, ToolApprovalMode.ASK)
+                }
+            }
             state.value = if (normalized == updated) updated else normalized
         }
         persist()

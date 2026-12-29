@@ -1385,6 +1385,26 @@ class ChatService(
 
     // ---- 聊天页配置 ----
 
+    // 审批可能跨越多次会话修改。只在当前会话的最新快照上增删指定脚本。
+    internal suspend fun setConversationExtension(
+        conversationId: Uuid,
+        assistantId: Uuid,
+        id: String,
+        bound: Boolean,
+    ) = withLoadedSession(conversationId, createIfMissing = false) { session ->
+        val settings = settingsStore.awaitLoaded()
+        val saved = session.updateMetadata(
+            transform = { current ->
+                require(current.assistantId == assistantId) { "Conversation assistant changed" }
+                val config = requireNotNull(current.config) { "Conversation has no configuration" }
+                val ids = config.enabledExtensionIds ?: settings.getAssistantOf(current).enabledExtensionIds
+                current.copy(config = config.copy(enabledExtensionIds = if (bound) ids + id else ids - id))
+            },
+            persist = conversationRepo::updateConversationConfig,
+        )
+        require(saved) { "Conversation changed during approval" }
+    }
+
     /**
      * 聊天页对助手的修改：会话持有的字段只改当前会话，其余写回助手设置。
      *

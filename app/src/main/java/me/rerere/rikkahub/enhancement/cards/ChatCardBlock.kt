@@ -599,12 +599,15 @@ internal fun CardPreview(
     val latestExpand by rememberUpdatedState(onRequestExpand)
     val slotKey = remember(cardKey.messagePart, cardKey.pieceIndex) { CardKey.slot(cardKey.messagePart, cardKey.pieceIndex) }
     val lifecycle = remember(runtime, slotKey) { CardPreviewLifecycle() }
+    val cardConfig = remember(config, html) { config.forCard(html) }
     val webKey = CardWebViewKey(
         card = slotKey,
         allowExternalResources = config.allowExternalResources,
         interaction = config.enableInteraction && hostActions != null,
         communityCompat = config.enableInteraction && config.enableCommunityCompat,
         conversationId = hostActions?.conversationId,
+        allowedImageUrls = cardConfig.allowedImageUrls,
+        allowFakeIp = cardConfig.allowFakeIp,
     )
     var crashed by remember(webKey, reloadEpoch) { mutableStateOf(false) }
     var attempt by remember(webKey) { mutableIntStateOf(0) }
@@ -922,7 +925,7 @@ internal fun CardPreview(
                                                 requireNotNull(callbacks.actions()) { "Card interaction is unavailable" }
                                             },
                                             onExpand = { callbacks.onExpand() },
-                                            allowExternalResources = config.allowExternalResources,
+                                            allowExternalResources = cardConfig.hasNetworkAccess,
                                             consumeRecentUserInteraction = {
                                                 createdCard?.consumeRecentUserInteraction() == true
                                             },
@@ -939,6 +942,8 @@ internal fun CardPreview(
                                         focusManager,
                                         bridge,
                                         webKey.communityCompat,
+                                        webKey.allowedImageUrls,
+                                        webKey.allowFakeIp,
                                     )
                                     createdCard = card
                                     val created = RetainedCard(

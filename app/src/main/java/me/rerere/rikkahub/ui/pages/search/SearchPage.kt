@@ -61,6 +61,7 @@ import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.components.selectableDropdownMenuItemColors
 import org.koin.androidx.compose.koinViewModel
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -265,11 +266,13 @@ private fun SortMenuButton(
         ) {
             val entries = MessageSearchSort.entries
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 1)) {
+                val itemColors = selectableDropdownMenuItemColors()
                 entries.forEachIndexed { index, sort ->
                     val selected = sort == current
                     SelectableDropdownMenuItem(
                         selected = selected,
                         shapes = MenuDefaults.itemShape(index = index, count = entries.size),
+                        colors = itemColors,
                         text = {
                             Text(
                                 stringResource(

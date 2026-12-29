@@ -132,6 +132,7 @@ class SettingsCoverageTest {
             assertFalse(path, secret in formatReadableSnapshotPath(path))
             val section = path.drop(1).substringBefore('/')
             val sensitive = section in sensitiveSections || path == "/displaySetting/allowHtmlCardExternalResources" ||
+                path == "/displaySetting/allowHtmlCardFakeIp" ||
                 path == "/assistants/0/workspaceId" || path.startsWith("/assistants/0/extraWorkspaceIds") ||
                 path.startsWith("/assistants/0/mcpServers")
             val rejection = when {

@@ -13,6 +13,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SelectableDropdownMenuItem
+import androidx.compose.material3.SelectableMenuItemColors
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.ImageRemove01
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.ui.R
+import me.rerere.ui.components.selectableDropdownMenuItemColors
 import kotlin.math.abs
 
 /**
@@ -40,13 +42,14 @@ internal fun SketchPaperMenu(state: SketchState, onChooseImage: () -> Unit) {
     val ratioCount = SketchDefaults.AspectRatios.size + 1
 
     @Composable
-    fun RatioItem(text: String, ratio: Float?, index: Int) {
+    fun RatioItem(text: String, ratio: Float?, index: Int, colors: SelectableMenuItemColors) {
         val current = state.aspectRatio
         val selected = !hasImage &&
             if (ratio == null || current == null) ratio == current else abs(ratio - current) < 0.01f
         SelectableDropdownMenuItem(
             selected = selected,
             shapes = MenuDefaults.itemShape(index = index, count = ratioCount),
+            colors = colors,
             text = { Text(text) },
             enabled = !hasImage,
             trailingContent = if (selected) {
@@ -71,9 +74,20 @@ internal fun SketchPaperMenu(state: SketchState, onChooseImage: () -> Unit) {
                     shapes = MenuDefaults.groupShape(index = 0, count = 2),
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 ) {
-                    RatioItem(text = stringResource(R.string.sketch_dialog_paper_auto), ratio = null, index = 0)
+                    val itemColors = selectableDropdownMenuItemColors()
+                    RatioItem(
+                        text = stringResource(R.string.sketch_dialog_paper_auto),
+                        ratio = null,
+                        index = 0,
+                        colors = itemColors,
+                    )
                     SketchDefaults.AspectRatios.forEachIndexed { idx, (width, height) ->
-                        RatioItem(text = "$width:$height", ratio = width.toFloat() / height, index = idx + 1)
+                        RatioItem(
+                            text = "$width:$height",
+                            ratio = width.toFloat() / height,
+                            index = idx + 1,
+                            colors = itemColors,
+                        )
                     }
                 }
             }

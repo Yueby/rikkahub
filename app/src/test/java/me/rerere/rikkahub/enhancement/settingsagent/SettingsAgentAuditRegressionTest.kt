@@ -309,17 +309,20 @@ class SettingsAgentAuditRegressionTest {
     @Test
     fun htmlResourcesAreProtectedThroughDirectParentAndRootPatches() {
         val settings = Settings().normalized()
-        val display = buildJsonObject { put("allowHtmlCardExternalResources", true) }
-        val ops = listOf(
-            SettingsPatchOperation("replace", "/displaySetting/allowHtmlCardExternalResources", JsonPrimitive(true)),
-            SettingsPatchOperation("merge", "/displaySetting", display),
-            SettingsPatchOperation("merge", "", buildJsonObject { put("displaySetting", display) }),
-        )
-        for (operation in ops) {
-            assertThrows(IllegalArgumentException::class.java) {
-                SettingsPathEngine.applyPatch(settings, listOf(operation), false)
+        for (key in listOf("allowHtmlCardExternalResources", "allowHtmlCardFakeIp")) {
+            val display = buildJsonObject { put(key, true) }
+            val ops = listOf(
+                SettingsPatchOperation("replace", "/displaySetting/$key", JsonPrimitive(true)),
+                SettingsPatchOperation("merge", "/displaySetting", display),
+                SettingsPatchOperation("merge", "", buildJsonObject { put("displaySetting", display) }),
+            )
+            for (operation in ops) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    SettingsPathEngine.applyPatch(settings, listOf(operation), false)
+                }
+                val updated = SettingsPathEngine.applyPatch(settings, listOf(operation), true).settings.displaySetting
+                assertTrue(if (key == "allowHtmlCardFakeIp") updated.allowHtmlCardFakeIp else updated.allowHtmlCardExternalResources)
             }
-            assertTrue(SettingsPathEngine.applyPatch(settings, listOf(operation), true).settings.displaySetting.allowHtmlCardExternalResources)
         }
     }
 

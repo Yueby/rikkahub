@@ -118,9 +118,16 @@ suspend fun List<UIMessage>.onGenerationFinish(
     assistant: Assistant,
     settings: Settings,
     conversationMessageCount: Int = size,
+    conversationId: Uuid,
 ): List<UIMessage> {
-    val ctx =
-        TransformerContext(context, model, assistant, settings, conversationMessageCount = conversationMessageCount)
+    val ctx = TransformerContext(
+        context,
+        model,
+        assistant,
+        settings,
+        conversationMessageCount = conversationMessageCount,
+        conversationId = conversationId,
+    )
     return transformers.fold(this) { acc, transformer ->
         if (transformer is OutputMessageTransformer) {
             transformer.onGenerationFinish(ctx, acc)

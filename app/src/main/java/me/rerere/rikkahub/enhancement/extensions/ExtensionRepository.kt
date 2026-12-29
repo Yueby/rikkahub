@@ -54,6 +54,13 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
         requireNotNull(installedWithId(id)) { "Unknown extension: $id" }
     }
 
+    // Keep grant/revision checks and the binding write in one critical section.
+    // The callback must not re-enter this repository.
+    internal suspend fun <T> withBindingSnapshot(block: suspend (List<InstalledExtension>) -> T): T = access {
+        if (!loaded) refresh()
+        block(installed.value)
+    }
+
     suspend fun dependents(libraryId: String): List<InstalledExtension> =
         listInstalled().filter { libraryId in it.lockedLibraries }
 
@@ -230,9 +237,10 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
         enabled: Boolean? = null,
     ): InstalledExtension = upsertExtension(manifest.id, enabled) { manifest to source }
 
-    suspend fun upsertExtension(
+    internal suspend fun upsertExtension(
         id: String,
         enabled: Boolean? = null,
+        confirmedGrantChanges: Boolean = false,
         build: (InstalledExtension?) -> Pair<ExtensionManifest, String>,
     ): InstalledExtension = access {
         val existing = installedWithId(id)
@@ -243,11 +251,7 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
             save(newProject(manifest, source, enabled ?: (id !in readDisabled())))
         } else {
             require(manifest.kind == existing.manifest.kind && manifest.dependencies == existing.manifest.dependencies)
-            require(
-                (!manifest.permissions.kv || existing.manifest.permissions.kv) &&
-                    existing.manifest.permissions.allowedDomains.containsAll(manifest.permissions.allowedDomains) &&
-                    existing.manifest.capabilities.containsAll(manifest.capabilities)
-            ) {
+            require(confirmedGrantChanges || !manifest.addsGrantsComparedTo(existing.manifest)) {
                 "更改扩展权限或能力需要确认"
             }
             save(existing.copy(manifest = manifest, scriptSource = source, enabled = enabled ?: existing.enabled))
@@ -548,6 +552,11 @@ internal fun validateExtensionExport(extension: InstalledExtension, fileName: St
     validateProject(parsed)
     require(parsed == extension.copy(enabled = false, installedAt = 0, installationId = "0")) { "导出后扩展内容不一致" }
 }
+
+internal fun ExtensionManifest.addsGrantsComparedTo(previous: ExtensionManifest): Boolean =
+    (permissions.kv && !previous.permissions.kv) ||
+        !previous.permissions.allowedDomains.containsAll(permissions.allowedDomains) ||
+        !previous.capabilities.containsAll(capabilities)
 
 internal fun validateManifest(manifest: ExtensionManifest) {
     require(extensionIdPattern.matches(manifest.id)) { "Invalid extension ID" }

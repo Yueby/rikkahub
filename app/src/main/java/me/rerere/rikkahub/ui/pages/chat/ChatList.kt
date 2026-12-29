@@ -32,6 +32,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -43,10 +45,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -54,8 +60,15 @@ import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
@@ -73,6 +86,7 @@ import me.rerere.ui.components.ListSelectableItem
 private const val TAG = "ChatList"
 private const val LoadingIndicatorKey = "LoadingIndicator"
 private const val ScrollBottomKey = "ScrollBottomKey"
+private val ScrollBottomSpacerHeight = 5.dp
 
 @Composable
 fun ChatList(
@@ -86,6 +100,9 @@ fun ChatList(
     compressing: Boolean = false,
     processingStatus: String? = null,
     replyMessageId: Uuid? = null,
+    initialNodeId: Uuid? = null,
+    initialPositionInitialized: Boolean = true,
+    onInitialPositionInitialized: () -> Unit = {},
     previewMode: Boolean,
     onPreviewModeChange: (Boolean) -> Unit,
     settings: Settings,
@@ -151,11 +168,17 @@ fun ChatList(
                     alpha = if (showNormal) 1f - p * 0.4f else 0f
                 },
         ) {
+            // 恢复会话时，先让占位项使用独立状态，避免空列表把保存的消息下标和偏移钳到 0。
+            val displayListState = if (initialPositionInitialized && conversation.messageNodes.isEmpty()) {
+                remember(state) { LazyListState() }
+            } else {
+                state
+            }
             HtmlCardHost(
                 conversationId = conversation.id.toString(),
                 allowExternalResources = settings.displaySetting.allowHtmlCardExternalResources,
                 maxActiveCards = settings.displaySetting.maxActiveHtmlCards,
-                listState = state,
+                listState = displayListState,
                 contentPadding = innerPadding,
                 messageNodes = conversation.messageNodes,
                 activeReplyNodeId = activeReplyNodeId?.takeIf { loading && !compressing }?.toString(),
@@ -163,7 +186,7 @@ fun ChatList(
                 ChatListNormal(
                     innerPadding = innerPadding,
                     conversation = conversation,
-                    state = state,
+                    state = displayListState,
                     scrollAnchor = scrollAnchor,
                     autoScrollState = autoScrollState,
                     loading = loading,
@@ -171,6 +194,9 @@ fun ChatList(
                     processingStatus = processingStatus,
                     replyMessageId = replyMessageId,
                     activeReplyNodeId = activeReplyNodeId,
+                    initialNodeId = initialNodeId,
+                    initialPositionInitialized = initialPositionInitialized,
+                    onInitialPositionInitialized = onInitialPositionInitialized,
                     settings = settings,
                     hazeState = hazeState,
                     errors = errors,
@@ -258,6 +284,9 @@ private fun ChatListNormal(
     processingStatus: String? = null,
     replyMessageId: Uuid?,
     activeReplyNodeId: Uuid?,
+    initialNodeId: Uuid? = null,
+    initialPositionInitialized: Boolean = true,
+    onInitialPositionInitialized: () -> Unit = {},
     settings: Settings,
     hazeState: HazeState,
     errors: List<ChatError>,
@@ -289,10 +318,55 @@ private fun ChatListNormal(
     val currentDisplaySetting by rememberUpdatedState(settings.displaySetting)
     val currentInnerPadding by rememberUpdatedState(innerPadding)
     val currentAutoScrollState by rememberUpdatedState(autoScrollState)
+    val currentScrollAnchor by rememberUpdatedState(scrollAnchor)
+    val currentOnInitialPositionInitialized by rememberUpdatedState(onInitialPositionInitialized)
     val bottomTolerancePx = with(density) { 24.dp.roundToPx() }
-    val nestedScrollConnection = remember(autoScrollState, scrollAnchor) {
+    val scrollBottomSpacerHeightPx = with(density) { ScrollBottomSpacerHeight.roundToPx() }
+    val currentScrollBottomSpacerHeightPx by rememberUpdatedState(scrollBottomSpacerHeightPx)
+    var handledInitialPosition by remember(conversation.id, initialNodeId) { mutableStateOf(false) }
+    val wakeChannel = remember(autoScrollState) { Channel<Unit>(Channel.CONFLATED) }
+    val signalAutoFollowWake = remember(wakeChannel) {
+        {
+            wakeChannel.trySend(Unit)
+            Unit
+        }
+    }
+    val revealController = remember(autoScrollState) {
+        ChatStreamRevealController(onRevealNeeded = signalAutoFollowWake)
+    }
+    val currentRevealController by rememberUpdatedState(revealController)
+    val bottomAlignState = remember(autoScrollState) { ChatStreamBottomAlignState() }
+    val isRevealActive = remember(autoScrollState, state, scrollAnchor) {
+        {
+            autoScrollState.isRevealWindowActive(
+                loading = loadingState,
+                isScrollInProgress = state.isScrollInProgress,
+                hasScrollAnchor = scrollAnchor.nodeId != null,
+            )
+        }
+    }
+    val isBottomAlignActive = remember(autoScrollState, state, scrollAnchor) {
+        {
+            autoScrollState.isFollowWindowActive(
+                loading = loadingState,
+                isScrollInProgress = state.isScrollInProgress,
+                hasScrollAnchor = scrollAnchor.nodeId != null,
+                totalItemsCount = state.layoutInfo.totalItemsCount,
+            )
+        }
+    }
+    val nestedScrollConnection = remember(autoScrollState, scrollAnchor, state, revealController, bottomAlignState) {
         autoScrollState.createNestedScrollConnection(
             onReachedBottom = { scrollAnchor.clearAnchor() },
+            onUserScrollStart = { deltaY ->
+                val pendingCompensation = bottomAlignState.consumeCompensationPx()
+                if (pendingCompensation > 0 && state.canScrollForward) {
+                    state.dispatchRawDelta(pendingCompensation.toFloat())
+                }
+                if (deltaY > 0f) {
+                    revealController.reset()
+                }
+            },
         )
     }
 
@@ -308,6 +382,7 @@ private fun ChatListNormal(
                 val scrollAmount = (state.layoutInfo.viewportSize.height - coveredPx) *
                     displaySetting.volumeKeyScrollRatio
                 if (isVolumeUp) {
+                    currentRevealController.reset()
                     currentAutoScrollState.onUserScrolledUpProgrammatically()
                 }
                 scope.launch {
@@ -321,6 +396,7 @@ private fun ChatListNormal(
                         )
                     ) {
                         scrollAnchor.clearAnchor()
+                        currentRevealController.reset()
                         currentAutoScrollState.onScrollToBottomRequested()
                     }
                 }
@@ -368,58 +444,239 @@ private fun ChatListNormal(
         modifier = Modifier
             .fillMaxSize(),
     ) {
-        // FOLLOW_REPLY 模式下发送新消息时恢复自动跟随
-        LaunchedEffect(scrollAnchor.scrollRequest, autoScrollState) {
-            if (scrollAnchor.scrollRequest > 0 && scrollAnchor.followReply) {
-                autoScrollState.onScrollToBottomRequested()
+        val hasMessages = conversation.messageNodes.isNotEmpty()
+        LaunchedEffect(
+            conversation.id,
+            state,
+            initialNodeId,
+            initialPositionInitialized,
+            handledInitialPosition,
+            hasMessages,
+            autoScrollState,
+        ) {
+            val nodes = conversationUpdated.messageNodes
+            val action = resolveInitialChatScrollAction(
+                alreadyInitialized = initialPositionInitialized || handledInitialPosition,
+                nodes = nodes,
+                targetNodeId = initialNodeId,
+                hasActiveOrPendingAnchor = currentScrollAnchor.hasActiveOrPendingAnchor,
+            )
+            when (action) {
+                InitialChatScrollAction.None -> return@LaunchedEffect
+                InitialChatScrollAction.OpenAtBottom -> {
+                    autoScrollState.onInitialOpenToBottom()
+                    val targetIndex = resolveBottomScrollTargetIndex(
+                        layoutTotalItemsCount = state.layoutInfo.totalItemsCount,
+                        messageCount = nodes.size,
+                    )
+                    state.requestScrollToItem(
+                        index = targetIndex,
+                        scrollOffset = currentScrollBottomSpacerHeightPx,
+                    )
+                }
+
+                is InitialChatScrollAction.JumpToNode -> {
+                    if (action.index < nodes.lastIndex) {
+                        autoScrollState.onUserScrolledUpProgrammatically()
+                    } else {
+                        autoScrollState.clearInitialBottomPin()
+                    }
+                    state.scrollToItem(action.index)
+                }
+
+                InitialChatScrollAction.MarkInitializedOnly -> {
+                    autoScrollState.clearInitialBottomPin()
+                }
+            }
+            handledInitialPosition = true
+            currentOnInitialPositionInitialized()
+        }
+
+        // FOLLOW_REPLY 模式下发送新消息时恢复自动跟随；置顶模式发消息/重生成时让出首次贴底
+        LaunchedEffect(scrollAnchor, scrollAnchor.scrollRequest, autoScrollState) {
+            if (scrollAnchor.scrollRequest > 0) {
+                if (scrollAnchor.followReply) {
+                    revealController.reset()
+                    autoScrollState.onScrollToBottomRequested()
+                } else {
+                    autoScrollState.clearInitialBottomPin()
+                }
             }
         }
 
-        // 手动向下滑动停在底部时恢复自动跟随
-        LaunchedEffect(state, autoScrollState) {
-            var wasScrolling = false
-            snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
-                if (wasScrolling && !scrolling) {
-                    val atBottom = isListAtBottom(
-                        layoutInfo = state.layoutInfo,
+        // 手动向下滑动停在底部时恢复自动跟随；自动跟随时逐帧平滑揭示末条消息并同步贴底
+        LaunchedEffect(state, autoScrollState, scrollAnchor) {
+            launch {
+                var wasScrolling = false
+                snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
+                    if (wasScrolling && !scrolling) {
+                        val atBottom = isListAtBottom(
+                            layoutInfo = state.layoutInfo,
+                            canScrollForward = state.canScrollForward,
+                            tolerancePx = bottomTolerancePx,
+                        )
+                        if (autoScrollState.onScrollIdle(isAtBottom = atBottom)) {
+                            scrollAnchor.clearAnchor()
+                        }
+                    }
+                    wasScrolling = scrolling
+                }
+            }
+
+            val triggerFlow = merge<StreamAutoScrollSnapshot?>(
+                snapshotFlow {
+                    val layoutInfo = state.layoutInfo
+                    StreamAutoScrollSnapshot(
+                        isScrollInProgress = state.isScrollInProgress,
                         canScrollForward = state.canScrollForward,
-                        tolerancePx = bottomTolerancePx,
+                        loading = loadingState,
+                        hasScrollAnchor = scrollAnchor.nodeId != null,
+                        autoFollowEnabled = autoScrollState.autoFollowEnabled,
+                        initialBottomPinned = autoScrollState.initialBottomPinned,
+                        layoutSignature = layoutInfo.toAutoScrollLayoutSignature(
+                            firstVisibleItemIndex = state.firstVisibleItemIndex,
+                            firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset,
+                        ),
                     )
-                    if (autoScrollState.onScrollIdle(isAtBottom = atBottom)) {
-                        scrollAnchor.clearAnchor()
+                },
+                wakeChannel.receiveAsFlow().map { null },
+            )
+            var stalledSignature: StreamAutoScrollLayoutSignature? = null
+            while (isActive) {
+                triggerFlow.first { emittedSnapshot ->
+                    val layoutInfo = state.layoutInfo
+                    val currentLoading = loadingState
+                    val hasScrollAnchor = scrollAnchor.nodeId != null
+                    val canScrollForward = state.canScrollForward
+                    val isScrollInProgress = state.isScrollInProgress
+                    val signature = emittedSnapshot?.layoutSignature
+                        ?: layoutInfo.toAutoScrollLayoutSignature(
+                            firstVisibleItemIndex = state.firstVisibleItemIndex,
+                            firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset,
+                        )
+                    if (stalledSignature != null && signature != stalledSignature) {
+                        stalledSignature = null
+                    }
+
+                    autoScrollState.onStreamObservation(
+                        loading = currentLoading,
+                        hasScrollAnchor = hasScrollAnchor,
+                    )
+                    val shouldFollow = autoScrollState.shouldAutoFollow(
+                        loading = currentLoading,
+                        isScrollInProgress = isScrollInProgress,
+                        hasScrollAnchor = hasScrollAnchor,
+                        totalItemsCount = layoutInfo.totalItemsCount,
+                    )
+                    if (!shouldFollow) {
+                        revealController.reset()
+                        false
+                    } else {
+                        revealController.hasPendingReveal ||
+                            (canScrollForward && stalledSignature == null) ||
+                            autoScrollState.settlingAfterStream
                     }
                 }
-                wasScrolling = scrolling
-            }
-        }
 
-        // 停在底部时跟随输出；有置顶的用户消息时回复在它下面展开，不跟随
-        LaunchedEffect(state, autoScrollState) {
-            snapshotFlow {
-                val layoutInfo = state.layoutInfo
-                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()
-                StreamAutoScrollSnapshot(
-                    isScrollInProgress = state.isScrollInProgress,
-                    canScrollForward = state.canScrollForward,
-                    loading = loadingState,
-                    hasScrollAnchor = scrollAnchor.nodeId != null,
-                    autoFollowEnabled = autoScrollState.autoFollowEnabled,
-                    totalItemsCount = layoutInfo.totalItemsCount,
-                    lastVisibleItemIndex = lastVisible?.index ?: -1,
-                    lastVisibleItemEndOffset = lastVisible?.let { it.offset + it.size } ?: 0,
-                )
-            }.collect { snapshot ->
-                // 已经到底时重复请求会触发重测量，让短对话一直无法空闲。
-                if (
-                    autoScrollState.shouldAutoScrollToBottom(
-                        loading = snapshot.loading,
-                        isScrollInProgress = snapshot.isScrollInProgress,
-                        canScrollForward = snapshot.canScrollForward,
-                        hasScrollAnchor = snapshot.hasScrollAnchor,
-                        totalItemsCount = snapshot.totalItemsCount,
+                var lastFrameNanos = 0L
+                while (isActive) {
+                    val frameTimeNanos = withFrameNanos { it }
+                    val layoutInfo = state.layoutInfo
+                    val currentLoading = loadingState
+                    val hasScrollAnchor = scrollAnchor.nodeId != null
+                    val canScrollForward = state.canScrollForward
+                    val isScrollInProgress = state.isScrollInProgress
+
+                    autoScrollState.onStreamObservation(
+                        loading = currentLoading,
+                        hasScrollAnchor = hasScrollAnchor,
                     )
-                ) {
-                    state.requestScrollToItem((snapshot.totalItemsCount - 1).coerceAtLeast(0))
+                    if (
+                        !autoScrollState.shouldAutoFollow(
+                            loading = currentLoading,
+                            isScrollInProgress = isScrollInProgress,
+                            hasScrollAnchor = hasScrollAnchor,
+                            totalItemsCount = layoutInfo.totalItemsCount,
+                        )
+                    ) {
+                        revealController.reset()
+                        break
+                    }
+
+                    val hasPendingReveal = revealController.hasPendingReveal
+                    if (!hasPendingReveal && !canScrollForward) {
+                        if (!currentLoading) {
+                            autoScrollState.onSettledAtBottom()
+                        }
+                        break
+                    }
+
+                    val dtSeconds = revealController.computeFrameDeltaSeconds(
+                        frameTimeNanos = frameTimeNanos,
+                        previousFrameNanos = lastFrameNanos,
+                    )
+                    lastFrameNanos = frameTimeNanos
+
+                    var shouldSyncBottom = canScrollForward
+                    if (hasPendingReveal) {
+                        if (dtSeconds <= 0f) continue
+                        val deltaPx = revealController.advanceFrame(
+                            dtSeconds = dtSeconds,
+                            viewportHeight = layoutInfo.viewportSize.height,
+                        )
+                        if (deltaPx > 0) {
+                            Snapshot.sendApplyNotifications()
+                            if (
+                                !shouldSyncBottom &&
+                                willGrowthOverflowBottom(
+                                    layoutInfo = layoutInfo,
+                                    canScrollForward = false,
+                                    addedHeightPx = deltaPx,
+                                )
+                            ) {
+                                shouldSyncBottom = true
+                            }
+                        }
+                    }
+
+                    if (shouldSyncBottom) {
+                        val beforeSignature = layoutInfo.toAutoScrollLayoutSignature(
+                            firstVisibleItemIndex = state.firstVisibleItemIndex,
+                            firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset,
+                        )
+                        val lastIndex = layoutInfo.totalItemsCount - 1
+                        if (lastIndex >= 0) {
+                            state.requestScrollToItem(
+                                index = lastIndex,
+                                scrollOffset = currentScrollBottomSpacerHeightPx,
+                            )
+                        }
+                        val afterLayoutInfo = state.layoutInfo
+                        if (!state.canScrollForward) {
+                            stalledSignature = null
+                        } else {
+                            val afterSignature = afterLayoutInfo.toAutoScrollLayoutSignature(
+                                firstVisibleItemIndex = state.firstVisibleItemIndex,
+                                firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset,
+                            )
+                            if (afterSignature == beforeSignature) {
+                                stalledSignature = afterSignature
+                                if (!revealController.hasPendingReveal) {
+                                    if (!currentLoading) {
+                                        autoScrollState.onSettledAtBottom()
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                    }
+
+                    if (!revealController.hasPendingReveal && !state.canScrollForward) {
+                        if (!currentLoading) {
+                            autoScrollState.onSettledAtBottom()
+                        }
+                        break
+                    }
                 }
             }
         }
@@ -448,25 +705,60 @@ private fun ChatListNormal(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(autoScrollState) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.any { it.changedToDownIgnoreConsumed() }) {
+                                    autoScrollState.onUserListInteraction()
+                                }
+                            }
+                        }
+                    }
                     .nestedScroll(nestedScrollConnection)
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
-                    .hazeSource(state = hazeState),
+                    .hazeSource(state = hazeState)
+                    .clipToBounds()
+                    .chatStreamBottomAlign(
+                        listState = state,
+                        alignState = bottomAlignState,
+                        tailSpacerHeightPx = scrollBottomSpacerHeightPx,
+                        isEnabled = isBottomAlignActive,
+                        onOverflowDetected = signalAutoFollowWake,
+                    ),
             ) {
             itemsIndexed(
                 items = conversation.messageNodes,
                 key = { index, item -> item.id },
             ) { index, node ->
+                val isLastMessage = index == lastMessageIndex
+                val isAnchoredNode = node.id == scrollAnchor.nodeId
                 val isNodeGenerating = loading && !compressing &&
-                    (if (activeReplyNodeId != null) node.id == activeReplyNodeId else index == lastMessageIndex)
+                    (if (activeReplyNodeId != null) node.id == activeReplyNodeId else isLastMessage)
                 val isCurrentBranchLoading = isNodeGenerating &&
                     (replyMessageId == null || node.currentMessage.id == replyMessageId)
+                val itemModifier = when {
+                    isAnchoredNode -> Modifier.chatAnchorMessage(scrollAnchor)
+                    isLastMessage -> {
+                        val clipForReveal = scrollAnchor.nodeId == null &&
+                            autoScrollState.autoFollowEnabled &&
+                            (loading || autoScrollState.hasActiveOrSettlingStream)
+                        Modifier.chatStreamRevealHeight(
+                            controller = revealController,
+                            messageKey = node.currentMessage.id,
+                            clip = clipForReveal,
+                            isEnabled = isRevealActive,
+                        )
+                    }
+                    else -> Modifier
+                }
                 Column(
-                    modifier = if (index == lastMessageIndex) Modifier.chatAnchorMinHeight(lastNodeMinHeight) else Modifier,
+                    modifier = if (isLastMessage) Modifier.chatAnchorMinHeight(lastNodeMinHeight) else Modifier,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ListSelectableItem(
                         key = node.id,
-                        modifier = if (node.id == scrollAnchor.nodeId) Modifier.chatAnchorMessage(scrollAnchor) else Modifier,
+                        modifier = itemModifier,
                         onSelectChange = {
                             if (!selectedItems.contains(node.id)) {
                                 selectedItems.add(node.id)
@@ -489,6 +781,16 @@ private fun ChatListNormal(
                         }
                         ChatMessage(
                             node = node,
+                            previousMessageNodes = if (
+                                node.currentMessage.role == MessageRole.ASSISTANT &&
+                                !assistant?.enabledExtensionIds.isNullOrEmpty() &&
+                                settings.displaySetting.enableHtmlCards &&
+                                settings.displaySetting.allowHtmlCardExternalResources
+                            ) {
+                                conversation.messageNodes.subList(0, index)
+                            } else {
+                                emptyList()
+                            },
                             conversationId = conversation.id.toString(),
                             messageDepth = lastMessageIndex - index,
                             model = node.currentMessage.modelId?.let(modelById::get)
@@ -562,7 +864,7 @@ private fun ChatListNormal(
                 Spacer(
                     Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
+                        .height(ScrollBottomSpacerHeight)
                 )
             }
             }
@@ -627,14 +929,18 @@ private fun ChatListNormal(
                 onLeft = settings.displaySetting.messageJumperOnLeft,
                 scope = scope,
                 state = state,
-                onScrollUp = { autoScrollState.onUserScrolledUpProgrammatically() },
+                onScrollUp = {
+                    revealController.reset()
+                    autoScrollState.onUserScrolledUpProgrammatically()
+                },
                 onScrollToBottom = {
                     scrollAnchor.clearAnchor()
+                    revealController.reset()
                     autoScrollState.onScrollToBottomRequested()
                     scope.launch {
                         val totalItemsCount = state.layoutInfo.totalItemsCount
                         if (totalItemsCount > 0) {
-                            state.scrollToItem(totalItemsCount - 1)
+                            state.scrollToItem(totalItemsCount - 1, scrollBottomSpacerHeightPx)
                         }
                     }
                 },
@@ -656,7 +962,9 @@ private fun ChatListNormal(
 @Composable
 private fun ChatLoadingIndicator(processingStatus: String?, modifier: Modifier = Modifier) {
     Row(
-        modifier = modifier.padding(8.dp),
+        modifier = modifier
+            .testTag("chat_stream_indicator")
+            .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

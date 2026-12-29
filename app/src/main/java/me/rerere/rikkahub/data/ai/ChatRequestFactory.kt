@@ -251,6 +251,7 @@ class ChatRequestFactory(
                             turn.assistant,
                             turn.settings,
                             conversationMessageCount,
+                            conversationId = turn.conversationId,
                         )
                 }.bindImplicitWorkspaceCalls(turn.workspaces, newPartsFrom)
 

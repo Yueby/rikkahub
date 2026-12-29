@@ -28,6 +28,7 @@ import me.rerere.rikkahub.enhancement.extensions.ExtensionModuleMode
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRevisionMismatch
 import me.rerere.rikkahub.enhancement.extensions.InstalledExtension
+import me.rerere.rikkahub.enhancement.extensions.addsGrantsComparedTo
 import me.rerere.rikkahub.enhancement.extensions.readBounded
 import me.rerere.rikkahub.enhancement.extensions.writeAtomically
 import me.rerere.rikkahub.utils.JsonInstant
@@ -51,6 +52,7 @@ object SettingsAgentToolNames {
     const val EXTENSION_EDIT = "extension_edit"
     const val EXTENSION_FILES = "extension_files"
     const val EXTENSION_DELETE = "extension_delete"
+    const val EXTENSION_BIND = "extension_bind"
     const val SKILL_GET = "skill_get"
     const val SKILL_EDIT = "skill_edit"
     const val SKILL_WRITE = "skill_write"
@@ -60,7 +62,7 @@ object SettingsAgentToolNames {
         SETTINGS_OVERVIEW, SETTINGS_SCHEMA, SETTINGS_GET, SETTINGS_EDIT, SETTINGS_PATCH, SETTINGS_ROLLBACK,
         ASSISTANT_DELETE,
         LOREBOOK_SEARCH, LOREBOOK_UPSERT_ENTRY, LOREBOOK_TOGGLE_ENTRY,
-        EXTENSION_GET, EXTENSION_UPSERT, EXTENSION_EDIT, EXTENSION_FILES, EXTENSION_DELETE,
+        EXTENSION_GET, EXTENSION_UPSERT, EXTENSION_EDIT, EXTENSION_FILES, EXTENSION_DELETE, EXTENSION_BIND,
         SKILL_GET, SKILL_EDIT, SKILL_WRITE, SKILL_DELETE,
     )
 }
@@ -107,7 +109,7 @@ object SettingsAgentTools {
                 )
             },
             createSettingsEditTool(settingsStore, policy, snapshots, mutationLock),
-            createSettingsPatchTool(settingsStore, policy, snapshots, mutationLock),
+            createSettingsPatchTool(settingsStore, policy, snapshots, mutationLock, extensions),
             tool(
                 SettingsAgentToolNames.SETTINGS_ROLLBACK, "Restore the entire settings snapshot and save the current settings first.",
                 mutationLock, mapOf("snapshotId" to string), listOf("snapshotId"),
@@ -213,6 +215,7 @@ internal fun createSettingsPatchTool(
     policy: SettingsAgentPolicyStore,
     snapshots: SettingsSnapshotStore,
     mutationLock: Mutex = Mutex(),
+    extensions: ExtensionRepository? = null,
 ) = toolWithMetadata(
     SettingsAgentToolNames.SETTINGS_PATCH,
     "Apply replace, add, remove or merge operations atomically. Prefer settings_edit for local text changes. Use /- to append to an array. To delete an assistant along with its conversations and memories, use assistant_delete instead. Provide a concise Chinese reason describing what changed so it appears clearly in the snapshot history UI.",
@@ -237,12 +240,19 @@ internal fun createSettingsPatchTool(
         ?.take(120)
         ?.takeIf { it.isNotEmpty() }
         ?: buildFallbackPatchSummary(operations)
-    val (snapshot, result) = snapshots.updateWithSnapshot(
+    suspend fun applyChanges(installed: List<InstalledExtension>) = snapshots.updateWithSnapshot(
         settingsStore, "pre_patch", summary,
         allowRetryOnConflict = !hasNumericArrayIndex(operations),
     ) { before ->
         val patch = SettingsPathEngine.applyPatch(before, operations, policy.isAllowSensitiveWrites())
+        checkNewExtensionBindings(before, patch.settings, installed, policy.isAllowSensitiveWrites())
         SnapshotUpdate(patch.settings, operations.map { it.path }, patch)
+    }
+    val mayChangeBindings = operations.any { it.path.isEmpty() || it.path.startsWith("/assistants") }
+    val (snapshot, result) = if (extensions != null && mayChangeBindings) {
+        extensions.withBindingSnapshot(::applyChanges)
+    } else {
+        applyChanges(emptyList())
     }
     val json = buildJsonObject {
         put("snapshotId", snapshot.id)
@@ -667,18 +677,29 @@ internal fun createExtensionGetTool(extensions: ExtensionRepository) = tool(
     "List QuickJS projects or read one by id or name. relativePath selects a file (default entry). " +
         "Without relativePath, query also searches all project files in searchResults; use nextSearchOffset for more files. " +
         "Use id, relativePath, revision, grants and absolute UTF-16 hits[].matchOffsets within that file for exact edits. " +
-        "Set limit=0 for metadata only. Paginate source with offset, fileTree with treeOffset and lockedLibraries with libraryOffset.",
+        "Set limit=0 for the installed configuration, including default values, grants and enabled state, without source text. " +
+        "For oversized manifests, join manifestPage.text chunks in order and use manifestPage.nextOffset as manifestOffset " +
+        "until hasMore is false. Paginate source with offset, fileTree with treeOffset and lockedLibraries with libraryOffset.",
     properties = mapOf(
-        "id" to string, "name" to string, "relativePath" to string, "offset" to integer, "limit" to integer,
-        "query" to string, "searchOffset" to integer, "treeOffset" to integer, "libraryOffset" to integer,
+        "id" to type("string", "Installed extension ID. Omit both id and name to list extensions."),
+        "name" to type("string", "Alternative selector matching an installed extension's display name."),
+        "relativePath" to type("string", "Project-relative file path. Defaults to the entry file."),
+        "offset" to type("integer", "Zero-based UTF-16 source offset, or extension list offset when listing."),
+        "limit" to type("integer", "Maximum source characters or extension list items. Use 0 with id or name for configuration only."),
+        "query" to type("string", "Literal search text, up to 240 UTF-16 characters."),
+        "searchOffset" to type("integer", "Continue project search using nextSearchOffset."),
+        "treeOffset" to type("integer", "Continue the project file tree using nextTreeOffset."),
+        "libraryOffset" to type("integer", "Continue the locked library list using nextLibraryOffset."),
+        "manifestOffset" to type("integer", "Read only a page of the redacted manifest JSON. Use manifestPage.nextOffset to continue."),
     ),
 ) { input ->
     val id = input.text("id")
     val name = input.text("name")
     val query = input.text("query")
     val relativePath = input.text("relativePath")
+    val manifestOffset = input.optionalNumber("manifestOffset")
     require(id == null || name == null) { "Provide either id or name" }
-    require((query == null && relativePath == null) || id != null || name != null) { "Provide id or name" }
+    require((query == null && relativePath == null && manifestOffset == null) || id != null || name != null) { "Provide id or name" }
     require(query == null || query.length in 1..240) { "Provide a query of 1..240 UTF-16 characters" }
     val installed = extensions.listInstalled()
     if (id == null && name == null) {
@@ -695,19 +716,33 @@ internal fun createExtensionGetTool(extensions: ExtensionRepository) = tool(
         }
         require(matches.size <= 1) { "Ambiguous extension name. List extensions and pass id." }
         val extension = requireNotNull(matches.singleOrNull()) { "Extension does not exist" }
+        val manifest = redactExtensionJson(JsonInstant.encodeToJsonElement(extension.manifest)).jsonObject
+        val manifestJson = manifest.toString()
+        if (manifestOffset != null) {
+            return@tool buildJsonObject {
+                put("id", extension.manifest.id)
+                put("revision", extension.revision)
+                put("enabled", extension.enabled)
+                put("manifestPage", textPage(manifestJson, manifestOffset, 8_000, null))
+            }
+        }
         val path = relativePath ?: extension.manifest.entry
         validateAgentProjectPath(path)
         val source = requireNotNull(extension.readFile(path)) { "Project file does not exist" }
-        val searching = query != null && input.optionalNumber("limit") != 0
-        val manifest = redactExtensionJson(JsonInstant.encodeToJsonElement(extension.manifest)).jsonObject
+        val limit = input.optionalNumber("limit")
+        val searching = query != null && limit != 0
         val keys = if (searching) null else extensions.storage.listEntries(extension.manifest.id).keys.filterNot(::isCredentialName)
-        val sourcePage = extensionSourcePage(source, input.number("offset", 0), input.optionalNumber("limit"), query)
+        val sourcePage = extensionSourcePage(source, input.number("offset", 0), limit, query)
         val projectMeta = extensionProjectMetadata(extension, input, query?.takeIf { searching && relativePath == null })
         buildJsonObject {
-            val compactManifest = manifest.toString().encodeToByteArray().size > 3_000
+            val manifestBudget = if (limit == 0) 12_000 else 3_000
+            val compactManifest = manifestJson.encodeToByteArray().size > manifestBudget
             val visible = if (searching || compactManifest) {
-                if (!searching) put("manifestTruncated", true)
-                JsonObject(manifest.filterKeys { it == "id" || it == "capabilities" || it == "permissions" })
+                val grants = JsonObject(manifest.filterKeys { it == "id" || it in extensionGrantProperties })
+                val grantsFit = grants.toString().encodeToByteArray().size <= 3_000
+                if (!searching || !grantsFit) put("manifestTruncated", true)
+                if (limit == 0) put("manifestPage", textPage(manifestJson, 0, 4_000, null))
+                if (grantsFit) grants else JsonObject(mapOf("id" to manifest.getValue("id")))
             } else {
                 manifest
             }
@@ -770,13 +805,16 @@ internal fun createExtensionUpsertTool(
     mutationLock: Mutex = Mutex(),
 ) = tool(
     SettingsAgentToolNames.EXTENSION_UPSERT,
-    "Create a QuickJS script or ESM library, or update an installed extension. " +
-        "Supply the current revision for an installed library, ESM extension, or multi-file project. " +
-        "For multi-file metadata updates pass the unchanged entry source. " +
-        "Use extension_files for project changes and extension_edit for exact edits. " +
-        "Repeat both grants if the extension has grants. Network permissions require sensitive writes.",
-    mutationLock, manifestProperties + mapOf("manifest" to obj, "source" to string, "enabled" to bool, "revision" to string),
-    listOf("source"),
+    "Create a QuickJS script or ESM library with id, name and source. " +
+        "To change an installed extension's configuration, read extension_get with limit=0, then pass id, revision " +
+        "and the fields to update. Omit source to preserve every project file and any omitted settings. " +
+        "Tools and commands replace their entire lists when provided. If replacing source, declare every permission to retain. " +
+        "To change a granted extension or add grants, " +
+        "explicitly supply both capabilities and permissions. Adding grants always requires the current revision. " +
+        "Network permissions require sensitive writes. Libraries, ESM scripts and multi-file projects always require " +
+        "a revision when updating. Use extension_files for project layout and dependencies and extension_edit for exact source edits. " +
+        "Use extension_bind for the current conversation and settings_patch for assistant defaults.",
+    mutationLock, extensionUpsertProperties,
 ) { input ->
     val request = parseExtensionUpsert(input)
     val installed = upsertAgentExtension(
@@ -808,34 +846,47 @@ internal fun createExtensionDeleteTool(
     deletionResult(existing.manifest.name)
 }
 
-internal fun InstalledExtension.checkAgentMutationRevision(revision: String?) =
+internal fun InstalledExtension.checkAgentMutationRevision(revision: String?, required: Boolean = false) =
     checkAgentProjectRevision(
         revision,
-        required = requiresZip || manifest.kind == ExtensionKind.LIBRARY || manifest.moduleMode == ExtensionModuleMode.ESM,
+        required = required || requiresZip || manifest.kind == ExtensionKind.LIBRARY ||
+            manifest.moduleMode == ExtensionModuleMode.ESM,
     )
+
+internal fun extensionStructureError(
+    existing: InstalledExtension?,
+    manifest: ExtensionManifest,
+    replacingSource: Boolean,
+): String? = when {
+    existing == null -> if (manifest.dependencies.isEmpty()) null else "Use extension_files to add dependencies"
+    manifest.kind != existing.manifest.kind -> "The kind of an installed extension cannot change"
+    manifest.dependencies != existing.manifest.dependencies -> "Use extension_files to change dependencies"
+    existing.requiresZip && (replacingSource || manifest.entry != existing.manifest.entry ||
+        manifest.moduleMode != existing.manifest.moduleMode) ->
+        "Use extension_edit or extension_files to change project files, entry, or module mode"
+    else -> null
+}
 
 internal suspend fun upsertAgentExtension(
     extensions: ExtensionRepository,
     policy: SettingsAgentPolicyStore,
     id: String,
     provided: JsonObject,
-    source: String,
+    source: String?,
     enabled: Boolean?,
     revision: String? = null,
-): InstalledExtension = extensions.upsertExtension(id, enabled) { existing ->
-    val replacingSource = existing != null && existing.scriptSource != source
+): InstalledExtension = extensions.upsertExtension(id, enabled, confirmedGrantChanges = true) { existing ->
+    val replacingSource = existing != null && source != null && existing.scriptSource != source
+    if (existing == null && revision != null) throw ExtensionRevisionMismatch()
+    val entrySource = source ?: requireNotNull(existing) { "Supply source to create an extension" }.scriptSource
     val manifest = effectiveExtensionManifest(id, provided, existing, replacingSource)
-    if (existing == null) {
-        if (revision != null) throw ExtensionRevisionMismatch()
-    } else {
-        existing.checkAgentMutationRevision(revision)
-        requireUnmaskedReplacement(existing.scriptSource, source)
-        require(!existing.requiresZip || (!replacingSource && manifest.entry == existing.manifest.entry &&
-            manifest.moduleMode == existing.manifest.moduleMode)) {
-            "Use extension_edit or extension_files to change project files, entry, or module mode"
-        }
-        val changesBehavior = replacingSource || manifest != existing.manifest || enabled?.let { it != existing.enabled } == true
-        if (changesBehavior) {
+    extensionStructureError(existing, manifest, replacingSource)?.let { throw IllegalArgumentException(it) }
+    if (existing != null) {
+        existing.checkAgentMutationRevision(
+            revision, required = source == null || manifest.addsGrantsComparedTo(existing.manifest),
+        )
+        if (source != null) requireUnmaskedReplacement(existing.scriptSource, source)
+        if (existing.differsFromAgentUpsert(manifest, replacingSource, enabled)) {
             require(!existing.manifest.missingGrants(provided)) {
                 "修改扩展时必须显式声明 capabilities 和 permissions"
             }
@@ -844,21 +895,22 @@ internal suspend fun upsertAgentExtension(
     }
     require(!manifest.missingGrants(provided)) { "Explicitly supply both capabilities and permissions" }
     if (existing == null || replacingSource) {
-        require(source.isEditableText()) { "Cannot write credentials or redaction markers into project files" }
+        require(entrySource.isEditableText()) { "Cannot write credentials or redaction markers into project files" }
     }
     checkExtensionPermissions(manifest, policy.isAllowSensitiveWrites())
-    manifest to source
+    manifest to entrySource
 }
 
 internal data class ExtensionUpsertArguments(
     val id: String,
     val manifest: JsonObject,
-    val source: String,
+    val source: String?,
     val enabled: Boolean?,
     val revision: String?,
 )
 
 internal fun parseExtensionUpsert(input: JsonObject): ExtensionUpsertArguments {
+    require(input.keys.all { it in extensionUpsertProperties }) { "Unknown extension upsert argument" }
     val flat = input.filterKeys { it in manifestProperties }
     val nested = input["manifest"]?.let {
         require(it is JsonObject) { "Invalid extension manifest" }
@@ -868,15 +920,35 @@ internal fun parseExtensionUpsert(input: JsonObject): ExtensionUpsertArguments {
         "Top-level extension fields conflict with manifest"
     }
     val manifest = JsonObject(flat + nested)
+    require(manifest.keys.all { it in manifestProperties }) { "Unknown extension manifest field" }
     return ExtensionUpsertArguments(
-        manifest.requireText("id"), manifest, input.requireText("source"), input.flag("enabled"), input.text("revision"),
+        manifest.requireText("id"), manifest, input.text("source"), input.flag("enabled"), input.text("revision"),
     )
 }
 
-internal fun missingExtensionPermissionDeclaration(existing: InstalledExtension?, provided: JsonObject, source: String?): Boolean {
-    if (existing == null || source == null || source == existing.scriptSource) return false
-    return existing.manifest.missingGrants(provided)
+internal fun missingExtensionPermissionDeclaration(
+    existing: InstalledExtension?,
+    provided: JsonObject,
+    source: String?,
+    enabled: Boolean? = null,
+): Boolean {
+    if (extensionGrantProperties.keys.all { it in provided }) return false
+    val replacingSource = existing != null && source != null && source != existing.scriptSource
+    val manifest = try {
+        effectiveExtensionManifest(existing?.manifest?.id ?: provided.requireText("id"), provided, existing, replacingSource)
+    } catch (_: IllegalArgumentException) {
+        return false
+    }
+    return manifest.missingGrants(provided) ||
+        (existing != null && existing.manifest.missingGrants(provided) &&
+            existing.differsFromAgentUpsert(manifest, replacingSource, enabled))
 }
+
+private fun InstalledExtension.differsFromAgentUpsert(
+    candidate: ExtensionManifest,
+    replacingSource: Boolean,
+    enabled: Boolean?,
+): Boolean = replacingSource || candidate != manifest || (enabled != null && enabled != this.enabled)
 
 internal fun ExtensionManifest.missingGrants(provided: JsonObject): Boolean =
     (capabilities.isNotEmpty() || permissions.kv || permissions.allowedDomains.isNotEmpty()) &&
@@ -888,6 +960,7 @@ internal fun effectiveExtensionManifest(
     existing: InstalledExtension?,
     replacingSource: Boolean = false,
 ): ExtensionManifest {
+    require(!provided.toString().containsRedactionMarker()) { "Omit redacted manifest fields to retain their values" }
     val defaults = existing?.let { JsonInstant.encodeToJsonElement(it.manifest).jsonObject }.orEmpty()
     val fields = (defaults + provided + ("id" to JsonPrimitive(id))).toMutableMap()
     val permissions = provided["permissions"] as? JsonObject
@@ -1247,12 +1320,13 @@ internal fun buildFallbackPatchSummary(operations: List<SettingsPatchOperation>)
     }
 }
 
-private fun type(name: String) = buildJsonObject { put("type", name) }
+private fun type(name: String, description: String? = null) = buildJsonObject {
+    put("type", name)
+    if (description != null) put("description", description)
+}
 private val string = type("string")
 private val integer = type("integer")
 private val bool = type("boolean")
-private val obj = type("object")
-private val array = type("array")
 private val stringArray = buildJsonObject {
     put("type", "array")
     put("items", string)
@@ -1281,21 +1355,100 @@ internal val editProperties = mapOf(
 )
 private val settingsEditProperties = editProperties + mapOf("path" to string, "reason" to string)
 private val skillEditProperties = skillProperties + editProperties
+private fun extensionEnum(description: String, vararg values: String) = buildJsonObject {
+    put("type", "string")
+    put("description", "$description Allowed values: ${values.joinToString()}.")
+    put("enum", JsonArray(values.map(::JsonPrimitive)))
+}
+
+private fun extensionObject(
+    description: String,
+    properties: Map<String, JsonElement>,
+    required: List<String> = emptyList(),
+) = buildJsonObject {
+    put("type", "object")
+    put("description", description)
+    put("properties", JsonObject(properties))
+    put("additionalProperties", false)
+    if (required.isNotEmpty()) put("required", JsonArray(required.map(::JsonPrimitive)))
+}
+
+private fun extensionArray(description: String, items: JsonObject) = buildJsonObject {
+    put("type", "array")
+    put("description", description)
+    put("items", items)
+}
+
 internal val extensionGrantProperties = mapOf(
-    "capabilities" to stringArray,
-    "permissions" to buildJsonObject {
-        put("type", "object")
-        putJsonObject("properties") {
-            put("kv", bool)
-            put("allowedDomains", stringArray)
-        }
-    },
+    "capabilities" to extensionArray(
+        "Complete capability list. Pass [] to remove all capabilities.",
+        extensionEnum(
+            "Capability to grant.",
+            "render", "tools", "prompt", "after_response", "card_actions", "commands",
+        ),
+    ),
+    "permissions" to extensionObject(
+        "Key-value storage and network grants.",
+        mapOf(
+            "kv" to type("boolean", "Allow this extension to use its key-value storage."),
+            "allowedDomains" to extensionArray(
+                "Complete network allowlist of exact lowercase hostnames. Pass [] to clear it.",
+                type("string", "Hostname such as example.com. Use no scheme, port, path or wildcard."),
+            ),
+        ),
+    ),
 )
 private val extensionEditProperties = editProperties + extensionGrantProperties + mapOf("id" to string, "relativePath" to string)
-internal val manifestProperties = mapOf(
-    "id" to string, "name" to string, "version" to string, "description" to string, "author" to string,
-    "entry" to string, "capabilities" to array, "permissions" to obj, "tools" to array, "commands" to array,
-    "kind" to string, "moduleMode" to string,
+private val manifestProperties = extensionGrantProperties + mapOf(
+    "id" to type("string", "Stable extension ID. Required here or inside manifest."),
+    "name" to type("string", "Display name. Required when creating an extension."),
+    "version" to type("string", "Version shown in the extension manager. Defaults to 1.0.0."),
+    "description" to type("string", "Extension description. Pass an empty string to clear it."),
+    "author" to type("string", "Extension author. Pass an empty string to clear it."),
+    "homepage" to type("string", "Homepage URL. Pass an empty string to clear it."),
+    "updateUrl" to type("string", "URL of the distributable extension update. Pass an empty string to clear it."),
+    "entry" to type("string", "Project-relative JavaScript entry path. Defaults to main.js. Use extension_files for multi-file entry changes."),
+    "kind" to extensionEnum("Extension kind at creation. Libraries must be ESM and cannot be enabled.", "script", "library"),
+    "moduleMode" to extensionEnum("JavaScript module mode. Use extension_files to convert a multi-file project.", "classic", "esm"),
+    "dependencies" to buildJsonObject {
+        put("type", "object")
+        put("description", "Map of locked library IDs to versions. May repeat the installed map verbatim. Use extension_files to change it.")
+        put("additionalProperties", string)
+    },
+    "tools" to extensionArray(
+        "Complete tool list. Pass [] to remove all tools. Grant the tools capability to expose them.",
+        extensionObject(
+            "Tool specification for the extension's runTool hook.",
+            mapOf(
+                "name" to type("string", "Unique tool name using lowercase letters, digits or underscores."),
+                "description" to type("string", "Describe what the tool does and when the model should call it."),
+                "parameters" to type(
+                    "object",
+                    """Map input names directly to JSON Schema property definitions, e.g. {"query":{"type":"string","description":"Search query"}}.""",
+                ),
+                "required" to extensionArray("Names of required inputs from parameters.", string),
+            ),
+            required = listOf("name", "description"),
+        ),
+    ),
+    "commands" to extensionArray(
+        "Complete slash command list. Pass [] to remove all commands. Grant the commands capability to expose them.",
+        extensionObject(
+            "Slash command specification.",
+            mapOf(
+                "name" to type("string", "Unique lowercase command name without the leading slash."),
+                "description" to type("string", "Short description shown in the command picker."),
+                "usage" to type("string", "Usage hint shown after the command name, e.g. <query>."),
+            ),
+            required = listOf("name"),
+        ),
+    ),
+)
+private val extensionUpsertProperties = manifestProperties + mapOf(
+    "manifest" to extensionObject("Alternative to top-level manifest fields. Omitted fields use installed values or defaults.", manifestProperties),
+    "source" to type("string", "Entry JavaScript. Required for creation. Omit for configuration changes to preserve the source."),
+    "enabled" to type("boolean", "Set whether the script is enabled globally. Omit to retain its current state."),
+    "revision" to type("string", "Current extension_get revision. Required when omitting source, adding grants or updating a library, ESM or multi-file project."),
 )
 private val operationArray = buildJsonObject {
     put("type", "array")

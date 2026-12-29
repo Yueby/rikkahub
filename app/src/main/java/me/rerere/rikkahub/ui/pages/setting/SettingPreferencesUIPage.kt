@@ -470,6 +470,16 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             supportingContent = { Text(stringResource(R.string.ex_card_external_resources_description)) },
                             headlineContent = { Text(stringResource(R.string.ex_card_external_resources)) },
                         )
+                        if (displaySetting.allowHtmlCardExternalResources) {
+                            switchItem(
+                                checked = displaySetting.allowHtmlCardFakeIp,
+                                onCheckedChange = {
+                                    updateDisplaySetting(displaySetting.copy(allowHtmlCardFakeIp = it))
+                                },
+                                supportingContent = { Text(stringResource(R.string.ex_card_fake_ip_description)) },
+                                headlineContent = { Text(stringResource(R.string.ex_card_fake_ip)) },
+                            )
+                        }
                         switchItem(
                             checked = displaySetting.enableHtmlCardInteraction,
                             onCheckedChange = {

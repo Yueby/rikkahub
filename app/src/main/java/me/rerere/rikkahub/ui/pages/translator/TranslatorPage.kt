@@ -92,6 +92,7 @@ import me.rerere.rikkahub.ui.components.richtext.SelectableContent
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.getText
+import me.rerere.ui.components.selectableDropdownMenuItemColors
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
 
@@ -454,10 +455,12 @@ private fun TranslateToolbar(
                     shapes = MenuDefaults.groupShape(index = 0, count = 1),
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 ) {
+                    val itemColors = selectableDropdownMenuItemColors()
                     TranslationLanguages.forEachIndexed { index, language ->
                         SelectableDropdownMenuItem(
                             selected = language == targetLanguage,
                             shapes = MenuDefaults.itemShape(index = index, count = TranslationLanguages.size),
+                            colors = itemColors,
                             text = { Text(translationLanguageName(language)) },
                             onClick = {
                                 menuExpanded = false

@@ -22,6 +22,8 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalMode
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalModeStore
 import me.rerere.rikkahub.data.model.Lorebook
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -52,9 +54,12 @@ class SettingsStoreTest {
     }
 
     // 同一个文件同一时间只能有一个 DataStore，重新打开前先关掉上一个
-    private suspend fun open(loadGate: CompletableDeferred<Unit>? = null): OpenedStore {
+    private suspend fun open(
+        loadGate: CompletableDeferred<Unit>? = null,
+        approvalModes: ToolApprovalModeStore? = null,
+    ): OpenedStore {
         opened?.close()
-        return OpenedStore(File(temp.root, "settings.preferences_pb"), loadGate).also { opened = it }
+        return OpenedStore(File(temp.root, "settings.preferences_pb"), loadGate, approvalModes).also { opened = it }
     }
 
     private suspend fun reopened(): Settings = open().store.awaitLoaded()
@@ -222,6 +227,33 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `only successful assistant removal revokes live and persisted permissions before UUID reuse`() = runBlocking {
+        val saved = mutableMapOf<String, String>()
+        fun modes() = ToolApprovalModeStore(saved::get, saved::clear) { key, value -> saved[key] = value }
+        val approvals = modes()
+        val store = open(approvalModes = approvals).store
+        val kept = store.awaitLoaded().assistants.first()
+        val target = kept.copy(id = Uuid.random())
+        store.update { it.copy(assistants = it.assistants + target) }
+        val live = approvals.modeFlow(target.id)
+        approvals.setMode(target.id, ToolApprovalMode.FULL)
+        approvals.setMode(kept.id, ToolApprovalMode.AUTO)
+
+        assertTrue(runCatching { store.update { error("delete rejected") } }.isFailure)
+        store.update { it.copy(assistants = it.assistants.reversed()) }
+        assertEquals(ToolApprovalMode.FULL, live.value)
+        assertEquals(ToolApprovalMode.FULL, modes().modeFlow(target.id).value)
+
+        store.update { it.copy(assistants = it.assistants.filterNot { a -> a.id == target.id }) }
+        assertEquals(ToolApprovalMode.ASK, live.value)
+        store.update { it.copy(assistants = it.assistants + target) }
+        assertEquals(ToolApprovalMode.ASK, approvals.modeFlow(target.id).value)
+        assertEquals(ToolApprovalMode.ASK, modes().modeFlow(target.id).value)
+        assertEquals(ToolApprovalMode.AUTO, approvals.modeFlow(kept.id).value)
+        assertEquals(ToolApprovalMode.AUTO, modes().modeFlow(kept.id).value)
+    }
+
+    @Test
     fun `removing every assistant brings back the built-in ones`() = runBlocking {
         val store = open().store
         store.awaitLoaded()
@@ -334,10 +366,10 @@ class SettingsStoreTest {
     }
 }
 
-private class OpenedStore(file: File, loadGate: CompletableDeferred<Unit>?) {
+private class OpenedStore(file: File, loadGate: CompletableDeferred<Unit>?, approvalModes: ToolApprovalModeStore?) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val disk = GatedDataStore(PreferenceDataStoreFactory.create(scope = scope) { file }, loadGate)
-    val store = SettingsStore(disk, scope)
+    val store = SettingsStore(disk, scope, approvalModes)
 
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()
 }

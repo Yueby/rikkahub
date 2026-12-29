@@ -208,6 +208,80 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `switching from full to ask during parallel reads holds later writes without replaying results`() = runTest {
+        var ask = false
+        val executed = mutableListOf<String>()
+        val tools = listOf(
+            tool("read", parallelRead = true) {
+                executed += "read"
+                ask = true
+                ok()
+            },
+            tool("write") {
+                executed += "approved"
+                ok()
+            }.copy(
+                needsApproval = { ask },
+                approvalRevision = "v1",
+                executeAuto = {
+                    executed += "automatic"
+                    ok()
+                },
+            ),
+        )
+        val user = UIMessage.user("run")
+        val batch = assistant(
+            UIMessagePart.Tool("a", "read", "{}"),
+            UIMessagePart.Tool("b", "read", "{}"),
+            UIMessagePart.Tool("c", "write", "{}"),
+            UIMessagePart.Tool("d", "write", "{}"),
+        )
+        val waiting = runToEnd(request(listOf(user, batch), tools)).finished()
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("c", "d")), waiting.reason)
+        assertEquals(listOf("read", "read"), executed)
+        assertTrue(waiting.message.tool("a").isExecuted)
+        assertTrue(waiting.message.tool("b").isExecuted)
+        for (id in listOf("c", "d")) {
+            val pending = waiting.message.tool(id)
+            assertTrue(pending.isPending)
+            assertEquals("v1", pending.approvalRevision)
+            assertNull(pending.startedAt)
+        }
+
+        ask = false
+        val stillWaiting = runToEnd(request(listOf(user, waiting.message), tools)).finished()
+        assertEquals(waiting.reason, stillWaiting.reason)
+        ask = true
+        val approved = stillWaiting.message.withApproval("c", ToolApprovalState.Approved)
+            .withApproval("d", ToolApprovalState.Approved)
+        provider.stream {
+            text("done")
+            finish()
+        }
+        val resumed = runToEnd(request(listOf(user, approved), tools)).finished()
+        assertEquals(AgentFinishReason.Completed, resumed.reason)
+        assertEquals(listOf("read", "read", "approved", "approved"), executed)
+    }
+
+    @Test
+    fun `parallel calls recheck policy when their coroutine starts`() = runTest {
+        var ask = false
+        val tools = listOf(
+            tool("first", parallelRead = true) {
+                ask = true
+                ok()
+            },
+            tool("second", parallelRead = true).copy(needsApproval = { ask }, approvalRevision = "v2"),
+        )
+        val batch = assistant(UIMessagePart.Tool("a", "first", "{}"), UIMessagePart.Tool("b", "second", "{}"))
+        val result = runToEnd(request(listOf(UIMessage.user("run"), batch), tools)).finished()
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("b")), result.reason)
+        assertTrue(result.message.tool("a").isExecuted)
+        assertTrue(result.message.tool("b").isPending)
+        assertEquals("v2", result.message.tool("b").approvalRevision)
+    }
+
+    @Test
     fun `resuming after approval runs every remaining tool in call order`() = runTest {
         val executed = mutableListOf<String>()
         val tools = listOf(

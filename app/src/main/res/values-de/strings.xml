@@ -2029,7 +2029,7 @@
   <string name="ex_core_scripts_title">Erweiterungsskripte</string>
   <string name="ex_core_scripts_description">QuickJS-Skripte für Darstellung und Tools verwalten</string>
   <string name="ex_core_app_settings_extensions">App-Einstellungen und Erweiterungen</string>
-  <string name="ex_core_app_settings_extensions_description">App-Einstellungen, Skripte und Skills lesen und bearbeiten. Änderungen müssen bestätigt werden.</string>
+  <string name="ex_core_app_settings_extensions_description">App-Einstellungen, Skripte und Skills lesen und bearbeiten. Der gewählte Berechtigungsmodus bestimmt, wann eine Bestätigung nötig ist.</string>
   <string name="ex_core_security_snapshots">Sicherheitsrichtlinien und Wiederherstellung aus Snapshots</string>
   <string name="ex_core_minimum_depth">Minimale Tiefe</string>
   <string name="ex_core_maximum_depth">Maximale Tiefe</string>
@@ -2756,4 +2756,6 @@
   <string name="workspace_sandbox_public_access">Öffentlicher Portzugriff</string>
   <string name="workspace_sandbox_public_access_desc">Ermöglicht der KI, dir Links zu Webseiten zu geben, die in der Sandbox laufen. Jeder mit dem Link kann sie öffnen. Der Link funktioniert nicht mehr, wenn die Sandbox pausiert wird</string>
   <string name="workspace_sandbox_locked">Setze die Sandbox auf der Detailseite zurück, um Dienst, Vorlage, Pausierverhalten oder öffentlichen Zugriff zu ändern</string>
+  <string name="ex_card_fake_ip">Fake-IP-Proxy unterstützen</string>
+  <string name="ex_card_fake_ip_description">Nur für HTTPS-Bilder. Nur aktivieren, wenn Sie dem Proxy bei der Auflösung der Zieladresse vertrauen.</string>
 </resources>
