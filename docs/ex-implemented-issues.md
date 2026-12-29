@@ -12,6 +12,7 @@
 
 | 上游 Issue | 状态 | 对应 PR / 版本 | 实现概要 |
 | --- | --- | --- | --- |
+| `#2494` | 已修复 | 待合并 | Web 端 `Markdown` 按 `isAnimating` 切换 `Streamdown` 静态/流式模式，并在流式模式通过自定义 `remend` 处理器避免 LaTeX 公式内 `<` 触发未闭合 HTML 标签误截断 |
 | `#2484` | 已修复 | PR #17 / `v3.4.1-ex.4` | Gemini / Vertex 工具声明剥离不支持的 `deprecated` Schema 注解，同时保留名为 `deprecated` 的正常参数 |
 | `#2482` / `#2464` / `#2327` | 已修复 | PR #17 / `v3.4.1-ex.4` | Gemini 内置搜索与记忆/MCP 并行调用时保持单轮边界、跨帧 `parts` 顺序及多帧 `thoughtSignature` 合并 |
 | `#2480` | 已实现 | PR #20 / `v3.4.1-ex.4` | SSH 与非 rootfs 工作区 Skill 创建支持，新增审批门控 `save_skill` 工具与内置 `skill-creator` 模板 |

@@ -194,3 +194,141 @@ describe("Markdown sanitization and link protocol validation", () => {
     assert.ok(html.includes("a^2 + b^2 = c^2"));
   });
 });
+
+describe("Markdown LaTeX '<' truncation regression (#2494)", () => {
+  it("renders inline and block LaTeX containing '<' without truncating trailing content when completed (isAnimating=false)", () => {
+    const inlineHtml = renderToStaticMarkup(
+      React.createElement(Markdown, {
+        content: "A $x<y$ B",
+        isAnimating: false,
+      }),
+    );
+
+    assert.ok(inlineHtml.includes('class="katex"'), `Expected KaTeX output, got: ${inlineHtml}`);
+    assert.ok(
+      inlineHtml.includes("B"),
+      `Expected trailing text 'B' not to be truncated, got: ${inlineHtml}`,
+    );
+
+    const blockHtml = renderToStaticMarkup(
+      React.createElement(Markdown, {
+        content: "Before\n\n$$x<y$$\n\nAfter",
+        isAnimating: false,
+      }),
+    );
+
+    assert.ok(blockHtml.includes('class="katex"'), `Expected KaTeX output, got: ${blockHtml}`);
+    assert.ok(
+      blockHtml.includes("After"),
+      `Expected trailing text 'After' not to be truncated, got: ${blockHtml}`,
+    );
+
+    const upstreamRepro = [
+      "- $r(A)=n$ 时只有零解；$r(A)<n$ 时有无穷多解。",
+      "",
+      "**非齐次 $Ax=b$，$b\\ne0$**",
+      "",
+      "$$(A|b)=\\left(\\begin{array}{cc|c}\n2&7&6\\\\\n3&5&4\n\\end{array}\\right)$$",
+      "",
+      "最后一行说明。",
+    ].join("\n");
+
+    const upstreamHtml = renderToStaticMarkup(
+      React.createElement(Markdown, {
+        content: upstreamRepro,
+        isAnimating: false,
+      }),
+    );
+
+    assert.ok(
+      upstreamHtml.includes("时有无穷多解"),
+      `Expected text after $r(A)<n$ to be preserved, got: ${upstreamHtml}`,
+    );
+    assert.ok(
+      upstreamHtml.includes("非齐次"),
+      `Expected subsequent paragraphs to be preserved, got: ${upstreamHtml}`,
+    );
+    assert.ok(
+      upstreamHtml.includes("最后一行说明"),
+      `Expected final paragraph to be preserved, got: ${upstreamHtml}`,
+    );
+  });
+
+  it("does not truncate LaTeX containing '<' while streaming (isAnimating=true)", () => {
+    const cases = [
+      { label: "inline $x<y$", content: "A $x<y$ B", expectedText: "B" },
+      { label: "inline unclosed $x<y", content: "A $x<y", expectedText: "&lt;y" },
+      { label: "inline \\(x<y\\)", content: "A \\(x<y\\) B", expectedText: "B" },
+      { label: "block $$x<y$$", content: "Before\n\n$$x<y$$\n\nAfter", expectedText: "After" },
+      {
+        label: "multiline block $$",
+        content: "Before\n\n$$\nx<y\n$$\n\nAfter",
+        expectedText: "After",
+      },
+      { label: "block \\[x<y\\]", content: "Before\n\n\\[x<y\\]\n\nAfter", expectedText: "After" },
+    ];
+
+    for (const { label, content, expectedText } of cases) {
+      const html = renderToStaticMarkup(
+        React.createElement(Markdown, {
+          content,
+          isAnimating: true,
+        }),
+      );
+      assert.ok(
+        html.includes(expectedText),
+        `[${label}] Expected '${expectedText}' to be preserved during streaming, got: ${html}`,
+      );
+    }
+  });
+
+  it("preserves non-triggering math variants, currency amounts, code blocks, and still strips incomplete HTML tags outside math while streaming", () => {
+    const safeVariants = [
+      "Spaced $x < y$ tail",
+      "Less-or-equal $x<=y$ tail",
+      "Digit $x<1$ tail",
+      "Price is $10.",
+      "Price is $10.\n\nNext $x<y$ tail",
+      "Inline code `a<b` tail",
+      "```ts\nconst ok = x<y;\n```\n\ntail",
+    ];
+
+    for (const content of safeVariants) {
+      const html = renderToStaticMarkup(
+        React.createElement(Markdown, {
+          content,
+          isAnimating: true,
+        }),
+      );
+      const expected = content.includes("tail") ? "tail" : "$10";
+      assert.ok(html.includes(expected), `Expected '${expected}' in rendered output, got: ${html}`);
+    }
+
+    const streamingHtmlTag = renderToStaticMarkup(
+      React.createElement(Markdown, {
+        content: "Hello <div",
+        isAnimating: true,
+      }),
+    );
+    assert.ok(streamingHtmlTag.includes("Hello"), `Expected 'Hello', got: ${streamingHtmlTag}`);
+    assert.ok(
+      !streamingHtmlTag.includes("&lt;div"),
+      `Expected incomplete HTML tag outside math to be stripped while streaming, got: ${streamingHtmlTag}`,
+    );
+
+    const mathThenIncompleteTag = renderToStaticMarkup(
+      React.createElement(Markdown, {
+        content: "A $x<y$ B <span",
+        isAnimating: true,
+      }),
+    );
+    assert.ok(
+      mathThenIncompleteTag.includes("B"),
+      `Expected 'B' to be preserved before incomplete HTML tag, got: ${mathThenIncompleteTag}`,
+    );
+    assert.ok(
+      !mathThenIncompleteTag.includes("&lt;span"),
+      `Expected trailing incomplete HTML tag after math to be stripped, got: ${mathThenIncompleteTag}`,
+    );
+  });
+});

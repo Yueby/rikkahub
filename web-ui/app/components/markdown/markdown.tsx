@@ -35,6 +35,88 @@ const STREAMDOWN_CONTROLS: StreamdownProps["controls"] = {
   mermaid: false,
 };
 
+const INCOMPLETE_HTML_TAG_START_REGEX = /<[a-zA-Z/]/g;
+
+function isWithinCodeOrMath(text: string, position: number): boolean {
+  let inFencedCode = false;
+  let inInlineCode = false;
+  let inBlockMath = false;
+  let inInlineMath = false;
+
+  for (let i = 0; i < position; i += 1) {
+    const ch = text[i];
+
+    // 跳过代码与公式中反斜杠转义的反引号或美元符
+    if (ch === "\\" && !inFencedCode && i + 1 < position) {
+      const next = text[i + 1];
+      if (next === "`" || next === "$") {
+        i += 1;
+        continue;
+      }
+    }
+
+    if (!inInlineCode && text.startsWith("```", i)) {
+      inFencedCode = !inFencedCode;
+      i += 2;
+      continue;
+    }
+
+    if (!inFencedCode && ch === "`") {
+      inInlineCode = !inInlineCode;
+      continue;
+    }
+
+    if (inFencedCode || inInlineCode) {
+      continue;
+    }
+
+    // 空行结束当前段落，避免前一段落的孤立货币符号（如 $10）污染后续段落的数学状态
+    if (
+      ch === "\n" &&
+      i + 1 < position &&
+      (text[i + 1] === "\n" || (text[i + 1] === "\r" && i + 2 < position && text[i + 2] === "\n"))
+    ) {
+      inInlineMath = false;
+      continue;
+    }
+
+    if (ch === "$") {
+      if (i + 1 < position && text[i + 1] === "$") {
+        inBlockMath = !inBlockMath;
+        inInlineMath = false;
+        i += 1;
+      } else if (!inBlockMath) {
+        inInlineMath = !inInlineMath;
+      }
+    }
+  }
+
+  return inFencedCode || inInlineCode || inBlockMath || inInlineMath;
+}
+
+function stripIncompleteHtmlTagOutsideMath(text: string): string {
+  const searchFrom = text.lastIndexOf(">") + 1;
+  INCOMPLETE_HTML_TAG_START_REGEX.lastIndex = searchFrom;
+  let match: RegExpExecArray | null;
+  while ((match = INCOMPLETE_HTML_TAG_START_REGEX.exec(text)) !== null) {
+    if (!isWithinCodeOrMath(text, match.index)) {
+      return text.substring(0, match.index).trimEnd();
+    }
+  }
+  return text;
+}
+
+const STREAMDOWN_REMEND: StreamdownProps["remend"] = {
+  htmlTags: false,
+  handlers: [
+    {
+      name: "mathSafeHtmlTags",
+      priority: 10,
+      handle: stripIncompleteHtmlTagOutsideMath,
+    },
+  ],
+};
+
 interface MarkdownRenderContextValue {
   showLineNumbers: boolean;
   wrapLines: boolean;
@@ -432,6 +514,9 @@ const Markdown = React.memo(function Markdown({
       <MarkdownRenderContext.Provider value={renderContextValue}>
         <Streamdown
           key={enableLatex ? "latex" : "raw"}
+          mode={isAnimating ? "streaming" : "static"}
+          parseIncompleteMarkdown={isAnimating}
+          remend={STREAMDOWN_REMEND}
           remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={rehypePlugins}
           plugins={STREAMDOWN_PLUGINS}
