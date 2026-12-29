@@ -41,7 +41,9 @@ jobs:
 
       - name: Typecheck
         working-directory: web-ui
-        run: pnpm run typecheck
+        run: |
+          set -o pipefail
+          pnpm run typecheck 2>&1 | tee /tmp/web-ui-ci.log
 
       # 与根项目 spotless 的 ratchetFrom("origin/master") 策略保持一致，
       # 仅校验相对目标分支有变更的 web-ui/app 源码文件，避免受历史未格式化文件阻塞。
@@ -50,6 +52,8 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref || 'master' }}
         run: |
+          set -o pipefail
+          : > /tmp/web-ui-ci.log
           mapfile -t CHANGED_FILES < <(
             git diff --name-only --relative --diff-filter=ACMRTUXB "origin/${BASE_REF}...HEAD" -- \
               'app/**/*.ts' 'app/**/*.tsx' 'app/**/*.js' 'app/**/*.jsx' 'app/**/*.css' 'app/**/*.json'
@@ -57,17 +61,28 @@ jobs:
           if [ "${#CHANGED_FILES[@]}" -eq 0 ]; then
             echo "No changed files under web-ui/app, skipping oxfmt check."
           else
-            pnpm exec oxfmt --check "${CHANGED_FILES[@]}"
+            pnpm exec oxfmt --check "${CHANGED_FILES[@]}" 2>&1 | tee /tmp/web-ui-ci.log
           fi
 
       # package.json 中的 lint 脚本带有 --fix，CI 中直接调用 oxlint 做只读检查
       - name: Lint (oxlint)
         working-directory: web-ui
-        run: pnpm exec oxlint app
+        run: |
+          set -o pipefail
+          pnpm exec oxlint app 2>&1 | tee /tmp/web-ui-ci.log
 
       - name: Build
         working-directory: web-ui
-        run: pnpm run build
+        run: |
+          set -o pipefail
+          pnpm run build 2>&1 | tee /tmp/web-ui-ci.log
+
+      - name: Publish Web UI failure summary & annotations
+        if: failure()
+        run: |
+          if [ -f .github/scripts/publish_ci_failures.py ]; then
+            python3 .github/scripts/publish_ci_failures.py web-ui --log /tmp/web-ui-ci.log
+          fi
 
   android:
     name: Android Check & Test
@@ -113,13 +128,15 @@ jobs:
 
       - name: Spotless format check
         run: |
+          set -o pipefail
           chmod +x gradlew
-          ./gradlew spotlessCheck --stacktrace
+          ./gradlew spotlessCheck --console=plain --stacktrace 2>&1 | tee /tmp/android-ci.log
 
       # 覆盖所有在无 Secrets 环境下稳定通过的模块 JVM 单元测试
       # 注：:mediagen:testDebugUnitTest 当前在 master 上存在 AliyunMediaGenerationProviderTest 既有失败，修复后可纳入
       - name: Run unit tests
         run: |
+          set -o pipefail
           ./gradlew \
             :ai:testDebugUnitTest \
             :app:testGithubDebugUnitTest \
@@ -133,9 +150,18 @@ jobs:
             :ui:testDebugUnitTest \
             :web:testDebugUnitTest \
             :workspace:testDebugUnitTest \
-            --stacktrace
+            --console=plain \
+            --stacktrace 2>&1 | tee /tmp/android-ci.log
 
       # 使用免密 githubDebug 变体校验完整 Debug APK 构建与 AndroidTest Kotlin 编译
       - name: Build GithubDebug & compile AndroidTest Kotlin
         run: |
-          ./gradlew :app:assembleGithubDebug :app:compileGithubDebugAndroidTestKotlin --stacktrace
+          set -o pipefail
+          ./gradlew :app:assembleGithubDebug :app:compileGithubDebugAndroidTestKotlin --console=plain --stacktrace 2>&1 | tee /tmp/android-ci.log
+
+      - name: Publish Android failure summary & annotations
+        if: failure()
+        run: |
+          if [ -f .github/scripts/publish_ci_failures.py ]; then
+            python3 .github/scripts/publish_ci_failures.py android --log /tmp/android-ci.log --test-results-root .
+          fi
