@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+  push:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -22,6 +24,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test Stitch PR policy
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_stitch_pr_policy.py'
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
@@ -45,24 +51,24 @@ jobs:
           set -o pipefail
           pnpm run typecheck 2>&1 | tee /tmp/web-ui-ci.log
 
-      # 与根项目 spotless 的 ratchetFrom("origin/master") 策略保持一致，
-      # 仅校验相对目标分支有变更的 web-ui/app 源码文件，避免受历史未格式化文件阻塞。
+      # Pushes compare against the pre-push commit because origin/master already points at HEAD.
       - name: Format check (changed files)
         working-directory: web-ui
         env:
-          BASE_REF: ${{ github.base_ref || 'master' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          set -o pipefail
           : > /tmp/web-ui-ci.log
-          mapfile -t CHANGED_FILES < <(
-            git diff --name-only --relative --diff-filter=ACMRTUXB "origin/${BASE_REF}...HEAD" -- \
-              'app/**/*.ts' 'app/**/*.tsx' 'app/**/*.js' 'app/**/*.jsx' 'app/**/*.css' 'app/**/*.json'
-          )
+          baseline="${BASE_SHA:-$(git merge-base origin/master HEAD)}"
+          git diff --name-only -z --relative --diff-filter=ACMRTUXB "$baseline" HEAD -- \
+            'app/**/*.ts' 'app/**/*.tsx' 'app/**/*.js' 'app/**/*.jsx' 'app/**/*.css' 'app/**/*.json' \
+            > /tmp/web-ui-changed-files
+          mapfile -d '' -t CHANGED_FILES < /tmp/web-ui-changed-files
           if [ "${#CHANGED_FILES[@]}" -eq 0 ]; then
             echo "No changed files under web-ui/app, skipping oxfmt check."
           else
-            pnpm exec oxfmt --check "${CHANGED_FILES[@]}" 2>&1 | tee /tmp/web-ui-ci.log
+            pnpm exec oxfmt --check -- "${CHANGED_FILES[@]}" 2>&1 | tee /tmp/web-ui-ci.log
           fi
+        shell: bash
 
       # package.json 中的 lint 脚本带有 --fix，CI 中直接调用 oxlint 做只读检查
       - name: Lint (oxlint)
@@ -70,6 +76,18 @@ jobs:
         run: |
           set -o pipefail
           pnpm exec oxlint app 2>&1 | tee /tmp/web-ui-ci.log
+
+      - name: Run Web UI tests
+        working-directory: web-ui
+        run: |
+          set -o pipefail
+          pnpm run test 2>&1 | tee /tmp/web-ui-ci.log
+
+      - name: Check Web UI contrast
+        working-directory: web-ui
+        run: |
+          set -o pipefail
+          pnpm run contrast:check 2>&1 | tee /tmp/web-ui-ci.log
 
       - name: Build
         working-directory: web-ui
@@ -95,6 +113,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # 与 Android Studio 自带的 JetBrains Runtime 21 及现有工作流保持一致
       - name: Set up JDK
@@ -127,8 +146,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Spotless format check
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -o pipefail
+          # Spotless reads this local tracking ref through ratchetFrom.
+          if [ -n "$BASE_SHA" ]; then
+            git cat-file -e "$BASE_SHA^{commit}"
+            git update-ref refs/remotes/origin/master "$BASE_SHA"
+          fi
           chmod +x gradlew
           ./gradlew spotlessCheck --console=plain --stacktrace 2>&1 | tee /tmp/android-ci.log
 

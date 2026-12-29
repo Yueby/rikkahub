@@ -5,114 +5,36 @@ on:
     workflows: ["CI"]
     types: [completed]
 
-permissions:
-  contents: write
-  pull-requests: write
-
-concurrency:
-  group: auto-merge-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
   auto-merge:
-    name: Auto Merge Whitelisted PR
+    name: Auto Merge Eligible Stitch PR
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >-
+      github.ref == 'refs/heads/master' &&
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'pull_request'
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.pull_requests[0].number
+    # Only supersede stale pending decisions for the same PR. The strict
+    # ruleset enforces base freshness across independent PRs.
+    concurrency:
+      group: stitch-pr-mutations-${{ github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
 
     steps:
-      - name: Validate and squash merge PR
+      - name: Check out trusted default branch policy
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate and squash merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          WORKFLOW_RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
-        run: |
-          set -euo pipefail
-
-          if [[ -z "${HEAD_SHA}" ]]; then
-            echo "Skip: workflow_run.head_sha is empty."
-            exit 0
-          fi
-
-          # 1. 优先从 workflow_run.pull_requests 获取关联 PR 编号
-          mapfile -t PR_NUMBERS < <(
-            jq -r '(. // [])[] | .number // empty' <<< "${WORKFLOW_RUN_PRS}" | sort -u
-          )
-
-          # 2. 若为空（例如 Fork PR 场景），回退通过 GitHub REST API 按 head_sha 查询打开状态的 PR
-          if [[ "${#PR_NUMBERS[@]}" -eq 0 ]]; then
-            echo "workflow_run.pull_requests is empty, falling back to GitHub API lookup for head_sha=${HEAD_SHA}..."
-            mapfile -t PR_NUMBERS < <(
-              gh api --paginate "repos/${REPO}/pulls?state=open&per_page=100" \
-                | jq -r --arg sha "${HEAD_SHA}" '.[] | select(.head.sha == $sha) | .number' \
-                | sort -u
-            )
-          fi
-
-          if [[ "${#PR_NUMBERS[@]}" -eq 0 ]]; then
-            echo "Skip: no open pull request found matching head_sha=${HEAD_SHA}."
-            exit 0
-          fi
-
-          for PR_NUMBER in "${PR_NUMBERS[@]}"; do
-            echo "Inspecting PR #${PR_NUMBER}..."
-            PR_JSON="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")"
-
-            PR_STATE="$(jq -r '.state // ""' <<< "${PR_JSON}")"
-            PR_DRAFT="$(jq -r '.draft // false' <<< "${PR_JSON}")"
-            BASE_REF="$(jq -r '.base.ref // ""' <<< "${PR_JSON}")"
-            PR_HEAD_SHA="$(jq -r '.head.sha // ""' <<< "${PR_JSON}")"
-            PR_AUTHOR="$(jq -r '.user.login // ""' <<< "${PR_JSON}")"
-            HEAD_REPO="$(jq -r '.head.repo.full_name // ""' <<< "${PR_JSON}")"
-            BASE_REPO="$(jq -r '.base.repo.full_name // ""' <<< "${PR_JSON}")"
-
-            if [[ "${PR_STATE}" != "open" ]]; then
-              echo "Skip PR #${PR_NUMBER}: state is '${PR_STATE}' (expected 'open')."
-              continue
-            fi
-
-            if [[ "${PR_DRAFT}" != "false" ]]; then
-              echo "Skip PR #${PR_NUMBER}: pull request is a draft."
-              continue
-            fi
-
-            if [[ "${BASE_REF}" != "master" ]]; then
-              echo "Skip PR #${PR_NUMBER}: base branch is '${BASE_REF}' (expected 'master')."
-              continue
-            fi
-
-            if [[ "${PR_HEAD_SHA}" != "${HEAD_SHA}" ]]; then
-              echo "Skip PR #${PR_NUMBER}: head SHA '${PR_HEAD_SHA}' does not match verified CI head SHA '${HEAD_SHA}'."
-              continue
-            fi
-
-            # 严格作者白名单校验：仅允许 Yueby 与 google-labs-stitch[bot]（兼容 app/google-labs-stitch）
-            case "${PR_AUTHOR}" in
-              "Yueby"|"google-labs-stitch[bot]"|"app/google-labs-stitch")
-                ;;
-              *)
-                echo "Skip PR #${PR_NUMBER}: author '${PR_AUTHOR}' is not in the auto-merge whitelist."
-                continue
-                ;;
-            esac
-
-            MERGE_ARGS=(
-              "${PR_NUMBER}"
-              --repo "${REPO}"
-              --squash
-              --match-head-commit "${HEAD_SHA}"
-            )
-
-            # 仅同仓库分支追加 --delete-branch，避免 Fork PR 删除分支报错
-            if [[ -n "${HEAD_REPO}" && "${HEAD_REPO}" == "${BASE_REPO}" ]]; then
-              MERGE_ARGS+=(--delete-branch)
-            else
-              echo "PR #${PR_NUMBER} is from a fork or unavailable head repo ('${HEAD_REPO}'); skipping --delete-branch."
-            fi
-
-            echo "Merging PR #${PR_NUMBER} (author=${PR_AUTHOR}, head_sha=${HEAD_SHA})..."
-            gh pr merge "${MERGE_ARGS[@]}"
-          done
+        run: python3 .github/scripts/stitch_pr_policy.py merge

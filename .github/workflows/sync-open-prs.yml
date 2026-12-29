@@ -1,196 +1,39 @@
 name: Sync Open PRs
 
 on:
-  push:
-    branches:
-      - master
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open Stitch pull request number
+        type: number
+        required: true
 
 permissions: {}
 
 concurrency:
-  group: sync-open-prs
+  group: stitch-pr-mutations-${{ inputs.pr_number }}
   cancel-in-progress: false
 
 jobs:
-  sync-open-prs:
-    name: Sync Whitelisted Open PRs
+  sync-open-pr:
+    name: Sync Requested Stitch PR
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
+      actions: read
       contents: write
       pull-requests: write
-      actions: read
 
     steps:
-      - name: Sync behind whitelisted PR branches with master
+      - name: Check out trusted default branch policy
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Update the requested Stitch branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-
-          BASE_BRANCH="master"
-          CI_WORKFLOW_NAME="CI"
-          MAX_SYNC_COUNT="${MAX_SYNC_COUNT:-3}"
-          MERGEABLE_MAX_RETRIES="${MERGEABLE_MAX_RETRIES:-3}"
-          MERGEABLE_RETRY_DELAY="${MERGEABLE_RETRY_DELAY:-4}"
-
-          PULLS_JSON="$(gh api --paginate "repos/${REPO}/pulls?state=open&base=${BASE_BRANCH}&per_page=100")"
-          mapfile -t PR_NUMBERS < <(
-            jq -r '.[] | .number // empty' <<< "${PULLS_JSON}" | sort -nu
-          )
-
-          if [[ "${#PR_NUMBERS[@]}" -eq 0 ]]; then
-            echo "Skip: no open pull requests targeting '${BASE_BRANCH}'."
-            exit 0
-          fi
-
-          SYNCED_COUNT=0
-
-          for PR_NUMBER in "${PR_NUMBERS[@]}"; do
-            if (( SYNCED_COUNT >= MAX_SYNC_COUNT )); then
-              echo "Reached max sync limit (${MAX_SYNC_COUNT}); stopping further updates for this run."
-              break
-            fi
-
-            echo "Inspecting PR #${PR_NUMBER}..."
-            if ! PR_JSON="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")"; then
-              echo "Skip PR #${PR_NUMBER}: failed to fetch pull request details."
-              continue
-            fi
-
-            PR_STATE="$(jq -r '.state // ""' <<< "${PR_JSON}")"
-            PR_DRAFT="$(jq -r '.draft // false' <<< "${PR_JSON}")"
-            BASE_REF="$(jq -r '.base.ref // ""' <<< "${PR_JSON}")"
-            HEAD_SHA="$(jq -r '.head.sha // ""' <<< "${PR_JSON}")"
-            PR_AUTHOR="$(jq -r '.user.login // ""' <<< "${PR_JSON}")"
-            HEAD_REPO="$(jq -r '.head.repo.full_name // ""' <<< "${PR_JSON}")"
-            BASE_REPO="$(jq -r '.base.repo.full_name // ""' <<< "${PR_JSON}")"
-            MERGEABLE="$(jq -r 'if .mergeable == null then "null" else (.mergeable | tostring) end' <<< "${PR_JSON}")"
-            MERGEABLE_STATE="$(jq -r '.mergeable_state // ""' <<< "${PR_JSON}")"
-
-            if [[ "${PR_STATE}" != "open" ]]; then
-              echo "Skip PR #${PR_NUMBER}: state is '${PR_STATE}' (expected 'open')."
-              continue
-            fi
-
-            if [[ "${PR_DRAFT}" != "false" ]]; then
-              echo "Skip PR #${PR_NUMBER}: pull request is a draft."
-              continue
-            fi
-
-            if [[ "${BASE_REF}" != "${BASE_BRANCH}" ]]; then
-              echo "Skip PR #${PR_NUMBER}: base branch is '${BASE_REF}' (expected '${BASE_BRANCH}')."
-              continue
-            fi
-
-            if [[ -z "${HEAD_SHA}" ]]; then
-              echo "Skip PR #${PR_NUMBER}: head SHA is empty."
-              continue
-            fi
-
-            # 仅同步同仓库分支，跳过跨 Fork PR 或 head.repo 为空的 PR
-            if [[ -z "${HEAD_REPO}" || -z "${BASE_REPO}" || "${HEAD_REPO}" != "${BASE_REPO}" ]]; then
-              echo "Skip PR #${PR_NUMBER}: head repo '${HEAD_REPO}' does not match base repo '${BASE_REPO}'."
-              continue
-            fi
-
-            # 严格作者白名单校验：仅允许 Yueby 与 google-labs-stitch[bot]（兼容 app/google-labs-stitch）
-            case "${PR_AUTHOR}" in
-              "Yueby"|"google-labs-stitch[bot]"|"app/google-labs-stitch")
-                ;;
-              *)
-                echo "Skip PR #${PR_NUMBER}: author '${PR_AUTHOR}' is not in the sync whitelist."
-                continue
-                ;;
-            esac
-
-            # 当 mergeable 为 null 时 GitHub 正在后台计算合并状态，短暂等待后重试
-            RETRY=0
-            while [[ "${MERGEABLE}" == "null" && "${RETRY}" -lt "${MERGEABLE_MAX_RETRIES}" ]]; do
-              RETRY=$((RETRY + 1))
-              echo "PR #${PR_NUMBER}: mergeable is null (computing); retrying (${RETRY}/${MERGEABLE_MAX_RETRIES}) in ${MERGEABLE_RETRY_DELAY}s..."
-              if [[ "${MERGEABLE_RETRY_DELAY}" -gt 0 ]]; then
-                sleep "${MERGEABLE_RETRY_DELAY}"
-              fi
-              if ! PR_JSON="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")"; then
-                echo "PR #${PR_NUMBER}: failed to re-fetch pull request details during mergeable retry."
-                MERGEABLE="error"
-                break
-              fi
-              PR_STATE="$(jq -r '.state // ""' <<< "${PR_JSON}")"
-              PR_DRAFT="$(jq -r '.draft // false' <<< "${PR_JSON}")"
-              HEAD_SHA="$(jq -r '.head.sha // ""' <<< "${PR_JSON}")"
-              MERGEABLE="$(jq -r 'if .mergeable == null then "null" else (.mergeable | tostring) end' <<< "${PR_JSON}")"
-              MERGEABLE_STATE="$(jq -r '.mergeable_state // ""' <<< "${PR_JSON}")"
-            done
-
-            if [[ "${PR_STATE}" != "open" || "${PR_DRAFT}" != "false" || -z "${HEAD_SHA}" ]]; then
-              echo "Skip PR #${PR_NUMBER}: pull request state changed during mergeable retry (state='${PR_STATE}', draft='${PR_DRAFT}')."
-              continue
-            fi
-
-            if [[ "${MERGEABLE}" == "null" ]]; then
-              echo "Skip PR #${PR_NUMBER}: mergeable remained null after ${MERGEABLE_MAX_RETRIES} retries."
-              continue
-            fi
-
-            if [[ "${MERGEABLE}" != "true" ]]; then
-              echo "Skip PR #${PR_NUMBER}: pull request is not mergeable (mergeable='${MERGEABLE}', mergeable_state='${MERGEABLE_STATE}')."
-              continue
-            fi
-
-            # 确认 PR 确实落后于 master（兼容未开启“要求分支最新”保护规则时 mergeable_state 为 clean 的情况）
-            IS_BEHIND="false"
-            if [[ "${MERGEABLE_STATE}" == "behind" ]]; then
-              IS_BEHIND="true"
-            else
-              if ! COMPARE_JSON="$(gh api "repos/${REPO}/compare/${BASE_REF}...${HEAD_SHA}")"; then
-                echo "Skip PR #${PR_NUMBER}: failed to compare '${BASE_REF}...${HEAD_SHA}'."
-                continue
-              fi
-              BEHIND_BY="$(jq -r '.behind_by // 0' <<< "${COMPARE_JSON}")"
-              if [[ "${BEHIND_BY}" =~ ^[0-9]+$ ]] && (( BEHIND_BY > 0 )); then
-                IS_BEHIND="true"
-              fi
-            fi
-
-            if [[ "${IS_BEHIND}" != "true" ]]; then
-              echo "Skip PR #${PR_NUMBER}: branch is already up to date with '${BASE_REF}'."
-              continue
-            fi
-
-            # 避免打断正在排队或运行中的 CI workflow
-            if ! RUNS_JSON="$(gh api --paginate "repos/${REPO}/actions/runs?head_sha=${HEAD_SHA}&per_page=100")"; then
-              echo "Skip PR #${PR_NUMBER}: failed to query Actions workflow runs for head_sha=${HEAD_SHA}."
-              continue
-            fi
-
-            ACTIVE_CI_RUNS="$(
-              jq -s --arg wf "${CI_WORKFLOW_NAME}" '
-                [.[] | (.workflow_runs // [])[]
-                  | select(.name == $wf and (.status == "queued" or .status == "in_progress" or .status == "waiting"))
-                ] | length
-              ' <<< "${RUNS_JSON}"
-            )"
-
-            if (( ACTIVE_CI_RUNS > 0 )); then
-              echo "Skip PR #${PR_NUMBER}: ${ACTIVE_CI_RUNS} active '${CI_WORKFLOW_NAME}' workflow run(s) already in progress/queued for head_sha=${HEAD_SHA}."
-              continue
-            fi
-
-            echo "Updating PR #${PR_NUMBER} (author=${PR_AUTHOR}, head_sha=${HEAD_SHA})..."
-            if gh api --method PUT "repos/${REPO}/pulls/${PR_NUMBER}/update-branch" -f expected_head_sha="${HEAD_SHA}"; then
-              SYNCED_COUNT=$((SYNCED_COUNT + 1))
-              echo "Successfully triggered branch update for PR #${PR_NUMBER} (${SYNCED_COUNT}/${MAX_SYNC_COUNT})."
-              if (( SYNCED_COUNT >= MAX_SYNC_COUNT )); then
-                echo "Reached max sync limit (${MAX_SYNC_COUNT}); stopping further updates for this run."
-                break
-              fi
-            else
-              echo "Warning: failed to update PR #${PR_NUMBER} (e.g. 422 conflict or concurrent head update); continuing with next PR."
-            fi
-          done
-
-          echo "Sync completed: updated ${SYNCED_COUNT} pull request(s)."
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: python3 .github/scripts/stitch_pr_policy.py sync
