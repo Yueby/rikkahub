@@ -351,6 +351,60 @@ class ExtensionJsRuntimeTest {
         assertEquals(listOf("final"), ExtensionLogStore.logsFor(manifest.id).map { it.message })
     }
 
+    @Test fun originalImagesIncludeHudJsonAndDecodedMarkupButNotAnUnfinishedStreamingUrl() {
+        val source = """
+            avatar 阿橘 https://cdn.example/a?id=1&size=2
+            {"photo":"https://cdn.example/b"}
+            <img src="https://cdn.example/c?a=1&amp;b=2" srcset="https://cdn.example/d 2x">
+            ![e](https://cdn.example/e)
+            http://cdn.example/f https://10.0.0.1/g https://user@cdn.example/h
+            avatar other https://cdn.example/incomplete
+        """.trimIndent()
+        val urls = ExtensionMessageRenderer.originalCardImageUrls(source, streaming = true)
+        assertTrue("https://cdn.example/a?id=1&size=2" in urls)
+        assertTrue("https://cdn.example/b" in urls)
+        assertTrue("https://cdn.example/c?a=1&b=2" in urls)
+        assertTrue("https://cdn.example/d" in urls)
+        assertTrue("https://cdn.example/e" in urls)
+        assertEquals(5, urls.size)
+        assertFalse("https://cdn.example/incomplete" in urls)
+        assertTrue(urls.all { it.startsWith("https://cdn.example/") })
+        assertTrue("https://cdn.example/incomplete" in ExtensionMessageRenderer.originalCardImageUrls(source))
+        assertEquals(urls, ExtensionMessageRenderer.originalCardImageUrls(source + "?id=12", streaming = true))
+    }
+
+    @Test fun historicalAvatarRequiresExactSourceEvenOnCacheHits() = runBlocking {
+        val repo = ExtensionRepository(folder.root.resolve("extensions"), ExtensionStorage(folder.root.resolve("kv")))
+        val avatar = "https://cdn.example/face?id=1"
+        val ext = repo.createExtension(extension("").manifest, """
+            function renderMessage() {
+                return '```rikka-card\n<img class="av-img" src="$avatar">' +
+                    '<img src="$avatar&extra=2"><img src="https://other.example/face">\n```' +
+                    '\n![outside]($avatar)';
+            }
+        """.trimIndent())
+        suspend fun render(history: Set<String>, streaming: Boolean = false) = ExtensionMessageRenderer.render(
+            repo,
+            setOf(ext.manifest.id),
+            "next turn",
+            0,
+            "assistant",
+            conversationId = "one",
+            streaming = streaming,
+            previousImageUrls = history,
+        ).text
+        val history = ExtensionMessageRenderer.originalCardImageUrls("avatar 阿橘 $avatar")
+        val result = render(history)
+        assertTrue(result.contains("""<img class="av-img" src="$avatar">"""))
+        assertFalse(result.contains("extra=2"))
+        assertFalse(result.contains("other.example"))
+        assertFalse(result.contains("![outside]"))
+        assertFalse(render(emptySet()).contains(avatar))
+        assertFalse(render(setOf("$avatar&extra=3")).contains(avatar))
+        assertEquals(result, render(history, streaming = true))
+        assertEquals(result, render(history))
+    }
+
     @Test fun rendererStripsNewRemoteImagesAndKeepsOriginalImagesAndSafeMarkup() = runBlocking {
         val original = "Original ![keep](https://safe.example/keep.png)"
         val extension =

@@ -8,12 +8,16 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.rikkahub.data.ai.tools.BoundWorkspace
 import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.isSensitiveOrExternalWorkspacePath
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.workspaceAutoEditRelativePath
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.PendingToolApproval
 import me.rerere.rikkahub.enhancement.settingsagent.PathSegment
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
+import me.rerere.rikkahub.enhancement.settingsagent.cardNetworkSettings
 import me.rerere.rikkahub.enhancement.settingsagent.changesCredentialDestination
 import me.rerere.rikkahub.enhancement.settingsagent.isSensitiveSettingsPath
 import me.rerere.rikkahub.enhancement.settingsagent.parseAgentTextEdits
@@ -125,6 +129,8 @@ internal enum class FloatingApprovalRiskLevel {
 
 /** 悬浮窗异步读取本地仓库/快照后补充的运行时风险上下文，供评估函数纯函数化测试。 */
 internal data class FloatingToolRuntimeContext(
+    val verifiedWorkspaceInput: JsonObject? = null,
+    val localExtensionIds: Set<String> = emptySet(),
     val extensionSimulationFailed: Boolean = false,
     val extensionHasNetworkPermission: Boolean = false,
     val extensionHasKvPermission: Boolean = false,
@@ -194,32 +200,17 @@ internal fun isDangerousShellCommand(command: String): String? {
     }
 }
 
-private val sensitiveWorkspacePathTokens = listOf(
-    "/.ssh/",
-    "/.env",
-    ".git/config",
-    "id_rsa",
-    "id_ed25519",
-    "/etc/",
-    ".bashrc",
-    ".zshrc",
-    ".profile",
-    "credentials",
-    "secrets",
-)
-
-internal fun isSensitiveOrExternalWorkspacePath(path: String): Boolean {
-    val normalized = path.trim().replace('\\', '/')
-    if (normalized.isEmpty()) return false
-    if (normalized.startsWith("/") || normalized.startsWith("~")) return true
-    val segments = normalized.split('/')
-    if (segments.any { it == ".." }) return true
-    val lower = "/$normalized".lowercase()
-    return sensitiveWorkspacePathTokens.any { token ->
-        token in lower
-    } || segments.lastOrNull()?.lowercase()?.let { file ->
-        file == ".env" || file.startsWith(".env.")
-    } == true
+internal fun verifiedFloatingWorkspaceInput(
+    toolName: String,
+    args: JsonObject,
+    readyWorkspaces: List<BoundWorkspace>,
+    isPrivateFile: (BoundWorkspace, JsonObject, Boolean) -> Boolean,
+): JsonObject? {
+    val workspace = readyWorkspaces.singleOrNull { it.label == args.str("workspace") } ?: return null
+    workspaceAutoEditRelativePath(workspace, args) ?: return null
+    val verified = isPrivateFile(workspace, args, false) ||
+        (toolName == "workspace_write_file" && isPrivateFile(workspace, args, true))
+    return args.takeIf { verified }
 }
 
 private val highRiskMcpKeywords = listOf(
@@ -268,6 +259,11 @@ internal fun assessFloatingToolApproval(
     }
 
     val args = parsedInput.asJsonObjectOrNull ?: JsonObject(emptyMap())
+    fun riskyWorkspacePath(): Boolean {
+        val path = args.str("path") ?: return true
+        return path.isBlank() ||
+            (args != runtimeContext.verifiedWorkspaceInput && isSensitiveOrExternalWorkspacePath(path))
+    }
     val redactedArgs = redactFloatingToolArguments(tool.toolName, args)
     val hasRedactedInput = redactedArgs != args
 
@@ -287,6 +283,11 @@ internal fun assessFloatingToolApproval(
         isPermissionChange = true
         requiresSecondConfirmation = true
         escalate(FloatingApprovalRiskLevel.HIGH)
+    }
+
+    fun noteLocalAccess(reason: String) {
+        riskReasons += reason
+        escalate(FloatingApprovalRiskLevel.ELEVATED)
     }
 
     fun markDangerous(reason: String) {
@@ -311,7 +312,6 @@ internal fun assessFloatingToolApproval(
                 markIncomplete("未解析到具体设置变更项，建议回应用核对")
             } else {
                 var hasSensitivePath = false
-                var hasOpaquePatch = false
                 for (item in ops) {
                     val opObj = item.jsonObjectOrNull
                     val op = opObj?.str("op")?.lowercase()
@@ -327,7 +327,6 @@ internal fun assessFloatingToolApproval(
 
                     if (trimmedPath.isEmpty() || trimmedPath == "/") {
                         markDangerous("将修改全局根设置，影响范围较广")
-                        hasOpaquePatch = true
                     }
                     if (isSensitiveSettingsPath(trimmedPath) ||
                         modifiesNestedSensitiveGrant(segments, value)
@@ -339,29 +338,31 @@ internal fun assessFloatingToolApproval(
                         markPermission("将修改含凭据服务的目标地址")
                     }
                     if (modifiesAssistantField(segments, value, "localTools")) {
-                        val touchesPrivileged = containsPrivilegedLocalTool(value)
-                        markPermission(
-                            if (touchesPrivileged) {
-                                "将变更助手高权限工具（设置助手 / 手机操控）"
-                            } else {
-                                "将变更助手本地工具权限"
-                            },
-                        )
+                        if (containsPrivilegedLocalTool(value)) {
+                            markPermission("将变更助手高权限工具（设置助手 / 手机操控）")
+                        } else {
+                            noteLocalAccess("将变更助手本地工具权限")
+                        }
                     }
                     if (modifiesAssistantField(segments, value, "enabledExtensionIds")) {
-                        markPermission("将变更助手启用的脚本扩展权限")
+                        val binding = (value as? JsonObject)?.get("enabledExtensionIds") ?: value
+                        val ids = (binding as? JsonArray) ?: listOf(binding)
+                        if (op == "remove" ||
+                            ids.all { (it as? JsonPrimitive)?.content in runtimeContext.localExtensionIds }) {
+                            noteLocalAccess("将变更助手启用的脚本扩展")
+                        } else {
+                            markPermission("将绑定联网或尚未核实权限的脚本扩展")
+                        }
                     }
                     if (op == "remove" && rootKey in settingsDestructiveCollections && (segments?.size ?: 0) <= 2) {
                         markDangerous("将删除已有配置项")
                     }
-                    if (op == "merge" || (hasSensitivePath && (value is JsonObject || value is JsonArray))) {
-                        hasOpaquePatch = true
+                    if (op == "merge" && value !is JsonObject) {
+                        markIncomplete("未解析到合并内容，建议回应用核对")
                     }
                 }
                 if (hasSensitivePath) {
                     markIncomplete("涉及敏感配置或凭据路径，悬浮窗已脱敏隐藏，建议回应用核对完整变更")
-                } else if (hasOpaquePatch) {
-                    markIncomplete("包含合并或全局结构变更，悬浮窗仅展示脱敏摘要，建议回应用查看完整上下文")
                 } else if (JsonInstantPretty.encodeToString(redactedArgs).length > FLOATING_MAX_PREVIEW_CHARS) {
                     markIncomplete("变更内容较长，悬浮窗仅展示节选预览，建议回应用核对完整参数", requireConfirm = false)
                 }
@@ -413,6 +414,12 @@ internal fun assessFloatingToolApproval(
             }
         }
 
+        SettingsAgentToolNames.EXTENSION_BIND -> {
+            if ((args["permissions"]?.jsonObjectOrNull?.get("allowedDomains") as? JsonArray).orEmpty().isNotEmpty()) {
+                markPermission("该扩展拥有外部网络访问权限")
+            }
+        }
+
         SettingsAgentToolNames.EXTENSION_UPSERT -> {
             val parsed = runCatching { parseExtensionUpsert(args) }.getOrNull()
             if (parsed == null) {
@@ -429,10 +436,10 @@ internal fun assessFloatingToolApproval(
                     markPermission("扩展申请访问外部网络域名")
                 }
                 if (kv || runtimeContext.extensionHasKvPermission) {
-                    markPermission("扩展申请本地 KV 持久化存储权限")
+                    noteLocalAccess("扩展可使用本地 KV 持久化存储")
                 }
                 if (caps.isNotEmpty() || runtimeContext.extensionHasElevatedGrants) {
-                    markPermission("扩展申请脚本运行能力（提示词 / 工具 / 渲染）")
+                    noteLocalAccess("扩展具有脚本运行能力")
                 }
                 if (runtimeContext.extensionOverwritesExisting) {
                     markDangerous("将覆写已有扩展脚本代码")
@@ -441,10 +448,16 @@ internal fun assessFloatingToolApproval(
                     runtimeContext.extensionMissingGrantDeclaration ||
                     runtimeContext.extensionMissingOrStale
                 ) {
-                    markDangerous("扩展状态或权限声明预检异常，批准后可能失败")
+                    markDangerous(
+                        if (runtimeContext.extensionMultiFileBlocked) {
+                            "不能更改已安装扩展的类型。依赖或多文件项目结构请用 extension_files 修改。"
+                        } else {
+                            "扩展状态或权限声明预检异常，批准后可能失败"
+                        }
+                    )
                     markIncomplete("扩展预检未通过或存在冲突，建议回应用核对")
                 }
-                if (parsed.source.length > FLOATING_MAX_PREVIEW_CHARS) {
+                if ((parsed.source?.length ?: 0) > FLOATING_MAX_PREVIEW_CHARS) {
                     markIncomplete("脚本源码较长，悬浮窗仅展示前段脱敏预览，建议回应用审阅完整代码", requireConfirm = false)
                 }
             }
@@ -460,10 +473,10 @@ internal fun assessFloatingToolApproval(
                 markPermission("目标扩展拥有外部网络访问权限")
             }
             if (kv || runtimeContext.extensionHasKvPermission) {
-                markPermission("目标扩展拥有本地 KV 存储权限")
+                noteLocalAccess("目标扩展拥有本地 KV 存储权限")
             }
             if (caps.isNotEmpty() || runtimeContext.extensionHasElevatedGrants) {
-                markPermission("将修改具有运行能力的扩展脚本")
+                noteLocalAccess("将修改具有运行能力的扩展脚本")
             }
             if (runtimeContext.extensionSimulationFailed) {
                 markDangerous("只读预检未通过，批准后可能执行失败")
@@ -498,10 +511,10 @@ internal fun assessFloatingToolApproval(
                 markPermission("扩展项目拥有或申请外部网络权限")
             }
             if (kv || runtimeContext.extensionHasKvPermission) {
-                markPermission("扩展项目拥有或申请本地 KV 存储权限")
+                noteLocalAccess("扩展项目拥有或申请本地 KV 存储权限")
             }
             if (caps.isNotEmpty() || runtimeContext.extensionHasElevatedGrants) {
-                markPermission("扩展项目拥有或申请脚本运行能力")
+                noteLocalAccess("扩展项目拥有或申请脚本运行能力")
             }
             if (hasDepOp) {
                 markPermission("公共库依赖将共享宿主权限与执行上下文")
@@ -565,8 +578,7 @@ internal fun assessFloatingToolApproval(
         }
 
         "workspace_write_file" -> {
-            val path = args.str("path")
-            if (path != null && isSensitiveOrExternalWorkspacePath(path)) {
+            if (riskyWorkspacePath()) {
                 markDangerous("写入路径位于工作区外或涉及敏感文件")
             }
             val textLen = args.str("text")?.length ?: 0
@@ -576,8 +588,7 @@ internal fun assessFloatingToolApproval(
         }
 
         "workspace_edit_file" -> {
-            val path = args.str("path")
-            if (path != null && isSensitiveOrExternalWorkspacePath(path)) {
+            if (riskyWorkspacePath()) {
                 markDangerous("编辑路径位于工作区外或涉及敏感文件")
             }
             if (args.str("old_text") == null || args.str("new_text") == null) {
@@ -586,8 +597,7 @@ internal fun assessFloatingToolApproval(
         }
 
         "workspace_read_file", WORKSPACE_PRESENT_FILE_TOOL_NAME -> {
-            val path = args.str("path")
-            if (path != null && isSensitiveOrExternalWorkspacePath(path)) {
+            if (riskyWorkspacePath()) {
                 markPermission("目标路径位于工作区外或涉及敏感文件")
             }
         }
@@ -614,7 +624,7 @@ internal fun assessFloatingToolApproval(
                         markPermission("该扩展工具拥有外部网络访问权限")
                     }
                     if (runtimeContext.extensionHasKvPermission) {
-                        markPermission("该扩展工具拥有本地 KV 存储权限")
+                        noteLocalAccess("该扩展工具拥有本地 KV 存储权限")
                     }
                     if (runtimeContext.extensionMissingOrStale) {
                         markDangerous("扩展已变更、被停用或版本不匹配")
@@ -681,7 +691,7 @@ private fun modifiesNestedSensitiveGrant(
 ): Boolean {
     val obj = value as? JsonObject ?: return false
     val root = (segments?.firstOrNull() as? PathSegment.Key)?.name
-    if (root == "displaySetting" && "allowHtmlCardExternalResources" in obj) return true
+    if (root == "displaySetting" && cardNetworkSettings.any { it in obj }) return true
     if (root == "assistants" && nestedAssistantPermissionFields.any { it in obj }) return true
     if (root == null && ("displaySetting" in obj || "assistants" in obj)) return true
     return false

@@ -47,8 +47,12 @@ class ChatScrollAnchorState(val followReply: Boolean = false) {
         private set
 
     // 发送后用户消息要等服务写进会话才出现（生成中发送还要排队），先记下发送前最后一条用户消息
-    private var waitingForNewUserMessage = false
+    private var waitingForNewUserMessage by mutableStateOf(false)
     private var lastUserNodeIdBeforeSend: Uuid? = null
+
+    /** 是否已有置顶锚点，或在置顶模式下等待新发送的用户消息落位。 */
+    internal val hasActiveOrPendingAnchor: Boolean
+        get() = nodeId != null || (!followReply && waitingForNewUserMessage)
 
     // 置顶后一直把锚点按在顶部，直到用户自己滚动
     internal var pinned = false
@@ -134,9 +138,9 @@ internal fun ChatScrollAnchorState.rememberLastNodeMinHeight(
     nodes: List<MessageNode>,
     bottomKey: Any,
 ): IntState {
-    val minHeight = remember { mutableIntStateOf(0) }
+    val minHeight = remember(this) { mutableIntStateOf(0) }
     val currentNodes by rememberUpdatedState(nodes)
-    val anchorIndex by remember {
+    val anchorIndex by remember(this) {
         derivedStateOf { nodeId?.let { id -> currentNodes.indexOfFirst { it.id == id } } ?: -1 }
     }
     val lastNodeIndex by remember { derivedStateOf { currentNodes.lastIndex } }
@@ -146,16 +150,16 @@ internal fun ChatScrollAnchorState.rememberLastNodeMinHeight(
     // 锚点 item 停在顶部时的滚动偏移：消息超过露出高度的部分滚到上面去
     fun anchorOffset() = (anchorMessageHeight - currentPeekPx).coerceAtLeast(0)
 
-    LaunchedEffect(nodes) { onMessagesChanged(nodes) }
+    LaunchedEffect(this, nodes) { onMessagesChanged(nodes) }
 
     // 用户自己滚动（拖动、跳转按钮、音量键）后就不再把锚点按回顶部
-    LaunchedEffect(listState) {
+    LaunchedEffect(this, listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
             if (scrolling && !selfScrolling) pinned = false
         }
     }
 
-    LaunchedEffect(scrollRequest) {
+    LaunchedEffect(this, scrollRequest) {
         if (scrollRequest == 0) return@LaunchedEffect
         try {
             // 等新消息排进列表、空白按新锚点算好，不然内容不够长滚不到顶
@@ -186,7 +190,7 @@ internal fun ChatScrollAnchorState.rememberLastNodeMinHeight(
         }
     }
 
-    LaunchedEffect(listState) {
+    LaunchedEffect(this, listState) {
         snapshotFlow {
             AnchorLayout(
                 listState.layoutInfo,

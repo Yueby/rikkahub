@@ -322,6 +322,7 @@ fun ChatInput(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 // Model Picker
@@ -341,6 +342,11 @@ fun ChatInput(
                                         onlyIcon = true,
                                     )
                                 }
+
+                                // Tool Approval Mode
+                                ToolApprovalModeIconButton(
+                                    assistantId = assistant.id,
+                                )
                             }
 
                             if (runningBackgroundTasks > 0) {

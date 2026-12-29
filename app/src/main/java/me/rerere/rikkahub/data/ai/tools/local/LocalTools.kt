@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalMode
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalModeStore
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
@@ -23,6 +25,7 @@ import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentPolicyStore
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentTools
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsSnapshotStore
 import me.rerere.rikkahub.enhancement.settingsagent.createAssistantDeleteTool
+import me.rerere.rikkahub.enhancement.settingsagent.createExtensionBindTool
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
@@ -109,17 +112,16 @@ class LocalTools(
         }
     }
 
-    private val appSettingsBaseTools by lazy {
+    private fun appSettingsBaseTools(policy: SettingsAgentPolicyStore) =
         SettingsAgentTools.createTools(
             settingsStore = settingsStore,
             extensions = ExtensionRepository.forContext(context),
             skills = skillManager,
-            policy = SettingsAgentPolicyStore.forContext(context),
+            policy = policy,
             snapshots = settingsSnapshotStore,
             mutationLock = settingsAgentMutationLock,
             includeAssistantDelete = false,
         )
-    }
 
     val phoneUseTool by lazy {
         buildPhoneUseTool(
@@ -140,6 +142,7 @@ class LocalTools(
     fun getTools(
         options: List<LocalToolOption>,
         currentAssistantId: Uuid? = null,
+        conversationId: Uuid? = null,
     ): List<Tool> {
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
@@ -168,7 +171,14 @@ class LocalTools(
             tools.add(chartDisplayTool)
         }
         if (options.contains(LocalToolOption.AppSettings)) {
-            tools.addAll(appSettingsBaseTools)
+            val mode = currentAssistantId?.let { ToolApprovalModeStore.forContext(context).modeFlow(it) }
+            val policy = SettingsAgentPolicyStore.forContext(context).forAssistant {
+                mode?.value == ToolApprovalMode.FULL
+            }
+            tools.addAll(appSettingsBaseTools(policy))
+            if (conversationId != null && currentAssistantId != null) {
+                addConversationExtensionTool(tools, conversationId, currentAssistantId, policy)
+            }
             tools.add(
                 createAssistantDeleteTool(
                     settingsStore = settingsStore,
@@ -184,5 +194,22 @@ class LocalTools(
             tools.add(phoneUseTool)
         }
         return tools
+    }
+
+    private fun addConversationExtensionTool(
+        tools: MutableList<Tool>,
+        conversationId: Uuid,
+        assistantId: Uuid,
+        policy: SettingsAgentPolicyStore,
+    ) {
+        tools.add(
+            createExtensionBindTool(
+                ExtensionRepository.forContext(context),
+                policy,
+                settingsAgentMutationLock,
+            ) { id, bound ->
+                lazyChatService.value.setConversationExtension(conversationId, assistantId, id, bound)
+            }
+        )
     }
 }

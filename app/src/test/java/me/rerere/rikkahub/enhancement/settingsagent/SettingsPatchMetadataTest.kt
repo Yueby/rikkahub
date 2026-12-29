@@ -18,6 +18,9 @@ import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection.ModeInjection
 import me.rerere.rikkahub.data.model.PromptInjection.RegexInjection
 import me.rerere.rikkahub.data.model.QuickMessage
+import me.rerere.rikkahub.enhancement.extensions.ExtensionManifest
+import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
+import me.rerere.rikkahub.enhancement.extensions.ExtensionStorage
 import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.*
 import org.junit.Rule
@@ -191,6 +194,21 @@ class SettingsPatchMetadataTest {
         assertNull(tool.patchTextChange(0, diff.copy(path = "/translatePrompt")))
         assertNull(tool.copy(toolName = "settings_edit").patchTextChange(0, diff))
         assertNotNull(tool.patchTextChange(0, diff.copy(beforeSummary = "", afterSummary = "")))
+    }
+
+    @Test
+    fun rootMergeChecksBindingsAgainstInstalledScripts() = withStore { store, snapshots ->
+        val extensions = ExtensionRepository(temporary.newFolder(), ExtensionStorage(temporary.newFolder()))
+        val manifest = ExtensionManifest("local-script", "Local script")
+        extensions.createExtension(manifest, "const label = 'demo';")
+        val assistants = store.awaitLoaded().assistants
+        val target = assistants.first().copy(enabledExtensionIds = setOf(manifest.id))
+        val value = buildJsonObject {
+            put("assistants", JsonInstant.encodeToJsonElement(listOf(target) + assistants.drop(1)))
+        }
+        val tool = createSettingsPatchTool(store, SettingsAgentPolicyStore(), snapshots, extensions = extensions)
+        tool.execute(buildInput(listOf(SettingsPatchOperation("merge", "", value))))
+        assertEquals(setOf(manifest.id), store.awaitLoaded().assistants.first().enabledExtensionIds)
     }
 
     @Test

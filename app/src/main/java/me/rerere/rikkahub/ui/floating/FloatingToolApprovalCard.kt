@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -83,17 +85,23 @@ import me.rerere.hugeicons.stroke.Shield01
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
+import me.rerere.rikkahub.data.ai.tools.canAutoEditWorkspace
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.readyWorkspacesOf
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.PendingToolApproval
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillValidator
 import me.rerere.rikkahub.enhancement.extensions.ExtensionModuleMode
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.extensions.InstalledExtension
+import me.rerere.rikkahub.enhancement.extensions.addsGrantsComparedTo
 import me.rerere.rikkahub.enhancement.settingsagent.AgentEditHunk
 import me.rerere.rikkahub.enhancement.settingsagent.DiffStatsRow
 import me.rerere.rikkahub.enhancement.settingsagent.EditHunkKind
@@ -120,6 +128,7 @@ import me.rerere.rikkahub.enhancement.settingsagent.applySimulatedEditMatchOffse
 import me.rerere.rikkahub.enhancement.settingsagent.buildExpandableTextDiff
 import me.rerere.rikkahub.enhancement.settingsagent.checkAgentMutationRevision
 import me.rerere.rikkahub.enhancement.settingsagent.effectiveExtensionManifest
+import me.rerere.rikkahub.enhancement.settingsagent.extensionStructureError
 import me.rerere.rikkahub.enhancement.settingsagent.formatSnapshotSummary
 import me.rerere.rikkahub.enhancement.settingsagent.isFastSyncDiff
 import me.rerere.rikkahub.enhancement.settingsagent.isSensitiveSettingsPath
@@ -151,6 +160,7 @@ import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.components.DotLoading
 import me.rerere.ui.richtext.ExpandableDiffView
 import me.rerere.ui.theme.semanticColors
+import me.rerere.workspace.WorkspaceManager
 import org.koin.core.context.GlobalContext
 import java.io.IOException
 
@@ -907,6 +917,41 @@ private fun rememberFloatingApprovalExtras(
     }
 
     return when {
+        tool.toolName in WorkspaceFileWriteToolNames || tool.toolName == "workspace_read_file" ||
+            tool.toolName == WORKSPACE_PRESENT_FILE_TOOL_NAME -> {
+            val assistant = toolContext.assistant ?: return FloatingApprovalLoadedExtras()
+            if (args == null || assistant.workspaceId == null) return FloatingApprovalLoadedExtras()
+            key(tool, assistant) {
+                val verified by produceState<JsonObject?>(null) {
+                    val koin = GlobalContext.getOrNull() ?: return@produceState
+                    val repo = koin.getOrNull<WorkspaceRepository>() ?: return@produceState
+                    val manager = koin.getOrNull<WorkspaceManager>() ?: return@produceState
+                    repo.listFlow().catch { value = null }.collectLatest {
+                        value = null
+                        value = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val ready = repo.readyWorkspacesOf(assistant, workspaceCwd = null)
+                                verifiedFloatingWorkspaceInput(tool.toolName, args, ready) { workspace, input, creating ->
+                                    canAutoEditWorkspace(workspace, input, creating, manager::filesDir)
+                                }
+                            }.getOrNull()
+                        }
+                    }
+                }
+                FloatingApprovalLoadedExtras(runtimeContext = FloatingToolRuntimeContext(verifiedWorkspaceInput = verified))
+            }
+        }
+
+        tool.toolName == SettingsAgentToolNames.SETTINGS_PATCH -> {
+            val repo = remember(appContext) { ExtensionRepository.forContext(appContext) }
+            val installed by repo.extensionsFlow.collectAsStateWithLifecycle()
+            val localIds = remember(installed) {
+                installed.filter { it.manifest.permissions.allowedDomains.isEmpty() }
+                    .mapTo(mutableSetOf()) { it.manifest.id }
+            }
+            FloatingApprovalLoadedExtras(runtimeContext = FloatingToolRuntimeContext(localExtensionIds = localIds))
+        }
+
         tool.toolName == SettingsAgentToolNames.EXTENSION_FILES -> {
             val simulation = rememberExtensionFilesSimulation(toolContext)
             val existing = when (simulation) {
@@ -996,18 +1041,19 @@ private fun rememberFloatingApprovalExtras(
                 if (parsed == null) {
                     FloatingToolRuntimeContext()
                 } else {
-                    val replacingSource = existing != null && parsed.source != existing.scriptSource
+                    val replacingSource = existing != null && parsed.source != null && parsed.source != existing.scriptSource
                     val effective = runCatching {
                         effectiveExtensionManifest(parsed.id, parsed.manifest, existing, replacingSource)
                     }.getOrNull()
-                    val multiFileBlocked = loaded && existing?.requiresZip == true &&
-                        (replacingSource ||
-                            (effective != null && (effective.entry != existing.manifest.entry || effective.moduleMode != existing.manifest.moduleMode)))
+                    val multiFileBlocked = loaded && effective != null &&
+                        extensionStructureError(existing, effective, replacingSource) != null
                     val revisionInvalid = loaded && runCatching {
-                        if (existing != null) existing.checkAgentMutationRevision(parsed.revision)
-                        else require(parsed.revision == null)
+                        if (existing != null) existing.checkAgentMutationRevision(
+                            parsed.revision,
+                            required = parsed.source == null || effective?.addsGrantsComparedTo(existing.manifest) == true,
+                        ) else require(parsed.revision == null && parsed.source != null)
                     }.isFailure
-                    val missingDecl = missingExtensionPermissionDeclaration(existing, parsed.manifest, parsed.source)
+                    val missingDecl = missingExtensionPermissionDeclaration(existing, parsed.manifest, parsed.source, parsed.enabled)
                     FloatingToolRuntimeContext(
                         extensionHasNetworkPermission = effective?.permissions?.allowedDomains?.isNotEmpty() == true,
                         extensionHasKvPermission = effective?.permissions?.kv == true,
@@ -1843,7 +1889,7 @@ private fun FloatingToolExpandedDetails(
         SettingsAgentToolNames.EXTENSION_UPSERT -> {
             val parsed = remember(args) { args?.let { runCatching { parseExtensionUpsert(it) }.getOrNull() } }
             val existing = extras.installedExtension
-            if (parsed != null) {
+            if (parsed?.source != null) {
                 val safeNewSource = remember(parsed.source) { redactFreeTextSecrets(parsed.source) }
                 val safeOldSource = remember(existing?.scriptSource) {
                     existing?.scriptSource?.let(::redactFreeTextSecrets)
@@ -1879,7 +1925,7 @@ private fun FloatingToolExpandedDetails(
                 requestKey = requestKey,
                 toolName = tool.toolName,
                 arguments = parsedInput.asJsonElement,
-                defaultExpanded = parsed == null,
+                defaultExpanded = parsed?.source == null,
             )
         }
 

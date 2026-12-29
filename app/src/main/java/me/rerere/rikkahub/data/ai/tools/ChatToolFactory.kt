@@ -1,7 +1,12 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import android.content.Context
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
@@ -22,10 +27,14 @@ import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.enhancement.context.READ_HISTORY_MESSAGE_TOOL_NAME
 import me.rerere.rikkahub.enhancement.context.createReadHistoryMessageTool
+import me.rerere.rikkahub.enhancement.context.mapExecutionOutput
 import me.rerere.rikkahub.enhancement.context.wrapToolWithInlineTruncation
 import me.rerere.rikkahub.enhancement.extensions.ExtensionToolProvider
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
 import me.rerere.rikkahub.service.BackgroundShellManager
+import me.rerere.workspace.WorkspaceManager
+import me.rerere.workspace.WorkspaceType
+import org.koin.java.KoinJavaComponent.getKoin
 import java.io.File
 import kotlin.uuid.Uuid
 
@@ -70,6 +79,8 @@ class ChatToolFactory(
     private val workspaceRepository: WorkspaceRepository,
     private val backgroundShellManager: BackgroundShellManager,
 ) {
+    private val workspaceManager: WorkspaceManager by lazy { getKoin().get() }
+
     suspend fun createTools(
         settings: Settings,
         assistant: Assistant,
@@ -86,7 +97,13 @@ class ChatToolFactory(
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))
             }
-            addAll(localTools.getTools(assistant.localTools, currentAssistantId = assistant.id))
+            addAll(
+                localTools.getTools(
+                    assistant.localTools,
+                    currentAssistantId = assistant.id,
+                    conversationId = conversationId
+                )
+            )
             if (assistant.enableRecentChatsReference) {
                 addAll(createConversationTools(conversationRepository, assistant.id))
             }
@@ -139,7 +156,8 @@ class ChatToolFactory(
                 tools.map { wrapToolWithInlineTruncation(it, TOOLS_WITHOUT_OUTPUT_TRUNCATION) }
             else -> tools
         }
-        return if (settings.enhancementSetting.enableTransientContextPruning && ModelAbility.TOOL in model.abilities) {
+        val chatTools = if (settings.enhancementSetting.enableTransientContextPruning &&
+            ModelAbility.TOOL in model.abilities) {
             boundedTools + createReadHistoryMessageTool(
                 conversationRepository,
                 conversationId,
@@ -150,12 +168,18 @@ class ChatToolFactory(
         } else {
             boundedTools
         }
+        val approvalMode by lazy { ToolApprovalModeStore.forContext(context).modeFlow(assistant.id) }
+        val canEditLocalFile: (JsonObject, Boolean) -> Boolean = { input, creating ->
+            local != null && canAutoEditWorkspace(local, input, creating) { root -> workspaceManager.filesDir(root) }
+        }
+        return chatTools.map { tool ->
+            tool.withApprovalMode(mode = { approvalMode.value }, canAutoEditWorkspace = canEditLocalFile)
+        }
     }
 
     private fun withOutputTruncation(tool: Tool, location: String): Tool {
         if (tool.name in TOOLS_WITHOUT_OUTPUT_TRUNCATION) return tool
-        val execute = tool.execute
-        return tool.copy(execute = { truncateOutput(execute(it), location) })
+        return tool.mapExecutionOutput { truncateOutput(it, location) }
     }
 
     private fun truncateOutput(output: List<UIMessagePart>, location: String): List<UIMessagePart> {
@@ -182,4 +206,98 @@ class ChatToolFactory(
             )
         ) + output.filter { it !is UIMessagePart.Text }
     }
+}
+
+private val autoEditableWorkspaceExtensions = setOf("md", "txt", "csv", "tsv", "rst", "adoc")
+
+private val sensitiveWorkspacePathTokens = listOf(
+    "/.ssh/",
+    "/.env",
+    ".git/config",
+    "id_rsa",
+    "id_ed25519",
+    "/etc/",
+    ".bashrc",
+    ".zshrc",
+    ".profile",
+    "credentials",
+    "secrets",
+)
+
+internal fun isSensitiveOrExternalWorkspacePath(path: String): Boolean {
+    val normalized = path.trim().replace('\\', '/')
+    if (normalized.isEmpty()) return false
+    if (normalized.startsWith("/") || normalized.startsWith("~")) return true
+    val segments = normalized.split('/')
+    if (segments.any { it == ".." }) return true
+    val lower = "/$normalized".lowercase()
+    return sensitiveWorkspacePathTokens.any { token ->
+        token in lower
+    } || segments.lastOrNull()?.lowercase()?.let { file ->
+        file == ".env" || file.startsWith(".env.")
+    } == true
+}
+
+internal fun workspaceAutoEditRelativePath(workspace: BoundWorkspace, input: JsonObject): String? {
+    if (workspace.entity.type != WorkspaceType.LOCAL.name) return null
+    fun string(key: String) = (input[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    if (string("workspace") != workspace.label) return null
+    val path = string("path") ?: return null
+    val layout = workspace.layout
+    val prefix = "${layout.workspaceDir}/"
+    if (!path.startsWith(prefix) || !layout.isWritable(path)) return null
+    val relative = path.removePrefix(prefix)
+    if (isSensitiveOrExternalWorkspacePath(relative)) return null
+    if (relative.split('/').any { part ->
+            part.isBlank() || part != part.trim() || part.startsWith('.') ||
+                part.any { it == '\\' || it.isISOControl() }
+        }
+    ) {
+        return null
+    }
+    if (relative.substringAfterLast('/').substringAfterLast('.', "").lowercase() !in autoEditableWorkspaceExtensions) {
+        return null
+    }
+    // A writable bind mount still points outside the app-private workspace files area.
+    val roots = layout.writableRoots + layout.approvalRoots
+    if (roots.count { it == layout.workspaceDir } != 1 ||
+        roots.any { it.startsWith(prefix) && (path == it || path.startsWith("$it/")) }
+    ) {
+        return null
+    }
+    return relative
+}
+
+internal fun canAutoEditWorkspace(
+    workspace: BoundWorkspace,
+    input: JsonObject,
+    creating: Boolean,
+    filesDir: (String) -> File,
+): Boolean {
+    val relative = workspaceAutoEditRelativePath(workspace, input) ?: return false
+    return runCatching {
+        val root = filesDir(workspace.entity.root)
+        val parent = root.parentFile ?: return false
+        if (!OsConstants.S_ISDIR(Os.lstat(parent.path).st_mode) ||
+            !OsConstants.S_ISDIR(Os.lstat(root.path).st_mode)
+        ) {
+            return false
+        }
+        // The rootfs writer follows links, so the lexical workspace path alone is insufficient.
+        val parts = relative.split('/')
+        var file = root
+        parts.forEachIndexed { index, part ->
+            file = file.resolve(part)
+            val stat = try {
+                Os.lstat(file.path)
+            } catch (e: ErrnoException) {
+                return creating && e.errno == OsConstants.ENOENT
+            }
+            if (index == parts.lastIndex) {
+                return !creating && OsConstants.S_ISREG(stat.st_mode) && stat.st_nlink == 1L
+            }
+            if (!OsConstants.S_ISDIR(stat.st_mode)) return false
+        }
+        false
+    }.getOrDefault(false)
 }

@@ -107,6 +107,29 @@ class WorkspacePresentFileTest {
     }
 
     @Test
+    fun `automatic workspace edits reject a whitespace-only match in the current file before writing`() = runBlocking {
+        withRepository(SwitchingDao(local, local)) { repository ->
+            val target = BoundWorkspace(local, checkNotNull(repository.layout(local.id)))
+            val editor = createWorkspaceTools(listOf(target), repository).single { it.name == "workspace_edit_file" }
+            val path = "${target.layout.workspaceDir}/report.txt"
+            val input = buildJsonObject {
+                put("workspace", target.label)
+                put("path", path)
+                put("old_text", "  original")
+                put("new_text", "replacement")
+            }
+            for (mode in listOf(ToolApprovalMode.ACCEPT_EDITS, ToolApprovalMode.AUTO)) {
+                val wrapped = editor.withApprovalMode(mode = { mode }) { _, _ -> true }
+                assertFalse(wrapped.needsApproval(input))
+                val result = checkNotNull(wrapped.executeAuto)(input).single() as UIMessagePart.Text
+                val output = Json.parseToJsonElement(result.text).jsonObject
+                assertEquals(JsonPrimitive("unique_exact_match_required"), output["code"])
+                assertEquals("original", repository.readAbsoluteTextForEdit(local.id, path).first)
+            }
+        }
+    }
+
+    @Test
     fun `present file requires a bound target and uses that target's approval`() = runBlocking {
         val dao = SwitchingDao(local, local)
         withRepository(dao) { repository ->

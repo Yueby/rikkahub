@@ -39,10 +39,14 @@ internal fun truncateHeadTail(text: String, maxChars: Int, separator: String = "
     return text.take(keep / 2) + marker(text.length - keep).take(maxChars) + text.takeLast(keep - keep / 2)
 }
 
+internal fun Tool.mapExecutionOutput(transform: (List<UIMessagePart>) -> List<UIMessagePart>): Tool = copy(
+    execute = { input -> transform(execute(input)) },
+    executeAuto = executeAuto?.let { automatic -> { input -> transform(automatic(input)) } },
+)
+
 fun wrapToolWithInlineTruncation(tool: Tool, exemptNames: Set<String> = setOf("search_web")): Tool {
     if (tool.name in exemptNames) return tool
-    return tool.copy(execute = { input ->
-        val parts = tool.execute(input)
+    return tool.mapExecutionOutput { parts ->
         val boundedText = buildMap {
             parts.forEachIndexed { index, part ->
                 if (part is UIMessagePart.Text && !part.text.isStructuredJson()) {
@@ -65,5 +69,5 @@ fun wrapToolWithInlineTruncation(tool: Tool, exemptNames: Set<String> = setOf("s
                 }
             }
         }
-    })
+    }
 }

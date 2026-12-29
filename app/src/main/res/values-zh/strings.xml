@@ -2033,7 +2033,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_core_scripts_title">扩展脚本</string>
   <string name="ex_core_scripts_description">管理 QuickJS 渲染与工具脚本</string>
   <string name="ex_core_app_settings_extensions">应用设置与扩展管理</string>
-  <string name="ex_core_app_settings_extensions_description">读写应用设置、脚本与技能（修改需确认）</string>
+  <string name="ex_core_app_settings_extensions_description">读写应用设置、脚本与技能，按所选工具权限审批</string>
   <string name="ex_core_security_snapshots">安全策略与快照还原</string>
   <string name="ex_core_minimum_depth">最小深度</string>
   <string name="ex_core_maximum_depth">最大深度</string>
@@ -2764,4 +2764,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_agent_path_secondary_keywords">辅助关键词</string>
   <string name="ex_agent_path_selective_logic">关键词匹配逻辑</string>
   <string name="tool_status_argument_progress">正在生成参数</string>
+  <string name="ex_card_fake_ip">兼容代理 Fake-IP</string>
+  <string name="ex_card_fake_ip_description">仅用于 HTTPS 图片。实际地址由代理解析，请仅在信任代理时开启。</string>
 </resources>

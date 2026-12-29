@@ -80,6 +80,8 @@ import me.rerere.rikkahub.enhancement.extensions.ExtensionCapability
 import me.rerere.rikkahub.enhancement.extensions.ExtensionKind
 import me.rerere.rikkahub.enhancement.extensions.ExtensionModuleMode
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
+import me.rerere.rikkahub.enhancement.extensions.addsGrantsComparedTo
+import me.rerere.rikkahub.enhancement.extensions.detailCapabilityChoices
 import org.koin.compose.koinInject
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
@@ -205,6 +207,7 @@ object SettingsAgentToolUI {
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY, R.string.ex_agent_lorebook_upsert_entry),
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY, R.string.ex_agent_lorebook_toggle_entry),
         ExtensionUpsertToolUI,
+        ExtensionBindToolUI,
         ExtensionEditToolUI,
         ExtensionFilesToolUI,
         ExtensionDeleteToolUI,
@@ -2181,6 +2184,35 @@ private fun SettingsRollbackBody(
     }
 }
 
+private object ExtensionBindToolUI : ToolUIRenderer {
+    override val toolName = SettingsAgentToolNames.EXTENSION_BIND
+    override val genericTitleRes = R.string.ex_agent_path_enabled_extension_ids
+    override fun icon(context: ToolUIContext) = HugeIcons.Code
+
+    @Composable
+    override fun title(context: ToolUIContext) = when (context.arguments.jsonObjectOrNull?.boolField("bound")) {
+        true -> "为当前对话启用脚本"
+        false -> "为当前对话停用脚本"
+        null -> "设置当前对话脚本"
+    }
+
+    override fun hasSummary(context: ToolUIContext) = true
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        friendlyExtensionErrorText(context.content)?.let {
+            ToolErrorBanner(it)
+            return
+        }
+        compactExtensionTarget(context)?.let { ToolTargetLine(target = ToolTargetLabel(primary = it)) }
+    }
+
+    @Composable
+    override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        SettingsAgentToolPreview(this, context) { Summary(context) }
+    }
+}
+
 private object ExtensionUpsertToolUI : ToolUIRenderer {
     override val toolName: String = SettingsAgentToolNames.EXTENSION_UPSERT
 
@@ -2289,18 +2321,19 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
                 if (manifest.permissions.allowedDomains.isNotEmpty()) add(stringResource(R.string.ex_agent_network_access))
             }
         }.orEmpty()
-        val multiFileOverwriteBlocked = !context.tool.isExecuted && loaded && existing?.requiresZip == true &&
-            (replacingSource ||
-                (effective != null && (effective.entry != existing.manifest.entry || effective.moduleMode != existing.manifest.moduleMode)))
+        val structureBlocked = !context.tool.isExecuted && loaded && effective != null &&
+            extensionStructureError(existing, effective, replacingSource) != null
         val revisionInvalid = !context.tool.isExecuted && loaded && runCatching {
-            if (existing != null) existing.checkAgentMutationRevision(parsed?.revision)
-            else require(parsed?.revision == null)
+            if (existing != null) existing.checkAgentMutationRevision(
+                parsed?.revision,
+                required = source == null || effective?.addsGrantsComparedTo(existing.manifest) == true,
+            ) else require(parsed?.revision == null && source != null)
         }.isFailure
         val missingDeclaration = !context.tool.isExecuted &&
-            missingExtensionPermissionDeclaration(existing, manifestArgs, source)
+            missingExtensionPermissionDeclaration(existing, manifestArgs, source, parsed?.enabled)
         val showReplaceRiskNotice = !context.tool.isExecuted && !missingDeclaration &&
             existingRisks.isNotEmpty() && replacingSource
-        val showKvPill = effectiveKv && !(showReplaceRiskNotice && existing?.manifest?.permissions?.kv == true)
+        val showKvPill = effectiveKv && !(showReplaceRiskNotice && existing.manifest.permissions.kv)
         val grantedPermissions = buildList {
             if (effectivePrompt) add(stringResource(R.string.ex_agent_prompt_injection))
         }
@@ -2382,8 +2415,8 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
                     }
                 }
             }
-            if (multiFileOverwriteBlocked) {
-                ToolErrorBanner("该扩展为多文件项目，不能通过 extension_upsert 覆写文件、入口或模块模式，批准执行将会失败。")
+            if (structureBlocked) {
+                ToolErrorBanner("不能更改已安装扩展的类型。依赖或多文件项目结构请用 extension_files 修改。")
             } else if (revisionInvalid) {
                 ToolErrorBanner("扩展版本已变更或缺少所需 revision，请先重新读取扩展。")
             }
@@ -2398,8 +2431,16 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
             } else if (!context.tool.isExecuted && grantedPermissions.isNotEmpty()) {
                 Text(stringResource(R.string.ex_agent_effective_permissions, grantedPermissions.joinToString(permissionSeparator)), style = MaterialTheme.typography.labelSmall)
             }
-            effective?.capabilities?.takeIf { it.isNotEmpty() }?.let { capabilities ->
-                Text(stringResource(R.string.ex_agent_capabilities, capabilities.joinToString(", ") { it.name.lowercase() }), style = MaterialTheme.typography.labelSmall)
+            if (effective != null && (effective.capabilities.isNotEmpty() || "capabilities" in manifestArgs)) {
+                val labels = detailCapabilityChoices.filter { it.first in effective.capabilities }
+                    .map { stringResource(it.second) }
+                Text(stringResource(R.string.ex_agent_capabilities, labels.joinToString("、").ifEmpty { "无" }), style = MaterialTheme.typography.labelSmall)
+            }
+            if (!effectiveKv && manifestArgs["permissions"]?.jsonObjectOrNull?.boolField("kv") == false) {
+                Text("KV 存储关闭", style = MaterialTheme.typography.labelSmall)
+            }
+            if (domains.isEmpty() && existing?.manifest?.permissions?.allowedDomains?.isNotEmpty() == true) {
+                Text("移除全部网络域名", style = MaterialTheme.typography.labelSmall)
             }
             if (domains.isNotEmpty()) {
                 Surface(
@@ -3520,6 +3561,7 @@ internal fun redactToolArguments(toolName: String, arguments: JsonElement): Json
         toolName == SettingsAgentToolNames.EXTENSION_EDIT ||
         toolName == SettingsAgentToolNames.EXTENSION_FILES ||
         toolName == SettingsAgentToolNames.EXTENSION_UPSERT ||
+        toolName == SettingsAgentToolNames.EXTENSION_BIND ||
         toolName == SettingsAgentToolNames.EXTENSION_DELETE ||
         toolName == SettingsAgentToolNames.SETTINGS_GET ||
         toolName == SettingsAgentToolNames.EXTENSION_GET ||

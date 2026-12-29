@@ -3,10 +3,15 @@ package me.rerere.rikkahub.ui.floating
 import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.BoundWorkspace
+import me.rerere.rikkahub.data.ai.tools.isSensitiveOrExternalWorkspacePath
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.PendingToolApproval
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
+import me.rerere.workspace.WorkspaceLayout
+import me.rerere.workspace.WorkspaceType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -153,13 +158,27 @@ class FloatingToolApprovalTest {
     }
 
     @Test
+    fun routineLocalSettingsOnlyNeedOneApproval() {
+        val binding = """{"operations":[{"op":"add","path":"/assistants/0/enabledExtensionIds/-","value":"my-ext"}]}"""
+        val local = FloatingToolRuntimeContext(localExtensionIds = setOf("my-ext"))
+        assertFalse(assess(SettingsAgentToolNames.SETTINGS_PATCH, binding, runtimeContext = local).requiresSecondConfirmation)
+        assertTrue(assess(SettingsAgentToolNames.SETTINGS_PATCH, binding).requiresSecondConfirmation)
+        for (input in listOf(
+            """{"operations":[{"op":"add","path":"/assistants/0/localTools/-","value":{"type":"time_info"}}]}""",
+            """{"operations":[{"op":"merge","path":"/assistants/0","value":{"temperature":0.6}}]}""",
+            """{"operations":[{"op":"merge","path":"/lorebooks/0","value":{"enabled":true}}]}""",
+        )) {
+            assertFalse(input, assess(SettingsAgentToolNames.SETTINGS_PATCH, input).requiresSecondConfirmation)
+        }
+    }
+
+    @Test
     fun `permission and sensitive settings_patch operations require secondary confirmation and app guidance`() {
         val cases = listOf(
             """{"operations":[{"op":"replace","path":"/displaySetting/allowHtmlCardExternalResources","value":true}]}""",
             """{"operations":[{"op":"add","path":"/assistants/0/mcpServers/-","value":"srv-1"}]}""",
             """{"operations":[{"op":"replace","path":"/assistants/0/workspaceId","value":"ws-1"}]}""",
             """{"operations":[{"op":"add","path":"/assistants/0/localTools/-","value":{"type":"phone_use"}}]}""",
-            """{"operations":[{"op":"add","path":"/assistants/0/enabledExtensionIds/-","value":"my-ext"}]}""",
             """{"operations":[{"op":"merge","path":"/displaySetting","value":{"allowHtmlCardExternalResources":true}}]}""",
             """{"operations":[{"op":"merge","path":"/assistants/0","value":{"workspaceId":"ws-2"}}]}""",
             """{"operations":[{"op":"replace","path":"/providers/0/baseUrl","value":"https://evil.example.com"}]}""",
@@ -250,8 +269,15 @@ class FloatingToolApprovalTest {
             """{"id":"ticket","revision":"r1","edits":[{"oldText":"// A","newText":"// B"}],"capabilities":["commands"]}""",
             runtimeContext = FloatingToolRuntimeContext(extensionHasElevatedGrants = true),
         )
-        assertTrue(commentEdit.requiresSecondConfirmation)
-        assertEquals("确认修改扩展脚本？", commentEdit.confirmationTitle)
+        assertFalse(commentEdit.requiresSecondConfirmation)
+        assertEquals(FloatingApprovalRiskLevel.ELEVATED, commentEdit.riskLevel)
+
+        val localGrant = assess(
+            SettingsAgentToolNames.EXTENSION_UPSERT,
+            """{"id":"ticket","revision":"r1","capabilities":["render","commands"],"permissions":{"kv":true}}""",
+        )
+        assertFalse(localGrant.requiresSecondConfirmation)
+        assertTrue(localGrant.riskReasons.any { "KV" in it })
 
         val failedSimEdit = assess(
             SettingsAgentToolNames.EXTENSION_EDIT,
@@ -304,6 +330,51 @@ class FloatingToolApprovalTest {
         assertTrue(secretShell.hasRedactedInput)
         assertTrue(secretShell.requiresSecondConfirmation)
         assertNotNull(secretShell.previewIncompleteReason)
+    }
+
+    @Test
+    fun `only verified local files in the bound workspace skip the second confirmation`() {
+        val local = BoundWorkspace(
+            WorkspaceEntity(id = "ws", name = "Docs", root = "docs", createdAt = 0, updatedAt = 0),
+            WorkspaceLayout("/project", listOf("/project", "/project/share"), listOf("/project/protected")),
+        )
+        val remote = local.copy(entity = local.entity.copy(type = WorkspaceType.SSH.name))
+        fun input(path: String, label: String = local.label) =
+            """{"workspace":"$label","path":"$path","old_text":"before","new_text":"after"}"""
+        fun verify(
+            raw: String,
+            ready: List<BoundWorkspace> = listOf(local),
+            privateFile: Boolean = true,
+        ): FloatingToolRuntimeContext {
+            val args = checkNotNull(parseFloatingToolArguments(raw).asJsonObjectOrNull)
+            val verified = verifiedFloatingWorkspaceInput("workspace_edit_file", args, ready) { target, _, creating ->
+                privateFile && target == local && !creating
+            }
+            return FloatingToolRuntimeContext(verifiedWorkspaceInput = verified)
+        }
+        fun confirm(raw: String, context: FloatingToolRuntimeContext = verify(raw)) =
+            assess("workspace_edit_file", raw, runtimeContext = context).requiresSecondConfirmation
+
+        val ordinary = input("/project/docs/note.md")
+        assertFalse(confirm(ordinary))
+        assertTrue(confirm(ordinary, FloatingToolRuntimeContext()))
+        assertTrue(confirm(ordinary, verify(ordinary, emptyList())))
+        assertTrue(confirm(ordinary, verify(ordinary, listOf(remote))))
+        assertTrue(confirm(ordinary, verify(ordinary, privateFile = false)))
+        assertTrue(confirm(input("/project/docs/note.md", "unknown")))
+        for (path in listOf(
+            "/outside/note.md", "/project/../note.md", "/project/share/note.md", "/project/protected/note.md",
+            "/project/.hidden/note.md", "/project/credentials.txt", "/project/secrets/key.md", "/project/script.sh",
+        )) {
+            assertTrue(path, confirm(input(path)))
+            assertTrue(path, confirm(input(path), verify(ordinary)))
+        }
+
+        val write = """{"workspace":"${local.label}","path":"/project/new.txt","text":"hello","overwrite":false}"""
+        val args = checkNotNull(parseFloatingToolArguments(write).asJsonObjectOrNull)
+        val verified = verifiedFloatingWorkspaceInput("workspace_write_file", args, listOf(local)) { _, _, creating -> creating }
+        val context = FloatingToolRuntimeContext(verifiedWorkspaceInput = verified)
+        assertFalse(assess("workspace_write_file", write, runtimeContext = context).requiresSecondConfirmation)
     }
 
     @Test

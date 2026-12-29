@@ -20,6 +20,8 @@ data class Tool(
     @Transient val parallelRead: Boolean = false,
     /** Local version of the definition that a pending call asks the user to approve. */
     @Transient val approvalRevision: String? = null,
+    /** Optional stricter implementation for calls without explicit user approval. */
+    @Transient val executeAuto: (suspend (JsonElement) -> List<UIMessagePart>)? = null,
     val execute: suspend (JsonElement) -> List<UIMessagePart>
 )
 

@@ -106,6 +106,7 @@ import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.toDp
 import me.rerere.ui.components.SimpleInputDialog
 import me.rerere.ui.components.Tooltip
+import me.rerere.ui.components.selectableDropdownMenuItemColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
@@ -898,11 +899,13 @@ private fun ConversationSortButton(
         ) {
             val options = ConversationSortOrder.entries
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 1)) {
+                val itemColors = selectableDropdownMenuItemColors()
                 options.forEachIndexed { index, option ->
                     val selected = option == sortOrder
                     SelectableDropdownMenuItem(
                         selected = selected,
                         shapes = MenuDefaults.itemShape(index = index, count = options.size),
+                        colors = itemColors,
                         text = {
                             Text(
                                 stringResource(

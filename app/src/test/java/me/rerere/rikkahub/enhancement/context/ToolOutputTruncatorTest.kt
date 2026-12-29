@@ -11,6 +11,22 @@ import org.junit.Test
 
 class ToolOutputTruncatorTest {
     @Test
+    fun boundsBothExecutionPathsWithoutMixingTheirResults() = runBlocking {
+        val long = "x".repeat(5_000)
+        val tool = Tool(
+            name = "workspace_edit_file",
+            description = "",
+            executeAuto = { listOf(UIMessagePart.Text("auto$long")) },
+        ) { listOf(UIMessagePart.Text("approved$long")) }
+        val wrapped = wrapToolWithInlineTruncation(tool)
+        assertEquals(
+            UIMessagePart.Text(truncateToolText("auto$long")),
+            checkNotNull(wrapped.executeAuto)(JsonNull).single()
+        )
+        assertEquals(UIMessagePart.Text(truncateToolText("approved$long")), wrapped.execute(JsonNull).single())
+    }
+
+    @Test
     fun keepsStructuredToolEnvelopesIntact() = runBlocking {
         val json = """{"contents":"${"x".repeat(24_000)}"}"""
         val array = "[$json]"

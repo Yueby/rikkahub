@@ -216,6 +216,7 @@ data class DisplaySetting(
     val enableHtmlCards: Boolean = true,
     val autoRenderFencedHtml: Boolean = false,
     val allowHtmlCardExternalResources: Boolean = false,
+    val allowHtmlCardFakeIp: Boolean = false,
     val maxActiveHtmlCards: Int = 3,
     val enableHtmlCardInteraction: Boolean = true,
     val enableHtmlCardCommunityCompat: Boolean = true,

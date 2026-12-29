@@ -56,6 +56,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
+import me.rerere.rikkahub.ui.components.ai.ToolApprovalModeCardGroup
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -239,6 +240,8 @@ private fun AssistantLocalToolContent(
             .padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        ToolApprovalModeCardGroup(assistantId = assistant.id)
+
         CardGroup {
             toolItem(
                 option = LocalToolOption.JavascriptEngine,

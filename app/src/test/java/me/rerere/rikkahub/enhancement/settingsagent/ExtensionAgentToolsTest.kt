@@ -3,10 +3,15 @@ package me.rerere.rikkahub.enhancement.settingsagent
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.*
+import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.enhancement.extensions.ExtensionCapability
+import me.rerere.rikkahub.enhancement.extensions.ExtensionCommandSpec
 import me.rerere.rikkahub.enhancement.extensions.ExtensionKind
 import me.rerere.rikkahub.enhancement.extensions.ExtensionManifest
 import me.rerere.rikkahub.enhancement.extensions.ExtensionModuleMode
@@ -15,6 +20,7 @@ import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.extensions.ExtensionStorage
 import me.rerere.rikkahub.enhancement.extensions.ExtensionToolSpec
 import me.rerere.rikkahub.enhancement.extensions.InstalledExtension
+import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -303,6 +309,264 @@ class ExtensionAgentToolsTest {
         val result = upsert.call(merged)
         assertEquals(JsonPrimitive("library"), result["kind"])
         assertEquals(JsonPrimitive(false), result["enabled"])
+    }
+
+    @Test
+    fun metadataUpsertKeepsFilesPinnedLibrariesAndStoredValues() = runBlocking {
+        val library = repo.createExtension(
+            ExtensionManifest("format-kit", "Format kit", kind = ExtensionKind.LIBRARY, moduleMode = ExtensionModuleMode.ESM),
+            "export const format = value => String(value);",
+        )
+        val original = repo.createProject(
+            manifest.copy(
+                author = "Original author",
+                moduleMode = ExtensionModuleMode.ESM,
+                capabilities = setOf(ExtensionCapability.TOOLS, ExtensionCapability.COMMANDS),
+                permissions = ExtensionPermissions(kv = true),
+            ),
+            "import { format } from '@lib/format-kit';\nexport const display = format(1);\n// api_key=private-value",
+        ) {
+            createFile("data/settings.json", "{}")
+            createDirectory("assets")
+            lockLibrary(library.manifest.id, library.contentDigest)
+        }
+        repo.storage.transaction(id) { it["score"] = JsonPrimitive(5) }
+        val current = read(limit = 0)
+        val toolSpec = ExtensionToolSpec(
+            "find_score", "Find a score",
+            buildJsonObject { putJsonObject("player") { put("type", "string") } },
+            listOf("player"),
+        )
+        val command = ExtensionCommandSpec("score", "Show score", "<player>")
+        val update = buildJsonObject {
+            put("id", id)
+            put("revision", current.getValue("revision"))
+            put("enabled", false)
+            putJsonObject("manifest") {
+                put("name", "Score kit")
+                put("description", "Updated description")
+                put("version", "2.0.0")
+                put("homepage", "https://example.com/score")
+                put("updateUrl", "https://example.com/score.zip")
+                put("tools", Json.encodeToJsonElement(listOf(toolSpec)))
+                put("commands", Json.encodeToJsonElement(listOf(command)))
+                put("capabilities", current.getValue("manifest").jsonObject.getValue("capabilities"))
+                putJsonObject("permissions") {}
+            }
+        }
+        val upsert = createExtensionUpsertTool(repo, policy)
+        assertNull(parseExtensionUpsert(update).source)
+        assertTrue(upsert.needsApproval(update))
+        assertFalse(getTool.needsApproval(update))
+        val result = upsert.call(update)
+        assertFalse(result.toString(), "error" in result)
+        val expected = original.copy(
+            manifest = original.manifest.copy(
+                name = "Score kit",
+                description = "Updated description",
+                version = "2.0.0",
+                homepage = "https://example.com/score",
+                updateUrl = "https://example.com/score.zip",
+                tools = listOf(toolSpec),
+                commands = listOf(command),
+            ),
+            enabled = false,
+        )
+        assertEquals(expected, ExtensionRepository(root, repo.storage).project(id))
+        assertEquals(JsonPrimitive(5), repo.storage.listEntries(id)["score"])
+        assertEquals(JsonPrimitive("STALE_REVISION"), upsert.call(update)["errorCode"])
+
+        val metadata = read(limit = 0)
+        assertEquals(JsonInstant.encodeToJsonElement(expected.manifest), metadata["manifest"])
+        assertEquals(JsonPrimitive(false), metadata["enabled"])
+        assertEquals(JsonPrimitive(""), metadata.getValue("source").jsonObject["text"])
+        assertFalse("private-value" in metadata.toString())
+
+        val enable = buildJsonObject {
+            put("id", id)
+            put("revision", metadata.getValue("revision"))
+            put("enabled", true)
+        }
+        assertTrue("error" in upsert.call(enable))
+        val grants = metadata.getValue("manifest").jsonObject.filterKeys { it in extensionGrantProperties }
+        assertEquals(JsonPrimitive(true), upsert.call(JsonObject(enable + grants))["enabled"])
+        assertEquals(expected.copy(enabled = true), repo.project(id))
+    }
+
+    @Test
+    fun fullAccessAndDefaultBindingsAreScopedToOneAssistant() = runBlocking {
+        val local = repo.createExtension(manifest, "const label = 'demo';")
+        val network = local.copy(manifest = manifest.copy(permissions = ExtensionPermissions(allowedDomains = listOf("example.com"))))
+        val assistant = Assistant()
+        val before = Settings(assistants = listOf(assistant))
+        val after = before.copy(assistants = listOf(assistant.copy(enabledExtensionIds = setOf(id))))
+        var full = true
+        val scoped = policy.forAssistant { full }
+        checkNewExtensionBindings(before, after, listOf(network), scoped.isAllowSensitiveWrites())
+        assertFalse(policy.isAllowSensitiveWrites())
+        full = false
+        assertFalse(scoped.isAllowSensitiveWrites())
+        assertThrows(IllegalArgumentException::class.java) {
+            checkNewExtensionBindings(before, after, listOf(network), scoped.isAllowSensitiveWrites())
+        }
+        checkNewExtensionBindings(before, after, listOf(local), false)
+        checkNewExtensionBindings(after, before, listOf(network), false)
+        assertNotNull(extensionStructureError(local, manifest.copy(kind = ExtensionKind.LIBRARY), false))
+    }
+
+    @Test
+    fun localGrantsAndConversationBindingRoundTripWithoutSourceOrSensitiveWrites() = runBlocking {
+        val original = repo.createExtension(manifest, "const label = 'demo';")
+        val grants = buildJsonObject {
+            put("id", id)
+            put("revision", original.revision)
+            put("capabilities", Json.encodeToJsonElement(ExtensionCapability.entries.toList()))
+            putJsonObject("permissions") { put("kv", true) }
+        }
+        val upsert = createExtensionUpsertTool(repo, policy)
+        assertTrue(upsert.needsApproval(grants))
+        val changed = upsert.call(grants)
+        assertFalse(changed.toString(), "error" in changed)
+        val reread = read(limit = 0)
+        assertEquals(changed["revision"], reread["revision"])
+        assertEquals(grants["capabilities"], reread.getValue("manifest").jsonObject["capabilities"])
+        assertEquals(JsonPrimitive(true), reread.getValue("manifest").jsonObject.getValue("permissions").jsonObject["kv"])
+        assertEquals(original.scriptSource, repo.project(id).scriptSource)
+        val bindings = mutableListOf<Pair<String, Boolean>>()
+        val bind = createExtensionBindTool(repo, policy, Mutex()) { key, bound -> bindings.add(key to bound) }
+        val stale = JsonObject(grants + ("bound" to JsonPrimitive(true)))
+        assertTrue(bind.needsApproval(stale))
+        assertTrue("error" in bind.call(stale))
+        val args = JsonObject(stale + ("revision" to reread.getValue("revision")))
+        assertTrue("error" in bind.call(JsonObject(args - "permissions")))
+        assertEquals(JsonPrimitive(true), bind.call(args)["bound"])
+        repo.setEnabled(id, false)
+        assertTrue("error" in bind.call(args))
+        assertEquals(JsonPrimitive(false), bind.call(JsonObject(args + ("bound" to JsonPrimitive(false))))["bound"])
+        assertEquals(listOf(id to true, id to false), bindings)
+        assertFalse(repo.project(id).enabled)
+    }
+
+    @Test
+    fun addingGrantsRequiresARevisionExplicitDeclarationsAndSensitiveWritePermission() = runBlocking {
+        val original = repo.createExtension(manifest, "const ready = true;")
+        val candidate = manifest.copy(
+            capabilities = setOf(ExtensionCapability.PROMPT, ExtensionCapability.TOOLS),
+            permissions = ExtensionPermissions(kv = true, allowedDomains = listOf("example.com")),
+        )
+        assertTrue(runCatching { repo.upsertExtension(candidate, original.scriptSource) }.isFailure)
+        val upsert = createExtensionUpsertTool(repo, policy)
+        val request = buildJsonObject {
+            put("id", id)
+            put("revision", original.revision)
+            put("capabilities", JsonInstant.encodeToJsonElement(candidate.capabilities))
+            put("permissions", JsonInstant.encodeToJsonElement(candidate.permissions))
+        }
+        val replace = JsonObject(request + ("source" to JsonPrimitive("const ready = false;")))
+        assertTrue(upsert.call(request).getValue("error").jsonPrimitive.content.contains("Sensitive writes"))
+        policy.setAllowSensitiveWrites(true)
+        for (grant in listOf(
+            manifest.copy(capabilities = candidate.capabilities),
+            manifest.copy(permissions = ExtensionPermissions(kv = true)),
+            manifest.copy(permissions = ExtensionPermissions(allowedDomains = listOf("example.com"))),
+        )) {
+            val unversioned = JsonObject((replace - "revision") + mapOf(
+                "capabilities" to JsonInstant.encodeToJsonElement(grant.capabilities),
+                "permissions" to JsonInstant.encodeToJsonElement(grant.permissions),
+            ))
+            assertEquals(
+                JsonPrimitive("Read the project and supply its revision"),
+                upsert.call(unversioned)["error"],
+            )
+        }
+        for (args in listOf(request, replace)) {
+            assertEquals(JsonPrimitive("Read the project and supply its revision"), upsert.call(JsonObject(args - "revision"))["error"])
+            assertEquals(JsonPrimitive("STALE_REVISION"), upsert.call(JsonObject(args + ("revision" to JsonPrimitive("stale"))))["errorCode"])
+            assertTrue("error" in upsert.call(JsonObject(args - "capabilities")))
+            assertTrue("error" in upsert.call(JsonObject(args - "permissions")))
+        }
+        assertEquals(original, repo.project(id))
+        val result = upsert.call(request)
+        assertFalse(result.toString(), "error" in result)
+        assertEquals(original.copy(manifest = candidate), repo.project(id))
+    }
+
+    @Test
+    fun upsertRejectsMissingCreationSourceAndUnknownFieldsAtEachLevel() = runBlocking {
+        val upsert = createExtensionUpsertTool(repo, policy)
+        val create = buildJsonObject { put("id", id); put("name", manifest.name) }
+        assertTrue("error" in upsert.call(create))
+        assertTrue(repo.listInstalled().isEmpty())
+        val original = repo.createExtension(manifest, "const ready = true;")
+        val update = buildJsonObject {
+            put("id", id)
+            put("revision", original.revision)
+        }
+        assertTrue("error" in upsert.call(JsonObject(update - "revision")))
+        val invalidFields = listOf(
+            """"updateURL":"https://example.com/score.zip"""",
+            """"manifest":{"updateURL":"https://example.com/score.zip"}""",
+            """"permissions":{"network":true}""",
+            """"tools":[{"name":"find","description":"Find a score","parameter":{}}]""",
+            """"commands":[{"name":"score","arguments":"player"}]""",
+            """"updateUrl":"https://example.com/score.zip?token=[REDACTED]"""",
+        )
+        for (field in invalidFields) {
+            val args = JsonObject(update + Json.parseToJsonElement("{$field}").jsonObject)
+            assertTrue(field, "error" in upsert.call(args))
+            assertEquals(original, repo.project(id))
+        }
+    }
+
+    @Test
+    fun upsertSchemaDescribesNestedManifestGrantsToolsAndCommands() {
+        val schema = createExtensionUpsertTool(repo, policy).parameters() as InputSchema.Obj
+        assertFalse(schema.required.orEmpty().contains("source"))
+        val manifestFields = schema.properties.getValue("manifest").jsonObject.getValue("properties").jsonObject
+        for (field in listOf("homepage", "updateUrl", "capabilities", "permissions", "tools", "commands")) {
+            assertEquals(manifestFields.getValue(field), schema.properties.getValue(field))
+        }
+        val capabilities = manifestFields.getValue("capabilities").jsonObject.getValue("items").jsonObject
+        assertEquals(JsonInstant.encodeToJsonElement(ExtensionCapability.entries.toList()), capabilities["enum"])
+        val tools = manifestFields.getValue("tools").jsonObject.getValue("items").jsonObject
+        assertEquals(setOf("name", "description", "parameters", "required"), tools.getValue("properties").jsonObject.keys)
+        val commands = manifestFields.getValue("commands").jsonObject.getValue("items").jsonObject
+        assertEquals(setOf("name", "description", "usage"), commands.getValue("properties").jsonObject.keys)
+    }
+
+    @Test
+    fun metadataReadPaginatesLargeRedactedManifestsWithDefaultsAndGrants() = runBlocking {
+        val large = manifest.copy(
+            description = "名字🙂".repeat(10_000),
+            updateUrl = "https://example.com/score.zip?token=private-value",
+            permissions = ExtensionPermissions(allowedDomains = (1..300).map { "host$it.example.com" }),
+        )
+        val original = repo.createExtension(large, "const ready = true;")
+        val initial = read(limit = 0)
+        assertEquals(JsonPrimitive(true), initial["manifestTruncated"])
+        assertEquals(JsonPrimitive(original.revision), initial["revision"])
+        assertEquals(JsonPrimitive(""), initial.getValue("source").jsonObject["text"])
+        var page = initial.getValue("manifestPage").jsonObject
+        val text = StringBuilder()
+        while (true) {
+            assertEquals(text.length, page.getValue("offset").jsonPrimitive.int)
+            text.append(page.getValue("text").jsonPrimitive.content)
+            if (!page.getValue("hasMore").jsonPrimitive.boolean) break
+            val response = getTool.call(buildJsonObject {
+                put("id", id)
+                put("manifestOffset", page.getValue("nextOffset"))
+            })
+            assertEquals(initial["revision"], response["revision"])
+            assertFalse("source" in response)
+            page = response.getValue("manifestPage").jsonObject
+        }
+        assertFalse("private-value" in text)
+        val config = Json.parseToJsonElement(text.toString()).jsonObject
+        assertEquals(JsonPrimitive(large.description), config["description"])
+        assertEquals(JsonPrimitive(""), config["homepage"])
+        assertEquals(JsonPrimitive(false), config.getValue("permissions").jsonObject["kv"])
+        assertEquals(JsonInstant.encodeToJsonElement(large.permissions), config["permissions"])
+        assertEquals(JsonArray(emptyList()), config["capabilities"])
     }
 
     @Test

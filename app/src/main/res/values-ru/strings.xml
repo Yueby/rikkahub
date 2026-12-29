@@ -2031,7 +2031,7 @@
   <string name="ex_core_scripts_title">Скрипты расширений</string>
   <string name="ex_core_scripts_description">Управление скриптами отрисовки и инструментов QuickJS</string>
   <string name="ex_core_app_settings_extensions">Настройки и расширения приложения</string>
-  <string name="ex_core_app_settings_extensions_description">Просмотр и изменение настроек приложения, скриптов и навыков. Изменения требуют подтверждения.</string>
+  <string name="ex_core_app_settings_extensions_description">Просмотр и изменение настроек приложения, скриптов и навыков. Запросы подтверждения зависят от выбранного режима доступа.</string>
   <string name="ex_core_security_snapshots">Политики безопасности и восстановление из снимков</string>
   <string name="ex_core_minimum_depth">Минимальная глубина</string>
   <string name="ex_core_maximum_depth">Максимальная глубина</string>
@@ -2758,4 +2758,6 @@
   <string name="workspace_sandbox_public_access">Публичный доступ к портам</string>
   <string name="workspace_sandbox_public_access_desc">Позволяет ИИ давать вам ссылки на веб-страницы, работающие в песочнице. Любой, у кого есть ссылка, может её открыть. Ссылка перестаёт работать, когда песочница приостановлена</string>
   <string name="workspace_sandbox_locked">Сбросьте песочницу на странице сведений, чтобы изменить сервис, шаблон, поведение при приостановке или публичный доступ</string>
+  <string name="ex_card_fake_ip">Совместимость с Fake-IP прокси</string>
+  <string name="ex_card_fake_ip_description">Только для изображений по HTTPS. Включайте, только если доверяете прокси определять адрес назначения.</string>
 </resources>

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tick02
+import me.rerere.ui.components.selectableDropdownMenuItemColors
 
 /**
  * 画笔按钮：显示当前的画笔，点开可以换一种。正在用别的工具时点它是切回画笔。
@@ -43,11 +44,13 @@ internal fun SketchBrushMenu(state: SketchState) {
                 shapes = MenuDefaults.groupShape(index = 0, count = 1),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
+                val itemColors = selectableDropdownMenuItemColors()
                 brushes.forEachIndexed { index, brush ->
                     val selected = state.brush == brush
                     SelectableDropdownMenuItem(
                         selected = selected,
                         shapes = MenuDefaults.itemShape(index = index, count = brushes.size),
+                        colors = itemColors,
                         text = { Text(stringResource(brush.label)) },
                         leadingIcon = { Icon(brush.icon, contentDescription = null) },
                         trailingContent = if (selected) {

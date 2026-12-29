@@ -2031,7 +2031,7 @@
   <string name="ex_core_scripts_title">Extension scripts</string>
   <string name="ex_core_scripts_description">Manage QuickJS rendering and tool scripts</string>
   <string name="ex_core_app_settings_extensions">App settings and extensions</string>
-  <string name="ex_core_app_settings_extensions_description">Read and edit app settings, scripts, and skills. Changes require confirmation.</string>
+  <string name="ex_core_app_settings_extensions_description">Read and edit app settings, scripts, and skills. Approvals follow the selected tool permission mode.</string>
   <string name="ex_core_security_snapshots">Security policies and snapshot restore</string>
   <string name="ex_core_minimum_depth">Minimum depth</string>
   <string name="ex_core_maximum_depth">Maximum depth</string>
@@ -2762,4 +2762,6 @@
   <string name="ex_agent_path_secondary_keywords">Secondary keywords</string>
   <string name="ex_agent_path_selective_logic">Keyword matching logic</string>
   <string name="tool_status_argument_progress">Generating arguments</string>
+  <string name="ex_card_fake_ip">Fake-IP proxy compatibility</string>
+  <string name="ex_card_fake_ip_description">For HTTPS images only. Enable only if you trust your proxy to resolve the destination.</string>
 </resources>
