@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import me.rerere.rikkahub.enhancement.cards.HtmlCardHost
@@ -43,6 +42,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -116,6 +115,7 @@ fun ChatList(
         }
     }
     val previewProgress = rememberPreviewSwipeProgress(previewMode)
+    val autoScrollState = remember(conversation.id) { ChatStreamAutoScrollState() }
     val scope = rememberCoroutineScope()
     val currentPreviewMode by rememberUpdatedState(previewMode)
     val currentOnPreviewModeChange by rememberUpdatedState(onPreviewModeChange)
@@ -165,6 +165,7 @@ fun ChatList(
                     conversation = conversation,
                     state = state,
                     scrollAnchor = scrollAnchor,
+                    autoScrollState = autoScrollState,
                     loading = loading,
                     compressing = compressing,
                     processingStatus = processingStatus,
@@ -211,7 +212,15 @@ fun ChatList(
                     listState = previewListState,
                     settings = settings,
                     hazeState = hazeState,
-                    onJumpToMessage = onJumpToMessage,
+                    onJumpToMessage = { index ->
+                        if (index < conversation.messageNodes.lastIndex) {
+                            autoScrollState.onUserScrolledUpProgrammatically()
+                        } else {
+                            scrollAnchor.clearAnchor()
+                            autoScrollState.onScrollToBottomRequested()
+                        }
+                        onJumpToMessage(index)
+                    },
                 )
             }
         }
@@ -243,6 +252,7 @@ private fun ChatListNormal(
     conversation: Conversation,
     state: LazyListState,
     scrollAnchor: ChatScrollAnchorState,
+    autoScrollState: ChatStreamAutoScrollState,
     loading: Boolean,
     compressing: Boolean,
     processingStatus: String? = null,
@@ -278,6 +288,13 @@ private fun ChatListNormal(
     // 监听器只注册一次，设置和内边距要实时读：首次组合时设置可能还是 Settings.dummy()
     val currentDisplaySetting by rememberUpdatedState(settings.displaySetting)
     val currentInnerPadding by rememberUpdatedState(innerPadding)
+    val currentAutoScrollState by rememberUpdatedState(autoScrollState)
+    val bottomTolerancePx = with(density) { 24.dp.roundToPx() }
+    val nestedScrollConnection = remember(autoScrollState, scrollAnchor) {
+        autoScrollState.createNestedScrollConnection(
+            onReachedBottom = { scrollAnchor.clearAnchor() },
+        )
+    }
 
     DisposableEffect(Unit) {
         val listener: (Boolean) -> Boolean = { isVolumeUp ->
@@ -290,7 +307,23 @@ private fun ChatListNormal(
                 }
                 val scrollAmount = (state.layoutInfo.viewportSize.height - coveredPx) *
                     displaySetting.volumeKeyScrollRatio
-                scope.launch { state.scrollBy(if (isVolumeUp) -scrollAmount else scrollAmount) }
+                if (isVolumeUp) {
+                    currentAutoScrollState.onUserScrolledUpProgrammatically()
+                }
+                scope.launch {
+                    state.scrollBy(if (isVolumeUp) -scrollAmount else scrollAmount)
+                    if (
+                        !isVolumeUp &&
+                        isListAtBottom(
+                            layoutInfo = state.layoutInfo,
+                            canScrollForward = state.canScrollForward,
+                            tolerancePx = bottomTolerancePx,
+                        )
+                    ) {
+                        scrollAnchor.clearAnchor()
+                        currentAutoScrollState.onScrollToBottomRequested()
+                    }
+                }
                 true
             } else false
         }
@@ -298,15 +331,6 @@ private fun ChatListNormal(
         onDispose {
             activity?.volumeKeyListeners?.remove(listener)
         }
-    }
-
-    fun List<LazyListItemInfo>.isAtBottom(): Boolean {
-        val lastItem = lastOrNull() ?: return false
-        val inputBarHeight = with(density) { innerPadding.calculateBottomPadding().toPx() }
-        val lastPos = lastItem.offset + lastItem.size
-        val inputPos = (state.layoutInfo.viewportEndOffset - inputBarHeight.roundToInt())
-        // println("lastPos = $lastPos, inputPos = $inputPos  | ${lastPos <= inputPos - 8}")
-        return lastPos <= inputPos - 8
     }
 
     // 聊天选择
@@ -344,14 +368,58 @@ private fun ChatListNormal(
         modifier = Modifier
             .fillMaxSize(),
     ) {
-        // 停在底部时跟随输出；有置顶的用户消息时回复在它下面展开，不跟随
-        LaunchedEffect(state) {
-            snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
-                if (!state.isScrollInProgress && loadingState && scrollAnchor.nodeId == null) {
-                    // 已经到底时重复请求会触发重测量，让短对话一直无法空闲。
-                    if (state.canScrollForward && visibleItemsInfo.isAtBottom()) {
-                        state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
+        // FOLLOW_REPLY 模式下发送新消息时恢复自动跟随
+        LaunchedEffect(scrollAnchor.scrollRequest, autoScrollState) {
+            if (scrollAnchor.scrollRequest > 0 && scrollAnchor.followReply) {
+                autoScrollState.onScrollToBottomRequested()
+            }
+        }
+
+        // 手动向下滑动停在底部时恢复自动跟随
+        LaunchedEffect(state, autoScrollState) {
+            var wasScrolling = false
+            snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
+                if (wasScrolling && !scrolling) {
+                    val atBottom = isListAtBottom(
+                        layoutInfo = state.layoutInfo,
+                        canScrollForward = state.canScrollForward,
+                        tolerancePx = bottomTolerancePx,
+                    )
+                    if (autoScrollState.onScrollIdle(isAtBottom = atBottom)) {
+                        scrollAnchor.clearAnchor()
                     }
+                }
+                wasScrolling = scrolling
+            }
+        }
+
+        // 停在底部时跟随输出；有置顶的用户消息时回复在它下面展开，不跟随
+        LaunchedEffect(state, autoScrollState) {
+            snapshotFlow {
+                val layoutInfo = state.layoutInfo
+                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()
+                StreamAutoScrollSnapshot(
+                    isScrollInProgress = state.isScrollInProgress,
+                    canScrollForward = state.canScrollForward,
+                    loading = loadingState,
+                    hasScrollAnchor = scrollAnchor.nodeId != null,
+                    autoFollowEnabled = autoScrollState.autoFollowEnabled,
+                    totalItemsCount = layoutInfo.totalItemsCount,
+                    lastVisibleItemIndex = lastVisible?.index ?: -1,
+                    lastVisibleItemEndOffset = lastVisible?.let { it.offset + it.size } ?: 0,
+                )
+            }.collect { snapshot ->
+                // 已经到底时重复请求会触发重测量，让短对话一直无法空闲。
+                if (
+                    autoScrollState.shouldAutoScrollToBottom(
+                        loading = snapshot.loading,
+                        isScrollInProgress = snapshot.isScrollInProgress,
+                        canScrollForward = snapshot.canScrollForward,
+                        hasScrollAnchor = snapshot.hasScrollAnchor,
+                        totalItemsCount = snapshot.totalItemsCount,
+                    )
+                ) {
+                    state.requestScrollToItem((snapshot.totalItemsCount - 1).coerceAtLeast(0))
                 }
             }
         }
@@ -380,6 +448,7 @@ private fun ChatListNormal(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(nestedScrollConnection)
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
@@ -557,7 +626,18 @@ private fun ChatListNormal(
                 show = isRecentScroll && !state.isScrollInProgress && settings.displaySetting.showMessageJumper && !captureProgress,
                 onLeft = settings.displaySetting.messageJumperOnLeft,
                 scope = scope,
-                state = state
+                state = state,
+                onScrollUp = { autoScrollState.onUserScrolledUpProgrammatically() },
+                onScrollToBottom = {
+                    scrollAnchor.clearAnchor()
+                    autoScrollState.onScrollToBottomRequested()
+                    scope.launch {
+                        val totalItemsCount = state.layoutInfo.totalItemsCount
+                        if (totalItemsCount > 0) {
+                            state.scrollToItem(totalItemsCount - 1)
+                        }
+                    }
+                },
             )
 
             // Suggestion
