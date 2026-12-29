@@ -552,12 +552,15 @@ private fun ChatPageContent(
                     )
                 }
                 fun submitInput(answer: Boolean) {
-                    if (commandJob?.isActive == true) return
+                    if (commandJob?.isActive == true || inputState.isImportingAttachments) return
                     val parts = inputState.getContents()
                     if (parts.isEmpty()) return
                     val editingMessage = inputState.editingMessage.takeIf { inputState.isEditing() }
+                    fun isSubmittedInputCurrent() = !inputState.isImportingAttachments &&
+                        inputState.editingMessage == editingMessage && inputState.getContents() == parts
+
                     fun clearSubmittedInput() {
-                        if (inputState.editingMessage == editingMessage && inputState.getContents() == parts) {
+                        if (isSubmittedInputCurrent()) {
                             inputState.clearInput()
                         }
                     }
@@ -595,7 +598,7 @@ private fun ChatPageContent(
                             )
                             if (vm.conversation.value.id != conversation.id) return@launch
                             when (outcome) {
-                                ExtensionCommandOutcome.NotMatched -> sendMessage()
+                                ExtensionCommandOutcome.NotMatched -> if (isSubmittedInputCurrent()) sendMessage()
                                 else -> {
                                     if (outcome is ExtensionCommandOutcome.Executed && !outcome.isError) clearSubmittedInput()
                                     commandResult = outcome
@@ -662,8 +665,7 @@ private fun ChatPageContent(
                         vm.regenerateAtMessage(it)
                     },
                     onEdit = {
-                        inputState.editingMessage = it.id
-                        inputState.setContents(it.parts)
+                        inputState.beginEditing(it.id, it.parts)
                     },
                     onQuoteText = if (inputState.isEditing()) null else { text ->
                         inputState.quotedText = text.normalizedQuote()
@@ -781,7 +783,9 @@ private fun ChatPageContent(
                         deletingSelectedMessages = false
                         pendingMessageDeletion = emptyList()
                         if (deleted) {
-                            if (deletesEditingMessage) inputState.exitEditing()
+                            if (deletesEditingMessage && inputState.editingMessage == editingId) {
+                                inputState.exitEditing()
+                            }
                             selectionState.cancel()
                         }
                     }

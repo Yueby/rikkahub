@@ -22,6 +22,7 @@ class MessageNodeReferenceScanTest {
         )
 
         val smallDao = RecordingMessageNodeDao(rows)
+        val caller = Thread.currentThread()
         val smallCandidates = (1..10).associate { index ->
             "upload/f-$index.png" to setOf("f-$index.png", "upload/f-$index.png")
         } + ("upload/last-match.png" to setOf("last-match.png", "file:///upload/last-match.png"))
@@ -40,6 +41,7 @@ class MessageNodeReferenceScanTest {
         assertEquals(6, smallDao.queries.size)
         assertEquals(smallDao.queries.size, largeDao.queries.size)
         assertTrue(smallDao.queries.all { it.limit == 50 })
+        assertTrue(smallDao.queries.none { it.thread === caller })
         assertEquals(
             listOf(Long.MIN_VALUE, 50L, 100L, 150L, 200L, 250L),
             smallDao.queries.map { it.afterRowId },
@@ -104,7 +106,7 @@ class MessageNodeReferenceScanTest {
         assertEquals(3, dao.queries.size)
     }
 
-    private data class BatchQuery(val afterRowId: Long, val limit: Int)
+    private data class BatchQuery(val afterRowId: Long, val limit: Int, val thread: Thread)
 
     private class RecordingMessageNodeDao(
         private val rows: List<MessageNodeMessagesRow>,
@@ -118,7 +120,7 @@ class MessageNodeReferenceScanTest {
             afterRowId: Long,
             limit: Int,
         ): List<MessageNodeMessagesRow> {
-            queries += BatchQuery(afterRowId, limit)
+            queries += BatchQuery(afterRowId, limit, Thread.currentThread())
             return rows.asSequence().filter { it.rowId > afterRowId }.take(limit).toList()
         }
 

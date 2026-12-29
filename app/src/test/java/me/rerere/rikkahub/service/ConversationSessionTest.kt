@@ -8,6 +8,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
@@ -16,6 +17,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -30,6 +32,28 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class ConversationSessionTest {
+    @Test
+    fun `stopped preview persists the tail without restoring deleted or edited replies`() = runBlocking {
+        val id = Uuid.random()
+        val nodeId = Uuid.random()
+        val empty = Conversation.ofId(id)
+        val first = UIMessage.assistant("A")
+        val tail = first.copy(parts = listOf(UIMessagePart.Text("AB")))
+        val initial = empty.upsertMessage(nodeId, first)
+        val edited = initial.upsertMessage(nodeId, first.copy(parts = listOf(UIMessagePart.Text("edited"))))
+        assertNull(edited.applyStoppedPreview(nodeId, first, true, tail))
+        assertNull(empty.applyStoppedPreview(nodeId, first, false, tail))
+        assertNull(empty.applyStoppedPreview(nodeId, null, true, tail))
+        assertEquals(tail, empty.applyStoppedPreview(nodeId, null, false, tail)?.currentMessages?.single())
+
+        val store = FakeConversationStore(initial)
+        val session = ConversationSession(id, empty, this, store, {})
+        session.initialize(load = { store.persisted })
+        session.tryUpdate { it.applyStoppedPreview(nodeId, first, true, tail) }
+        session.finishGeneration()
+        assertEquals("AB", store.persisted?.currentMessages?.single()?.toText())
+    }
+
     @Test
     fun `flush keeps previews in memory only and cancellation clears them without losing history`() = runBlocking {
         val id = Uuid.random()
@@ -291,6 +315,67 @@ class ConversationSessionTest {
     }
 
     @Test
+    fun `a failed post commit write forces full sync even after reverting to the previous snapshot`() = runBlocking {
+        val id = Uuid.random()
+        val stored = Conversation.ofId(id).updateCurrentMessages(listOf(UIMessage.user("original")))
+        val store = FakeConversationStore(stored)
+        val session = ConversationSession(id, stored, this, store, {})
+        session.initialize(load = { store.persisted })
+        val added = stored.updateCurrentMessages(stored.currentMessages + UIMessage.assistant("discarded"))
+        val failure = IllegalStateException("indexing failed after commit")
+        store.afterWrite = { throw failure }
+        session.update { added }
+
+        assertSame(failure, runCatching { session.flush() }.exceptionOrNull())
+        assertEquals(added.messageNodes, store.persisted?.messageNodes)
+
+        store.afterWrite = {}
+        session.update { stored }
+        session.flush()
+        assertEquals(listOf(stored), store.fullSyncWrites)
+        assertSame(stored, store.writes.last().first)
+        assertEquals(stored.messageNodes, store.persisted?.messageNodes)
+
+        session.update { it.copy(title = "synced") }
+        session.flush()
+        assertSame(stored, store.writes.last().first)
+        assertEquals(1, store.fullSyncWrites.size)
+    }
+
+    @Test
+    fun `idle flush retries a cancelled first write even when the latest conversation is empty`() = runTest {
+        val id = Uuid.random()
+        val empty = Conversation.ofId(id, newConversation = true)
+        val store = FakeConversationStore()
+        var evicted = false
+        val session = ConversationSession(id, empty, backgroundScope, store, { evicted = true })
+        session.initialize(load = { null }, create = { empty })
+        val committed = CompletableDeferred<Unit>()
+        store.afterWrite = {
+            committed.complete(Unit)
+            awaitCancellation()
+        }
+        session.acquire()
+        session.update { it.updateCurrentMessages(listOf(UIMessage.user("discarded"))) }
+
+        val write = launch { session.flush() }
+        committed.await()
+        write.cancelAndJoin()
+        assertEquals(1, store.persisted?.messageNodes?.size)
+
+        store.afterWrite = {}
+        session.update { empty }
+        session.release()
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertTrue(evicted)
+        assertEquals(2, store.writes.size)
+        assertEquals(listOf(empty), store.fullSyncWrites)
+        assertNull(store.writes.last().first)
+        assertTrue(store.persisted!!.messageNodes.isEmpty())
+    }
+
+    @Test
     fun `column updates on a clean session do not leave a full write behind`() = runBlocking {
         val id = Uuid.random()
         val store = FakeConversationStore(Conversation.ofId(id).updateCurrentMessages(listOf(UIMessage.user("a"))))
@@ -405,6 +490,52 @@ class ConversationSessionTest {
         assertEquals("", session.state.value.title)
         session.flush()
         assertTrue(store.writes.isEmpty())
+    }
+
+    @Test
+    fun `caller cancellation after deletion still replaces state and finishes deletion callbacks`() = runBlocking {
+        val id = Uuid.random()
+        val stored = Conversation.ofId(id).updateCurrentMessages(listOf(UIMessage.user("deleted history")))
+        val replacement = Conversation.ofId(id, newConversation = true)
+        val store = FakeConversationStore(stored)
+        val session = ConversationSession(id, stored, this, store, {})
+        session.initialize(load = { store.persisted })
+        val incarnation = session.incarnation
+        val deleted = CompletableDeferred<Unit>()
+        val resumeDelete = CompletableDeferred<Unit>()
+        val finishingDraft = CompletableDeferred<Unit>()
+        val draftDiscarded = CompletableDeferred<Unit>()
+        val notifications = mutableListOf<Uuid>()
+
+        val deleting = launch(start = CoroutineStart.UNDISPATCHED) {
+            session.replace(replacement, existsInDatabase = false, onReplaced = {
+                assertSame(replacement, session.state.value)
+                finishingDraft.complete(Unit)
+                draftDiscarded.await()
+                notifications.add(id)
+            }) {
+                store.persisted = null
+                deleted.complete(Unit)
+                resumeDelete.await()
+            }
+        }
+        deleted.await()
+        deleting.cancel()
+        resumeDelete.complete(Unit)
+        try {
+            withTimeout(5_000) { finishingDraft.await() }
+            assertFalse(deleting.isCompleted)
+        } finally {
+            draftDiscarded.complete(Unit)
+        }
+        deleting.join()
+
+        assertTrue(deleting.isCancelled)
+        assertFalse(session.existsInDatabase)
+        assertEquals(incarnation + 1, session.incarnation)
+        assertEquals(listOf(id), notifications)
+        session.flush()
+        assertNull(store.persisted)
     }
 
     @Test

@@ -30,10 +30,10 @@ import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
-import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.computePreview
+import me.rerere.rikkahub.data.model.removedNodeIdsSince
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.replaceLoneSurrogates
 import me.rerere.rikkahub.utils.splitSqliteMergedSurrogates
@@ -47,7 +47,6 @@ class ConversationRepository(
     private val messageNodeDAO: MessageNodeDAO,
     private val favoriteDAO: FavoriteDAO,
     private val database: AppDatabase,
-    private val filesManager: FilesManager,
     private val messageFtsManager: MessageFtsManager,
     private val appScope: AppScope,
 ) {
@@ -399,17 +398,22 @@ class ConversationRepository(
         withIndexRecovery(Unit) { messageFtsManager.indexConversation(conversation) }
     }
 
-    suspend fun updateConversation(conversation: Conversation, previous: Conversation? = null) {
+    suspend fun updateConversation(
+        conversation: Conversation,
+        previous: Conversation? = null,
+        forceFullSync: Boolean = false,
+    ) {
         val conversationId = conversation.id.toString()
+        val stored = previous?.takeIf { it.id == conversation.id }
         database.withTransaction {
             conversationDAO.update(
                 conversationToConversationEntity(conversation)
             )
-            if (previous != null && previous.id == conversation.id) {
+            if (stored != null && !forceFullSync) {
                 syncMessageNodes(
                     messageNodeDAO = messageNodeDAO,
                     conversationId = conversationId,
-                    previousNodes = previous.messageNodes,
+                    previousNodes = stored.messageNodes,
                     currentNodes = conversation.messageNodes,
                 )
             } else {
@@ -417,32 +421,26 @@ class ConversationRepository(
                 messageNodeDAO.deleteByConversation(conversationId)
                 saveMessageNodes(conversationId, conversation.messageNodes)
             }
+            if (stored != null && stored.messageNodes !== conversation.messageNodes) {
+                deleteNodeFavorites(conversation.id, conversation.removedNodeIdsSince(stored))
+            }
         }
         withIndexRecovery(Unit) { messageFtsManager.indexConversation(conversation) }
     }
 
-    suspend fun deleteConversation(conversation: Conversation) {
-        // 获取完整的 Conversation（包含 messageNodes）以正确清理文件
-        val fullConversation = if (conversation.messageNodes.isEmpty()) {
-            getConversationById(conversation.id) ?: conversation
-        } else {
-            conversation
-        }
-        val conversationId = conversation.id.toString()
+    suspend fun deleteConversation(id: Uuid) {
+        val conversationId = id.toString()
         withIndexRecovery(Unit) { messageFtsManager.deleteConversation(conversationId) }
         database.withTransaction {
             // 收藏表和会话没有外键，要单独删
             favoriteDAO.deleteNodeFavoritesOfConversation(conversationId)
             // message_node 会通过 CASCADE 自动删除
-            conversationDAO.delete(
-                conversationToConversationEntity(conversation)
-            )
+            conversationDAO.deleteById(conversationId)
         }
-        filesManager.deleteChatFiles(fullConversation.files)
     }
 
     /** 删除这些节点的收藏，节点从会话里移除后调用 */
-    suspend fun deleteNodeFavorites(conversationId: Uuid, nodeIds: Collection<Uuid>) {
+    private suspend fun deleteNodeFavorites(conversationId: Uuid, nodeIds: Collection<Uuid>) {
         nodeIds
             .map { NodeFavoriteAdapter.buildRefKey(conversationId.toString(), it.toString()) }
             .chunked(500)

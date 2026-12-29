@@ -75,24 +75,30 @@ import kotlin.uuid.Uuid
 @Composable
 fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     val navController = LocalNavController.current
-    var showDeleteAllDialog by remember { mutableStateOf(false) }
-    var showDeleteSelectedDialog by remember { mutableStateOf(false) }
-    // null 表示不在多选状态
-    var selectedIds by remember { mutableStateOf<Set<Uuid>?>(null) }
-
     val assistant by vm.assistant.collectAsStateWithLifecycle()
+    val assistantId = assistant?.id
+    var showDeleteAllDialog by remember(assistantId) { mutableStateOf(false) }
+    var showDeleteSelectedDialog by remember(assistantId) { mutableStateOf(false) }
+    // null 表示不在多选状态
+    var selectedIds by remember(assistantId) { mutableStateOf<Set<Uuid>?>(null) }
+
     val conversations = vm.conversations.collectAsLazyPagingItems()
+    val snapshot = conversations.itemSnapshotList
+    val refreshState = conversations.loadState.refresh
 
-    // 切换助手时退出多选状态
-    LaunchedEffect(assistant?.id) {
-        selectedIds = null
-    }
-
-    // 列表刷新后去掉已经不在已加载列表里的选中项
-    LaunchedEffect(conversations.itemSnapshotList, conversations.loadState.refresh) {
-        if (conversations.loadState.refresh is LoadState.NotLoading) {
-            val existing = conversations.itemSnapshotList.items.mapTo(HashSet()) { it.id }
-            selectedIds = selectedIds?.filterTo(HashSet()) { it in existing }
+    LaunchedEffect(assistantId, snapshot, refreshState) {
+        val selected = selectedIds ?: return@LaunchedEffect
+        if (assistantId == null || selected.isEmpty() || refreshState !is LoadState.NotLoading) {
+            return@LaunchedEffect
+        }
+        // 刷新后的分页快照可能缺少仍存在的已选会话。
+        val loadedIds = snapshot.items.mapTo(HashSet()) { it.id }
+        val missing = findMissingHistorySelection(selected, loadedIds) { unloaded ->
+            vm.getExistingSelection(assistantId, unloaded)
+        }
+        if (missing.isNotEmpty()) {
+            selectedIds = selectedIds?.minus(missing)
+            if (selectedIds.isNullOrEmpty()) showDeleteSelectedDialog = false
         }
     }
 
@@ -130,7 +136,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                                 contentDescription = stringResource(R.string.history_page_search_messages)
                             )
                         }
-                        if (conversations.itemCount > 0) {
+                        if (snapshot.items.any { it.assistantId == assistantId }) {
                             val selectLabel = stringResource(R.string.history_page_select)
                             Tooltip(tooltip = { Text(selectLabel) }) {
                                 IconButton(onClick = { selectedIds = emptySet() }) {
@@ -171,6 +177,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                 key = conversations.itemKey { it.id },
             ) { index ->
                 val conversation = conversations[index] ?: return@items
+                if (conversation.assistantId != assistantId) return@items
                 val selected = selectedIds
                 ConversationItem(
                     conversation = conversation,
@@ -205,7 +212,9 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
             showDeleteSelectedDialog = false
-            selectedIds?.let { vm.deleteConversations(it) }
+            if (assistantId != null) {
+                selectedIds?.let { vm.deleteConversations(assistantId, it) }
+            }
             selectedIds = null
         },
         onDismiss = { showDeleteSelectedDialog = false },
@@ -220,7 +229,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
         confirmText = stringResource(R.string.history_page_delete),
         dismissText = stringResource(R.string.history_page_cancel),
         onConfirm = {
-            vm.deleteAllConversations()
+            if (assistantId != null) vm.deleteAllConversations(assistantId)
             showDeleteAllDialog = false
         },
         onDismiss = { showDeleteAllDialog = false },

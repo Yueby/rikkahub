@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.security
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,7 +12,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 class SecurityConfigTest {
 
     @Test
-    fun `manifest disables auto backup and cleartext traffic and references security configs`() {
+    fun `manifest disables auto backup and retains upstream self-hosted network support`() {
         val doc = parseXml(File(locateAppMainDir(), "AndroidManifest.xml"))
         val applications = doc.getElementsByTagName("application")
         assertEquals(1, applications.length)
@@ -24,7 +23,7 @@ class SecurityConfigTest {
             application.getAttributeNS(ANDROID_NS, "allowBackup"),
         )
         assertEquals(
-            "false",
+            "true",
             application.getAttributeNS(ANDROID_NS, "usesCleartextTraffic"),
         )
         assertEquals(
@@ -42,37 +41,18 @@ class SecurityConfigTest {
     }
 
     @Test
-    fun `network security config disables global cleartext and user CA trust`() {
+    fun `self-hosted providers support HTTP and user-installed CAs as in upstream`() {
         val doc = parseXml(File(locateAppMainDir(), "res/xml/network_security_config.xml"))
 
         val baseConfigs = doc.childElements("base-config")
         assertEquals(1, baseConfigs.size)
         val baseConfig = baseConfigs.single()
-        assertEquals("false", baseConfig.getAttribute("cleartextTrafficPermitted"))
+        assertEquals("true", baseConfig.getAttribute("cleartextTrafficPermitted"))
 
         val baseCertSources = baseConfig.descendantElements("certificates")
             .map { it.getAttribute("src") }
-        assertTrue("base-config should trust system CAs", baseCertSources.contains("system"))
-        assertFalse("base-config must not trust user CAs", baseCertSources.contains("user"))
-
-        val allCertSources = doc.documentElement.descendantElements("certificates")
-            .map { it.getAttribute("src") }
-        assertFalse("network_security_config must not trust user CAs", allCertSources.contains("user"))
-    }
-
-    @Test
-    fun `network security config only permits cleartext traffic for loopback domains`() {
-        val doc = parseXml(File(locateAppMainDir(), "res/xml/network_security_config.xml"))
-
-        val domainConfigs = doc.childElements("domain-config")
-        assertEquals(1, domainConfigs.size)
-        val loopbackConfig = domainConfigs.single()
-        assertEquals("true", loopbackConfig.getAttribute("cleartextTrafficPermitted"))
-
-        val domains = loopbackConfig.descendantElements("domain")
-            .map { it.textContent.trim() }
-            .toSet()
-        assertEquals(setOf("localhost", "127.0.0.1"), domains)
+        assertEquals(setOf("system", "user"), baseCertSources.toSet())
+        assertTrue(doc.childElements("domain-config").isEmpty())
     }
 
     @Test

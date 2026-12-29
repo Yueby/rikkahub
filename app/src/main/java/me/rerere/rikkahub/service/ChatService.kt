@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.service
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.net.toUri
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -82,7 +84,6 @@ import me.rerere.rikkahub.data.model.insertContextCheckpoint
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.localFileUrls
-import me.rerere.rikkahub.data.model.removedNodeIdsSince
 import me.rerere.rikkahub.data.model.replaceUserRegexes
 import me.rerere.rikkahub.data.model.selectBranch
 import me.rerere.rikkahub.data.model.toMessageNode
@@ -127,6 +128,21 @@ private fun UIMessage.hasFallbackBlockingContent(): Boolean = parts.any { part -
         is UIMessagePart.Reasoning, is UIMessagePart.Notice -> false
         else -> true
     }
+}
+
+// A cancelled stream can still have an undelivered preview. Never recreate a deleted
+// reply or overwrite an edit made after the last preview reached the conversation.
+internal fun Conversation.applyStoppedPreview(
+    nodeId: Uuid,
+    expected: UIMessage?,
+    nodeExisted: Boolean,
+    preview: UIMessage,
+): Conversation? {
+    val node = messageNodes.lastOrNull { it.id == nodeId }
+    if (node == null && nodeExisted) return null
+    if (expected != null && expected.id != preview.id) return null
+    if (node?.messages?.firstOrNull { it.id == preview.id } != expected) return null
+    return upsertMessage(nodeId, preview)
 }
 
 internal fun Conversation.withoutFailedFallbackReply(replyId: Uuid): Conversation {
@@ -203,16 +219,22 @@ class ChatService(
 
         override suspend fun saveGeneratedImage(bytes: ByteArray): String? = filesManager.saveGeneratedImage(bytes)
 
-        override suspend fun write(previous: Conversation?, current: Conversation) {
-            if (previous == null && !conversationRepo.existsConversationById(current.id)) {
+        override suspend fun write(previous: Conversation?, current: Conversation, forceFullSync: Boolean) {
+            val stored = if (forceFullSync || previous == null) {
+                conversationRepo.getConversationById(current.id)
+            } else {
+                previous
+            }
+            if (stored == null) {
                 conversationRepo.insertConversation(current)
             } else {
-                conversationRepo.updateConversation(current, previous)
+                // 恢复时读取现存记录用于计算清理范围，消息节点仍按全量同步写入。
+                conversationRepo.updateConversation(current, stored, forceFullSync = forceFullSync || previous == null)
             }
-            if (previous != null && previous.messageNodes !== current.messageNodes) {
-                withContext(Dispatchers.IO) { deleteUnreferencedFiles(previous, current) }
-                val removedNodeIds = current.removedNodeIdsSince(previous)
-                if (removedNodeIds.isNotEmpty()) conversationRepo.deleteNodeFavorites(current.id, removedNodeIds)
+            val cleanupSnapshots = listOfNotNull(stored, previous?.takeUnless { it === stored })
+                .filter { it.messageNodes !== current.messageNodes }
+            if (cleanupSnapshots.isNotEmpty()) {
+                withContext(Dispatchers.IO) { deleteUnreferencedFiles(cleanupSnapshots, current) }
             }
         }
     }
@@ -426,13 +448,14 @@ class ChatService(
             session.flush().also { dispatchInbox(conversationId) }
         }
 
-    // 只删上次落库时引用、这次落库不再引用的文件；只在内存里出现过的文件宁可漏删也不误删
-    private suspend fun deleteUnreferencedFiles(previous: Conversation, current: Conversation) {
+    // 仅回收落库快照中出现过，且当前会话和收件箱不再引用的文件。
+    private suspend fun deleteUnreferencedFiles(previous: List<Conversation>, current: Conversation) {
         val session = sessionManager.get(current.id)
         val queuedFileUrls = (session?.inbox?.state?.value?.messages.orEmpty() +
             listOfNotNull(session?.submittingMessage))
             .flatMap { it.parts }.localFileUrls()
-        val deletedFiles = current.unreferencedFileUrlsSince(previous, queuedFileUrls).map { it.toUri() }
+        val deletedFiles = previous.flatMapTo(mutableSetOf()) { current.unreferencedFileUrlsSince(it, queuedFileUrls) }
+            .map { it.toUri() }
         if (deletedFiles.isNotEmpty()) {
             filesManager.deleteChatFiles(deletedFiles)
             Log.w(TAG, "deleteUnreferencedFiles: $deletedFiles")
@@ -816,6 +839,9 @@ class ChatService(
             var hasReplyContent = continuedReply?.hasFallbackBlockingContent() == true
             var fallbackReply: UIMessage? = null
             var fallbackReplyId: Uuid? = null
+            var stoppedReply: (suspend () -> UIMessage?)? = null
+            var appliedReply: UIMessage? = null
+            var nodeExisted = false
             try {
                 while (true) {
                     val activeTurn = turn
@@ -823,6 +849,8 @@ class ChatService(
                     val freshReply = afterCompression
                     var lastReply: UIMessage? = target.history.lastOrNull()
                         ?.takeIf { it.id == target.continuedMessageId }
+                    appliedReply = fallbackReply ?: lastReply
+                    nodeExisted = session.state.value.messageNodes.any { it.id == replyNodeId }
                     var fallback: ChatTurnContext? = null
                     var retriesExhausted = false
                     val (request, hooks) = requestFactory.createAgent(
@@ -844,7 +872,22 @@ class ChatService(
                         },
                     )
                     finishReason = null
-                    runAgent(request, hooks).flowOn(Dispatchers.IO).catch { error ->
+                    runAgent(request, hooks) { message, newPartsFrom ->
+                        // 取消时 Flow 已不能再发事件，留到生成收尾再做同样的预览转换。
+                        stoppedReply = {
+                            try {
+                                withContext(Dispatchers.IO) { hooks.previewStep(message, newPartsFrom) }
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Failed to transform cancelled preview", e)
+                                message
+                            }
+                        }
+                    }.onEach { event ->
+                        // flowOn 也可能在取消时丢弃已发出、尚未被下游接收的消息。
+                        if (event is AgentEvent.MessageUpdated) {
+                            stoppedReply = { event.message.takeUnless { it === lastReply } }
+                        }
+                    }.flowOn(Dispatchers.IO).catch { error ->
                         currentCoroutineContext().ensureActive()
                         val fallbackSettings = settingsStore.settingsFlow.value
                         val fallbackId = fallbackSettings.enhancementSetting.fallbackModelId
@@ -862,6 +905,7 @@ class ChatService(
                                 // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
                                 session.processingStatus.value = null
                                 session.update { it.upsertMessage(replyNodeId, event.message) }
+                                appliedReply = event.message
                                 session.replyMessageId.value = event.message.id
                                 // 通知等边缘副作用由 ChatNotificationManager 消费；
                                 // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
@@ -890,6 +934,7 @@ class ChatService(
                             }
                         }
                     }
+                    stoppedReply = null
                     val fallbackTurn = fallback
                     if (fallbackTurn != null) {
                         usedFallback = true
@@ -930,8 +975,20 @@ class ChatService(
                     session.replyMessageId.value = target.continuedMessageId
                 }
             } finally {
+                val cancelled = !currentCoroutineContext().isActive
                 withContext(NonCancellable) {
                     session.processingStatus.value = null
+                    if (cancelled) {
+                        stoppedReply?.invoke()?.let { reply ->
+                            val updated = session.tryUpdate {
+                                it.applyStoppedPreview(target.nodeId, appliedReply, nodeExisted, reply)
+                            }
+                            if (updated != null) {
+                                session.replyMessageId.value = reply.id
+                                if (usedFallback) fallbackReplyId = reply.id
+                            }
+                        }
+                    }
                     if (finishReason == null) {
                         fallbackReplyId?.let { id ->
                             val updated = session.update { it.withoutFailedFallbackReply(id) }
@@ -1543,18 +1600,32 @@ class ChatService(
      * 还停在这个会话上的页面看到的是空会话，之后再发消息会新建记录，不会写回已删除的那条。
      */
     suspend fun deleteConversation(conversationId: Uuid) {
-        val session = sessionManager.getOrCreate(conversationId)
-        discardQueuedMessages(session)
-        session.replace(newConversation(conversationId), existsInDatabase = false) { previous ->
-            conversationRepo.getConversationById(conversationId)?.let { conversationRepo.deleteConversation(it) }
-            // 数据库那份不知道只在内存里出现过的附件
-            previous?.let { filesManager.deleteChatFiles(it.files) }
+        val deletedSession = sessionManager.withSession(conversationId) { session ->
+            val replacement = newConversation(conversationId)
+            discardQueuedMessages(session)
+            val files = mutableSetOf<Uri>()
+            session.replace(
+                conversation = replacement,
+                existsInDatabase = false,
+                onReplaced = {
+                    try {
+                        draftStore.discard(conversationId)
+                    } finally {
+                        _conversationDeletedFlow.emit(conversationId)
+                        // 后台命令终止要等宽限期，不阻塞删除。
+                        appScope.launch { backgroundShellManager.killConversation(conversationId) }
+                    }
+                    if (files.isNotEmpty()) filesManager.deleteChatFiles(files.toList())
+                },
+            ) { previous ->
+                // 汇总数据库记录和只在内存中出现过的附件；提交后再清理。
+                files += conversationRepo.getConversationById(conversationId)?.files.orEmpty()
+                files += previous?.files.orEmpty()
+                conversationRepo.deleteConversation(conversationId)
+            }
+            session
         }
-        sessionManager.removeIfIdle(session)
-        draftStore.discard(conversationId)
-        _conversationDeletedFlow.emit(conversationId)
-        // 后台命令随会话一起终止, 撤销删除也不会恢复; 终止要等宽限期, 不阻塞删除
-        appScope.launch { backgroundShellManager.killConversation(conversationId) }
+        sessionManager.removeIfIdle(deletedSession)
     }
 
     suspend fun deleteConversationsOfAssistant(assistantId: Uuid): Int {

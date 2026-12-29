@@ -3,6 +3,7 @@ package me.rerere.rikkahub.enhancement.context
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -15,12 +16,19 @@ internal data class MemoryInvalidationEpochs(
     val latestEpoch: Long = 0L,
     val libraryEpochs: Map<String, Long> = emptyMap(),
     val pathEpochs: Map<String, Map<String, Long>> = emptyMap(),
+    val generation: Uuid? = null,
 ) {
     fun libraryEpoch(memoryId: String): Long = libraryEpochs[memoryId] ?: 0L
 
     fun pathEpoch(memoryId: String, path: String): Long = pathEpochs[memoryId]?.get(path) ?: 0L
 
     fun isEmpty(): Boolean = latestEpoch == 0L && libraryEpochs.isEmpty() && pathEpochs.isEmpty()
+
+    fun isValidManifest(): Boolean {
+        val entries = libraryEpochs.values + pathEpochs.values.flatMap { it.values }
+        return (latestEpoch > 0L || generation != null) &&
+            entries.all { it > 0L } && latestEpoch == (entries.maxOrNull() ?: 0L)
+    }
 }
 
 internal class ContextStatePersistence(
@@ -31,6 +39,7 @@ internal class ContextStatePersistence(
     internal data class Snapshot(
         val anchors: ConversationAnchorStore.ConversationState? = null,
         val pruningWatermark: Uuid? = null,
+        val memoryEpochGeneration: Uuid? = null,
     )
 
     private val cache = object : LinkedHashMap<String, Snapshot>(64, 0.75f, true) {
@@ -40,33 +49,42 @@ internal class ContextStatePersistence(
     private var flushScheduled = false
     private var epochs = MemoryInvalidationEpochs()
     private var epochsLoaded = false
+    private var epochsDurable = true
+    private val pendingMemoryWrites = mutableMapOf<String, Int>()
 
     @Synchronized
-    fun currentInvalidationEpoch(): Long = ensureEpochsLoaded().latestEpoch
+    fun currentMemoryEpochs(): MemoryInvalidationEpochs = ensureEpochsLoaded()
+
+    @Synchronized
+    fun readableMemoryEpochs(memoryId: String): MemoryInvalidationEpochs? =
+        if (memoryId in pendingMemoryWrites) null else ensureEpochsLoaded()
 
     @Synchronized
     fun load(conversationId: String): Snapshot? {
         val file = fileFor(conversationId) ?: return null
+        val current = ensureEpochsLoaded()
         return pending[conversationId] ?: cache.getOrPut(conversationId) {
-            if (!file.isFile) return@getOrPut Snapshot()
+            val empty = Snapshot(memoryEpochGeneration = current.generation)
+            if (!file.isFile) return@getOrPut empty
             val decoded = try {
                 Json.decodeFromString<Snapshot>(file.readText())
             } catch (_: IllegalArgumentException) {
                 file.delete()
-                return@getOrPut Snapshot()
+                return@getOrPut empty
             } catch (_: IOException) {
                 file.delete()
-                return@getOrPut Snapshot()
+                return@getOrPut empty
             }
-            reconcileSnapshot(decoded, ensureEpochsLoaded())
+            reconcileSnapshot(decoded, current)
         }
     }
 
     @Synchronized
     fun save(conversationId: String, snapshot: Snapshot) {
         if (fileFor(conversationId) == null) return
-        cache[conversationId] = snapshot
-        pending[conversationId] = snapshot
+        val current = reconcileSnapshot(snapshot, ensureEpochsLoaded())
+        cache[conversationId] = current
+        pending[conversationId] = current
         if (!flushScheduled) {
             flushScheduled = true
             writer.schedule({ flushScheduledWrites() }, 100, TimeUnit.MILLISECONDS)
@@ -86,6 +104,7 @@ internal class ContextStatePersistence(
 
     private fun flush(discardOnFailure: Boolean) {
         if (pending.isEmpty()) return
+        if (!epochsDurable && pendingMemoryWrites.isEmpty()) epochsDurable = persistEpochs(epochs)
         val entries = pending.iterator()
         while (entries.hasNext()) {
             val (id, snapshot) = entries.next()
@@ -93,7 +112,12 @@ internal class ContextStatePersistence(
             val temp = File(file.parentFile, "${file.name}.tmp")
             try {
                 file.parentFile?.mkdirs()
-                temp.writeText(Json.encodeToString(snapshot))
+                val diskSnapshot = if (epochsDurable || pendingMemoryWrites.isNotEmpty()) {
+                    snapshot
+                } else {
+                    snapshot.withoutMemoryAnchors()
+                }
+                temp.writeText(Json.encodeToString(diskSnapshot))
                 if (!temp.renameTo(file)) {
                     Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 }
@@ -111,7 +135,8 @@ internal class ContextStatePersistence(
     }
 
     @Synchronized
-    fun recordMemoryInvalidation(memoryId: String, paths: Set<String>?) {
+    fun beginMemoryInvalidation(memoryId: String, paths: Set<String>?) {
+        require(paths == null || paths.isNotEmpty())
         val current = ensureEpochsLoaded()
         val nextEpoch = current.latestEpoch + 1L
         val updatedLibraries = current.libraryEpochs.toMutableMap()
@@ -126,13 +151,40 @@ internal class ContextStatePersistence(
             }
             foldOverflowPathEpochs(updatedLibraries, updatedPaths, maxPathEpochEntries)
         }
-        epochs = MemoryInvalidationEpochs(
+        val next = MemoryInvalidationEpochs(
             latestEpoch = nextEpoch,
             libraryEpochs = updatedLibraries,
             pathEpochs = updatedPaths,
+            generation = current.generation,
         )
-        persistEpochs(epochs)
-        reconcileLoadedSnapshots(epochs)
+        // Room may commit before the coroutine resumes. Keep a durable marker until every
+        // overlapping write has finished, including while the snapshot writer is flushing.
+        baseDir?.let { dir ->
+            try {
+                if (!dir.isDirectory) dir.mkdirs()
+                val marker = File(dir, PENDING_EPOCHS_FILE_NAME)
+                FileOutputStream(marker, true).use { it.fd.sync() }
+            } catch (e: SecurityException) {
+                throw IOException("Cannot create the memory invalidation marker", e)
+            }
+        }
+        pendingMemoryWrites[memoryId] = pendingMemoryWrites.getOrDefault(memoryId, 0) + 1
+        epochsDurable = false
+        epochs = next
+        reconcileLoadedSnapshots(next)
+    }
+
+    @Synchronized
+    fun finishMemoryInvalidation(memoryId: String) {
+        val remaining = pendingMemoryWrites.getValue(memoryId) - 1
+        if (remaining == 0) pendingMemoryWrites.remove(memoryId) else pendingMemoryWrites[memoryId] = remaining
+        if (pendingMemoryWrites.isNotEmpty()) return
+        epochsDurable = persistEpochs(epochs)
+        if (!epochsDurable) {
+            // The marker survives a failed publication. Match restart behavior in memory.
+            epochs = MemoryInvalidationEpochs(generation = Uuid.random())
+            reconcileLoadedSnapshots(epochs)
+        }
     }
 
     @Synchronized
@@ -140,8 +192,13 @@ internal class ContextStatePersistence(
         if (conversationId == null) {
             cache.clear()
             pending.clear()
+            if (pendingMemoryWrites.isNotEmpty()) {
+                stateFiles().forEach { it.delete() }
+                return
+            }
             epochs = MemoryInvalidationEpochs()
             epochsLoaded = true
+            epochsDurable = true
             baseDir?.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
         } else {
             cache.remove(conversationId)
@@ -157,35 +214,53 @@ internal class ContextStatePersistence(
         if (epochsLoaded) return epochs
         epochsLoaded = true
         val file = epochsFile() ?: return epochs
-        if (!file.isFile) return epochs
-        epochs = try {
-            Json.decodeFromString<MemoryInvalidationEpochs>(file.readText())
+        val loaded = try {
+            if (hasPendingEpochPublication()) {
+                null
+            } else if (!Files.notExists(file.toPath())) {
+                Json.decodeFromString<MemoryInvalidationEpochs>(file.readText()).takeIf { it.isValidManifest() }
+            } else {
+                return epochs
+            }
         } catch (_: IllegalArgumentException) {
-            file.delete()
-            MemoryInvalidationEpochs()
+            null
         } catch (_: IOException) {
-            file.delete()
-            MemoryInvalidationEpochs()
+            null
+        } catch (_: SecurityException) {
+            null
         }
+        // A fresh generation cannot match an older snapshot, even if its numeric epoch overlaps.
+        epochsDurable = loaded != null
+        epochs = loaded ?: MemoryInvalidationEpochs(generation = Uuid.random())
         return epochs
     }
 
-    private fun persistEpochs(manifest: MemoryInvalidationEpochs) {
-        val dir = baseDir ?: return
+    private fun persistEpochs(manifest: MemoryInvalidationEpochs): Boolean {
+        val dir = baseDir ?: return true
         val file = File(dir, EPOCHS_FILE_NAME)
         val temp = File(dir, "${file.name}.tmp")
-        try {
+        val marker = File(dir, PENDING_EPOCHS_FILE_NAME)
+        return try {
             dir.mkdirs()
-            temp.writeText(Json.encodeToString(manifest))
-            if (!temp.renameTo(file)) {
-                Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            // Leave the marker in place if publishing the manifest is interrupted or fails.
+            if (!marker.exists() && !marker.createNewFile()) return false
+            temp.outputStream().use { stream ->
+                stream.write(Json.encodeToString(manifest).encodeToByteArray())
+                stream.fd.sync()
             }
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            marker.delete() || !marker.exists()
         } catch (_: IOException) {
-            temp.delete()
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 
     private fun reconcileSnapshot(snapshot: Snapshot, currentEpochs: MemoryInvalidationEpochs): Snapshot {
+        if (snapshot.memoryEpochGeneration != currentEpochs.generation) {
+            return snapshot.withoutMemoryAnchors().copy(memoryEpochGeneration = currentEpochs.generation)
+        }
         val anchors = snapshot.anchors ?: return snapshot
         if (currentEpochs.isEmpty()) return snapshot
         val updated = anchors.copyForUpdate()
@@ -197,7 +272,6 @@ internal class ContextStatePersistence(
     }
 
     private fun reconcileLoadedSnapshots(currentEpochs: MemoryInvalidationEpochs) {
-        if (currentEpochs.isEmpty()) return
         for (id in cache.keys.toList()) {
             val snapshot = cache[id] ?: continue
             val reconciled = reconcileSnapshot(snapshot, currentEpochs)
@@ -213,6 +287,12 @@ internal class ContextStatePersistence(
                 cache[id] = reconciled
             }
         }
+    }
+
+    private fun Snapshot.withoutMemoryAnchors(): Snapshot {
+        val state = anchors?.copyForUpdate() ?: return this
+        state.clearMemoryAnchors()
+        return copy(anchors = state)
     }
 
     private fun foldOverflowPathEpochs(
@@ -253,6 +333,12 @@ internal class ContextStatePersistence(
 
     private fun epochsFile(): File? = baseDir?.let { File(it, EPOCHS_FILE_NAME) }
 
+    private fun hasPendingEpochPublication(): Boolean {
+        val dir = baseDir ?: return false
+        return !Files.notExists(File(dir, PENDING_EPOCHS_FILE_NAME).toPath()) ||
+            !Files.notExists(File(dir, "$EPOCHS_FILE_NAME.tmp").toPath())
+    }
+
     private fun fileFor(conversationId: String): File? =
         baseDir?.takeIf { safeId.matches(conversationId) }?.let {
             File(it, "${conversationId.encodeToByteArray().toHexString()}.json")
@@ -265,6 +351,7 @@ internal class ContextStatePersistence(
     companion object {
         val app = ContextStatePersistence()
         internal const val EPOCHS_FILE_NAME = "memory-invalidation-epochs.json"
+        internal const val PENDING_EPOCHS_FILE_NAME = "memory-invalidation-pending"
         internal const val MAX_PATH_EPOCH_ENTRIES = 512
         private val safeId = Regex("[a-zA-Z0-9_-]{1,120}")
         private val encodedId = Regex("(?:[0-9a-f]{2}){1,120}")
@@ -288,6 +375,7 @@ internal class ContextStatePersistence(
                 app.pending.clear()
                 app.epochs = MemoryInvalidationEpochs()
                 app.epochsLoaded = false
+                app.epochsDurable = true
             }
         }
     }

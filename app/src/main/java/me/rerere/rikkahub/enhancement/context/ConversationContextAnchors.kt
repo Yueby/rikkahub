@@ -30,6 +30,8 @@ internal data class RenderedAnchor(
     val sourcePaths: Set<String> = emptySet(),
 )
 
+internal data class MemoryAnchorRead(val memoryId: String, val epochs: MemoryInvalidationEpochs?)
+
 /**
  * 按会话维护动态上下文的「用户消息冻结锚点」。
  *
@@ -46,6 +48,7 @@ internal data class RenderedAnchor(
 class ConversationAnchorStore internal constructor(
     private val maxConversations: Int = 64,
     private val persistence: ContextStatePersistence? = null,
+    private val snapshotInvalidations: ContextStatePersistence? = null,
 ) {
     @Serializable
     internal data class ConversationState(
@@ -72,10 +75,27 @@ class ConversationAnchorStore internal constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ConversationState>?): Boolean =
             size > maxConversations
     }
-    private val lock = persistence ?: conversations
+    private val lock = persistence ?: snapshotInvalidations ?: conversations
+    private var lastSnapshotEpochs = snapshotInvalidations?.currentMemoryEpochs()
 
-    private fun findState(conversationId: String): ConversationState? =
-        persistence?.load(conversationId)?.anchors ?: conversations[conversationId]
+    private fun findState(conversationId: String): ConversationState? {
+        reconcileSnapshotCopy()
+        return persistence?.load(conversationId)?.anchors ?: conversations[conversationId]
+    }
+
+    private fun reconcileSnapshotCopy() {
+        val current = snapshotInvalidations?.currentMemoryEpochs() ?: return
+        val previous = lastSnapshotEpochs
+        if (current === previous) return
+        for (state in conversations.values) {
+            if (current.generation != previous?.generation) {
+                state.clearMemoryAnchors()
+            } else {
+                reconcileMemoryAnchors(state, current)
+            }
+        }
+        lastSnapshotEpochs = current
+    }
 
     private inline fun <T> updateState(
         conversationId: String,
@@ -84,6 +104,7 @@ class ConversationAnchorStore internal constructor(
     ): T = synchronized(lock) {
         val snapshot = persistence?.load(conversationId)
         if (snapshot == null) {
+            reconcileSnapshotCopy()
             val state = if (create) {
                 conversations.getOrPut(conversationId, ::ConversationState)
             } else {
@@ -137,9 +158,15 @@ class ConversationAnchorStore internal constructor(
     /**
      * 移除引用了已被删除文件路径的旧锚点块（例如用户删除了某记忆文件）。
      */
-    internal fun retainSourcePaths(conversationId: String, slot: AnchorSlot, existingPaths: Set<String>) {
+    internal fun retainSourcePaths(
+        conversationId: String,
+        slot: AnchorSlot,
+        existingPaths: Set<String>,
+        memoryRead: MemoryAnchorRead? = null,
+    ) {
         updateState(conversationId, create = false) {
             val state = it ?: return@updateState
+            if (staleMemoryRead(slot, state.slotScopes[slot], memoryRead)) return@updateState
             val removed = state.blocks.removeAll { block ->
                 block.slot == slot && block.sourcePaths.any { it !in existingPaths }
             }
@@ -169,15 +196,44 @@ class ConversationAnchorStore internal constructor(
         invalidateMemory(memoryId, paths = null)
     }
 
-    private fun invalidateMemory(memoryId: String, paths: Set<String>?) = synchronized(lock) {
-        persistence?.recordMemoryInvalidation(memoryId, paths)
+    private fun invalidateMemory(memoryId: String, paths: Set<String>?) {
+        beginMemoryInvalidation(memoryId, paths)
+        finishMemoryInvalidation(memoryId)
+    }
+
+    internal fun beginMemoryInvalidation(memoryId: String, paths: Set<String>?) = synchronized(lock) {
+        persistence?.beginMemoryInvalidation(memoryId, paths)
         conversations.values.forEach { state ->
             invalidateMemoryStateInPlace(state, memoryId, paths)
         }
     }
 
+    internal fun finishMemoryInvalidation(memoryId: String) {
+        persistence?.finishMemoryInvalidation(memoryId)
+    }
+
+    internal fun beginMemoryRead(memoryId: String): MemoryAnchorRead? =
+        (persistence ?: snapshotInvalidations)?.let { MemoryAnchorRead(memoryId, it.readableMemoryEpochs(memoryId)) }
+
+    // A request may finish rendering long after its DAO read. Never stamp old text with a
+    // newer epoch, or let the caller fall back to injecting that same text without anchors.
+    private fun staleMemoryRead(slot: AnchorSlot, scopeKey: String?, read: MemoryAnchorRead?): Boolean {
+        if (slot !in MEMORY_ANCHOR_SLOTS) return false
+        val source = persistence ?: snapshotInvalidations ?: return false
+        val id = read?.memoryId ?: extractMemoryId(scopeKey) ?: return false
+        val current = source.readableMemoryEpochs(id) ?: return true
+        if (read == null) return false
+        val before = read.epochs ?: return true
+        return before.generation != current.generation || before.libraryEpoch(id) != current.libraryEpoch(id) ||
+            before.pathEpochs[id] != current.pathEpochs[id]
+    }
+
     private fun currentInvalidationEpoch(slot: AnchorSlot): Long =
-        if (slot in MEMORY_ANCHOR_SLOTS) persistence?.currentInvalidationEpoch() ?: 0L else 0L
+        if (slot in MEMORY_ANCHOR_SLOTS) {
+            (persistence ?: snapshotInvalidations)?.currentMemoryEpochs()?.latestEpoch ?: 0L
+        } else {
+            0L
+        }
 
     internal fun activeDedupKeys(conversationId: String, slot: AnchorSlot): Set<String> = synchronized(lock) {
         val state = findState(conversationId) ?: return@synchronized emptySet()
@@ -193,7 +249,7 @@ class ConversationAnchorStore internal constructor(
      * - 作用域变化：清空旧快照，重新锚定；
      * - 内容未变且已有有效块：保持原锚点不动；
      * - 内容变化：旧块原位冻结（最多保留 [maxSnapshots] 份），新块追加到当前最新真实 USER 消息；
-     * - 仅当最终确实存在有效块（或内容为空/非激活）时才返回 true，避免调用方误以为已锚定而丢失内容。
+     * - 返回 true 表示无需回退注入，包括记忆读取已过期、必须丢弃的情况。
      */
     internal fun syncSnapshot(
         conversationId: String,
@@ -204,6 +260,7 @@ class ConversationAnchorStore internal constructor(
         maxSnapshots: Int = 2,
         scopeKey: String? = null,
         sourcePaths: Set<String> = emptySet(),
+        memoryRead: MemoryAnchorRead? = null,
     ): Boolean = updateState(conversationId) {
         val state = checkNotNull(it)
         if (scopeKey != null) {
@@ -222,6 +279,7 @@ class ConversationAnchorStore internal constructor(
             state.slotEpochs.remove(slot)
             return@updateState true
         }
+        if (staleMemoryRead(slot, state.slotScopes[slot], memoryRead)) return@updateState true
         val latestUserId = latestRealUserId(messages) ?: return@updateState false
         val epoch = currentInvalidationEpoch(slot)
         val normalized = text?.trim().orEmpty()
@@ -284,6 +342,7 @@ class ConversationAnchorStore internal constructor(
         maxTotalChars: Int,
         scopeKey: String? = null,
         evictOldestOnOverflow: Boolean = false,
+        memoryRead: MemoryAnchorRead? = null,
         render: (freshItems: List<T>, remainingChars: Int) -> RenderedAnchor?,
     ): Boolean = updateState(conversationId) {
         val state = checkNotNull(it)
@@ -297,6 +356,7 @@ class ConversationAnchorStore internal constructor(
             state.slotScopes[slot] = scopeKey
         }
         pruneInvalidated(state, messages)
+        if (staleMemoryRead(slot, state.slotScopes[slot], memoryRead)) return@updateState true
         val latestUserId = latestRealUserId(messages) ?: return@updateState false
         if (state.frozenTurnBySlot[slot] == latestUserId) {
             return@updateState true
@@ -458,7 +518,10 @@ class ConversationAnchorStore internal constructor(
      * 生成指定会话锚点状态的独立只读/临时副本，供部分压缩等操作使用，避免污染正式会话锚点。
      */
     internal fun snapshotCopy(conversationId: String): ConversationAnchorStore = synchronized(lock) {
-        val copy = ConversationAnchorStore(maxConversations = 4)
+        val copy = ConversationAnchorStore(
+            maxConversations = 4,
+            snapshotInvalidations = persistence ?: snapshotInvalidations,
+        )
         findState(conversationId)?.let { existing ->
             copy.conversations[conversationId] = existing.copyForUpdate()
         }
@@ -589,6 +652,15 @@ object ConversationContextAnchors {
 }
 
 private val MEMORY_ANCHOR_SLOTS = listOf(AnchorSlot.MEMORY_STATE, AnchorSlot.MEMORY_RECALL)
+
+internal fun ConversationAnchorStore.ConversationState.clearMemoryAnchors() {
+    blocks.removeAll { it.slot in MEMORY_ANCHOR_SLOTS }
+    for (slot in MEMORY_ANCHOR_SLOTS) {
+        slotScopes.remove(slot)
+        frozenTurnBySlot.remove(slot)
+        slotEpochs.remove(slot)
+    }
+}
 
 private fun extractMemoryId(scope: String?): String? =
     scope?.substringBefore('|')?.takeIf { it.isNotEmpty() }

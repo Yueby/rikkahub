@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import me.rerere.ai.ui.UIMessagePart
@@ -17,7 +18,11 @@ class ChatInputState {
     val textContent = TextFieldState()
     var messageContent by mutableStateOf(listOf<UIMessagePart>())
     var editingMessage by mutableStateOf<Uuid?>(null)
+        private set
     var quotedText by mutableStateOf<String?>(null)
+    private var draftVersion = 0
+    private var pendingAttachmentImports by mutableIntStateOf(0)
+    val isImportingAttachments: Boolean get() = pendingAttachmentImports > 0
 
     /** 编辑中的消息允许改思考内容时不为 null，见 [setContents] */
     var editingReasoning by mutableStateOf<TextFieldState?>(null)
@@ -26,6 +31,7 @@ class ChatInputState {
     private var editingAttachmentUrls: Set<String> = emptySet()
 
     fun clearInput() {
+        resetAttachmentImports()
         textContent.setTextAndPlaceCursorAtEnd("")
         messageContent = emptyList()
         quotedText = null
@@ -37,8 +43,14 @@ class ChatInputState {
 
     fun isEditing() = editingMessage != null
 
+    fun beginEditing(messageId: Uuid, contents: List<UIMessagePart>) {
+        editingMessage = messageId
+        setContents(contents)
+    }
+
     /** 退出编辑，保留输入的文字和新加的附件；原消息的附件仍归原消息 */
     fun exitEditing() {
+        if (isEditing()) resetAttachmentImports()
         val original = editingParts.orEmpty()
         messageContent = messageContent.filter { it !in original }
         editingMessage = null
@@ -57,6 +69,7 @@ class ChatInputState {
     )
 
     fun restoreDraft(draft: ChatDraft) {
+        resetAttachmentImports()
         textContent.setTextAndPlaceCursorAtEnd(draft.text)
         messageContent = draft.parts
         editingMessage = draft.editingMessageId
@@ -82,6 +95,7 @@ class ChatInputState {
     }
 
     fun setContents(contents: List<UIMessagePart>) {
+        resetAttachmentImports()
         quotedText = contents.filterIsInstance<UIMessagePart.Text>().firstNotNullOfOrNull { it.quotedText() }
         val lastTextIndex = contents.indexOfLast { it is UIMessagePart.Text }
         val text = if (lastTextIndex >= 0) {
@@ -150,6 +164,29 @@ class ChatInputState {
 
     fun isEmpty(): Boolean {
         return textContent.text.isBlank() && messageContent.isEmpty()
+    }
+
+    internal suspend fun importAttachments(
+        discard: suspend (List<UIMessagePart>) -> Unit,
+        load: suspend () -> List<UIMessagePart>,
+    ) {
+        val version = draftVersion
+        pendingAttachmentImports++
+        try {
+            val parts = load()
+            if (version == draftVersion) {
+                messageContent = messageContent + parts
+            } else {
+                discard(parts)
+            }
+        } finally {
+            if (version == draftVersion) pendingAttachmentImports--
+        }
+    }
+
+    private fun resetAttachmentImports() {
+        draftVersion++
+        pendingAttachmentImports = 0
     }
 
     fun addImages(uris: List<Uri>) {

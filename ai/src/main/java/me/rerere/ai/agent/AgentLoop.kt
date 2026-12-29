@@ -1,13 +1,18 @@
 package me.rerere.ai.agent
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
@@ -46,6 +51,7 @@ internal class AgentLoop(
     private val events: FlowCollector<AgentEvent>,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val previewInterval: Duration = DEFAULT_PREVIEW_INTERVAL,
+    private val onCancelledPreview: ((UIMessage, Int) -> Unit)? = null,
 ) {
     private val history: List<UIMessage>
 
@@ -165,74 +171,119 @@ internal class AgentLoop(
         // 多轮工具调用共用同一条助手消息，消息上已有的 usage 和耗时来自之前的步骤。
         // 本步从清空的统计开始（merge 只适合同一次请求内的快照），再与之前的步骤累加。
         val stepStart = base.copy(usage = null, generationTimeMs = null)
+        val retry = request.retry.copy(retryOn = { it !is StreamChunkHandlingException && request.retry.retryOn(it) })
         return try {
-            withRetry(request.retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
+            withRetry(retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
                 // 每次重试都从本步开始时的消息重新合并，不会把重试的响应接在已经展示的半截回复后面；
                 // 各次尝试共用同一个消息 id，调用方直接覆盖即可。
                 val handler = StreamChunkHandler(params.model)
-                var hasChunks = false
-                var hasUnflushedChanges = false
+                var dirty = false
                 var firstVisibleEmitted = false
                 var firstChunk: TimeMark? = null
                 var lastPreviewMark: TimeMark? = null
+                var immediate: CompletableDeferred<Unit>? = null
+                var emitting = false
 
-                suspend fun flushPreview(mark: TimeMark) {
-                    hasUnflushedChanges = false
-                    lastPreviewMark = timeSource.markNow()
-                    preview(handler.snapshot().withStepStats(base, mark.elapsedNow()), newPartsFrom = base.parts.size)
+                fun snapshot() = handler.snapshot().withStepStats(base, checkNotNull(firstChunk).elapsedNow())
+
+                // 普通增量直接合并，每个窗口只唤醒一次收集方。结构事件等预览发出再继续，
+                // 以免下一块（例如 ResetAttempt）覆盖必须立即展示的状态。
+                val changes = Channel<Unit>(Channel.CONFLATED)
+                fun ingest(chunk: StreamChunk) = synchronized(handler) {
+                    val mark = firstChunk ?: timeSource.markNow().also { firstChunk = it }
+                    handler.ingest(stepStart, chunk)
+                    if (chunk === StreamChunk.ResetAttempt) firstVisibleEmitted = false
+                    val firstVisible = !firstVisibleEmitted && chunk.hasVisibleContent()
+                    if (firstVisible) firstVisibleEmitted = true
+                    if (firstVisible || chunk.triggersImmediatePreview() ||
+                        (lastPreviewMark ?: mark).elapsedNow() >= previewInterval
+                    ) {
+                        immediate = CompletableDeferred()
+                    }
+                    val ack = immediate
+                    val wake = !dirty || ack != null
+                    dirty = true
+                    if (wake) changes.trySend(Unit)
+                    ack
                 }
 
                 try {
-                    request.provider.streamText(request.providerSetting, messages, params).collect { chunk ->
-                        try {
-                            val mark = firstChunk ?: timeSource.markNow().also { firstChunk = it }
-                            handler.ingest(stepStart, chunk)
-                            hasChunks = true
-                            hasUnflushedChanges = true
-                            if (chunk === StreamChunk.ResetAttempt) {
-                                firstVisibleEmitted = false
-                            }
-                            val shouldFlush = when {
-                                chunk.triggersImmediatePreview() -> true
-                                !firstVisibleEmitted && chunk.hasVisibleContent() -> {
-                                    firstVisibleEmitted = true
-                                    true
+                    coroutineScope {
+                        launch {
+                            try {
+                                request.provider.streamText(
+                                    request.providerSetting,
+                                    messages,
+                                    params
+                                ).collect { chunk ->
+                                    handleChunk { ingest(chunk) }?.await()
                                 }
-                                else -> {
-                                    val anchor = lastPreviewMark ?: mark
-                                    anchor.elapsedNow() >= previewInterval
+                                changes.close()
+                            } catch (e: Throwable) {
+                                // 先让收集方刷新尾部，再将上游错误交给重试策略。
+                                changes.close(e)
+                            }
+                        }
+
+                        // 只有原收集协程可以 emit。没有积压时不设定时器，停顿时按原窗口截止时间刷新。
+                        var remaining: Duration? = null
+                        while (true) {
+                            val wait = remaining
+                            val signal = if (wait == null) {
+                                changes.receiveCatching()
+                            } else {
+                                withTimeoutOrNull(wait) { changes.receiveCatching() }
+                            }
+                            currentCoroutineContext().ensureActive()
+                            val next = synchronized(handler) {
+                                if (!dirty) return@synchronized null
+                                val anchor = lastPreviewMark ?: checkNotNull(firstChunk)
+                                val left = previewInterval - anchor.elapsedNow()
+                                if (signal?.isSuccess == true && immediate == null && left.isPositive()) {
+                                    remaining = left
+                                    return@synchronized null
                                 }
+                                remaining = null
+                                dirty = false
+                                emitting = true
+                                lastPreviewMark = timeSource.markNow()
+                                val ack = immediate
+                                immediate = null
+                                handleChunk { snapshot() } to ack
                             }
-                            if (shouldFlush) {
-                                flushPreview(mark)
+                            if (next != null) {
+                                val (message, ack) = next
+                                handleChunk { preview(message, newPartsFrom = base.parts.size) }
+                                emitting = false
+                                ack?.complete(Unit)
                             }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            // 合并失败或下游处理失败都不是网络故障，不能重放模型请求
-                            throw StreamChunkHandlingException(e)
+                            if (signal?.isClosed == true) {
+                                signal.exceptionOrNull()?.let { throw it }
+                                break
+                            }
                         }
                     }
                 } finally {
-                    if (hasUnflushedChanges && currentCoroutineContext().isActive) {
-                        val mark = firstChunk
-                        if (mark != null) {
-                            try {
-                                flushPreview(mark)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Throwable) {
-                                throw StreamChunkHandlingException(e)
-                            }
-                        }
+                    // coroutineScope 已等待生产者退出，取消时无需再加锁，也不能再向 Flow 发事件。
+                    if (!currentCoroutineContext().isActive && (dirty || emitting)) {
+                        onCancelledPreview?.invoke(snapshot(), base.parts.size)
                     }
                 }
-                val finalAttempt = if (hasChunks) handler.snapshot() else stepStart
+                val finalAttempt = if (firstChunk != null) handler.snapshot() else stepStart
                 finalAttempt.withoutStreamingTools().withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO)
             }
         } catch (e: StreamChunkHandlingException) {
             throw e.cause
         }
+    }
+
+    // 合并失败或下游处理失败都不是网络故障，不能重放模型请求。
+    private inline fun <T> handleChunk(block: () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        throw StreamChunkHandlingException(e)
     }
 
     private suspend fun generate(

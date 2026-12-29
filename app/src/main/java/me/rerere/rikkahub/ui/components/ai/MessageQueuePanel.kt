@@ -150,8 +150,7 @@ internal fun MessageQueuePanel(
     editing?.let { message ->
         val input = remember(message.id) {
             ChatInputState().apply {
-                editingMessage = message.id
-                setContents(message.parts)
+                beginEditing(message.id, message.parts)
             }
         }
         val initialDraft = remember(input) { input.toDraft() }

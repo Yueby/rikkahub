@@ -10,6 +10,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -130,36 +133,19 @@ class FilesManager internal constructor(
     fun getFile(entity: ManagedFileEntity): File =
         File(context.filesDir, entity.relativePath)
 
-    suspend fun createChatFilesByContents(uris: List<Uri>): List<Uri> = withContext(ioDispatcher) {
-        val newUris = mutableListOf<Uri>()
-        val dir = context.filesDir.resolve(FileFolders.UPLOAD)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        uris.forEach { uri ->
+    suspend fun createChatFilesByContents(uris: List<Uri>): List<Uri> = importChatFiles { imported ->
+        uris.mapNotNull { uri ->
+            currentCoroutineContext().ensureActive()
             runCatching {
                 val sourceName = getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
                 val sourceMime = getFileMimeType(uri)
-                val fileName = buildUuidFileName(displayName = sourceName, mimeType = sourceMime)
-                val file = dir.resolve(fileName)
-                if (!file.exists()) {
-                    file.createNewFile()
-                }
-                val inputStream = openInputStream(uri)
-                    ?: error("Failed to open input stream for $uri")
-                inputStream.use { input ->
-                    file.outputStream().use { output ->
-                        input.copyTo(output)
+                imported.writeChatFile(sourceName, sourceMime) { file ->
+                    val inputStream = openInputStream(uri) ?: error("Failed to open input stream for $uri")
+                    inputStream.use { input ->
+                        file.outputStream().use { output -> input.copyTo(output) }
                     }
+                    sourceMime ?: guessMimeType(file, sourceName)
                 }
-                val guessedMime = sourceMime ?: guessMimeType(file, sourceName)
-                trackManagedFile(
-                    folder = FileFolders.UPLOAD,
-                    file = file,
-                    displayName = sourceName,
-                    mimeType = guessedMime
-                )
-                newUris.add(fileToUri(file))
             }.onFailure {
                 if (it is CancellationException) throw it
                 it.printStackTrace()
@@ -168,9 +154,8 @@ class FilesManager internal constructor(
                     TAG,
                     "createChatFilesByContents: Failed to save file from $uri ${it.message} | ${it.stackTraceToString()}"
                 )
-            }
+            }.getOrNull()
         }
-        newUris
     }
 
     fun createChatFilesByByteArrays(
@@ -243,25 +228,63 @@ class FilesManager internal constructor(
         Pair(count, size)
     }
 
-    suspend fun createChatTextFile(text: String): UIMessagePart.Document = withContext(ioDispatcher) {
-        val dir = context.filesDir.resolve(FileFolders.UPLOAD)
-        if (!dir.exists()) {
-            dir.mkdirs()
+    suspend fun createChatTextFile(text: String): UIMessagePart.Document = importChatFiles { imported ->
+        val fileName = "pasted_text.txt"
+        val mime = "text/plain"
+        val uri = imported.writeChatFile(fileName, mime) { file ->
+            file.writeText(text)
+            mime
         }
-        val fileName = buildUuidFileName(displayName = "pasted_text.txt", mimeType = "text/plain")
-        val file = dir.resolve(fileName)
-        file.writeText(text)
-        trackManagedFile(
-            folder = FileFolders.UPLOAD,
-            file = file,
-            displayName = "pasted_text.txt",
-            mimeType = "text/plain"
-        )
-        UIMessagePart.Document(
-            url = fileToUri(file).toString(),
-            fileName = "pasted_text.txt",
-            mime = "text/plain"
-        )
+        UIMessagePart.Document(url = uri.toString(), fileName = fileName, mime = mime)
+    }
+
+    private data class ImportedChatFile(
+        val file: File,
+        val uri: Uri,
+        val displayName: String,
+        val mimeType: String,
+    )
+
+    private fun MutableList<ImportedChatFile>.writeChatFile(
+        displayName: String,
+        mimeType: String?,
+        write: (File) -> String,
+    ): Uri {
+        val dir = context.filesDir.resolve(FileFolders.UPLOAD)
+        dir.mkdirs()
+        val file = dir.resolve(buildUuidFileName(displayName, mimeType))
+        try {
+            val resolvedMime = write(file)
+            val uri = fileToUri(file)
+            add(ImportedChatFile(file, uri, displayName, resolvedMime))
+            return uri
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
+    }
+
+    private suspend fun <T> importChatFiles(copyFiles: suspend (MutableList<ImportedChatFile>) -> T): T {
+        val imported = mutableListOf<ImportedChatFile>()
+        try {
+            return withContext(ioDispatcher) {
+                val result = copyFiles(imported)
+                for (item in imported) {
+                    ensureActive()
+                    recordManagedFile(FileFolders.UPLOAD, item.file, item.displayName, item.mimeType)
+                }
+                result
+            }
+        } catch (e: Exception) {
+            // withContext may discard the result even when copying and tracking already finished.
+            if (imported.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    runCatching { deleteChatFiles(imported.map { it.uri }) }
+                        .onFailure { e.addSuppressed(it) }
+                }
+            }
+            throw e
+        }
     }
 
     fun getImagesDir(): File {
@@ -443,32 +466,19 @@ class FilesManager internal constructor(
     }
 
     private fun trackManagedFile(folder: String, file: File, displayName: String, mimeType: String) {
-        val relativePath = buildRelativePath(folder, file)
-        appScope.launch(ioDispatcher) {
-            runCatching {
-                val existing = repository.getByPath(relativePath)
-                if (existing != null) {
-                    return@runCatching
-                }
-                val now = System.currentTimeMillis()
-                repository.insert(
-                    ManagedFileEntity(
-                        folder = folder,
-                        relativePath = relativePath,
-                        displayName = displayName,
-                        mimeType = mimeType,
-                        sizeBytes = file.length(),
-                        createdAt = now,
-                        updatedAt = now,
-                    )
-                )
-            }.onFailure {
-                Log.e(TAG, "trackManagedFile: Failed to track file ${file.absolutePath}", it)
-                Logging.log(
-                    TAG,
-                    "trackManagedFile: Failed to track file ${file.absolutePath} ${it.message} | ${it.stackTraceToString()}"
-                )
+        appScope.launch(ioDispatcher) { recordManagedFile(folder, file, displayName, mimeType) }
+    }
+
+    private suspend fun recordManagedFile(folder: String, file: File, displayName: String, mimeType: String) {
+        try {
+            if (repository.getByPath(buildRelativePath(folder, file)) == null) {
+                createManagedFileEntity(folder, file, displayName, mimeType)
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to track file ${file.absolutePath}", e)
+            Logging.log(TAG, "Failed to track file ${file.absolutePath} ${e.message} | ${e.stackTraceToString()}")
         }
     }
 

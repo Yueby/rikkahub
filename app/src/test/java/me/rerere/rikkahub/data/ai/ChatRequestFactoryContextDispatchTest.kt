@@ -118,9 +118,9 @@ class ChatRequestFactoryContextDispatchTest {
                 filesDirProvider = { filesDir },
                 settingsStore = settingsStore,
                 extractBuiltinSkills = {},
-                skillDirParser = { dir, builtin ->
+                skillDirParser = { dir, builtin, source ->
                     parseThreads.add(Thread.currentThread().name)
-                    parseSkillDir(dir, builtin)
+                    parseSkillDir(dir, builtin, source)
                 },
             )
             skillManager.getSkillsDir().resolve("demo-skill").apply {

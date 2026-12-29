@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -71,6 +72,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -82,11 +84,15 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.net.toUri
 import me.rerere.ui.toast.ToastType
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelType
@@ -105,6 +111,7 @@ import me.rerere.rikkahub.data.datastore.getQuickMessagesOfAssistant
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.QuickMessage
+import me.rerere.rikkahub.data.model.localFileUrls
 import me.rerere.rikkahub.service.InboxState
 import me.rerere.rikkahub.service.QueuedMessage
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionContext
@@ -174,15 +181,19 @@ fun ChatInput(
     )
 
     fun sendMessage() {
+        val stop = loading && state.isEmpty()
+        if (!stop && state.isImportingAttachments) return
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        if (loading && state.isEmpty()) onCancelClick() else onSendClick()
+        if (stop) onCancelClick() else onSendClick()
     }
 
     fun sendMessageWithoutAnswer() {
+        val stop = loading && state.isEmpty()
+        if (!stop && state.isImportingAttachments) return
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        if (loading && state.isEmpty()) onCancelClick() else onLongSendClick()
+        if (stop) onCancelClick() else onLongSendClick()
     }
 
     val asr = LocalASRState.current
@@ -387,6 +398,7 @@ fun ChatInput(
                             SendButton(
                                 loading = loading,
                                 empty = state.isEmpty(),
+                                importingAttachments = state.isImportingAttachments,
                                 onClick = { sendMessage() },
                                 onLongClick = { sendMessageWithoutAnswer() },
                             )
@@ -408,6 +420,7 @@ fun ChatInput(
 private fun SendButton(
     loading: Boolean,
     empty: Boolean,
+    importingAttachments: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -430,7 +443,7 @@ private fun SendButton(
             .testTag("chat_send_button")
             .clip(CircleShape)
             .combinedClickable(
-                enabled = showStop || !empty,
+                enabled = showStop || (!empty && !importingAttachments),
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
@@ -502,6 +515,8 @@ private fun TextInputRow(
 ) {
     val settings = LocalSettings.current
     val filesManager: FilesManager = koinInject()
+    val context = LocalContext.current
+    val toaster = LocalToaster.current
     val quickMessages = remember(settings.quickMessages, assistant.quickMessageIds) {
         settings.getQuickMessagesOfAssistant(assistant)
     }
@@ -544,20 +559,43 @@ private fun TextInputRow(
         var completionList by remember { mutableStateOf<ChatCompletionList?>(null) }
         val scope = rememberCoroutineScope()
         val receiveContentListener = remember(
-            settings.displaySetting.pasteLongTextAsFile, settings.displaySetting.pasteLongTextThreshold
+            state, scope, filesManager, context, toaster,
+            settings.displaySetting.pasteLongTextAsFile, settings.displaySetting.pasteLongTextThreshold,
         ) {
+            fun importAttachment(fileName: String, load: suspend () -> List<UIMessagePart>) {
+                // Before the receiver returns, mark the paste pending so an immediate send cannot miss it.
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        state.importAttachments(
+                            discard = { parts ->
+                                withContext(NonCancellable) {
+                                    filesManager.deleteChatFiles(parts.localFileUrls().map { it.toUri() })
+                                }
+                            },
+                            load = load,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("ChatInput", "Failed to import pasted attachment", e)
+                        toaster.show(
+                            context.getString(R.string.chat_input_file_read_failed, fileName),
+                            type = ToastType.Error,
+                        )
+                    }
+                }
+            }
             ReceiveContentListener { transferableContent ->
                 when {
                     transferableContent.hasMediaType(MediaType.Image) -> {
                         transferableContent.consume { item ->
                             val uri = item.uri
                             if (uri != null) {
-                                scope.launch {
-                                    state.addImages(
-                                        filesManager.createChatFilesByContents(
-                                            listOf(uri)
-                                        )
+                                importAttachment(uri.lastPathSegment ?: "image") {
+                                    val copied = checkNotNull(
+                                        filesManager.createChatFilesByContents(listOf(uri)).firstOrNull(),
                                     )
+                                    listOf(UIMessagePart.Image(copied.toString()))
                                 }
                             }
                             uri != null
@@ -568,9 +606,8 @@ private fun TextInputRow(
                         transferableContent.consume { item ->
                             val text = item.text?.toString()
                             if (text != null && text.length > settings.displaySetting.pasteLongTextThreshold) {
-                                scope.launch {
-                                    val document = filesManager.createChatTextFile(text)
-                                    state.addFiles(listOf(document))
+                                importAttachment("pasted_text.txt") {
+                                    listOf(filesManager.createChatTextFile(text))
                                 }
                                 true
                             } else {

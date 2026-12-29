@@ -1,10 +1,15 @@
 package me.rerere.ai.agent
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
@@ -21,6 +26,7 @@ import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TestTimeSource
 
@@ -149,6 +155,89 @@ class AgentLoopPreviewBatchingTest {
             assertEquals("A" + "b".repeat(19) + "C", textPart.text)
             assertEquals(11, hooks.previewCount)
         }
+
+    @Test
+    fun `stalled provider flushes at the original deadline without another chunk or idle repeats`() = runTest {
+        val hooks = CountingPreviewHooks(model)
+        val previews = mutableListOf<String>()
+        val provider = StreamFakeProvider {
+            emit(StreamChunk.TextDelta("t1", "A"))
+            delay(5)
+            emit(StreamChunk.TextDelta("t1", "B"))
+            delay(34)
+            assertEquals(listOf("A"), previews)
+            delay(2)
+            assertEquals(listOf("A", "AB"), previews)
+            delay(1_000)
+            assertEquals(listOf("A", "AB"), previews)
+        }
+        val request = AgentRequest(provider, ProviderSetting.OpenAI(), listOf(UIMessage.user("hi")))
+        flow {
+            AgentLoop(request, hooks, this, timeSource = testScheduler.timeSource).run()
+        }.collect { if (it is AgentEvent.MessageUpdated) previews += it.message.toText() }
+        assertEquals(2, hooks.previewCount)
+    }
+
+    @Test
+    fun `cancelling the collecting job hands off the dirty tail without emitting or retrying`() = runTest {
+        val received = CompletableDeferred<Unit>()
+        val hooks = CountingPreviewHooks(model)
+        val events = mutableListOf<AgentEvent>()
+        val cancelled = mutableListOf<UIMessage>()
+        var attempts = 0
+        val provider = StreamFakeProvider {
+            attempts++
+            emit(StreamChunk.TextDelta("t1", "A"))
+            delay(5)
+            emit(StreamChunk.TextDelta("t1", "B"))
+            received.complete(Unit)
+            awaitCancellation()
+        }
+        val request = AgentRequest(
+            provider = provider,
+            providerSetting = ProviderSetting.OpenAI(),
+            messages = listOf(UIMessage.user("hi")),
+            retry = RetryPolicy.NETWORK,
+        )
+        val job = launch {
+            runAgent(request, hooks) { message, newPartsFrom ->
+                assertEquals(0, newPartsFrom)
+                cancelled += message
+            }.toList(events)
+        }
+        received.await()
+        job.cancelAndJoin()
+        val first = (events.single() as AgentEvent.MessageUpdated).message
+        assertEquals("A", first.toText())
+        assertEquals("AB", cancelled.single().toText())
+        assertEquals(first.id, cancelled.single().id)
+        assertEquals(1, attempts)
+    }
+
+    @Test
+    fun `failure in a timed preview stops the provider without retrying`() = runTest {
+        var attempts = 0
+        val provider = StreamFakeProvider {
+            attempts++
+            emit(StreamChunk.TextDelta("t1", "A"))
+            emit(StreamChunk.TextDelta("t1", "B"))
+            awaitCancellation()
+        }
+        val request = AgentRequest(
+            provider = provider,
+            providerSetting = ProviderSetting.OpenAI(),
+            messages = listOf(UIMessage.user("hi")),
+            retry = RetryPolicy(maxRetries = 1, retryOn = { true }),
+        )
+        val error = runCatching {
+            runAgent(request, CountingPreviewHooks(model)).collect {
+                if (it is AgentEvent.MessageUpdated && it.message.toText() == "AB") throw IOException("ui failed")
+            }
+        }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertEquals("ui failed", error?.message)
+        assertEquals(1, attempts)
+    }
 
     @Test
     fun `resetAttempt flushes reset state and flushes first visible chunk of retried attempt`() = runTest {

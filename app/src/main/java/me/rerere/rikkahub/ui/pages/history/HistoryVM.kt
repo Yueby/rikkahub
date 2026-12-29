@@ -40,16 +40,23 @@ class HistoryVM(
         }
         .cachedIn(viewModelScope)
 
-    fun deleteConversations(conversationIds: Collection<Uuid>) {
+    internal suspend fun getExistingSelection(assistantId: Uuid, selectedIds: Set<Uuid>): Set<Uuid> =
+        conversationRepo.getConversationIdsOfAssistant(assistantId).filterTo(HashSet()) { it in selectedIds }
+
+    fun deleteConversations(assistantId: Uuid, conversationIds: Set<Uuid>) {
+        if (conversationIds.isEmpty()) return
         viewModelScope.launch {
-            conversationIds.forEach { chatService.deleteConversation(it) }
+            if (settingsStore.settingsFlow.value.getCurrentAssistant().id != assistantId) return@launch
+            val existing = getExistingSelection(assistantId, conversationIds)
+            if (settingsStore.settingsFlow.value.getCurrentAssistant().id != assistantId) return@launch
+            existing.forEach { chatService.deleteConversation(it) }
         }
     }
 
-    fun deleteAllConversations() {
-        val assistant = assistant.value ?: return
+    fun deleteAllConversations(assistantId: Uuid) {
         viewModelScope.launch {
-            chatService.deleteConversationsOfAssistant(assistant.id)
+            if (settingsStore.settingsFlow.value.getCurrentAssistant().id != assistantId) return@launch
+            chatService.deleteConversationsOfAssistant(assistantId)
         }
     }
 
@@ -61,4 +68,13 @@ class HistoryVM(
 
     fun getPinnedConversations(): Flow<List<Conversation>> =
         conversationRepo.getPinnedConversations()
+}
+
+internal suspend fun findMissingHistorySelection(
+    selectedIds: Set<Uuid>,
+    loadedIds: Set<Uuid>,
+    getExistingSelection: suspend (Set<Uuid>) -> Set<Uuid>,
+): Set<Uuid> {
+    val unloadedIds = selectedIds - loadedIds
+    return if (unloadedIds.isEmpty()) emptySet() else unloadedIds - getExistingSelection(unloadedIds)
 }

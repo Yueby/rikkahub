@@ -9,14 +9,12 @@ import me.rerere.rikkahub.data.files.FileFolders
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
 
 class SkillManager internal constructor(
     private val filesDirProvider: () -> File,
     private val settingsStore: SettingsStore,
     private val extractBuiltinSkills: (File) -> Unit,
-    private val skillDirParser: (File, Boolean) -> Result<SkillMetadata> = ::parseSkillDir,
+    private val skillDirParser: (File, Boolean, Result<String>) -> Result<SkillMetadata> = ::parseSkillDir,
 ) {
     constructor(
         context: Context,
@@ -33,16 +31,8 @@ class SkillManager internal constructor(
         private val TOOL_SKILL_NAME = Regex("[a-z0-9-]{1,64}")
     }
 
-    private data class SkillDirFingerprint(
-        val dirName: String,
-        val dirLastModified: Long,
-        val skillFileExists: Boolean,
-        val skillFileLastModified: FileTime?,
-        val skillFileSize: Long,
-    )
-
     private data class UserSkillsCache(
-        val fingerprint: List<SkillDirFingerprint>,
+        val frontmatter: Map<File, String?>,
         val skills: List<SkillMetadata>,
     )
 
@@ -100,7 +90,8 @@ class SkillManager internal constructor(
             builtinSkillsCache
         }?.let { return it }
 
-        val parsed = listSkillsIn(getBuiltinSkillsDir(), builtin = true)
+        val parsed = skillDirsIn(getBuiltinSkillsDir())
+            .mapNotNull { parseSkill(it, builtin = true).getOrNull() }
         return synchronized(cacheLock) {
             builtinSkillsCache ?: parsed.also { builtinSkillsCache = it }
         }
@@ -110,16 +101,16 @@ class SkillManager internal constructor(
         val (version, cached) = synchronized(cacheLock) {
             userCacheVersion to userSkillsCache
         }
-        val dirs = skillDirsIn(getSkillsDir())
-        val fingerprint = fingerprintOf(dirs)
-        if (cached != null && cached.fingerprint == fingerprint) {
+        val sources = skillDirsIn(getSkillsDir()).associateWith(::readSkillFrontmatter)
+        val frontmatter = sources.mapValues { (_, source) -> source.getOrNull() }
+        if (cached != null && cached.frontmatter == frontmatter) {
             return cached.skills
         }
 
-        val parsed = parseSkillDirs(dirs, builtin = false)
+        val parsed = sources.mapNotNull { (dir, source) -> skillDirParser(dir, false, source).getOrNull() }
         synchronized(cacheLock) {
             if (userCacheVersion == version) {
-                userSkillsCache = UserSkillsCache(fingerprint = fingerprint, skills = parsed)
+                userSkillsCache = UserSkillsCache(frontmatter = frontmatter, skills = parsed)
             }
         }
         return parsed
@@ -132,28 +123,8 @@ class SkillManager internal constructor(
         }
     }
 
-    private fun fingerprintOf(dirs: List<File>): List<SkillDirFingerprint> = dirs
-        .sortedBy { it.name }
-        .map { dir ->
-            val skillFile = dir.resolve("SKILL.md")
-            val attrs = runCatching {
-                Files.readAttributes(skillFile.toPath(), BasicFileAttributes::class.java)
-            }.getOrNull()
-            val isFile = attrs?.isRegularFile == true
-            SkillDirFingerprint(
-                dirName = dir.name,
-                dirLastModified = dir.lastModified(),
-                skillFileExists = isFile,
-                skillFileLastModified = if (isFile) attrs.lastModifiedTime() else null,
-                skillFileSize = if (isFile) attrs.size() else -1L,
-            )
-        }
-
-    private fun listSkillsIn(root: File, builtin: Boolean): List<SkillMetadata> =
-        parseSkillDirs(skillDirsIn(root), builtin)
-
-    private fun parseSkillDirs(dirs: List<File>, builtin: Boolean): List<SkillMetadata> =
-        dirs.mapNotNull { skillDirParser(it, builtin).getOrNull() }
+    private fun parseSkill(dir: File, builtin: Boolean): Result<SkillMetadata> =
+        skillDirParser(dir, builtin, readSkillFrontmatter(dir))
 
     /**
      * 列出用户技能目录下无法识别为技能的目录，如空目录、缺少 SKILL.md 或 frontmatter 不完整。
@@ -174,7 +145,7 @@ class SkillManager internal constructor(
         val dir = SkillPaths.resolveSkillDir(getSkillsDir(), dirName) ?: return@withContext false
         if (!dir.isDirectory) return@withContext false
         // 列表展示期间目录可能已在工作区里补全成有效技能，删除前再确认一次
-        if (skillDirParser(dir, false).isSuccess) return@withContext false
+        if (parseSkill(dir, builtin = false).isSuccess) return@withContext false
         val deleted = dir.deleteRecursively()
         if (deleted) invalidateUserSkillsCache()
         deleted
@@ -192,7 +163,7 @@ class SkillManager internal constructor(
         }
         invalidateUserSkillsCache()
         val skillDir = resolveSkillDir(name) ?: return null
-        return skillDirParser(skillDir, false).getOrNull()
+        return parseSkill(skillDir, builtin = false).getOrNull()
     }
 
     suspend fun deleteSkill(skill: SkillMetadata): Boolean = withContext(Dispatchers.IO) {
@@ -413,11 +384,19 @@ class SkillManager internal constructor(
     }
 }
 
-/** 解析技能目录；无法识别时为 [InvalidSkillException]，读文件失败时为 IO 异常 */
-internal fun parseSkillDir(skillDir: File, builtin: Boolean): Result<SkillMetadata> = runCatching {
+private fun readSkillFrontmatter(skillDir: File): Result<String> = runCatching {
     val skillFile = skillDir.resolve("SKILL.md")
     if (!skillFile.isFile) throw InvalidSkillException(InvalidSkillReason.MissingSkillMd)
-    val frontmatter = SkillFrontmatterParser.parse(skillFile.readText())
+    skillFile.bufferedReader().use(SkillFrontmatterParser::readYaml)
+}
+
+/** 解析技能目录；无法识别时为 [InvalidSkillException]，读文件失败时为 IO 异常 */
+internal fun parseSkillDir(
+    skillDir: File,
+    builtin: Boolean,
+    source: Result<String> = readSkillFrontmatter(skillDir),
+): Result<SkillMetadata> = source.mapCatching { yaml ->
+    val frontmatter = SkillFrontmatterParser.parseYaml(yaml)
     val name = frontmatter["name"]?.takeIf { it.isNotBlank() }
         ?: throw InvalidSkillException(InvalidSkillReason.MissingName)
     val description = frontmatter["description"]?.takeIf { it.isNotBlank() }

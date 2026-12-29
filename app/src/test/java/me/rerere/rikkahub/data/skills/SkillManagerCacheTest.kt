@@ -162,6 +162,41 @@ class SkillManagerCacheTest {
     }
 
     @Test
+    fun `same size and mtime rewrite refreshes skill metadata`() = withManager { env ->
+        val skillFile = writeSkill(env.userDir, "ext-skill", "Initial desc")
+        val initial = skillFile.readText().replace(
+            "\n---\n",
+            "\ndisable-model-invocation: false\n---\n",
+        )
+        skillFile.writeText(initial)
+        assertFalse(env.manager.findSkill("ext-skill")!!.disableModelInvocation)
+        val modified = Files.getLastModifiedTime(skillFile.toPath())
+        val size = skillFile.length()
+
+        val updated = initial.replace("Initial desc", "Updated desc").replace("false\n", "true \n")
+        skillFile.writeText(updated)
+        Files.setLastModifiedTime(skillFile.toPath(), modified)
+        assertEquals(size, skillFile.length())
+        assertEquals(modified, Files.getLastModifiedTime(skillFile.toPath()))
+
+        val refreshed = env.manager.findSkill("ext-skill")!!
+        assertEquals("Updated desc", refreshed.description)
+        assertTrue(refreshed.disableModelInvocation)
+        assertEquals(2, env.userParseCount.get())
+    }
+
+    @Test
+    fun `body only changes reuse parsed frontmatter`() = withManager { env ->
+        val skillFile = writeSkill(env.userDir, "ext-skill", "Initial desc")
+        val initial = env.manager.listSkills()
+
+        skillFile.appendText("\nUpdated instructions")
+
+        assertEquals(initial, env.manager.listSkills())
+        assertEquals(1, env.userParseCount.get())
+    }
+
+    @Test
     fun `microbenchmark compares uncached vs cached listSkills across 50 skills`() = withManager { env ->
         val skillCount = 50
         repeat(skillCount) { i ->
@@ -228,9 +263,9 @@ class SkillManagerCacheTest {
                 filesDirProvider = { filesDir },
                 settingsStore = settingsStore,
                 extractBuiltinSkills = {},
-                skillDirParser = { dir, builtin ->
+                skillDirParser = { dir, builtin, source ->
                     if (builtin) builtinParseCount.incrementAndGet() else userParseCount.incrementAndGet()
-                    parseSkillDir(dir, builtin)
+                    parseSkillDir(dir, builtin, source)
                 },
             )
             block(

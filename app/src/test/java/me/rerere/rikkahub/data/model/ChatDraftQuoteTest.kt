@@ -26,8 +26,10 @@ class ChatDraftQuoteTest {
     @Test
     fun `restoring and editing a reply keeps its quote until cleared`() {
         val input = ChatInputState()
-        input.editingMessage = Uuid.random()
-        input.setContents(listOf(UIMessagePart.Text("Original reply")).withQuotedText("An earlier paragraph"))
+        input.beginEditing(
+            Uuid.random(),
+            listOf(UIMessagePart.Text("Original reply")).withQuotedText("An earlier paragraph"),
+        )
         val restored = ChatInputState()
         restored.restoreDraft(input.toDraft())
         restored.setMessageText("Updated reply")

@@ -60,7 +60,7 @@
     android:networkSecurityConfig="@xml/network_security_config"
     android:supportsRtl="true"
     android:theme="@style/Theme.Rikkahub"
-    android:usesCleartextTraffic="false"
+    android:usesCleartextTraffic="true"
     tools:targetApi="33">
     <activity
       android:name=".ui.activity.SafeModeActivity"

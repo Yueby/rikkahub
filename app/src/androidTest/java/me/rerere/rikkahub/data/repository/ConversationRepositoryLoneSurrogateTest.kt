@@ -10,7 +10,6 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
-import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.utils.JsonInstant
@@ -40,7 +39,6 @@ class ConversationRepositoryLoneSurrogateTest {
             messageNodeDAO = database.messageNodeDao(),
             favoriteDAO = database.favoriteDao(),
             database = database,
-            filesManager = FilesManager(context, FilesRepository(database.managedFileDao()), AppScope()),
             messageFtsManager = MessageFtsManager(database),
             appScope = AppScope(),
         )

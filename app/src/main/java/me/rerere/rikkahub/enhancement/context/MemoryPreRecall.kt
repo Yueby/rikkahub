@@ -258,6 +258,7 @@ object MemoryPreRecall {
         stabilizePrefix: Boolean,
         scopeKey: String? = null,
         anchorStore: ConversationAnchorStore? = null,
+        memoryRead: MemoryAnchorRead? = null,
     ): List<UIMessage> {
         if (stabilizePrefix && conversationId != null) {
             val store = anchorStore ?: ConversationContextAnchors.defaultStore
@@ -266,7 +267,7 @@ object MemoryPreRecall {
             }
             // 用户删除了某条记忆文件时，立即淘汰引用该文件的旧召回块
             val existingPaths = memories.mapTo(HashSet()) { it.path }
-            store.retainSourcePaths(conversationId, AnchorSlot.MEMORY_RECALL, existingPaths)
+            store.retainSourcePaths(conversationId, AnchorSlot.MEMORY_RECALL, existingPaths, memoryRead)
 
             val isFrozen = store.isTurnFrozen(conversationId, messages, AnchorSlot.MEMORY_RECALL)
             val selected = if (isFrozen) emptyList() else selectChunks(memories, queryText)
@@ -278,6 +279,7 @@ object MemoryPreRecall {
                 keyOf = { it.dedupKey },
                 maxTotalChars = MAX_CONVERSATION_RECALL_CHARS,
                 scopeKey = scopeKey,
+                memoryRead = memoryRead,
                 render = { fresh, remaining -> renderChunksWithKeys(fresh, remaining) },
             )
             if (anchored) return messages

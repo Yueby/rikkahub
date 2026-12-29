@@ -345,7 +345,7 @@ class AttachmentCleanerTest {
     }
 
     @Test
-    fun cleanOrphansHoistsStaticLoadsAndSingleDbPassWhileKeepingPerFileLiveChecks() = runBlocking {
+    fun cleanOrphansBatchesDatabaseReferencesInTransactionAndRechecksSettingsAndLiveReferences() = runBlocking {
         val rows = (1L..150L).map { rowId ->
             me.rerere.rikkahub.data.db.dao.MessageNodeMessagesRow(
                 rowId = rowId,
@@ -362,6 +362,7 @@ class AttachmentCleanerTest {
         var liveLoads = 0
         var dbBatchCalls = 0
         var pageQueries = 0
+        var inTransaction = false
         val dao = FakeMessageNodeDao(rows) { pageQueries++ }
         val cleaner = AttachmentCleaner(
             temporary.root,
@@ -386,6 +387,20 @@ class AttachmentCleanerTest {
                 dbBatchCalls++
                 dao.findReferencedKeys(tokensByKey, batchSize = 50)
             },
+            withDeletionTransaction = { action ->
+                inTransaction = true
+                try {
+                    action()
+                } finally {
+                    inTransaction = false
+                }
+            },
+            deletionDatabaseReferencedText = {
+                assertTrue(inTransaction)
+                favoriteLoads++
+                memoryLoads++
+                emptyList()
+            },
         )
 
         val scan = cleaner.scanOrphans()
@@ -402,11 +417,84 @@ class AttachmentCleanerTest {
         assertEquals(OrphanCleanResult(20, 80L, 0), result)
         assertTrue(files.none(File::exists))
         assertEquals(1, favoriteLoads)
-        assertEquals(1, settingsLoads)
+        assertEquals(20, settingsLoads)
         assertEquals(1, memoryLoads)
         assertEquals(1, dbBatchCalls)
         assertEquals(4, pageQueries)
         assertEquals(20, liveLoads)
+    }
+
+    @Test
+    fun protectsEveryReferenceSourceChangedAfterAnEarlierDeletion() = runBlocking {
+        val first = attachment("first.png")
+        val message = attachment("message.png")
+        val settings = attachment("setting.png")
+        val drafted = attachment("draft.png")
+        val favorite = attachment("favorite.png")
+        val memory = attachment("memory.png")
+        val snapshot = attachment("snapshot.png")
+        val unreferenced = attachment("unreferenced.png")
+        val ordered = listOf(first, message, settings, drafted, favorite, memory, snapshot, unreferenced)
+        val snapshotFile = temporary.newFolder("settings_snapshots").resolve("new.json")
+        snapshotFile.writeText(JsonInstant.encodeToString("snapsh0t.png"))
+        val timestamp = snapshotFile.lastModified()
+        draft("new", JsonInstant.encodeToString(ChatDraft(parts = listOf(UIMessagePart.Image("dr0ft.png")))))
+        var currentMessage = ""
+        var currentSettings = ""
+        val favorites = mutableListOf<String>()
+        val memories = mutableListOf<String>()
+        val cleaner = AttachmentCleaner(
+            temporary.root,
+            now = { now },
+            findManagedId = { path -> if (path.endsWith("/${first.name}")) 17L else null },
+            deleteManaged = {
+                currentMessage = "See ${message.name}"
+                currentSettings = JsonInstant.encodeToString(settings.absolutePath)
+                draft("new", JsonInstant.encodeToString(ChatDraft(parts = listOf(UIMessagePart.Image(drafted.name)))))
+                favorites += favorite.absolutePath
+                memories += memory.name
+                snapshotFile.writeText(JsonInstant.encodeToString(snapshot.name))
+                assertTrue(snapshotFile.setLastModified(timestamp))
+            },
+            settingsReferencedText = { currentSettings },
+            favoriteReferencedText = { favorites },
+            memoryReferencedText = { memories },
+            findReferencedInDb = { candidates ->
+                candidates.filterValues { tokens -> tokens.any { it in currentMessage } }.keys
+            },
+        )
+        val scan = cleaner.scanOrphans().orphans.associateBy { it.file }
+
+        assertEquals(OrphanCleanResult(2, 8L, 6), cleaner.cleanOrphans(ordered.map { scan.getValue(it) }))
+        assertFalse(first.exists())
+        assertFalse(unreferenced.exists())
+        assertTrue(ordered.drop(1).dropLast(1).all(File::exists))
+    }
+
+    @Test
+    fun reloadsDatabaseReferencesBetweenDeletionTransactions() = runBlocking {
+        val files = (1..32).map { index -> attachment("orphan-$index.png") }
+        val referencedLater = attachment("referenced-later.png")
+        var currentMessage = ""
+        var batches = 0
+        val cleaner = AttachmentCleaner(
+            temporary.root,
+            now = { now },
+            findReferencedInDb = { candidates ->
+                candidates.filterValues { tokens -> tokens.any { it in currentMessage } }.keys
+            },
+            withDeletionTransaction = { action ->
+                action()
+                if (++batches == 1) currentMessage = "See ${referencedLater.name}"
+            },
+        )
+        val orphans = cleaner.scanOrphans().orphans.associateBy { it.file }
+
+        val ordered = (files + referencedLater).map { orphans.getValue(it) }
+        assertEquals(OrphanCleanResult(32, 128, 1), cleaner.cleanOrphans(ordered))
+        assertEquals(2, batches)
+        assertTrue(files.none(File::exists))
+        assertTrue(referencedLater.exists())
     }
 
     @Test

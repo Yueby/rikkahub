@@ -7,6 +7,7 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 import org.yaml.snakeyaml.nodes.Node
 import org.yaml.snakeyaml.nodes.Tag
 import org.yaml.snakeyaml.representer.Representer
+import java.io.BufferedReader
 
 object SkillFrontmatterParser {
     private val frontmatterEndRegex = Regex("""\r?\n---(?:\r?\n|$)""")
@@ -14,7 +15,21 @@ object SkillFrontmatterParser {
     fun parse(content: String): SkillFrontmatter {
         if (!content.startsWith("---")) return SkillFrontmatter.Empty
         val endRange = findFrontmatterEndRange(content) ?: return SkillFrontmatter.Empty
-        val yamlContent = content.substring(3, endRange.first).trim()
+        return parseYaml(content.substring(3, endRange.first).trim())
+    }
+
+    internal fun readYaml(reader: BufferedReader): String {
+        val opening = reader.readLine() ?: return ""
+        if (!opening.startsWith("---")) return ""
+        val yaml = StringBuilder(opening.substring(3))
+        for (line in reader.lineSequence()) {
+            if (line == "---") return yaml.toString().trim()
+            yaml.append('\n').append(line)
+        }
+        return ""
+    }
+
+    internal fun parseYaml(yamlContent: String): SkillFrontmatter {
         if (yamlContent.isEmpty()) return SkillFrontmatter.Empty
 
         return runCatching {

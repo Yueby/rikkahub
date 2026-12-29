@@ -2,11 +2,15 @@ package me.rerere.rikkahub.enhancement.context
 
 import android.content.Context
 import androidx.core.net.toUri
+import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.dao.FavoriteDAO
@@ -66,6 +70,10 @@ class AttachmentCleaner internal constructor(
             }
         }.keys
     },
+    private val withDeletionTransaction: (suspend (suspend () -> Unit) -> Unit)? = null,
+    private val deletionDatabaseReferencedText: suspend () -> List<String> = {
+        favoriteReferencedText() + memoryReferencedText()
+    },
 ) {
     constructor(
         context: Context,
@@ -82,10 +90,7 @@ class AttachmentCleaner internal constructor(
             deleteManaged = { filesRepository.deleteById(it) },
             fileUri = { it.toUri().toString() },
             hasMessageReference = messageNodeDAO::hasFileReference,
-            settingsReferencedText = {
-                settingsStore.awaitLoaded()
-                JsonInstant.encodeToString(settingsStore.settingsFlow.value)
-            },
+            settingsReferencedText = settingsReferenceReader(settingsStore),
             favoriteReferencedText = {
                 favoriteDAO.listAll().first().flatMap { listOfNotNull(it.snapshotJson, it.refJson, it.metaJson) }
             },
@@ -102,6 +107,8 @@ class AttachmentCleaner internal constructor(
                 }
             },
             findReferencedInDb = conversationRepository::findReferencedMessageTokens,
+            withDeletionTransaction = { action -> GlobalContext.get().get<AppDatabase>().withTransaction { action() } },
+            deletionDatabaseReferencedText = ::readFavoriteAndMemoryReferences,
         )
 
     private data class ScanCandidate(
@@ -191,13 +198,11 @@ class AttachmentCleaner internal constructor(
         minAgeMillis: Long = DEFAULT_GRACE_MILLIS,
     ): OrphanCleanResult = withContext(Dispatchers.IO) {
         val cutoff = cutoff(minAgeMillis)
-        val uniqueOrphans = orphans.distinctBy { it.relativePath }
-        if (uniqueOrphans.isEmpty()) return@withContext OrphanCleanResult(0, 0L, 0)
         var deleted = 0
         var freed = 0L
         var failed = 0
         val validCandidates = buildList {
-            for (orphan in uniqueOrphans) {
+            for (orphan in orphans.distinctBy { it.relativePath }) {
                 val file = orphan.file
                 try {
                     val directory = checkedFolder(orphan.relativePath.substringBefore('/'))
@@ -215,76 +220,86 @@ class AttachmentCleaner internal constructor(
                 }
             }
         }
-        if (validCandidates.isEmpty()) return@withContext OrphanCleanResult(deleted, freed, failed)
-
-        val drafts = try {
-            readDrafts()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return@withContext OrphanCleanResult(deleted, freed, failed + validCandidates.size)
-        }
-        val staticReferencedText = try {
-            readStaticReferencedText()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return@withContext OrphanCleanResult(deleted, freed, failed + validCandidates.size)
-        }
-        if (drafts.unreadable || staticReferencedText == null) {
-            return@withContext OrphanCleanResult(deleted, freed, failed + validCandidates.size)
-        }
-
-        val remainingCandidates = buildList {
-            for (candidate in validCandidates) {
-                if (drafts.references(candidate.orphan.file) || candidate.references.appearIn(staticReferencedText)) {
-                    failed++
-                } else {
-                    add(candidate)
-                }
-            }
-        }
-        if (remainingCandidates.isEmpty()) return@withContext OrphanCleanResult(deleted, freed, failed)
-
-        val dbReferencedPaths = try {
-            findReferencedInDb(
-                remainingCandidates.associate { candidate ->
-                    candidate.orphan.relativePath to dbReferenceTokens(candidate.orphan.file, candidate.references)
-                }
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return@withContext OrphanCleanResult(deleted, freed, failed + remainingCandidates.size)
-        }
-
-        for (candidate in remainingCandidates) {
-            val orphan = candidate.orphan
-            val file = orphan.file
-            if (orphan.relativePath in dbReferencedPaths) {
-                failed++
-                continue
-            }
+        // Reuse the database reads only while the Room write transaction excludes other writers.
+        val batchSize = if (withDeletionTransaction != null) DELETE_BATCH_SIZE else 1
+        val parsed = ParsedReferences()
+        for (batch in validCandidates.chunked(batchSize)) {
+            val deletedManagedIds = mutableListOf<Long>()
+            var processed = 0
             try {
-                val managedId = findManagedId(orphan.relativePath)
-                if (candidate.references.appearIn(liveReferencedText()) ||
-                    !isDirectFile(file, candidate.directory) ||
-                    !matchesScan(orphan, cutoff) ||
-                    !file.delete()
-                ) {
-                    failed++
-                    continue
+                val deleteBatch: suspend () -> Unit = {
+                    val managedIds = batch.associate { candidate ->
+                        val path = candidate.orphan.relativePath
+                        path to findManagedId(path)
+                    }
+                    val favoriteAndMemoryText = deletionDatabaseReferencedText()
+                    val dbReferencedPaths = findReferencedInDb(batch.associate { candidate ->
+                        candidate.orphan.relativePath to dbReferenceTokens(candidate.orphan.file, candidate.references)
+                    })
+                    for (candidate in batch) {
+                        currentCoroutineContext().ensureActive()
+                        val orphan = candidate.orphan
+                        val removed = try {
+                            orphan.relativePath !in dbReferencedPaths &&
+                                !candidate.references.appearIn(favoriteAndMemoryText) &&
+                                deleteIfUnreferenced(candidate, cutoff, parsed)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (removed) {
+                            deleted++
+                            freed += orphan.sizeBytes
+                            managedIds[orphan.relativePath]?.let(deletedManagedIds::add)
+                        } else {
+                            failed++
+                        }
+                        processed++
+                    }
                 }
-                deleted++
-                freed += orphan.sizeBytes
-                if (managedId != null) withContext(NonCancellable) { deleteManaged(managedId) }
+                val transaction = withDeletionTransaction
+                if (transaction == null) deleteBatch() else transaction(deleteBatch)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                failed++
+                failed += batch.size - processed
+            } finally {
+                if (deletedManagedIds.isNotEmpty()) {
+                    withContext(NonCancellable) {
+                        for (id in deletedManagedIds) {
+                            try {
+                                deleteManaged(id)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                failed++
+                            }
+                        }
+                    }
+                }
             }
         }
         OrphanCleanResult(deleted, freed, failed)
+    }
+
+    // Scoped to a single cleanup. Always re-read files: timestamps and sizes can survive rewrites.
+    private class ParsedReferences {
+        val snapshots = mutableMapOf<File, Pair<String, String>>()
+        val drafts = mutableMapOf<File, Pair<String, Set<String>?>>()
+    }
+
+    private suspend fun deleteIfUnreferenced(candidate: CleanCandidate, cutoff: Long, parsed: ParsedReferences): Boolean {
+        val orphan = candidate.orphan
+        val file = orphan.file
+        val snapshotText = readSnapshotReferencedText(parsed) ?: return false
+        return !candidate.references.appearIn(snapshotText) &&
+            !readDrafts(parsed).references(file) &&
+            !candidate.references.appearIn(liveReferencedText()) &&
+            !candidate.references.appearIn(listOf(settingsReferencedText())) &&
+            isDirectFile(file, candidate.directory) &&
+            matchesScan(orphan, cutoff) &&
+            file.delete()
     }
 
     private fun cutoff(minAgeMillis: Long): Long {
@@ -331,7 +346,12 @@ class AttachmentCleaner internal constructor(
 
     private suspend fun readStaticReferencedText(): List<String>? {
         val references = favoriteReferencedText() + settingsReferencedText() + memoryReferencedText()
-        val snapshots = try {
+        val snapshots = readSnapshotReferencedText() ?: return null
+        return references + snapshots
+    }
+
+    private fun readSnapshotReferencedText(parsed: ParsedReferences? = null): List<String>? {
+        return try {
             SNAPSHOT_FOLDERS.flatMap { name ->
                 val directory = filesDir.resolve(name)
                 if (!directory.exists()) {
@@ -340,19 +360,22 @@ class AttachmentCleaner internal constructor(
                     val files = directory.listFiles() ?: return null
                     files.filter { it.name.endsWith(".json") || it.name.endsWith(".tmp") }.map { file ->
                         val raw = file.readText()
+                        val cached = parsed?.snapshots?.get(file)
+                        if (cached != null && cached.first == raw) return@map cached.second
                         // Normalize JSON string escapes while retaining the original text for conservative matching.
-                        raw + "\n" + JsonInstant.parseToJsonElement(raw).toString()
+                        val text = raw + "\n" + JsonInstant.parseToJsonElement(raw).toString()
+                        parsed?.snapshots?.put(file, raw to text)
+                        text
                     }
                 }
             }
         } catch (_: IOException) {
-            return null
+            null
         } catch (_: IllegalArgumentException) {
-            return null
+            null
         } catch (_: SecurityException) {
-            return null
+            null
         }
-        return references + snapshots
     }
 
     private fun Set<String>.appearIn(texts: List<String>): Boolean = any { token ->
@@ -375,7 +398,7 @@ class AttachmentCleaner internal constructor(
         }
     }
 
-    private fun readDrafts(): DraftReferences {
+    private fun readDrafts(parsed: ParsedReferences? = null): DraftReferences {
         val directory = filesDir.resolve(FileFolders.CHAT_DRAFTS)
         val urls = mutableSetOf<String>()
         val rawDrafts = mutableListOf<String>()
@@ -390,9 +413,16 @@ class AttachmentCleaner internal constructor(
             } catch (_: IOException) {
                 return result(true)
             }
-            val draft = runCatching { JsonInstant.decodeFromString<ChatDraft>(raw) }.getOrNull()
-            if (draft != null) {
-                urls += draft.ownedFileUrls()
+            val cached = parsed?.drafts?.get(file)
+            val owned = if (cached != null && cached.first == raw) {
+                cached.second
+            } else {
+                val result = runCatching { JsonInstant.decodeFromString<ChatDraft>(raw).ownedFileUrls() }.getOrNull()
+                parsed?.drafts?.put(file, raw to result)
+                result
+            }
+            if (owned != null) {
+                urls += owned
                 rawDrafts += raw
             } else {
                 corruptDrafts += raw
@@ -404,7 +434,40 @@ class AttachmentCleaner internal constructor(
 
     companion object {
         const val DEFAULT_GRACE_MILLIS = 10L * 60 * 1000
+        private const val DELETE_BATCH_SIZE = 32
         private val SNAPSHOT_FOLDERS = setOf("settings_snapshots", "settings_agent_snapshots")
+    }
+}
+
+private fun settingsReferenceReader(settingsStore: SettingsStore): suspend () -> String {
+    val lock = Any()
+    var cached: Pair<Settings, String>? = null
+    return {
+        settingsStore.awaitLoaded()
+        synchronized(lock) {
+            val current = settingsStore.settingsFlow.value
+            val previous = cached
+            if (previous != null && previous.first === current) {
+                previous.second
+            } else {
+                JsonInstant.encodeToString(current).also { cached = current to it }
+            }
+        }
+    }
+}
+
+private fun readFavoriteAndMemoryReferences(): List<String> {
+    val database = GlobalContext.get().get<AppDatabase>()
+    return database.openHelper.readableDatabase.query(
+        "SELECT snapshot_json, ref_json, meta_json FROM favorites UNION ALL SELECT path, content, NULL FROM memory_file"
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                add(cursor.getString(0))
+                add(cursor.getString(1))
+                if (!cursor.isNull(2)) add(cursor.getString(2))
+            }
+        }
     }
 }
 

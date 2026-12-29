@@ -15,6 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -296,6 +297,31 @@ class MemoryRepositoryTest {
             """.trimIndent(),
             file.displayBody.trim(),
         )
+    }
+
+    @Test
+    fun `marker failure prevents every invalidating commit and allows retry`() = runBlocking {
+        val original = create("/profile.md", "original")
+        val blocked = folder.newFile("context")
+        ContextStatePersistence.init(blocked)
+        try {
+            val rejected = repository.deleteFile(assistant, original.path, original.version)
+            assertTrue(rejected is MemoryWriteResult.Rejected)
+            assertTrue(runCatching { repository.deleteFilesOfAssistant(assistant) }.exceptionOrNull() is IOException)
+            val updated = original.copy(content = "replacement")
+            assertTrue(
+                runCatching { repository.importFiles(assistant, listOf(updated)) }.exceptionOrNull() is IOException
+            )
+            val batch = listOf(MemoryBatchWrite(original.path, "batch", original.version, 1))
+            assertTrue(runCatching { repository.batchWriteFiles(assistant, batch) }.exceptionOrNull() is IOException)
+            assertEquals(listOf(original), repository.getFiles(assistant))
+
+            assertTrue(blocked.delete())
+            assertEquals(MemoryWriteResult.Success(null), repository.deleteFile(assistant, original.path))
+            assertNull(repository.getFile(assistant, original.path))
+        } finally {
+            ContextStatePersistence.init(null)
+        }
     }
 
     @Test

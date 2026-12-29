@@ -36,7 +36,7 @@ internal fun validateMcpOAuthUrl(
 ): ValidatedMcpOAuthUrl {
     val trimmed = rawUrl.trim()
     val parsed = trimmed.toHttpUrlOrNull()
-        ?: throw IllegalArgumentException("非法的 MCP OAuth 地址: $rawUrl")
+        ?: throw IllegalArgumentException("MCP OAuth 地址格式有误，请检查服务地址。")
 
     if (CardDocumentBuilder.isAllowedExternalResourceUrl(trimmed) &&
         CardDocumentBuilder.isAllowedExternalResourceUrl(parsed.toString())
@@ -53,7 +53,9 @@ internal fun validateMcpOAuthUrl(
         }
     }
 
-    throw IllegalArgumentException("不允许的 MCP OAuth 地址: $rawUrl")
+    throw IllegalArgumentException(
+        "MCP OAuth 需要公网 HTTPS 地址。仅本机回环服务可以使用相同协议、主机和端口的本地地址。",
+    )
 }
 
 internal fun isAllowedMcpOAuthUrl(
@@ -86,7 +88,7 @@ internal fun buildMcpOAuthPublicOkHttpClient(
     .addInterceptor { chain ->
         val request = chain.request()
         if (!CardDocumentBuilder.isAllowedExternalResourceUrl(request.url.toString())) {
-            throw IOException("MCP OAuth 请求必须使用公网 HTTPS 地址: ${request.url}")
+            throw IOException("MCP OAuth 请求必须使用公网 HTTPS 地址。")
         }
         chain.proceed(request)
     }
@@ -112,7 +114,7 @@ internal fun buildMcpOAuthLoopbackOkHttpClient(
     .addInterceptor { chain ->
         val request = chain.request()
         if (parseLoopbackOrigin(request.url.toString()) == null) {
-            throw IOException("本地 MCP OAuth 请求必须指向回环地址: ${request.url}")
+            throw IOException("本地 MCP OAuth 请求必须指向回环地址。")
         }
         chain.proceed(request)
     }

@@ -34,8 +34,10 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
+import me.rerere.rikkahub.ui.hooks.rememberCustomTtsState
 import me.rerere.ui.toast.rememberToasterState
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -106,6 +108,8 @@ class ChatStreamingRecompositionTest {
             counts[tag] = (counts[tag] ?: 0) + 1
         }
 
+        // Loading indicators keep requesting frames throughout this test.
+        compose.mainClock.autoAdvance = false
         compose.setContent {
             val conversation by conversationState
             val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -127,8 +131,9 @@ class ChatStreamingRecompositionTest {
 
             MaterialExpressiveTheme {
                 CompositionLocalProvider(
-                    LocalNavController provides Navigator(mutableListOf()),
+                    LocalNavController provides remember { Navigator(mutableListOf()) },
                     LocalSettings provides settings,
+                    LocalTTSState provides rememberCustomTtsState(),
                     LocalToaster provides rememberToasterState(),
                     LocalChatRecompositionObserver provides observer,
                 ) {
@@ -184,6 +189,7 @@ class ChatStreamingRecompositionTest {
             }
         }
 
+        compose.mainClock.advanceTimeBy(500)
         compose.waitForIdle()
         val topBarBefore = counts["TopBar"] ?: 0
         val conversationListBefore = counts["ConversationList"] ?: 0
@@ -214,6 +220,7 @@ class ChatStreamingRecompositionTest {
                     messageNodes = current.messageNodes.dropLast(1) + updatedLastNode,
                 )
             }
+            compose.mainClock.advanceTimeBy(80)
             compose.waitForIdle()
         }
 

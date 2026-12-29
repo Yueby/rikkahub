@@ -9,7 +9,6 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
-import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import org.junit.After
@@ -37,7 +36,6 @@ class ConversationRepositoryIncrementalDiffTest {
             messageNodeDAO = database.messageNodeDao(),
             favoriteDAO = database.favoriteDao(),
             database = database,
-            filesManager = FilesManager(context, FilesRepository(database.managedFileDao()), AppScope()),
             messageFtsManager = MessageFtsManager(database),
             appScope = AppScope(),
         )
@@ -52,17 +50,18 @@ class ConversationRepositoryIncrementalDiffTest {
 
     private fun installWriteAuditTriggers() {
         val db = database.openHelper.writableDatabase
-        db.execSQL("CREATE TEMP TABLE node_write_audit (op TEXT NOT NULL)")
+        // WAL readers may use another connection. This database is private to one test.
+        db.execSQL("CREATE TABLE node_write_audit (op TEXT NOT NULL)")
         db.execSQL(
-            "CREATE TEMP TRIGGER audit_node_insert AFTER INSERT ON message_node " +
+            "CREATE TRIGGER audit_node_insert AFTER INSERT ON message_node " +
                 "BEGIN INSERT INTO node_write_audit VALUES ('INSERT'); END"
         )
         db.execSQL(
-            "CREATE TEMP TRIGGER audit_node_update AFTER UPDATE ON message_node " +
+            "CREATE TRIGGER audit_node_update AFTER UPDATE ON message_node " +
                 "BEGIN INSERT INTO node_write_audit VALUES ('UPDATE'); END"
         )
         db.execSQL(
-            "CREATE TEMP TRIGGER audit_node_delete AFTER DELETE ON message_node " +
+            "CREATE TRIGGER audit_node_delete AFTER DELETE ON message_node " +
                 "BEGIN INSERT INTO node_write_audit VALUES ('DELETE'); END"
         )
     }
@@ -159,5 +158,19 @@ class ConversationRepositoryIncrementalDiffTest {
         val loaded = repository.getConversationById(current.id)!!
         assertEquals(afterDelete.messageNodes.map { it.id }, loaded.messageNodes.map { it.id })
         assertEquals(1, loaded.messageNodes[2].selectIndex)
+    }
+
+    @Test
+    fun fullSyncRemovesNodesMissingFromThePreviousBaseline() = runBlocking {
+        val original = Conversation.ofId(Uuid.random(), messages = makeNodes(1))
+        repository.insertConversation(original)
+        val committed = original.copy(messageNodes = original.messageNodes + makeNodes(1))
+        repository.updateConversation(committed, original)
+
+        repository.updateConversation(original, original, forceFullSync = true)
+
+        val loaded = repository.getConversationById(original.id)!!
+        assertEquals(original.messageNodes.map { it.id }, loaded.messageNodes.map { it.id })
+        assertEquals(1, repository.searchMessages("user 0").size)
     }
 }

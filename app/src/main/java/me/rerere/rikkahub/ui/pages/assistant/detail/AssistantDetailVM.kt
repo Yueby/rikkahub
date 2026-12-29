@@ -28,6 +28,7 @@ import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.MemoryWriteResult
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
@@ -252,9 +253,10 @@ class AssistantDetailVM(
         memoryConsolidationScheduler.organize(memoryId)
     }
 
-    fun deleteMemory(memory: MemoryFile) {
+    fun deleteMemory(memory: MemoryFile, onFailure: (String) -> Unit) {
         viewModelScope.launch {
-            memoryRepository.deleteFile(memoryIdOf(assistant.value), memory.path)
+            val result = memoryRepository.deleteFile(memoryIdOf(assistant.value), memory.path)
+            if (result is MemoryWriteResult.Rejected) onFailure(result.reason)
         }
     }
 

@@ -6,7 +6,9 @@ import kotlinx.serialization.json.Json
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
+import me.rerere.rikkahub.data.repository.FakeMemoryDAO
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.MemoryWriteResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -130,6 +132,166 @@ class ContextStatePersistenceTest {
         assertFalse("recall" in libraryResult)
         assertTrue("lore" in libraryResult)
         assertTrue("recall" in afterLibrary.apply("other", messages).last().toText())
+    }
+
+    @Test
+    fun restartImmediatelyAfterRoomCommitCannotRecoverDeletedMemory() = runBlocking {
+        val app = ContextStatePersistence.app
+        ContextStatePersistence.init(folder.root)
+        try {
+            val store = seed(app)
+            app.flush()
+            val oldRead = store.beginMemoryRead("library")
+            val copy = store.snapshotCopy(conversationId)
+            val backing = FakeMemoryDAO()
+            backing.upsertFile(MemoryFileEntity("library", "/deleted.md"))
+            val repository = MemoryRepository(object : MemoryDAO by backing {
+                override suspend fun deleteFile(assistantId: String, path: String) {
+                    backing.deleteFile(assistantId, path)
+                    // The coroutine has not yet returned to the repository to publish the manifest.
+                    assertTrue(folder.root.resolve(ContextStatePersistence.PENDING_EPOCHS_FILE_NAME).isFile)
+                    val restarted = ConversationAnchorStore(persistence = ContextStatePersistence(folder.root))
+                    assertMemoryAnchorsCleared(restarted, conversationId)
+                    assertFalse("deleted state" in copy.apply(conversationId, messages).last().toText())
+                    store.syncSnapshot(
+                        conversationId,
+                        messages,
+                        AnchorSlot.MEMORY_STATE,
+                        "in flight",
+                        scopeKey = "library|state",
+                        sourcePaths = setOf(path),
+                    )
+                }
+            })
+            assertEquals(MemoryWriteResult.Success(null), repository.deleteFile("library", "/deleted.md"))
+            assertFalse(folder.root.resolve(ContextStatePersistence.PENDING_EPOCHS_FILE_NAME).exists())
+            store.syncSnapshot(
+                conversationId,
+                messages,
+                AnchorSlot.MEMORY_STATE,
+                "old read",
+                scopeKey = "library|state",
+                sourcePaths = setOf("/deleted.md"),
+                memoryRead = oldRead,
+            )
+            store.appendDeduped(
+                conversationId,
+                messages + UIMessage.user("next"),
+                AnchorSlot.MEMORY_RECALL,
+                listOf("late"),
+                { it },
+                100,
+                "library|recall",
+                memoryRead = oldRead,
+            ) { _, _ -> RenderedAnchor("late", setOf("late"), setOf("/deleted.md")) }
+            app.flush()
+            val restored = ConversationAnchorStore(persistence = ContextStatePersistence(folder.root))
+            val text = restored.apply(conversationId, messages).last().toText()
+            assertFalse("in flight" in text || "old read" in text || "deleted state" in text)
+            assertEquals(setOf("recall"), store.activeDedupKeys(conversationId, AnchorSlot.MEMORY_RECALL))
+            assertTrue("recall" in text && "lore" in text)
+        } finally {
+            ContextStatePersistence.init(null)
+        }
+    }
+
+    @Test
+    fun overlappingInvalidationsKeepMarkerThroughFlushUntilLastWriterFinishes() {
+        val persistence = ContextStatePersistence(folder.root)
+        val store = seed(persistence)
+        persistence.flush()
+        val marker = folder.root.resolve(ContextStatePersistence.PENDING_EPOCHS_FILE_NAME)
+        store.beginMemoryInvalidation("library", setOf("/deleted.md"))
+        store.beginMemoryInvalidation("library", setOf("/kept.md"))
+        persistence.finishMemoryInvalidation("library")
+        store.ensureAssistantScope("another", "assistant")
+        persistence.flush()
+        assertTrue(marker.isFile)
+        assertMemoryAnchorsCleared(
+            ConversationAnchorStore(persistence = ContextStatePersistence(folder.root)),
+            conversationId
+        )
+        persistence.finishMemoryInvalidation("library")
+        assertFalse(marker.exists())
+        val restored = ContextStatePersistence(folder.root)
+        assertEquals(1L, restored.currentMemoryEpochs().pathEpoch("library", "/deleted.md"))
+        assertEquals(2L, restored.currentMemoryEpochs().pathEpoch("library", "/kept.md"))
+        assertMemoryAnchorsCleared(ConversationAnchorStore(persistence = restored), conversationId)
+    }
+
+    @Test
+    fun failedEpochPublicationRejectsOldMemoryAcrossRestartAndRecovery() {
+        val initial = ContextStatePersistence(folder.root)
+        val store = seed(initial)
+        seed(initial, id = "unloaded")
+        watermarks(initial).resolveEffectiveCutoff(conversationId, messages, 1)
+        store.invalidateMemoryPath("other-library", "/unrelated.md")
+        initial.flush()
+
+        val manifest = folder.root.resolve(ContextStatePersistence.EPOCHS_FILE_NAME)
+        val previousManifest = manifest.readText()
+        val compressionCopy = store.snapshotCopy(conversationId)
+        val blockedTemp = folder.newFolder("${manifest.name}.tmp")
+        store.invalidateMemoryPath("library", "/deleted.md")
+        assertEquals(previousManifest, manifest.readText())
+        assertMemoryAnchorsCleared(store, conversationId)
+        assertMemoryAnchorsCleared(compressionCopy, conversationId)
+
+        val restarted = ContextStatePersistence(folder.root)
+        val restored = ConversationAnchorStore(persistence = restarted)
+        assertMemoryAnchorsCleared(restored, conversationId)
+        assertMemoryAnchorsCleared(restored, "unloaded")
+        assertEquals(1, watermarks(restarted, mediaThreshold = 2).resolveEffectiveCutoff(conversationId, messages, 2))
+        assertEquals(1, restored.resolveTurnDepthIndex(conversationId, messages, "depth", 0))
+
+        assertTrue(blockedTemp.delete())
+        assertTrue(restored.syncSnapshot(
+            conversationId,
+            messages,
+            AnchorSlot.MEMORY_STATE,
+            "fresh memory",
+            scopeKey = "library|state",
+            sourcePaths = setOf("/deleted.md"),
+        ))
+        restarted.flush()
+
+        val recovered = ConversationAnchorStore(persistence = ContextStatePersistence(folder.root))
+        assertTrue("fresh memory" in recovered.apply(conversationId, messages).last().toText())
+        assertMemoryAnchorsCleared(recovered, "unloaded")
+    }
+
+    @Test
+    fun corruptManifestKeepsPersistedNonMemoryContextUsableAcrossRestarts() {
+        val initial = ContextStatePersistence(folder.root)
+        val store = seed(initial)
+        watermarks(initial).resolveEffectiveCutoff(conversationId, messages, 1)
+        store.invalidateMemoryPath("other-library", "/unrelated.md")
+        initial.flush()
+
+        val manifest = folder.root.resolve(ContextStatePersistence.EPOCHS_FILE_NAME)
+        for (corrupt in listOf("{broken JSON", "{}")) {
+            manifest.writeText(corrupt)
+            repeat(2) {
+                val restarted = ContextStatePersistence(folder.root)
+                val restored = ConversationAnchorStore(persistence = restarted)
+                assertMemoryAnchorsCleared(restored, conversationId)
+                assertEquals(
+                    1,
+                    watermarks(restarted, mediaThreshold = 2).resolveEffectiveCutoff(conversationId, messages, 2)
+                )
+                assertEquals(1, restored.resolveTurnDepthIndex(conversationId, messages, "depth", 0))
+            }
+        }
+    }
+
+    private fun assertMemoryAnchorsCleared(store: ConversationAnchorStore, id: String) {
+        val text = store.apply(id, messages).last().toText()
+        assertFalse("deleted state" in text)
+        assertFalse("recall" in text)
+        assertTrue("lore" in text)
+        assertFalse(store.isTurnFrozen(id, messages, AnchorSlot.MEMORY_STATE))
+        assertFalse(store.isTurnFrozen(id, messages, AnchorSlot.MEMORY_RECALL))
+        assertTrue(store.activeDedupKeys(id, AnchorSlot.MEMORY_RECALL).isEmpty())
     }
 
     @Test

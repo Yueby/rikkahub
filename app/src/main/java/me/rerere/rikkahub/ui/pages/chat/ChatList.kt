@@ -348,7 +348,8 @@ private fun ChatListNormal(
         LaunchedEffect(state) {
             snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
                 if (!state.isScrollInProgress && loadingState && scrollAnchor.nodeId == null) {
-                    if (visibleItemsInfo.isAtBottom()) {
+                    // 已经到底时重复请求会触发重测量，让短对话一直无法空闲。
+                    if (state.canScrollForward && visibleItemsInfo.isAtBottom()) {
                         state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
                     }
                 }

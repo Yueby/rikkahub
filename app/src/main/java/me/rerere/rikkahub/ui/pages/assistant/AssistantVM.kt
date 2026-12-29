@@ -16,6 +16,7 @@ import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.service.ChatService
+import java.io.IOException
 
 class AssistantVM(
     private val settingsStore: SettingsStore,
@@ -39,7 +40,7 @@ class AssistantVM(
         }
     }
 
-    fun removeAssistant(assistant: Assistant) {
+    fun removeAssistant(assistant: Assistant, onMemoryCleanupFailure: (String) -> Unit) {
         // 助手从列表移除后用户无法再次触发清理，放到应用级作用域里，离开页面也要跑完
         appScope.launch {
             // 在同一次更新里按最新列表检查，连续删除时不会把最后一个助手也删掉
@@ -53,7 +54,11 @@ class AssistantVM(
             // 只有真的删掉了才清理关联数据
             val target = removed ?: return@launch
             cleanupAssistantFiles(target)
-            memoryRepository.deleteFilesOfAssistant(target.id.toString())
+            try {
+                memoryRepository.deleteFilesOfAssistant(target.id.toString())
+            } catch (e: IOException) {
+                onMemoryCleanupFailure("Could not delete memories: ${e.message}")
+            }
             chatService.deleteConversationsOfAssistant(target.id)
         }
     }

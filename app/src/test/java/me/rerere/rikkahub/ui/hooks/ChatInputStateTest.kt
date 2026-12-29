@@ -1,6 +1,12 @@
 package me.rerere.rikkahub.ui.hooks
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import me.rerere.ai.ui.UIMessagePart
@@ -16,8 +22,69 @@ import kotlin.uuid.Uuid
 
 class ChatInputStateTest {
     private fun editing(parts: List<UIMessagePart>) = ChatInputState().apply {
-        editingMessage = Uuid.random()
-        setContents(parts)
+        beginEditing(Uuid.random(), parts)
+    }
+
+    @Test
+    fun `draft stays pending until each pasted attachment finishes`() = runBlocking {
+        val state = ChatInputState().apply { setMessageText("caption") }
+        val image = UIMessagePart.Image("file:///pasted.png")
+        val document = UIMessagePart.Document("file:///pasted_text.txt", "pasted_text.txt", "text/plain")
+        val imageReady = CompletableDeferred<Unit>()
+        val documentReady = CompletableDeferred<Unit>()
+        val importingImage = launch(start = CoroutineStart.UNDISPATCHED) {
+            state.importAttachments(discard = { error("Unexpected stale image") }) {
+                imageReady.await()
+                listOf(image)
+            }
+        }
+        val importingDocument = launch(start = CoroutineStart.UNDISPATCHED) {
+            state.importAttachments(discard = { error("Unexpected stale document") }) {
+                documentReady.await()
+                listOf(document)
+            }
+        }
+
+        assertTrue(state.isImportingAttachments)
+        imageReady.complete(Unit)
+        importingImage.join()
+        assertTrue(state.isImportingAttachments)
+
+        documentReady.complete(Unit)
+        importingDocument.join()
+        assertFalse(state.isImportingAttachments)
+        assertEquals(listOf(UIMessagePart.Text("caption"), image, document), state.getContents())
+    }
+
+    @Test
+    fun `switching and reopening an edit discards its earlier pending paste`() = runBlocking {
+        val state = ChatInputState()
+        val first = Uuid.random()
+        val original = listOf(UIMessagePart.Text("first"))
+        state.beginEditing(first, original)
+        val imported = UIMessagePart.Image("file:///stale.png")
+        val discarded = mutableListOf<UIMessagePart>()
+        val ready = CompletableDeferred<Unit>()
+        val importing = launch(start = CoroutineStart.UNDISPATCHED) {
+            state.importAttachments(discard = { discarded.addAll(it) }) {
+                ready.await()
+                listOf(imported)
+            }
+        }
+
+        state.beginEditing(Uuid.random(), listOf(UIMessagePart.Text("second")))
+        state.beginEditing(first, original)
+        val newImport = launch(start = CoroutineStart.UNDISPATCHED) {
+            state.importAttachments(discard = {}) { awaitCancellation() }
+        }
+        ready.complete(Unit)
+        importing.join()
+
+        assertEquals(listOf(imported), discarded)
+        assertEquals(original, state.getContents())
+        assertTrue(state.isImportingAttachments)
+        newImport.cancelAndJoin()
+        assertFalse(state.isImportingAttachments)
     }
 
     @Test

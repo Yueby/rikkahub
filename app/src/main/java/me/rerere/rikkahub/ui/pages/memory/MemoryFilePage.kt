@@ -261,7 +261,9 @@ fun MemoryFilePage(memoryId: String, path: String?) {
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
             showDeleteDialog = false
-            vm.delete { navController.popBackStack() }
+            vm.delete { result ->
+                if (result is MemoryWriteResult.Rejected) onSaved(result) else navController.popBackStack()
+            }
         },
         onDismiss = { showDeleteDialog = false },
         destructive = true,

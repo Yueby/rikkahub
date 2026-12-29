@@ -5,7 +5,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,8 +37,8 @@ interface ConversationStore {
 
     suspend fun saveGeneratedImage(bytes: ByteArray): String?
 
-    /** [previous] 是上次落库或加载时的状态，从未落库的新会话为 null */
-    suspend fun write(previous: Conversation?, current: Conversation)
+    /** [previous] 是上次确认写入的状态。[forceFullSync] 时仅用于清理，不能作为增量基线。 */
+    suspend fun write(previous: Conversation?, current: Conversation, forceFullSync: Boolean)
 }
 
 /**
@@ -61,8 +63,12 @@ class ConversationSession(
     var isInitialized = false
         private set
 
-    // 上次落库、加载或新建时的状态，内存还是这个实例就说明没有要落库的修改；只在 writeMutex 内修改
+    // 上次落库、加载或新建时的状态，只在 writeMutex 内修改。
     private var lastWritten: Conversation = initial
+
+    // 写入没正常返回时保留旧快照用于清理，下次 flush 须全量同步。
+    @Volatile
+    private var needsFullSync = false
 
     @Volatile
     var existsInDatabase = false
@@ -120,9 +126,9 @@ class ConversationSession(
         if (!isInitialized) return state.value
         return writeMutex.withLock {
             val latest = state.value
-            if (latest === lastWritten) return@withLock latest
+            if (!needsFullSync && latest === lastWritten) return@withLock latest
             // 还没内容的新会话不落库，也不能提前固定配置：会话开始前聊天页的修改要写回助手
-            if (!existsInDatabase && latest.title.isBlank() && latest.messageNodes.isEmpty()) {
+            if (!needsFullSync && !existsInDatabase && latest.title.isBlank() && latest.messageNodes.isEmpty()) {
                 return@withLock latest
             }
             val prepare = store.prepareWrite()
@@ -143,9 +149,14 @@ class ConversationSession(
             val persisted = if (persistedNodes == current.messageNodes) current else {
                 current.copy(messageNodes = persistedNodes)
             }
-            store.write(previous = lastWritten.takeIf { existsInDatabase }, current = persisted)
+            val previous = lastWritten.takeIf { existsInDatabase }
+            val forceFullSync = needsFullSync
+            // Room 可能已经提交，随后的索引或附件清理仍可能失败或被取消。
+            needsFullSync = true
+            store.write(previous = previous, current = persisted, forceFullSync = forceFullSync)
             lastWritten = persisted
             existsInDatabase = true
+            needsFullSync = false
             current
         }
     }
@@ -156,7 +167,7 @@ class ConversationSession(
      */
     internal suspend fun updateDraft(transform: (Conversation) -> Conversation): Boolean {
         return writeMutex.withLock {
-            if (existsInDatabase) return@withLock false
+            if (existsInDatabase || needsFullSync) return@withLock false
             update(transform)
             true
         }
@@ -183,7 +194,7 @@ class ConversationSession(
             persist(updated)
             // 改之前内存和数据库一致，按列写完两边又一致了，回收时不必整份重写；
             // 之后如果又有别的修改，内存已经不是 updated 这个实例，仍然算作没落库
-            if (existsInDatabase && lastWritten === before) lastWritten = updated
+            if (!needsFullSync && existsInDatabase && lastWritten === before) lastWritten = updated
             true
         }
     }
@@ -193,10 +204,12 @@ class ConversationSession(
      * 页面和 SSE 仍然持有同一个会话对象，直接看到新状态，引用计数也不受影响。
      *
      * @param write 改写数据库；参数是替换前的内存状态，会话还没加载时为 null
+     * @param onReplaced 内存状态发布后完成草稿等收尾，与数据库改写一起避免被调用方取消
      */
     internal suspend fun replace(
         conversation: Conversation,
         existsInDatabase: Boolean,
+        onReplaced: suspend () -> Unit = {},
         write: suspend (previous: Conversation?) -> Unit,
     ) {
         require(conversation.id == id)
@@ -204,19 +217,24 @@ class ConversationSession(
         // 正在进行的加载结束后才替换，否则加载结果会盖掉替换后的状态
         initializationMutex.withLock {
             writeMutex.withLock {
-                write(state.value.takeIf { isInitialized })
-                synchronized(this) {
-                    _state.value = conversation
-                    isInitialized = true
-                    incarnation++
+                currentCoroutineContext().ensureActive()
+                withContext(NonCancellable) {
+                    write(state.value.takeIf { isInitialized })
+                    synchronized(this) {
+                        _state.value = conversation
+                        isInitialized = true
+                        incarnation++
+                    }
+                    lastWritten = conversation
+                    this@ConversationSession.existsInDatabase = existsInDatabase
+                    needsFullSync = false
+                    processingStatus.value = null
+                    replyMessageId.value = null
+                    generationStartedAt.value = null
+                    onReplaced()
                 }
-                lastWritten = conversation
-                this.existsInDatabase = existsInDatabase
             }
         }
-        processingStatus.value = null
-        replyMessageId.value = null
-        generationStartedAt.value = null
     }
 
     // 失败和取消也必须保存已收到的内容，且保存完成前不能释放生成任务。
@@ -333,7 +351,7 @@ class ConversationSession(
                 // 回收前把只改了内存的内容落库；落库失败就留在内存里，等下次释放引用或生成结束时再检查。
                 // 还没落过库的会话不在这里新建：只打开过、没发过消息的新会话不该留下记录
                 try {
-                    if (existsInDatabase) flush()
+                    if (existsInDatabase || needsFullSync) flush()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

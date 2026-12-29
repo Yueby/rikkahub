@@ -6,6 +6,9 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 
 data class MessageNodeMessagesRow(
@@ -27,19 +30,20 @@ interface MessageNodeDAO {
     suspend fun findReferencedKeys(
         candidateTokensByKey: Map<String, Set<String>>,
         batchSize: Int = DEFAULT_REFERENCE_SCAN_BATCH_SIZE,
-    ): Set<String> {
+    ): Set<String> = withContext(Dispatchers.Default) {
         require(batchSize > 0) { "batchSize must be positive" }
-        if (candidateTokensByKey.isEmpty()) return emptySet()
+        if (candidateTokensByKey.isEmpty()) return@withContext emptySet()
         val remaining = candidateTokensByKey
             .filterValues { it.isNotEmpty() }
             .toMutableMap()
-        if (remaining.isEmpty()) return emptySet()
+        if (remaining.isEmpty()) return@withContext emptySet()
         val matched = mutableSetOf<String>()
         var afterRowId = Long.MIN_VALUE
         while (remaining.isNotEmpty()) {
             val batch = getMessagesBatchAfterRowId(afterRowId, batchSize)
             if (batch.isEmpty()) break
             for (row in batch) {
+                ensureActive()
                 val messages = row.messages
                 val iterator = remaining.entries.iterator()
                 while (iterator.hasNext()) {
@@ -49,12 +53,12 @@ interface MessageNodeDAO {
                         iterator.remove()
                     }
                 }
-                if (remaining.isEmpty()) return matched
+                if (remaining.isEmpty()) return@withContext matched
             }
             afterRowId = batch.last().rowId
             if (batch.size < batchSize) break
         }
-        return matched
+        matched
     }
 
     suspend fun findReferencedTokens(

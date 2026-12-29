@@ -20,6 +20,15 @@ import java.util.concurrent.CopyOnWriteArrayList
 class McpOAuthSecurityTest {
 
     @Test
+    fun `rejected endpoints describe supported origins without echoing credentials`() {
+        val endpoint = "http://192.168.1.20/token?code=private-code"
+        val error = runCatching { validateMcpOAuthUrl(endpoint, endpoint) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error?.message.orEmpty().contains("HTTPS"))
+        assertFalse(error?.message.orEmpty().contains("private-code"))
+    }
+
+    @Test
     fun `blocks cross-port loopback SSRF across discovery redirects issuer and registration`() = runBlocking {
         val internalHits = CopyOnWriteArrayList<String>()
         val internalServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {

@@ -897,7 +897,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_page_web_server_lan_address">局域网地址</string>
   <string name="setting_page_web_server_local_address">本机地址</string>
   <string name="setting_page_web_server_localhost_only">仅本地主机</string>
-  <string name="setting_page_web_server_localhost_only_desc">仅监听 localhost (127.0.0.1)，禁用 LAN 和 mDNS 访问</string>
+  <string name="setting_page_web_server_localhost_only_desc">仅允许本机访问。要在局域网使用，请先设置访问密码并启用身份验证，停服后再关闭此选项。</string>
   <string name="setting_page_web_server_mdns_address">mDNS地址</string>
   <string name="setting_page_web_server_password">访问密码</string>
   <string name="setting_page_web_server_password_desc">网页界面访问所需的密码</string>

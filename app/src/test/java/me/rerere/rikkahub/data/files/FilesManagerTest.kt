@@ -8,10 +8,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.rerere.ai.ui.UIMessagePart
@@ -22,6 +25,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -156,6 +160,35 @@ class FilesManagerTest {
     }
 
     @Test
+    fun `cancelled clipboard import removes the copied file and its managed record`() = runBlocking {
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val filesDir = tempFolder.newFolder("files")
+            val dao = FakeManagedFileDAO().apply { afterInsert = { awaitCancellation() } }
+            val manager = createTestFilesManager(
+                filesDir = filesDir,
+                dao = dao,
+                appScope = appScope,
+                openInputStream = { ByteArrayInputStream(byteArrayOf(1, 2, 3)) },
+            )
+            val importing = launch {
+                manager.createChatFilesByContents(listOf(TestUri("content://clipboard/photo.png", "photo.png")))
+            }
+            val tracked = withTimeout(5_000) { dao.awaitInsert() }
+            val copied = filesDir.resolve(tracked.relativePath)
+            assertTrue(copied.isFile)
+
+            importing.cancelAndJoin()
+
+            assertFalse(copied.exists())
+            assertEquals(tracked.relativePath, withTimeout(5_000) { dao.awaitDeletePath() })
+            assertNull(dao.getByPath(tracked.relativePath))
+        } finally {
+            appScope.cancel()
+        }
+    }
+
+    @Test
     fun `deleteChatFiles executes off caller thread, ignores non-file uris, and cleans repository in appScope`() {
         val callerDispatcher = Executors.newSingleThreadExecutor {
             Thread(
@@ -253,6 +286,7 @@ class FilesManagerTest {
         private val items = MutableStateFlow<List<ManagedFileEntity>>(emptyList())
         private val inserted = CompletableDeferred<ManagedFileEntity>()
         private val deletedPath = CompletableDeferred<String>()
+        var afterInsert: suspend () -> Unit = {}
 
         fun seed(entity: ManagedFileEntity) {
             items.value = items.value + entity
@@ -267,6 +301,7 @@ class FilesManagerTest {
             val stored = file.copy(id = id)
             items.value = items.value.filterNot { it.relativePath == stored.relativePath } + stored
             inserted.complete(stored)
+            afterInsert()
             return id
         }
 

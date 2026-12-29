@@ -344,6 +344,11 @@ class ChatRequestFactory(
         val pruningEnabled = turn.settings.enhancementSetting.enableTransientContextPruning
         // 每步重新读取最新记忆列表：正常写操作受同轮冻结保护不破坏前缀缓存，
         // 而一旦发生 memory_delete，下一步即可立刻感知并剔除已删除记忆。
+        val memoryRead = if (stabilize && assistant.enableMemory) {
+            anchorStore.beginMemoryRead(assistant.memoryId)
+        } else {
+            null
+        }
         val currentMemories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList()
         val memoryPrompt = if (assistant.enableMemory) buildMemoryPrompt(currentMemories).trim() else ""
         val memoryScopeKey = "${assistant.memoryId}|${assistant.enableMemory}"
@@ -351,7 +356,12 @@ class ChatRequestFactory(
         if (stabilize) {
             anchorStore.ensureAssistantScope(conversationIdStr, assistant.id.toString())
             // 若用户删除了任意记忆文件（含 /profile.md 或 /preferences.md），立即淘汰引用它的旧快照块
-            anchorStore.retainSourcePaths(conversationIdStr, AnchorSlot.MEMORY_STATE, existingMemoryPaths)
+            anchorStore.retainSourcePaths(
+                conversationIdStr,
+                AnchorSlot.MEMORY_STATE,
+                existingMemoryPaths,
+                memoryRead,
+            )
         }
         val memoryAnchored = if (stabilize) {
             anchorStore.syncSnapshot(
@@ -363,6 +373,7 @@ class ChatRequestFactory(
                 maxSnapshots = 2,
                 scopeKey = memoryScopeKey,
                 sourcePaths = existingMemoryPaths,
+                memoryRead = memoryRead,
             )
         } else {
             false
@@ -440,6 +451,7 @@ class ChatRequestFactory(
                 stabilizePrefix = stabilize,
                 scopeKey = memoryScopeKey,
                 anchorStore = anchorStore,
+                memoryRead = memoryRead,
             )
         } else {
             transformedMessages

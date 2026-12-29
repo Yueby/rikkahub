@@ -100,9 +100,14 @@ sealed interface AgentFinishReason {
  *
  * 同一批工具先统一等待审批。相邻且明确允许并发的自动只读调用可同时执行，其余调用按顺序执行。
  * 返回的 Flow 不切换调度器，Provider 请求和工具执行都在收集方的上下文里运行，需要时由调用方 flowOn。
- * 取消时直接抛出，最后一个 [AgentEvent.MessageUpdated] 就是取消前的状态，已经执行完的工具结果都在里面。
+ * 取消时直接抛出。若流式生成还有未发出的增量，[onCancelledPreview] 会收到本步的原始快照和
+ * [AgentHooks.previewStep] 所需的起始下标，供调用方在收尾时保存。回调不通过已取消的 Flow 发送事件。
  */
-fun runAgent(request: AgentRequest, hooks: AgentHooks): Flow<AgentEvent> = flow {
+fun runAgent(
+    request: AgentRequest,
+    hooks: AgentHooks,
+    onCancelledPreview: ((message: UIMessage, newPartsFrom: Int) -> Unit)? = null,
+): Flow<AgentEvent> = flow {
     require(request.maxSteps > 0) { "maxSteps must be positive" }
-    AgentLoop(request, hooks, this).run()
+    AgentLoop(request, hooks, this, onCancelledPreview = onCancelledPreview).run()
 }

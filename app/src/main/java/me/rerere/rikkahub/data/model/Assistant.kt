@@ -90,6 +90,7 @@ data class AssistantRegex(
 // 流式输出时每个chunk都会调用replaceRegexes，世界书关键词匹配也会复用正则，
 // 正则必须缓存编译结果；编译失败也缓存，避免反复构造异常
 private val regexCache = SimpleCache.builder<Pair<String, Boolean>, Result<Regex>>()
+    .maximumSize(512)
     .expireAfterWrite(10, TimeUnit.MINUTES)
     .build()
 
@@ -257,10 +258,17 @@ fun PromptInjection.RegexInjection.isTriggered(context: String): Boolean {
     }
 }
 
-internal fun PromptInjection.RegexInjection.matchesKeyword(keyword: String, context: String): Boolean {
+internal fun PromptInjection.RegexInjection.matchesKeyword(keyword: String, context: CharSequence): Boolean {
     if (!useRegex) return context.contains(keyword, ignoreCase = !caseSensitive)
     val compiled = compileRegexCached(keyword, ignoreCase = !caseSensitive) ?: return false
-    return compiled.containsMatchIn(context)
+    return try {
+        compiled.containsMatchIn(context)
+    } catch (_: StackOverflowError) {
+        // Recursive patterns can exhaust the regex engine stack on long messages.
+        false
+    } catch (_: RuntimeException) {
+        false
+    }
 }
 
 /**

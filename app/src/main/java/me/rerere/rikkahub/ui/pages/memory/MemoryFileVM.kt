@@ -57,11 +57,10 @@ class MemoryFileVM(
         }
     }
 
-    fun delete(onDeleted: () -> Unit) {
+    fun delete(onResult: (MemoryWriteResult) -> Unit) {
         val path = normalizedPath ?: return
         viewModelScope.launch {
-            memoryRepository.deleteFile(memoryId, path)
-            onDeleted()
+            onResult(memoryRepository.deleteFile(memoryId, path))
         }
     }
 }
