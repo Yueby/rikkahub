@@ -20,9 +20,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import kotlin.uuid.Uuid
 import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.model.MessageNode
+import kotlin.uuid.Uuid
 
 // 置顶时用户消息最多露出这么高（从消息底部往上算），再长的话上面的部分滚到标题栏上面去
 private val AnchorPeekHeight = 120.dp
@@ -90,6 +90,13 @@ class ChatScrollAnchorState(val followReply: Boolean = false) {
         }
     }
 
+    /** 用户主动回到底部（点击回到底部按钮或手动滑到底部）时清除置顶锚点，允许列表恢复跟随输出 */
+    fun clearAnchor() {
+        nodeId = null
+        pinned = false
+        anchorMessageHeight = 0
+    }
+
     private fun anchorTo(id: Uuid) {
         // 跟随模式只滚到底部，不记锚点
         if (!followReply) {
@@ -135,6 +142,7 @@ internal fun ChatScrollAnchorState.rememberLastNodeMinHeight(
     val lastNodeIndex by remember { derivedStateOf { currentNodes.lastIndex } }
     val peekPx = with(LocalDensity.current) { AnchorPeekHeight.roundToPx() }
     val currentPeekPx by rememberUpdatedState(peekPx)
+
     // 锚点 item 停在顶部时的滚动偏移：消息超过露出高度的部分滚到上面去
     fun anchorOffset() = (anchorMessageHeight - currentPeekPx).coerceAtLeast(0)
 
@@ -179,7 +187,14 @@ internal fun ChatScrollAnchorState.rememberLastNodeMinHeight(
     }
 
     LaunchedEffect(listState) {
-        snapshotFlow { AnchorLayout(listState.layoutInfo, anchorIndex, lastNodeIndex, anchorOffset()) }.collect { layout ->
+        snapshotFlow {
+            AnchorLayout(
+                listState.layoutInfo,
+                anchorIndex,
+                lastNodeIndex,
+                anchorOffset()
+            )
+        }.collect { layout ->
             val (info, index, lastIndex, offset) = layout
             if (index < 0 || lastIndex < index) {
                 minHeight.intValue = 0

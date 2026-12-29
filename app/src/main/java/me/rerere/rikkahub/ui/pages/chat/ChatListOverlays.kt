@@ -77,7 +77,9 @@ internal fun BoxScope.MessageJumper(
     show: Boolean,
     onLeft: Boolean,
     scope: CoroutineScope,
-    state: LazyListState
+    state: LazyListState,
+    onScrollUp: () -> Unit = {},
+    onScrollToBottom: (() -> Unit)? = null,
 ) {
     AnimatedVisibility(
         visible = show,
@@ -95,6 +97,7 @@ internal fun BoxScope.MessageJumper(
         ) {
             Surface(
                 onClick = {
+                    onScrollUp()
                     scope.launch {
                         state.scrollToItem(0)
                     }
@@ -114,6 +117,7 @@ internal fun BoxScope.MessageJumper(
             }
             Surface(
                 onClick = {
+                    onScrollUp()
                     scope.launch {
                         state.animateScrollToItem(
                             (state.firstVisibleItemIndex - 1).fastCoerceAtLeast(
@@ -155,8 +159,15 @@ internal fun BoxScope.MessageJumper(
             }
             Surface(
                 onClick = {
-                    scope.launch {
-                        state.scrollToItem(state.layoutInfo.totalItemsCount - 1)
+                    if (onScrollToBottom != null) {
+                        onScrollToBottom()
+                    } else {
+                        scope.launch {
+                            val totalItemsCount = state.layoutInfo.totalItemsCount
+                            if (totalItemsCount > 0) {
+                                state.scrollToItem(totalItemsCount - 1)
+                            }
+                        }
                     }
                 },
                 shape = CircleShape,
