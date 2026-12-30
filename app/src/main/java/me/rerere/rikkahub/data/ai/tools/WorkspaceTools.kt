@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolApprovalRequiredException
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.files.FilesManager
@@ -31,13 +32,14 @@ import kotlin.uuid.Uuid
 
 private const val SHELL_TIMEOUT_MAX_SECONDS = 600L
 internal const val WORKSPACE_PRESENT_FILE_TOOL_NAME = "workspace_present_file"
+internal const val WORKSPACE_SHELL_TOOL_NAME = "workspace_shell"
 
 val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_read_file" to false,
     WORKSPACE_PRESENT_FILE_TOOL_NAME to false,
     "workspace_write_file" to false,
     "workspace_edit_file" to false,
-    "workspace_shell" to true,
+    WORKSPACE_SHELL_TOOL_NAME to true,
 )
 
 /** 直接写文件的工具, 只在支持 [WorkspaceCapabilities.fileWriteTools] 的工作区提供 */
@@ -458,7 +460,7 @@ private fun createShellTool(
     workspaceRepository: WorkspaceRepository,
     background: BackgroundShell? = null,
 ) = Tool(
-    name = "workspace_shell",
+    name = WORKSPACE_SHELL_TOOL_NAME,
     description = buildString {
         val defaultCwd = targets.workspaces.first().shellCwd
         if (targets.selectable) {
@@ -541,35 +543,48 @@ private fun createShellTool(
             required = targets.required("command"),
         )
     },
-    needsApproval = { targets.needsApproval("workspace_shell", it) },
-    execute = reportRootfsArchitectureMismatch {
-        val params = it.jsonObject
-        val workspace = targets.resolve(it)
-        val command = params.string("command") ?: error("command is required")
-        val cwd = workspace.layout.relativeToWorkspace(params.string("cwd") ?: workspace.shellCwd.orEmpty())
-        val runInBackground = params.string("run_in_background")?.toBooleanStrictOrNull() ?: false
-        val output = if (runInBackground && background != null) {
-            require(workspace.entity.capabilities().backgroundShell) {
-                "run_in_background is not supported in workspace \"${workspace.label}\""
-            }
-            background.manager.start(background.conversationId, workspace.id, command, cwd).toJson()
-        } else {
-            val timeoutMillis = params.string("timeout")?.toLongOrNull()
-                ?.coerceIn(1L, SHELL_TIMEOUT_MAX_SECONDS)
-                ?.times(1_000L)
-                ?: WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS
-            val result = workspaceRepository.executeCommand(workspace.id, command, cwd, timeoutMillis)
-            buildJsonObject {
-                put("exitCode", result.exitCode)
-                put("stdout", result.stdout)
-                put("stderr", result.stderr)
-                put("timedOut", result.timedOut)
-                if (result.truncated) put("truncated", true)
-            }
-        }
-        listOf(UIMessagePart.Text(output.toString()))
+    needsApproval = { targets.needsApproval(WORKSPACE_SHELL_TOOL_NAME, it) },
+    executeReviewed = { input, isReviewAllowed ->
+        shellExecutor(targets, workspaceRepository, background, isReviewAllowed)(input)
     },
+    execute = shellExecutor(targets, workspaceRepository, background),
 )
+
+private fun shellExecutor(
+    targets: WorkspaceTargets,
+    workspaceRepository: WorkspaceRepository,
+    background: BackgroundShell?,
+    isReviewAllowed: (() -> Boolean)? = null,
+) = reportRootfsArchitectureMismatch {
+    val params = it.jsonObject
+    val workspace = targets.resolve(it)
+    val command = params.string("command") ?: error("command is required")
+    val cwd = workspace.layout.relativeToWorkspace(params.string("cwd") ?: workspace.shellCwd.orEmpty())
+    val runInBackground = params.string("run_in_background")?.toBooleanStrictOrNull() ?: false
+    if (runInBackground && isReviewAllowed != null) throw ToolApprovalRequiredException()
+    val output = if (runInBackground && background != null) {
+        require(workspace.entity.capabilities().backgroundShell) {
+            "run_in_background is not supported in workspace \"${workspace.label}\""
+        }
+        background.manager.start(background.conversationId, workspace.id, command, cwd).toJson()
+    } else {
+        val timeoutMillis = params.string("timeout")?.toLongOrNull()
+            ?.coerceIn(1L, SHELL_TIMEOUT_MAX_SECONDS)
+            ?.times(1_000L)
+            ?: WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS
+        val result = workspaceRepository.executeCommand(
+            workspace.id, command, cwd, timeoutMillis, isReviewAllowed = isReviewAllowed,
+        )
+        buildJsonObject {
+            put("exitCode", result.exitCode)
+            put("stdout", result.stdout)
+            put("stderr", result.stderr)
+            put("timedOut", result.timedOut)
+            if (result.truncated) put("truncated", true)
+        }
+    }
+    listOf(UIMessagePart.Text(output.toString()))
+}
 
 private fun createShellOutputTool(background: BackgroundShell) = Tool(
     name = "workspace_shell_output",

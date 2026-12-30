@@ -129,7 +129,7 @@ private fun isReviewableAction(name: String, args: JsonObject): Boolean = when (
     "clipboard_tool" -> args.keys == setOf("action", "text") && args.stringArg("action") == "write" &&
         args.hasOrdinaryText("text")
     // 不接受拼接、重定向、脚本、后台执行或自定义目录。仍须通过工作区自己的审批策略。
-    "workspace_shell" -> args.keys.all { it in setOf("workspace", "command", "description") } &&
+    WORKSPACE_SHELL_TOOL_NAME -> args.keys.all { it in setOf("workspace", "command", "description") } &&
         args.stringArg("command") in setOf("pwd", "ls", "ls -l", "ls -a", "ls -la", "whoami", "uname", "uname -a") &&
         ("workspace" !in args || args.hasOrdinaryText("workspace")) &&
         ("description" !in args || args.hasOrdinaryText("description"))

@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import me.rerere.ai.core.ToolApprovalRequiredException
+import me.rerere.rikkahub.data.ai.tools.WORKSPACE_SHELL_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.resolveWorkspaceToolApproval
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
@@ -620,10 +623,18 @@ class WorkspaceRepository(
         cwd: String = "",
         timeoutMillis: Long = WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS,
         stdin: ByteArray? = null,
-    ): WorkspaceCommandResult {
-        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        isReviewAllowed: (() -> Boolean)? = null,
+    ): WorkspaceCommandResult = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id)
+        // 使用即将执行命令的同一份工作区配置，复核等待审核期间可能变化的权限。
+        if (isReviewAllowed != null) {
+            val requiresApproval = workspace == null || workspace.isRemote() ||
+                resolveWorkspaceToolApproval(WORKSPACE_SHELL_TOOL_NAME, workspace.toolApprovalOverrides())
+            if (requiresApproval || !isReviewAllowed()) throw ToolApprovalRequiredException()
+        }
+        checkNotNull(workspace) { "Workspace not found: $id" }
         // runInterruptible 让协程取消转化为线程中断，从而打断阻塞的 Process.waitFor 并杀掉进程
-        return runInterruptible(Dispatchers.IO) {
+        runInterruptible {
             backendOf(workspace).executeCommand(command, cwd, timeoutMillis, stdin)
         }
     }

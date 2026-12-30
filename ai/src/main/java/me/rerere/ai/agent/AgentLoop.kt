@@ -18,6 +18,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ToolApprovalRequiredException
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.StreamChunk
@@ -142,7 +143,7 @@ internal class AgentLoop(
     private fun pendingApproval(part: UIMessagePart.Tool): UIMessagePart.Tool? {
         if (part.approvalState is ToolApprovalState.AutoApproved) {
             if (canReview(part)) return null
-            return part.copy(approvalState = ToolApprovalState.Pending(), startedAt = null, finishedAt = null)
+            return part.awaitingManualApproval()
         }
         if (part.approvalState != ToolApprovalState.Auto) return null
         val definition = findTool(part.toolName) ?: return null
@@ -405,8 +406,15 @@ internal class AgentLoop(
     private suspend fun runTool(started: UIMessagePart.Tool): UIMessagePart.Tool {
         // 批次检查后可能等待前一个工具、事件收集器或并发读取的调度，执行前再读一次当前权限。
         pendingApproval(started)?.let { return it }
-        return started.copy(output = execute(started), finishedAt = Clock.System.now())
+        return try {
+            started.copy(output = execute(started), finishedAt = Clock.System.now())
+        } catch (_: ToolApprovalRequiredException) {
+            started.awaitingManualApproval()
+        }
     }
+
+    private fun UIMessagePart.Tool.awaitingManualApproval() =
+        copy(approvalState = ToolApprovalState.Pending(), startedAt = null, finishedAt = null)
 
     private suspend fun execute(tool: UIMessagePart.Tool): List<UIMessagePart> =
         when (val state = tool.approvalState) {
@@ -439,12 +447,16 @@ internal class AgentLoop(
             return errorOutput("Invalid tool arguments. Provide valid JSON matching the schema.", "invalid_arguments")
         }
         return try {
-            val execute = if (tool.approvalState != ToolApprovalState.Approved) {
-                definition.executeAuto ?: definition.execute
-            } else {
-                definition.execute
+            val reviewed = definition.executeReviewed
+            val output = when {
+                tool.approvalState is ToolApprovalState.AutoApproved && reviewed != null ->
+                    reviewed(args) { definition.canReview(args) }
+                tool.approvalState == ToolApprovalState.Approved -> definition.execute(args)
+                else -> (definition.executeAuto ?: definition.execute)(args)
             }
-            execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+            output.ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+        } catch (e: ToolApprovalRequiredException) {
+            throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

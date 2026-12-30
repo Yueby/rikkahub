@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolApprovalRequiredException
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
@@ -404,6 +405,51 @@ class AgentLoopTest {
             assertEquals("v1", result.message.tool("b").approvalRevision)
             assertNull(result.message.tool("b").startedAt)
         }
+    }
+
+    @Test
+    fun `revocation at tool execution waits for manual approval and resumes after user approval`() = runTest {
+        var reviewAllowed = true
+        val executed = mutableListOf<String>()
+        val reviewed = tool("shell", needsApproval = true) { executed += "shell"; ok() }.copy(
+            approvalRevision = "v1",
+            canReview = { reviewAllowed },
+            executeAuto = { error("The reviewed call must use its guarded executor") },
+            executeReviewed = { _, isReviewAllowed ->
+                reviewAllowed = false
+                if (!isReviewAllowed()) throw ToolApprovalRequiredException()
+                error("The revoked call must wait for the user")
+            },
+        )
+        val next = tool("next") { executed += "next"; ok() }
+        val tools = listOf(reviewed, next)
+        val batch = assistant(UIMessagePart.Tool("a", "shell", "{}"), UIMessagePart.Tool("b", "next", "{}"))
+        val user = UIMessage.user("run")
+        val reviewer = ReviewingHooks(hooks, ApprovalReview(approved = true, reason = "safe"))
+
+        val waiting = runToEnd(request(listOf(user, batch), tools), reviewer).finished()
+
+        assertEquals(listOf("a"), reviewer.reviewed)
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("a")), waiting.reason)
+        val pending = waiting.message.tool("a")
+        assertEquals(ToolApprovalState.Pending(), pending.approvalState)
+        assertEquals("v1", pending.approvalRevision)
+        assertNull(pending.startedAt)
+        assertNull(pending.finishedAt)
+        assertTrue(pending.output.isEmpty())
+        assertTrue(executed.isEmpty())
+        assertTrue(provider.requests.isEmpty())
+
+        provider.stream {
+            text("done")
+            finish()
+        }
+        val approved = waiting.message.withApproval("a", ToolApprovalState.Approved)
+        val resumed = runToEnd(request(listOf(user, approved), tools), reviewer).finished()
+
+        assertEquals(AgentFinishReason.Completed, resumed.reason)
+        assertEquals(listOf("shell", "next"), executed)
+        assertEquals(listOf("a"), reviewer.reviewed)
     }
 
     @Test
