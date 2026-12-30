@@ -200,7 +200,7 @@ class AgentLoopTest {
         val finished = runToEnd(request(tools = tools)).finished()
 
         assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-1")), finished.reason)
-        assertEquals(ToolApprovalState.Pending, finished.message.tool("call-1").approvalState)
+        assertEquals(ToolApprovalState.Pending(), finished.message.tool("call-1").approvalState)
         assertEquals(ToolApprovalState.Auto, finished.message.tool("call-2").approvalState)
         assertTrue(finished.message.getTools().all { it.startedAt == null })
         assertTrue(executed.isEmpty())
@@ -313,6 +313,120 @@ class AgentLoopTest {
         assertEquals(listOf("write", "read"), executed)
         assertEquals(waiting.id, finished.message.id)
         assertTrue(provider.requests[1].messages.last().getTools().all { it.isExecuted })
+    }
+
+    @Test
+    fun `calls approved by the review run without waiting for the user`() = runTest {
+        val executed = mutableListOf<String>()
+        val tools = listOf(tool("shell", needsApproval = true) {
+            error("automatic approvals must use the strict executor")
+        }.copy(canReview = { true }, executeAuto = { executed += "shell"; ok() }))
+        val message = assistant(UIMessagePart.Tool("call-1", "shell", "{}"))
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val events = runToEnd(
+            request(messages = listOf(UIMessage.user("hi"), message), tools = tools),
+            ReviewingHooks(hooks, ApprovalReview(approved = true, reason = "safe")),
+        )
+
+        assertEquals(AgentFinishReason.Completed, events.finished().reason)
+        assertEquals(ToolApprovalState.AutoApproved("safe"), events.finished().message.tool("call-1").approvalState)
+        assertEquals(listOf("shell"), executed)
+        assertEquals(1, events.count { it is AgentEvent.ReviewingApprovals })
+    }
+
+    @Test
+    fun `calls the review does not approve still wait for the user`() = runTest {
+        var executed = false
+        val tools = listOf(tool("shell", needsApproval = true) {
+            executed = true
+            ok()
+        }.copy(canReview = { true }))
+        val message = assistant(
+            UIMessagePart.Tool("call-1", "shell", "{}"),
+            UIMessagePart.Tool("call-2", "shell", "{}"),
+        )
+
+        val finished = runToEnd(
+            request(messages = listOf(UIMessage.user("hi"), message), tools = tools),
+            ReviewingHooks(
+                hooks,
+                ApprovalReview(approved = true, reason = "safe"),
+                ApprovalReview(approved = false, reason = "deletes files"),
+            ),
+        ).finished()
+
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-2")), finished.reason)
+        assertEquals(ToolApprovalState.AutoApproved("safe"), finished.message.tool("call-1").approvalState)
+        assertEquals(ToolApprovalState.Pending("deletes files"), finished.message.tool("call-2").approvalState)
+        assertFalse(executed)
+    }
+
+    @Test
+    fun `tools requiring user input are never reviewed`() = runTest {
+        val tools = listOf(tool("ask_user", needsApproval = true).copy(requiresUserInput = true, canReview = { true }))
+        val message = assistant(UIMessagePart.Tool("call-1", "ask_user", "{}"))
+        val reviewing = ReviewingHooks(hooks, ApprovalReview(approved = true, reason = "safe"))
+
+        val finished = runToEnd(
+            request(messages = listOf(UIMessage.user("hi"), message), tools = tools),
+            reviewing,
+        ).finished()
+
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-1")), finished.reason)
+        assertTrue(reviewing.reviewed.isEmpty())
+    }
+
+    @Test
+    fun `revocation during review or while earlier tools run returns to manual approval`() = runTest {
+        for (duringReview in listOf(true, false)) {
+            var enabled = true
+            val first = tool("first", parallelRead = true) {
+                enabled = false
+                ok()
+            }
+            val second = tool("second", needsApproval = true) {
+                error("revoked call must not run")
+            }.copy(canReview = { enabled }, approvalRevision = "v1")
+            val batch = assistant(UIMessagePart.Tool("a", "first", "{}"), UIMessagePart.Tool("b", "second", "{}"))
+            val reviewer = object : AgentHooks by hooks {
+                override suspend fun reviewApprovals(message: UIMessage, calls: List<UIMessagePart.Tool>): Map<String, ApprovalReview> {
+                    if (duringReview) enabled = false
+                    return mapOf("b" to ApprovalReview(true))
+                }
+            }
+            val result = runToEnd(request(listOf(UIMessage.user("run"), batch), listOf(first, second)), reviewer).finished()
+            assertEquals(AgentFinishReason.AwaitingApproval(setOf("b")), result.reason)
+            assertEquals(!duringReview, result.message.tool("a").isExecuted)
+            assertEquals("v1", result.message.tool("b").approvalRevision)
+            assertNull(result.message.tool("b").startedAt)
+        }
+    }
+
+    @Test
+    fun `persisted model approvals cannot bypass a policy or revision change`() = runTest {
+        val call = UIMessagePart.Tool("a", "action", "{}", approvalState = ToolApprovalState.AutoApproved("safe"))
+        val definition = tool("action", needsApproval = true) { error("must not run") }
+        for (current in listOf(definition, definition.copy(canReview = { true }, approvalRevision = "new"))) {
+            val reviewer = ReviewingHooks(hooks, ApprovalReview(true))
+            val result = runToEnd(request(listOf(UIMessage.user("run"), assistant(call)), listOf(current)), reviewer).finished()
+            assertEquals(AgentFinishReason.AwaitingApproval(setOf("a")), result.reason)
+            assertTrue(reviewer.reviewed.isEmpty())
+            assertTrue(result.message.tool("a").isPending)
+        }
+    }
+
+    @Test
+    fun `duplicate ids cannot share model approval`() = runTest {
+        val batch = assistant(UIMessagePart.Tool("a", "action", "{}"), UIMessagePart.Tool("a", "action", "{}"))
+        val definition = tool("action", needsApproval = true).copy(canReview = { true })
+        val reviewer = ReviewingHooks(hooks, ApprovalReview(true))
+        val result = runToEnd(request(listOf(UIMessage.user("run"), batch), listOf(definition)), reviewer).finished()
+        assertTrue(result.message.getTools().all { it.isPending })
+        assertTrue(reviewer.reviewed.isEmpty())
     }
 
     @Test
@@ -979,6 +1093,22 @@ private class RecordingHooks(private val model: Model) : AgentHooks {
     override suspend fun finishStep(message: UIMessage, newPartsFrom: Int): UIMessage {
         this.newPartsFrom += newPartsFrom
         return message
+    }
+}
+
+/** 按送审顺序返回预设的审核结果，并记录送审的调用 */
+private class ReviewingHooks(
+    delegate: AgentHooks,
+    private vararg val reviews: ApprovalReview,
+) : AgentHooks by delegate {
+    val reviewed = mutableListOf<String>()
+
+    override suspend fun reviewApprovals(
+        message: UIMessage,
+        calls: List<UIMessagePart.Tool>,
+    ): Map<String, ApprovalReview> {
+        reviewed += calls.map { it.toolCallId }
+        return calls.map { it.toolCallId }.zip(reviews).toMap()
     }
 }
 

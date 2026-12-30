@@ -222,7 +222,7 @@ class ExtensionFilesToolUITest {
         val context = makeContext(
             toolName = SettingsAgentToolNames.EXTENSION_FILES,
             input = batchArgs.toString(),
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val parsed = parseExtensionFilesPlan(
             context = context,
@@ -308,7 +308,7 @@ class ExtensionFilesToolUITest {
         val sim = previewExtensionFiles(repo, policy, upgradeArgs)
         assertFalse(sim.toString(), "error" in sim)
         val parsed = parseExtensionFilesPlan(
-            context = makeContext(SettingsAgentToolNames.EXTENSION_FILES, upgradeArgs.toString(), approvalState = ToolApprovalState.Pending),
+            context = makeContext(SettingsAgentToolNames.EXTENSION_FILES, upgradeArgs.toString(), approvalState = ToolApprovalState.Pending()),
             simulation = sim,
             existing = host,
         )!!
@@ -360,7 +360,7 @@ class ExtensionFilesToolUITest {
         val context = makeContext(
             toolName = SettingsAgentToolNames.EXTENSION_EDIT,
             input = editArgs.toString(),
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         assertEquals("src/nested/helper.js", extractExtensionEditRelativePath(context, sim))
         val parsed = applySimulatedEditMatchOffsets(parseAgentTextEdits(context), sim)
@@ -382,7 +382,7 @@ class ExtensionFilesToolUITest {
             }
         }
         val filesSim = previewExtensionFiles(repo, policy, filesArgs)
-        val filesContext = makeContext(SettingsAgentToolNames.EXTENSION_FILES, filesArgs.toString(), approvalState = ToolApprovalState.Pending)
+        val filesContext = makeContext(SettingsAgentToolNames.EXTENSION_FILES, filesArgs.toString(), approvalState = ToolApprovalState.Pending())
         val filesPlan = requireNotNull(parseExtensionFilesPlan(filesContext, simulation = filesSim))
         assertEquals(offsets, filesPlan.operations.single().edits.map { it.matchOffset })
 
@@ -515,7 +515,7 @@ class ExtensionFilesToolUITest {
 
         val plan = requireNotNull(
             parseExtensionFilesPlan(
-                context = makeContext(SettingsAgentToolNames.EXTENSION_FILES, addArgs.toString(), approvalState = ToolApprovalState.Pending),
+                context = makeContext(SettingsAgentToolNames.EXTENSION_FILES, addArgs.toString(), approvalState = ToolApprovalState.Pending()),
                 simulation = sim,
                 existing = host,
             ),
@@ -586,7 +586,7 @@ class ExtensionFilesToolUITest {
         val sim = previewExtensionFiles(repo, policy, upgradeArgs)
         val plan = requireNotNull(
             parseExtensionFilesPlan(
-                context = makeContext(SettingsAgentToolNames.EXTENSION_FILES, upgradeArgs.toString(), approvalState = ToolApprovalState.Pending),
+                context = makeContext(SettingsAgentToolNames.EXTENSION_FILES, upgradeArgs.toString(), approvalState = ToolApprovalState.Pending()),
                 simulation = sim,
                 existing = host,
             ),

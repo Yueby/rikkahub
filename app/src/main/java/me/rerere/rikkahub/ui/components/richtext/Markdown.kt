@@ -1,13 +1,9 @@
 package me.rerere.rikkahub.ui.components.richtext
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.ClipData
-import android.content.Context
-import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.webkit.MimeTypeMap
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -51,9 +47,6 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -61,8 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
-import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
@@ -72,7 +63,6 @@ import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Download04
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
-import me.rerere.rikkahub.data.repository.isWorkspaceLinkPath
 import me.rerere.rikkahub.enhancement.cards.CardKey
 import me.rerere.rikkahub.enhancement.cards.CardRenderConfig
 import me.rerere.rikkahub.enhancement.cards.ChatCardBlock
@@ -83,8 +73,9 @@ import me.rerere.rikkahub.enhancement.highlight.MarkdownTextHighlighter
 import me.rerere.rikkahub.enhancement.highlight.forBubble
 import me.rerere.rikkahub.enhancement.highlight.readableHighlightColor
 import me.rerere.rikkahub.ui.context.LocalSettings
-import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
+import me.rerere.rikkahub.ui.context.isWorkspaceFileLink
+import me.rerere.rikkahub.ui.context.workspaceLinkPath
 import me.rerere.rikkahub.ui.modifier.onClick
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
@@ -99,11 +90,8 @@ import me.rerere.bettertext.text.ComposableInline
 import me.rerere.bettertext.text.DrawnInline
 import me.rerere.bettertext.text.InlineAlign
 import me.rerere.bettertext.text.InlineMetrics
-import me.rerere.ui.toast.ToastType
-import me.rerere.workspace.WorkspaceManager
+import me.rerere.workspace.WorkspaceStorageArea
 import org.koin.compose.koinInject
-import java.io.File
-import java.net.URLDecoder
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import me.rerere.rikkahub.R
@@ -180,10 +168,6 @@ fun MarkdownBlock(
     bubbleBackground: Color? = null,
 ) {
     val displaySetting = LocalSettings.current.displaySetting
-    val toaster = if (LocalInspectionMode.current) null else LocalToaster.current
-    val uriHandler = rememberWorkspaceUriHandler(LocalWorkspaceId.current) { message ->
-        toaster?.show(message, type = ToastType.Error)
-    }
     val enableLatexRendering = displaySetting.enableLatexRendering
     val config = displaySetting.textHighlightConfig
     val isDark = LocalDarkMode.current
@@ -295,9 +279,7 @@ fun MarkdownBlock(
                                     piece.content
                                 }
                             }
-                            CompositionLocalProvider(LocalUriHandler provides uriHandler) {
-                                MaterialMarkdown(highlightedPiece, style = style, theme = theme, components = components, streaming = pieceStreaming)
-                            }
+                            MaterialMarkdown(highlightedPiece, style = style, theme = theme, components = components, streaming = pieceStreaming)
                         }
                         is MessagePiece.HtmlCard -> {
                             val cardKey = remember(cardMessageKey, index, piece.html) {
@@ -327,143 +309,41 @@ fun MarkdownBlock(
         }
     }
 
-    CompositionLocalProvider(LocalUriHandler provides uriHandler) {
-        MaterialMarkdown(
-            content = highlightedContent,
-            modifier = modifier.padding(horizontal = 4.dp),
-            style = style,
-            theme = theme,
-            components = components,
-            streaming = streaming,
-        )
-    }
+    MaterialMarkdown(
+        content = highlightedContent,
+        modifier = modifier.padding(horizontal = 4.dp),
+        style = style,
+        theme = theme,
+        components = components,
+        streaming = streaming,
+    )
 }
 
-@Composable
-internal fun rememberWorkspaceUriHandler(workspaceId: String?, onError: (String) -> Unit): UriHandler {
-    val fallback = LocalUriHandler.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val repository = if (workspaceId != null) koinInject<WorkspaceRepository>() else null
-    val currentOnError by rememberUpdatedState(onError)
-    val workspaceRoot by produceState(
-        initialValue = WorkspaceManager.ROOTFS_WORKSPACE_DIR,
-        workspaceId,
-        repository,
-    ) {
-        value = if (workspaceId == null || repository == null) {
-            WorkspaceManager.ROOTFS_WORKSPACE_DIR
-        } else {
-            repository.layout(workspaceId)?.workspaceDir ?: WorkspaceManager.ROOTFS_WORKSPACE_DIR
-        }
-    }
-    val currentWorkspaceRoot by rememberUpdatedState(workspaceRoot)
-    return remember(fallback, context, scope, workspaceId, repository) {
-        object : UriHandler {
-            override fun openUri(uri: String) {
-                val link = parseWorkspaceFileLink(uri, currentWorkspaceRoot)
-                if (link == null) {
-                    fallback.openUri(uri)
-                    return
-                }
-                val path = link.relativePath
-                val errorMessage = context.getString(R.string.workspace_detail_open_source_failed)
-                if (workspaceId == null || repository == null || path == null) {
-                    currentOnError(errorMessage)
-                    return
-                }
-                scope.launch {
-                    try {
-                        val file = repository.exportLinkedFileToCache(workspaceId, path, context.cacheDir)
-                        context.openWorkspaceExport(file)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        currentOnError(errorMessage)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun Context.openWorkspaceExport(file: File) {
-    val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
-        ?: "application/octet-stream"
-    val view = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, mime)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        if (this@openWorkspaceExport !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    try {
-        startActivity(view)
-    } catch (_: ActivityNotFoundException) {
-        val share = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = ClipData.newRawUri(file.name, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        startActivity(Intent.createChooser(share, null).apply {
-            if (this@openWorkspaceExport !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
-    }
-}
-
-internal data class WorkspaceFileLink(val relativePath: String?)
-
-internal fun parseWorkspaceFileLink(
-    url: String,
-    workspaceRoot: String = WorkspaceManager.ROOTFS_WORKSPACE_DIR,
-): WorkspaceFileLink? {
-    val location = url.substringBefore('#').substringBefore('?')
-    val normalizedRoot = workspaceRoot.trimEnd('/').ifEmpty { "/" }
-    val prefix = if (normalizedRoot == "/") "/" else "$normalizedRoot/"
-    val sandbox = location.startsWith("sandbox:", ignoreCase = true)
-    val path = when {
-        sandbox -> location.substringAfter(':').let {
-            if (it.startsWith("///")) it.drop(2) else it
-        }
-        normalizedRoot != "/" && (location == normalizedRoot || location.startsWith(prefix)) -> location
-        normalizedRoot != "/" && location.equals("file://$normalizedRoot", ignoreCase = true) ->
-            return WorkspaceFileLink(null)
-        normalizedRoot != "/" && location.startsWith("file://$prefix", ignoreCase = true) ->
-            location.drop("file://".length)
-        else -> return null
-    }
-    val decoded = try {
-        URLDecoder.decode(path.replace("+", "%2B"), Charsets.UTF_8.name())
-    } catch (_: IllegalArgumentException) {
-        return WorkspaceFileLink(null)
-    }
-    if (decoded == normalizedRoot) return WorkspaceFileLink(null)
-    val relative = if (normalizedRoot != "/" && decoded.startsWith(prefix)) {
-        decoded.removePrefix(prefix)
-    } else if (sandbox) {
-        decoded.removePrefix("/")
-    } else {
-        return WorkspaceFileLink(null)
-    }
-    return WorkspaceFileLink(relative.takeIf(::isWorkspaceLinkPath))
-}
-
-/**
- * 绑定了工作区时, 把 Rootfs 绝对路径 (如 /workspace/out.png) 解析成宿主机上的文件路径;
- * 解析期间返回 null 显示占位图, 找不到文件时原样返回交给 Coil
- *
- * Markdown 解析器会对 src 做百分号编码 (空格、中文等), 需取解码后的 path 并丢掉 query/fragment
- */
 @Composable
 private fun rememberWorkspaceImageUrl(url: String): String? {
     val workspaceId = LocalWorkspaceId.current
-    if (workspaceId == null || !url.startsWith("/") || url.startsWith("//")) return url
-    val path = remember(url) { url.toUri().path } ?: return url
-    val workspaceRepository: WorkspaceRepository = koinInject()
-    val resolved by produceState<String?>(initialValue = null, workspaceId, path) {
-        value = workspaceRepository.resolveAbsoluteFile(workspaceId, path)?.absolutePath ?: url
+    // Coil 可能把连续斜杠开头的无协议地址当成本机文件。
+    if (workspaceId != null && url.startsWith("//")) return null
+    if (!isWorkspaceFileLink(url, hasWorkspace = workspaceId != null)) return url
+    if (workspaceId == null) return null
+    val repository: WorkspaceRepository = koinInject()
+    return key(workspaceId, url) {
+        val resolved by produceState<String?>(initialValue = null) {
+            value = repository.resolveWorkspaceImageUrl(workspaceId, url)
+        }
+        resolved
     }
-    return resolved
+}
+
+internal suspend fun WorkspaceRepository.resolveWorkspaceImageUrl(workspaceId: String, url: String): String? {
+    return try {
+        val path = workspaceLinkPath(workspaceId, url) ?: return null
+        resolveFile(workspaceId, WorkspaceStorageArea.FILES, path)?.let { Uri.fromFile(it).toString() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
 }
 
 // 搜索引用在正文里写作 [citation,域名](引用id)，渲染成可点击的角标

@@ -368,7 +368,7 @@ class AgentLoopPreviewBatchingTest {
                 when (event) {
                     is AgentEvent.MessageUpdated -> simulateUpsertMessage(event.message)
                     is AgentEvent.Finished -> finishedMessage = event.message
-                    is AgentEvent.Retrying -> Unit
+                    is AgentEvent.Retrying, AgentEvent.ReviewingApprovals -> Unit
                 }
             }
             val batchedElapsedMs = (System.nanoTime() - startNs) / 1_000_000.0

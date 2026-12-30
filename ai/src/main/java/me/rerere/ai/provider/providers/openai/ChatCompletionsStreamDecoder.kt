@@ -252,7 +252,9 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                     add(StreamChunk.ToolCallEnd(id))
                 }
             }
-            add(StreamChunk.Finish(reason, responseId, model))
+            // [DONE] 表示流完整结束，即使中转没有提供 finish_reason。
+            val reportedReason = reason ?: if (done) "stop" else null
+            add(StreamChunk.Finish(reportedReason, responseId, model))
         }
 
         private fun closeText() = textId?.let {

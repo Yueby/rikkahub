@@ -18,6 +18,7 @@ import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.mcpToolName
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.files.DocumentReader
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -48,6 +49,7 @@ private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = SettingsAgentToolNames.ALL + Memor
     MemoryToolNames.READ,
     MemoryToolNames.LIST,
     READ_HISTORY_MESSAGE_TOOL_NAME,
+    READ_DOCUMENT_TOOL,
     CONVERSATION_READ_TOOL_NAME,
     WORKSPACE_PRESENT_FILE_TOOL_NAME,
 )
@@ -78,6 +80,7 @@ class ChatToolFactory(
     private val skillManager: SkillManager,
     private val workspaceRepository: WorkspaceRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    private val documentReader: DocumentReader,
 ) {
     private val workspaceManager: WorkspaceManager by lazy { getKoin().get() }
 
@@ -88,6 +91,7 @@ class ChatToolFactory(
         conversationId: Uuid,
         workspaces: List<BoundWorkspace>,
         eligibleMessageIds: () -> Set<Uuid>,
+        documents: List<UIMessagePart.Document> = emptyList(),
     ): List<Tool> {
         val local = workspaces.find { it.entity.capabilities().rootfs }
         val tools = buildList {
@@ -106,6 +110,10 @@ class ChatToolFactory(
             )
             if (assistant.enableRecentChatsReference) {
                 addAll(createConversationTools(conversationRepository, assistant.id))
+            }
+            // 不支持工具时由输入转换器生成有长度上限的附件正文
+            if (ModelAbility.TOOL in model.abilities) {
+                addAll(createDocumentTools(documents) { documentReader.read(it) })
             }
             addAll(createWorkspaceTools(workspaces, workspaceRepository, conversationId, backgroundShellManager))
             addAll(
@@ -164,6 +172,7 @@ class ChatToolFactory(
                 Modality.IMAGE in model.inputModalities,
                 context.filesDir,
                 eligibleMessageIds,
+                documentReader,
             )
         } else {
             boundedTools

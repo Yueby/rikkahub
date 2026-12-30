@@ -1,10 +1,8 @@
 package me.rerere.rikkahub.ui.floating
 
 import android.app.Application
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -49,7 +47,7 @@ import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.InboxState
-import me.rerere.rikkahub.ui.components.richtext.rememberWorkspaceUriHandler
+import me.rerere.rikkahub.ui.components.message.rememberWorkspaceUriHandler
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
@@ -60,13 +58,11 @@ import me.rerere.ui.overlay.OverlayPlacement
 import me.rerere.ui.overlay.OverlayWindow
 import me.rerere.ui.overlay.canDrawOverlays
 import me.rerere.ui.overlay.overlaySafeArea
-import me.rerere.ui.toast.ToastType
 import me.rerere.ui.toast.Toaster
 import me.rerere.ui.toast.rememberToasterState
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
-private const val TAG = "ChatFloatingWindows"
 private val PANEL_TOP_OFFSET = 8.dp
 
 private const val PREFS_NAME = "chat_floating_window"
@@ -100,11 +96,7 @@ class ChatFloatingWindows(
     private val uriHandler = object : UriHandler {
         override fun openUri(uri: String) {
             val intent = Intent(Intent.ACTION_VIEW, uri.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                context.startActivity(intent)
-            } catch (e: ActivityNotFoundException) {
-                Log.w(TAG, "openUri: no activity for $uri", e)
-            }
+            context.startActivity(intent)
         }
     }
 
@@ -200,13 +192,10 @@ class ChatFloatingWindows(
             val assistant = remember(settings, conversation) { settings.getAssistantOf(conversation) }
             val workspaceId = assistant.workspaceId?.toString()
             val toaster = rememberToasterState()
-            val workspaceUriHandler = rememberWorkspaceUriHandler(workspaceId) { message ->
-                toaster.show(message, type = ToastType.Error)
-            }
             CompositionLocalProvider(
                 LocalSettings provides settings,
                 LocalToaster provides toaster,
-                LocalUriHandler provides workspaceUriHandler,
+                LocalUriHandler provides rememberWorkspaceUriHandler(workspaceId, toaster),
             ) {
                 Box {
                     ChatFloatingPanel(

@@ -147,7 +147,7 @@ class WorkspaceDetailVM(
     init {
         viewModelScope.launch {
             val startsOnAccess = repository.getById(id)?.capabilities()?.startsOnAccess ?: return@launch
-            if (!startsOnAccess) refresh()
+            if (startsOnAccess) loadWorkspace() else refresh()
         }
     }
 
@@ -166,6 +166,7 @@ class WorkspaceDetailVM(
 
     fun resetSandbox() = updateSandbox {
         repository.resetSandbox(id)
+        state.value.workspace?.let { terminalSessionManager.closeWorkspace(it.root) }
         _state.update { it.copy(path = "", entries = emptyList(), error = null) }
         filesRequested = false
     }

@@ -79,12 +79,12 @@ class GoogleToolCombinationTest {
     }
 
     @Test
-    fun `Gemini declarations strip deprecated annotations but keep parameters with keyword names`() {
+    fun `Gemini declarations filter unsupported annotations but preserve names and default values`() {
         val properties =
             parseObject("""{
-            "deprecated": {"type": "boolean", "deprecated": true},
+            "deprecated": {"type": "boolean", "deprecated": true, "readOnly": true},
             "nested": {"type": "array", "deprecated": false, "items": {
-                "type": "object", "deprecated": true, "properties": {
+                "type": "object", "deprecated": true, "default": {"deprecated": true}, "properties": {
                     "deprecated": {"type": "boolean", "deprecated": false},
                     "format": {"type": "string", "format": "uri"}
                 }
@@ -100,12 +100,14 @@ class GoogleToolCombinationTest {
 
         val declaration = body["tools"]!!.jsonArray.single().jsonObject["functionDeclarations"]!!
             .jsonArray.single().jsonObject
+        val parameters = declaration["parameters"]!!.jsonObject
+        assertEquals("object", parameters["type"]!!.jsonPrimitive.content)
         assertEquals(parseObject("""{
             "deprecated": {"type": "boolean"},
-            "nested": {"type": "array", "items": {"type": "object", "properties": {
+            "nested": {"type": "array", "items": {"type": "object", "default": {"deprecated": true}, "properties": {
                 "deprecated": {"type": "boolean"}, "format": {"type": "string"}
             }}}
-        }"""), declaration["parameters"]!!.jsonObject["properties"])
+        }"""), parameters["properties"])
     }
 
     @Test

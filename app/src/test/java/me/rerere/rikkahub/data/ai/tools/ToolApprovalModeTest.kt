@@ -67,6 +67,29 @@ class ToolApprovalModeTest {
     }
 
     @Test
+    fun `review requires live auto mode and cannot override hard approval or grant access`() {
+        var mode = ToolApprovalMode.AUTO
+        val input = Json.parseToJsonElement("""{"command":"pwd"}""")
+        val shell = tool("workspace_shell").withApprovalMode(mode = { mode })
+        for (current in ToolApprovalMode.entries) {
+            mode = current
+            assertEquals(current == ToolApprovalMode.AUTO, shell.canReview(input))
+        }
+        mode = ToolApprovalMode.AUTO
+        assertFalse(tool("workspace_shell", true).withApprovalMode(mode = { mode }).canReview(input))
+        assertFalse(shell.canReview(Json.parseToJsonElement("""{"command":"ls && echo hi"}""")))
+        val text = Json.parseToJsonElement("""{"text":"hello"}""")
+        assertTrue(tool("text_to_speech").withApprovalMode(mode = { mode }).canReview(text))
+        assertFalse(tool("text_to_speech", true).withApprovalMode(mode = { mode }).canReview(text))
+        for (name in listOf(
+            "ask_user", "eval_javascript", "ext__example__run", "extension_bind", "extension_upsert",
+            "extension_files", "settings_patch", "phone_use", "mcp__A__action", "unknown",
+        )) {
+            assertFalse(name, tool(name).withApprovalMode(mode = { mode }).canReview(text))
+        }
+    }
+
+    @Test
     fun `unknown tools and sensitive or destructive operations require explicit approval`() {
         val calls = listOf(
             "memory_delete", "workspace_shell", "workspace_shell_kill", "clipboard_tool", "eval_javascript",

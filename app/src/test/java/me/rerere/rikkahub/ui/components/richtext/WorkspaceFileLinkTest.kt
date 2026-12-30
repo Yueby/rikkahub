@@ -1,7 +1,12 @@
 package me.rerere.rikkahub.ui.components.richtext
 
+import me.rerere.rikkahub.ui.context.WorkspaceFileLink
+import me.rerere.rikkahub.ui.context.isWorkspaceFileLink
+import me.rerere.rikkahub.ui.context.parseWorkspaceFileLink
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WorkspaceFileLinkTest {
@@ -29,9 +34,23 @@ class WorkspaceFileLinkTest {
             "http://example.com/",
             "mailto:user@example.com",
             "//example.com/workspace/report.md",
+        ).forEach { link ->
+            assertFalse(link, isWorkspaceFileLink(link, hasWorkspace = true))
+            assertNull(link, parseWorkspaceFileLink(link))
+        }
+    }
+
+    @Test
+    fun `outside local paths are intercepted but never exported`() {
+        listOf(
             "/workspaces/report.md",
             "file:///etc/report.md",
-        ).forEach { link -> assertNull(link, parseWorkspaceFileLink(link)) }
+            "/etc/passwd",
+            "file:/data/outside.png",
+        ).forEach { link ->
+            assertTrue(link, isWorkspaceFileLink(link, hasWorkspace = true))
+            assertNull(link, parseWorkspaceFileLink(link))
+        }
     }
 
     @Test
@@ -51,6 +70,8 @@ class WorkspaceFileLinkTest {
         assertNull(parseWorkspaceFileLink("/workspace/report.pdf", sshRoot))
         assertEquals(WorkspaceFileLink(null), parseWorkspaceFileLink("/home/alice/project", sshRoot))
         assertEquals(WorkspaceFileLink(null), parseWorkspaceFileLink("/home/alice/project/../secret.txt", sshRoot))
+        assertEquals(WorkspaceFileLink("out.png"), parseWorkspaceFileLink("/home/a%20b/out.png", "/home/a b/"))
+        assertEquals(WorkspaceFileLink("out.png"), parseWorkspaceFileLink("/out.png", "/"))
     }
 
     @Test
@@ -64,8 +85,11 @@ class WorkspaceFileLinkTest {
             "/workspace/file%2",
             "sandbox://host/workspace/file.txt",
             "file:///workspace/../file.txt",
+            "file:///workspace/%2E%2e/secret.png",
+            "/workspace/%2Fetc%2Fpasswd",
             "/workspace",
         ).forEach { link ->
+            assertTrue(link, isWorkspaceFileLink(link, hasWorkspace = true))
             assertEquals(link, WorkspaceFileLink(null), parseWorkspaceFileLink(link))
         }
     }

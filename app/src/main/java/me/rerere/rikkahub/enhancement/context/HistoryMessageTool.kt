@@ -11,8 +11,9 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
 import me.rerere.rikkahub.data.ai.transformers.OcrTransformer
+import me.rerere.rikkahub.data.files.DocumentContent
+import me.rerere.rikkahub.data.files.DocumentReader
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -29,11 +30,13 @@ fun createReadHistoryMessageTool(
     supportsImageInput: Boolean,
     filesDir: File,
     eligibleMessageIds: () -> Set<Uuid>,
+    documentReader: DocumentReader,
 ): Tool = createReadHistoryMessageTool(
     conversationId,
     supportsImageInput,
     filesDir,
     eligibleMessageIds,
+    documentReader,
     conversationRepository::getConversationById,
 )
 
@@ -42,6 +45,7 @@ internal fun createReadHistoryMessageTool(
     supportsImageInput: Boolean,
     filesDir: File,
     eligibleMessageIds: () -> Set<Uuid>,
+    documentReader: DocumentReader,
     loadConversation: suspend (Uuid) -> Conversation?,
 ): Tool = Tool(
     name = READ_HISTORY_MESSAGE_TOOL_NAME,
@@ -103,8 +107,13 @@ internal fun createReadHistoryMessageTool(
             val text = parts.mapNotNull { part ->
                 when (part) {
                     is UIMessagePart.Text -> part.text
-                    is UIMessagePart.Document -> "<UploadFile name=\"${part.fileName}\">\n" +
-                        DocumentAsPromptTransformer.readDocumentContent(part) + "\n</UploadFile>"
+                    is UIMessagePart.Document -> {
+                        val text = when (val content = documentReader.read(part)) {
+                            is DocumentContent.Text -> content.text
+                            is DocumentContent.Unreadable -> content.reason
+                        }
+                        "<UploadFile name=\"${part.fileName}\">\n$text\n</UploadFile>"
+                    }
                     is UIMessagePart.ServerTool -> "[${part.toolName}] ${part.input}\n${part.output}"
                     is UIMessagePart.Video -> "[video]"
                     is UIMessagePart.Audio -> "[audio]"
@@ -139,7 +148,7 @@ private fun expandToolOutput(part: UIMessagePart): List<UIMessagePart> =
         listOf(part)
     }
 
-private fun managedAttachment(url: String, filesDir: File, vararg folders: String): File? = runCatching {
+internal fun managedAttachment(url: String, filesDir: File, vararg folders: String): File? = runCatching {
     val file = File(URI(url)).canonicalFile
     val root = filesDir.canonicalFile
     file.takeIf {

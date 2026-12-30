@@ -169,23 +169,23 @@ internal fun rememberChatAttachmentPickerActions(
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
                             val mime = filesManager.getFileMimeType(uri)
-                            val documentMime: String
-                            val localUri: Uri?
-                            if (isAllowedFileType(fileName, mime.orEmpty())) {
-                                documentMime = mime ?: "text/plain"
-                                localUri = filesManager.createChatFilesByContents(listOf(uri)).firstOrNull()
-                            } else {
-                                documentMime = "text/plain"
+                            var textBytes: ByteArray? = null
+                            val allowed = isAllowedFileType(mime.orEmpty()) {
                                 val stream = checkNotNull(context.contentResolver.openInputStream(uri))
-                                val bytes = stream.use(::readUnknownTextAttachment) ?: return@runCatching null
-                                localUri = filesManager.createChatFilesByByteArrays(
+                                textBytes = stream.use(::readUnknownTextAttachment)
+                                textBytes != null
+                            }
+                            if (!allowed) return@runCatching null
+                            val documentMime = if (textBytes != null) "text/plain" else mime ?: "text/plain"
+                            val localUris = textBytes?.let { bytes ->
+                                filesManager.createChatFilesByByteArrays(
                                     byteArrays = listOf(bytes),
                                     displayName = fileName,
                                     mimeType = documentMime,
-                                ).firstOrNull()
-                            }
+                                )
+                            } ?: filesManager.createChatFilesByContents(listOf(uri))
                             UIMessagePart.Document(
-                                url = checkNotNull(localUri).toString(),
+                                url = localUris.first().toString(),
                                 fileName = fileName,
                                 mime = documentMime,
                             )

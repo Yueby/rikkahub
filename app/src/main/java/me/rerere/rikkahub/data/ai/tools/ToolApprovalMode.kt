@@ -80,7 +80,7 @@ class ToolApprovalModeStore internal constructor(
 private val readTools = setOf(
     MemoryToolNames.READ, MemoryToolNames.LIST, READ_HISTORY_MESSAGE_TOOL_NAME, CONVERSATION_READ_TOOL_NAME,
     "recent_chats", "conversation_search", "search_web", "scrape_web",
-    "workspace_read_file", WORKSPACE_PRESENT_FILE_TOOL_NAME, "workspace_shell_output",
+    READ_DOCUMENT_TOOL, "workspace_read_file", WORKSPACE_PRESENT_FILE_TOOL_NAME, "workspace_shell_output",
     "get_time_info", "get_screen_time", "calendar_query", "chart_display",
     SettingsAgentToolNames.SETTINGS_OVERVIEW, SettingsAgentToolNames.SETTINGS_SCHEMA, SettingsAgentToolNames.SETTINGS_GET,
     SettingsAgentToolNames.LOREBOOK_SEARCH, SettingsAgentToolNames.EXTENSION_GET, SettingsAgentToolNames.SKILL_GET,
@@ -94,7 +94,11 @@ private fun Tool.automaticExecutor(mode: () -> ToolApprovalMode): (suspend (Json
 internal fun Tool.withApprovalMode(
     mode: () -> ToolApprovalMode,
     canAutoEditWorkspace: (input: JsonObject, creating: Boolean) -> Boolean = { _, _ -> false },
-): Tool = copy(executeAuto = automaticExecutor(mode), needsApproval = { input ->
+): Tool = copy(executeAuto = automaticExecutor(mode), canReview = { input ->
+    // 只审核由档位额外拦下的已知操作。工具自身的审批、扩展授权和未知工具不能由模型代签。
+    mode() == ToolApprovalMode.AUTO && !requiresUserInput && approvalRevision == null &&
+        input is JsonObject && isReviewableAction(name, input) && !needsApproval(input)
+}, needsApproval = { input ->
     val currentMode = mode()
     val args = input as? JsonObject
     when {
@@ -119,6 +123,18 @@ internal fun Tool.withApprovalMode(
         }
     }
 })
+
+private fun isReviewableAction(name: String, args: JsonObject): Boolean = when (name) {
+    "text_to_speech" -> args.keys == setOf("text") && args.hasOrdinaryText("text")
+    "clipboard_tool" -> args.keys == setOf("action", "text") && args.stringArg("action") == "write" &&
+        args.hasOrdinaryText("text")
+    // 不接受拼接、重定向、脚本、后台执行或自定义目录。仍须通过工作区自己的审批策略。
+    "workspace_shell" -> args.keys.all { it in setOf("workspace", "command", "description") } &&
+        args.stringArg("command") in setOf("pwd", "ls", "ls -l", "ls -a", "ls -la", "whoami", "uname", "uname -a") &&
+        ("workspace" !in args || args.hasOrdinaryText("workspace")) &&
+        ("description" !in args || args.hasOrdinaryText("description"))
+    else -> false
+}
 
 private fun isReadAction(name: String, args: JsonObject): Boolean = when (name) {
     "use_skill" -> args.keys.all { it == "name" || it == "path" } && args.stringArg("name") != null

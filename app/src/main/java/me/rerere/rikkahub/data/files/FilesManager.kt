@@ -44,11 +44,13 @@ class FilesManager internal constructor(
     private val openInputStream: (Uri) -> InputStream?,
     private val buildFileName: (displayName: String?, mimeType: String?) -> String,
     private val guessFileMimeType: (File, String) -> String,
+    private val documentReader: DocumentReader,
 ) {
     constructor(
         context: Context,
         repository: FilesRepository,
         appScope: AppScope,
+        documentReader: DocumentReader,
     ) : this(
         context = context,
         repository = repository,
@@ -61,6 +63,7 @@ class FilesManager internal constructor(
         openInputStream = { context.contentResolver.openInputStream(it) },
         buildFileName = FileUtils::buildUuidFileName,
         guessFileMimeType = FileUtils::guessMimeType,
+        documentReader = documentReader,
     )
     companion object {
         private const val TAG = "FilesManager"
@@ -201,13 +204,14 @@ class FilesManager internal constructor(
 
     suspend fun deleteChatFiles(uris: List<Uri>): Unit = withContext(ioDispatcher) {
         val relativePaths = mutableSetOf<String>()
-        uris.filter { it.toString().startsWith("file:") }.forEach { uri ->
-            val file = uriToFile(uri)
+        val files = uris.filter { it.toString().startsWith("file:") }.map(uriToFile)
+        files.forEach { file ->
             getRelativePathInFilesDir(file)?.let { relativePaths.add(it) }
             if (file.exists()) {
                 file.delete()
             }
         }
+        documentReader.forget(files)
         if (relativePaths.isNotEmpty()) {
             appScope.launch(ioDispatcher) {
                 relativePaths.forEach { path ->
@@ -408,7 +412,9 @@ class FilesManager internal constructor(
     suspend fun delete(id: Long, deleteFromDisk: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         val entity = repository.getById(id) ?: return@withContext false
         if (deleteFromDisk) {
-            runCatching { getFile(entity).delete() }
+            val file = getFile(entity)
+            runCatching { file.delete() }
+            documentReader.forget(listOf(file))
         }
         repository.deleteById(id) > 0
     }
@@ -429,8 +435,15 @@ class FilesManager internal constructor(
     ): Boolean = withContext(Dispatchers.IO) {
         val directory = context.filesDir.resolve(folder)
         val managedFiles = list(folder).associateBy { getFile(it) }
-        deleteAttachmentFiles(directory, managedFiles, protectedFileNames, cutoffMillis) {
-            repository.deleteById(it)
+        val removed = mutableListOf<File>()
+        try {
+            deleteAttachmentFiles(
+                directory, managedFiles, protectedFileNames, cutoffMillis,
+                removeRecord = { repository.deleteById(it) },
+                onRemoved = { removed.add(it) },
+            )
+        } finally {
+            documentReader.forget(removed)
         }
     }
 
@@ -522,6 +535,7 @@ internal suspend fun deleteAttachmentFiles(
     protectedFileNames: Set<String>,
     cutoffMillis: Long?,
     removeRecord: suspend (Long) -> Unit,
+    onRemoved: (File) -> Unit = {},
 ): Boolean {
     val files = directory.listFiles()?.filter(File::isFile)
         ?: if (directory.exists()) return false else emptyList()
@@ -531,6 +545,7 @@ internal suspend fun deleteAttachmentFiles(
         val managedFile = managedFiles[file]
         if (cutoffMillis != null && (managedFile?.createdAt ?: file.lastModified()) >= cutoffMillis) continue
         if (!file.exists() || (file.isFile && runCatching { file.delete() }.getOrDefault(false))) {
+            onRemoved(file)
             if (managedFile != null) removeRecord(managedFile.id)
         } else {
             allDeleted = false

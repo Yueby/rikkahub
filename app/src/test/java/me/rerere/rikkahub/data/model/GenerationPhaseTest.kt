@@ -110,7 +110,7 @@ class GenerationPhaseTest {
                 toolCallId = "1",
                 toolName = "workspace_shell",
                 input = "{\"command\":\"rm -rf tmp\"}",
-                approvalState = ToolApprovalState.Pending,
+                approvalState = ToolApprovalState.Pending(),
             ),
             UIMessagePart.Tool(
                 toolCallId = "2",

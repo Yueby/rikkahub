@@ -94,7 +94,7 @@ class FloatingToolApprovalOverlayTest {
             toolCallId = toolCallId,
             toolName = toolName,
             input = input,
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         ),
     )
 

@@ -103,7 +103,7 @@ class ToolProgressUiTest {
                 toolCallId = "call-1",
                 toolName = "workspace_shell",
                 input = "{\"command\":\"ls\"}",
-                approvalState = ToolApprovalState.Pending,
+                approvalState = ToolApprovalState.Pending(),
             )
         )
         val queued = ThinkingStep.ToolStep(
@@ -193,7 +193,7 @@ class ToolProgressUiTest {
             streamingInputChars = null,
             startedAt = null,
         )
-        val pendingApproval = queuedAfterEnd.copy(approvalState = ToolApprovalState.Pending)
+        val pendingApproval = queuedAfterEnd.copy(approvalState = ToolApprovalState.Pending())
         val executing = queuedAfterEnd.copy(startedAt = startedAt)
         val completed = executing.copy(
             output = listOf(UIMessagePart.Text("{\"ok\":true}")),
@@ -340,7 +340,7 @@ class ToolProgressUiTest {
                 toolCallId = "edit",
                 toolName = SettingsAgentToolNames.SETTINGS_PATCH,
                 input = """{"operations":[{"op":"replace","path":"/titlePrompt","value":"new"}]}""",
-                approvalState = ToolApprovalState.Pending,
+                approvalState = ToolApprovalState.Pending(),
             )
         )
         val workspaceRead1 = ThinkingStep.ToolStep(
@@ -353,7 +353,7 @@ class ToolProgressUiTest {
         )
         val workspaceRead2 = workspaceRead1.copy(tool = workspaceRead1.tool.copy(toolCallId = "ws2"))
         val pendingRead = okRead("pending").let {
-            it.copy(tool = it.tool.copy(output = emptyList(), approvalState = ToolApprovalState.Pending))
+            it.copy(tool = it.tool.copy(output = emptyList(), approvalState = ToolApprovalState.Pending()))
         }
         val deniedRead = okRead("denied").let {
             it.copy(tool = it.tool.copy(approvalState = ToolApprovalState.Denied("declined")))

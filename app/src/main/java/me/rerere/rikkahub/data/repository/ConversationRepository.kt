@@ -40,6 +40,7 @@ import me.rerere.rikkahub.utils.splitSqliteMergedSurrogates
 import java.time.Instant
 import kotlin.uuid.Uuid
 
+private const val SAVE_NODES_BATCH_SIZE = 32
 private const val TAG = "ConversationRepository"
 
 class ConversationRepository(
@@ -686,16 +687,7 @@ class ConversationRepository(
     }
 
     private suspend fun saveMessageNodes(conversationId: String, nodes: List<MessageNode>) {
-        val entities = nodes.mapIndexed { index, node ->
-            MessageNodeEntity(
-                id = node.id.toString(),
-                conversationId = conversationId,
-                nodeIndex = index,
-                messages = encodeNodeMessages(node.messages),
-                selectIndex = node.selectIndex
-            )
-        }
-        messageNodeDAO.insertAll(entities)
+        messageNodeDAO.insertNodeBatches(conversationId, nodes.withIndex(), ::encodeNodeMessages)
     }
 }
 
@@ -716,6 +708,27 @@ private data class MessageNodePositionUpdate(
 internal fun encodeNodeMessages(messages: List<UIMessage>): String =
     JsonInstant.encodeToString(messages).replaceLoneSurrogates()
 
+// 全量保存和增量同步都只保留一批序列化结果，避免长对话同时持有几十 MB 的 JSON。
+private suspend fun MessageNodeDAO.insertNodeBatches(
+    conversationId: String,
+    nodes: Iterable<IndexedValue<MessageNode>>,
+    encodeMessages: (List<UIMessage>) -> String,
+) {
+    nodes.asSequence().chunked(SAVE_NODES_BATCH_SIZE).forEach { batch ->
+        insertAll(
+            batch.map { (index, node) ->
+                MessageNodeEntity(
+                    id = node.id.toString(),
+                    conversationId = conversationId,
+                    nodeIndex = index,
+                    messages = encodeMessages(node.messages),
+                    selectIndex = node.selectIndex,
+                )
+            }
+        )
+    }
+}
+
 internal suspend fun syncMessageNodes(
     messageNodeDAO: MessageNodeDAO,
     conversationId: String,
@@ -730,21 +743,13 @@ internal suspend fun syncMessageNodes(
         previousById[node.id] = IndexedValue(index, node)
     }
 
-    val nodesToUpsert = mutableListOf<MessageNodeEntity>()
+    val nodesToUpsert = mutableListOf<IndexedValue<MessageNode>>()
     val positionUpdates = mutableListOf<MessageNodePositionUpdate>()
 
     currentNodes.forEachIndexed { index, node ->
         val previous = previousById.remove(node.id)
         if (previous == null) {
-            nodesToUpsert.add(
-                MessageNodeEntity(
-                    id = node.id.toString(),
-                    conversationId = conversationId,
-                    nodeIndex = index,
-                    messages = encodeMessages(node.messages),
-                    selectIndex = node.selectIndex,
-                )
-            )
+            nodesToUpsert.add(IndexedValue(index, node))
         } else {
             val prevNode = previous.value
             val messagesUnchanged = prevNode.messages === node.messages || prevNode.messages == node.messages
@@ -759,15 +764,7 @@ internal suspend fun syncMessageNodes(
                     )
                 }
             } else {
-                nodesToUpsert.add(
-                    MessageNodeEntity(
-                        id = node.id.toString(),
-                        conversationId = conversationId,
-                        nodeIndex = index,
-                        messages = encodeMessages(node.messages),
-                        selectIndex = node.selectIndex,
-                    )
-                )
+                nodesToUpsert.add(IndexedValue(index, node))
             }
         }
     }
@@ -787,9 +784,7 @@ internal suspend fun syncMessageNodes(
         )
     }
 
-    if (nodesToUpsert.isNotEmpty()) {
-        messageNodeDAO.insertAll(nodesToUpsert)
-    }
+    messageNodeDAO.insertNodeBatches(conversationId, nodesToUpsert, encodeMessages)
 }
 
 /**

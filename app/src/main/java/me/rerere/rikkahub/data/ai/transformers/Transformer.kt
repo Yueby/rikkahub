@@ -22,6 +22,8 @@ class TransformerContext(
     val conversationId: Uuid? = null,
     val memories: List<MemoryFile> = emptyList(),
     internal val anchorStore: ConversationAnchorStore? = null,
+    /** 这次请求带了读取附件的工具，长附件可以只附开头一段 */
+    val canReadDocuments: Boolean = false,
 )
 
 interface MessageTransformer {
@@ -77,6 +79,7 @@ suspend fun List<UIMessage>.transforms(
     conversationId: Uuid? = null,
     memories: List<MemoryFile> = emptyList(),
     anchorStore: ConversationAnchorStore? = null,
+    canReadDocuments: Boolean = false,
 ): List<UIMessage> {
     val ctx = TransformerContext(
         context = context,
@@ -88,6 +91,7 @@ suspend fun List<UIMessage>.transforms(
         conversationId = conversationId,
         memories = memories,
         anchorStore = anchorStore,
+        canReadDocuments = canReadDocuments,
     )
     return transformers.fold(this) { acc, transformer ->
         transformer.transform(ctx, acc)

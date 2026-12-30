@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.files.detectTextCharset
 import me.rerere.rikkahub.enhancement.context.MAX_DOCUMENT_BYTES
 import me.rerere.rikkahub.ui.context.Navigator
 import java.io.ByteArrayOutputStream
@@ -51,23 +52,9 @@ private val ALLOWED_MIME_TYPES = setOf(
     "application/epub+zip"
 )
 
-private val ALLOWED_FILE_EXTENSIONS = setOf(
-    "txt", "md", "csv", "json", "js", "jsx", "mjs", "cjs",
-    "html", "css", "vue", "svelte", "xml", "agc",
-    "py", "rb", "lua", "sql", "java", "kt", "ts", "tsx",
-    "dart", "php", "swift", "go",
-    "bat", "cmd", "ps1", "psm1", "sh", "bash", "zsh", "fish",
-    "c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx",
-    "rs", "cs", "markdown", "mdx",
-    "toml", "ini", "env", "gradle", "kts", "properties",
-    "proto", "graphql", "gql", "yml", "yaml"
-)
-
-fun isAllowedFileType(fileName: String, mime: String): Boolean {
-    if (mime in ALLOWED_MIME_TYPES || mime.startsWith("text/")) return true
-    val extension = fileName.substringAfterLast('.', "").lowercase()
-    return extension in ALLOWED_FILE_EXTENSIONS
-}
+/** 文档格式按 MIME 放行；其他文件的 MIME 和扩展名都不可靠，看内容是不是文本 */
+fun isAllowedFileType(mime: String, isText: () -> Boolean): Boolean =
+    mime in ALLOWED_MIME_TYPES || mime.startsWith("text/") || isText()
 
 private const val TEXT_SNIFF_BYTES = 8 * 1024
 
@@ -83,17 +70,13 @@ internal fun readUnknownTextAttachment(input: InputStream): ByteArray? {
 
     val hasMore = prefixLength > TEXT_SNIFF_BYTES
     val sampleLength = minOf(prefixLength, TEXT_SNIFF_BYTES)
-    val charset = if (sampleLength >= 2 && hasUtf16Bom(buffer[0].toInt() and 0xff, buffer[1].toInt() and 0xff)) {
-        Charsets.UTF_16
-    } else {
-        Charsets.UTF_8
-    }
+    val charset = detectTextCharset(buffer.inputStream(0, sampleLength)) ?: return null
     val text = CharBuffer.allocate(sampleLength)
     // A character may straddle the sample boundary. Reject malformed sequences within the sample.
     val decoded = charset.newDecoder().decode(ByteBuffer.wrap(buffer, 0, sampleLength), text, !hasMore)
     if (decoded.isError) return null
     text.flip()
-    if (text.any { it.isISOControl() && it !in "\t\n\r\u000C" }) return null
+    if (text.any { it.isISOControl() && it !in "\t\n\r\u000C\u001B" }) return null
 
     if (!hasMore) return buffer.copyOf(prefixLength)
 
@@ -106,6 +89,3 @@ internal fun readUnknownTextAttachment(input: InputStream): ByteArray? {
         output.write(buffer, 0, count)
     }
 }
-
-internal fun hasUtf16Bom(first: Int, second: Int): Boolean =
-    (first == 0xfe && second == 0xff) || (first == 0xff && second == 0xfe)

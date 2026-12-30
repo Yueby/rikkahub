@@ -79,6 +79,7 @@ import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.canForkFromCheckpoint
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.enhancement.cards.CardHostActions
 import me.rerere.rikkahub.enhancement.cards.CardSendConfirmDialog
@@ -110,7 +111,6 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.hooks.ChatInputState
-import me.rerere.rikkahub.data.ai.transformers.normalizedQuote
 import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.home.isHomeTwoPane
@@ -368,6 +368,14 @@ private fun ChatPageContent(
     var deletingSelectedMessages by remember(conversation.id) { mutableStateOf(false) }
     var showPromptDebugSheet by remember { mutableStateOf(false) }
     var showBranchTree by remember(conversation.id) { mutableStateOf(false) }
+    // 等用户选择分支从哪里开始的消息
+    var forkingMessageId by remember(conversation.id) { mutableStateOf<Uuid?>(null) }
+    val forkAt: (Uuid, Boolean) -> Unit = { messageId, fromLastCompression ->
+        scope.launch {
+            val fork = vm.forkMessage(messageId, fromLastCompression)
+            navigateToChatPage(navController, chatId = fork.id)
+        }
+    }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
     val attachmentPickerActions = rememberChatAttachmentPickerActions(
@@ -692,13 +700,16 @@ private fun ChatPageContent(
                     onEdit = {
                         inputState.beginEditing(it.id, it.parts)
                     },
-                    onQuoteText = if (inputState.isEditing()) null else { text ->
-                        inputState.quotedText = text.normalizedQuote()
+                    onQuoteText = { text ->
+                        inputState.quoteText(text)
+                        inputState.focusRequester.requestFocus()
                     },
                     onForkMessage = {
-                        scope.launch {
-                            val fork = vm.forkMessage(message = it)
-                            navigateToChatPage(navController, chatId = fork.id)
+                        val compact = setting.displaySetting.forkFromLastCompression
+                        if (!compact && conversation.canForkFromCheckpoint(it.id)) {
+                            forkingMessageId = it.id
+                        } else {
+                            forkAt(it.id, compact)
                         }
                     },
                     onDelete = {
@@ -816,6 +827,16 @@ private fun ChatPageContent(
                     }
                 },
                 onDismiss = { pendingMessageDeletion = emptyList() },
+            )
+        }
+
+        forkingMessageId?.let { messageId ->
+            ForkConversationDialog(
+                onDismiss = { forkingMessageId = null },
+                onFork = { fromLastCompression ->
+                    forkingMessageId = null
+                    forkAt(messageId, fromLastCompression)
+                },
             )
         }
 

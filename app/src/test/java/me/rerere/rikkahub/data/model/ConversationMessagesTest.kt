@@ -147,7 +147,7 @@ class ConversationMessagesTest {
 
     @Test
     fun `approval is recorded on the pending tool`() {
-        val reply = toolReply(ToolApprovalState.Pending)
+        val reply = toolReply(ToolApprovalState.Pending())
         val toolCallId = reply.getTools().single().toolCallId
         val conversation = conversationOf(reply.toMessageNode())
 
@@ -167,7 +167,7 @@ class ConversationMessagesTest {
 
     @Test
     fun `approval for a tool on an unselected branch is ignored`() {
-        val pending = toolReply(ToolApprovalState.Pending)
+        val pending = toolReply(ToolApprovalState.Pending())
         val toolCallId = pending.getTools().single().toolCallId
         val conversation = conversationOf(
             MessageNode(messages = listOf(pending, UIMessage.assistant("other")), selectIndex = 1)
@@ -178,7 +178,7 @@ class ConversationMessagesTest {
 
     @Test
     fun `approving a pending tool preserves historical results and other branches with the same call id`() {
-        val reply = toolReply(ToolApprovalState.Pending)
+        val reply = toolReply(ToolApprovalState.Pending())
         val tool = reply.getTools().single()
         val history = reply.copy(
             id = Uuid.random(),
@@ -197,7 +197,7 @@ class ConversationMessagesTest {
 
     @Test
     fun `id only approval rejects multiple matches and a bound approval updates only its own message`() {
-        val first = toolReply(ToolApprovalState.Pending)
+        val first = toolReply(ToolApprovalState.Pending())
         val second = first.copy(id = Uuid.random())
         val conversation = conversationOf(first.toMessageNode(), second.toMessageNode())
         val request = conversation.pendingToolApprovals.last()
@@ -216,7 +216,7 @@ class ConversationMessagesTest {
 
     @Test
     fun `even a bound approval rejects duplicate pending call ids in the same message`() {
-        val reply = toolReply(ToolApprovalState.Pending)
+        val reply = toolReply(ToolApprovalState.Pending())
         val tool = reply.getTools().single()
         val duplicate = reply.copy(parts = listOf(tool, tool.copy(input = "{\"other\":true}")))
         val conversation = conversationOf(duplicate.toMessageNode())
@@ -229,7 +229,7 @@ class ConversationMessagesTest {
 
     @Test
     fun `pending approval from a branch is stale after selecting a branch with an identical tool`() {
-        val first = toolReply(ToolApprovalState.Pending)
+        val first = toolReply(ToolApprovalState.Pending())
         val second = first.copy(id = Uuid.random())
         val node = MessageNode(messages = listOf(first, second), selectIndex = 0)
         val conversation = conversationOf(node)
@@ -242,7 +242,7 @@ class ConversationMessagesTest {
 
     @Test
     fun `bound approval rejects replacement calls reusing the same call id in the same message`() {
-        val reply = toolReply(ToolApprovalState.Pending)
+        val reply = toolReply(ToolApprovalState.Pending())
         val node = reply.toMessageNode()
         val conversation = conversationOf(node)
         val request = conversation.pendingToolApprovals.single()
@@ -263,7 +263,7 @@ class ConversationMessagesTest {
 
     @Test
     fun `bound approval can save an ask user answer`() {
-        val pending = toolReply(ToolApprovalState.Pending)
+        val pending = toolReply(ToolApprovalState.Pending())
         val reply = pending.copy(parts = listOf(pending.getTools().single().copy(toolName = "ask_user")))
         val conversation = conversationOf(reply.toMessageNode())
         val request = conversation.pendingToolApprovals.single()

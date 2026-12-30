@@ -70,6 +70,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.bettertext.highlight.HighlightTextColorPalette
 import me.rerere.common.http.jsonObjectOrNull
@@ -440,6 +441,16 @@ private fun FloatingPendingToolCard(
                 assistant = assistant,
                 extras = extras,
             )
+
+            val reviewReason = (tool.approvalState as? ToolApprovalState.Pending)?.reason.orEmpty()
+            if (!isAskUser && reviewReason.isNotBlank()) {
+                Text(
+                    text = stringResource(R.string.chat_message_tool_review_reason, redactFreeTextSecrets(reviewReason)),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
             // 3. 风险提示条
             if (!isAskUser && assessment.riskReasons.isNotEmpty()) {

@@ -114,7 +114,7 @@ class ToolStreamingProgressTest {
                 {"oldText":"const value = 1;","newText":"const value = 2;"},
                 {"oldText":"debug();","newText":""}
             ],"permissions":{"kv":false,"allowedDomains":[]},"capabilities":[]}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(ChainOfThoughtStyle.CARD) { MessageNode(messages = listOf(message)) }
@@ -138,7 +138,7 @@ class ToolStreamingProgressTest {
             toolCallId = "insert-around",
             toolName = "extension_edit",
             input = """{"id":"sample-kit","revision":"abc","edits":[{"oldText":"A\nB","newText":"X\nA\nB\nY"}]}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(ChainOfThoughtStyle.CARD) { MessageNode(messages = listOf(message)) }
@@ -220,7 +220,7 @@ class ToolStreamingProgressTest {
                 {"oldText":"旧图标","newText":"新图标"},
                 {"oldText":"旧数据","newText":"新数据","matchOffset":110601}
             ]}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(ChainOfThoughtStyle.CARD) { MessageNode(messages = listOf(message)) }
@@ -240,7 +240,7 @@ class ToolStreamingProgressTest {
             toolCallId = "large-insert-around",
             toolName = "extension_edit",
             input = """{"id":"sample-kit","revision":"abc","edits":[{"oldText":${JsonPrimitive(before)},"newText":${JsonPrimitive(after)}}]}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(ChainOfThoughtStyle.CARD) { MessageNode(messages = listOf(message)) }
@@ -268,7 +268,7 @@ class ToolStreamingProgressTest {
                 toolCallId = "edit-$index",
                 toolName = "settings_edit",
                 input = """{"path":"$path","revision":"abc","edits":[{"oldText":"冬雨","newText":"春雨"}]}""",
-                approvalState = ToolApprovalState.Pending,
+                approvalState = ToolApprovalState.Pending(),
             )
         }
         val settings = Settings(
@@ -845,7 +845,7 @@ class ToolStreamingProgressTest {
                 {"op":"replace","path":"/providers/1/baseUrl","value":"https://second.example:8443/private-path?extra=private-query"},
                 {"op":"add","path":"/assistants/0/enabledExtensionIds/-","value":"status-hud"}
             ]}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(ChainOfThoughtStyle.CARD) { MessageNode(messages = listOf(message)) }
@@ -890,7 +890,7 @@ class ToolStreamingProgressTest {
             toolCallId = "pending-lorebook-patch",
             toolName = "settings_patch",
             input = """{"operations":[$operations]}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(ChainOfThoughtStyle.CARD, settings = settings) { MessageNode(messages = listOf(message)) }
@@ -940,7 +940,7 @@ class ToolStreamingProgressTest {
                 toolCallId = "approve-$index",
                 toolName = "settings_patch",
                 input = """{"operations":[{"op":"replace","path":"/$field","value":"$value"}]}""",
-                approvalState = ToolApprovalState.Pending,
+                approvalState = ToolApprovalState.Pending(),
             )
         }
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = tools)
@@ -1607,7 +1607,7 @@ class ToolStreamingProgressTest {
                 toolCallId = name,
                 toolName = name,
                 input = "{}",
-                approvalState = ToolApprovalState.Pending,
+                approvalState = ToolApprovalState.Pending(),
             )
         }
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = tools)
@@ -1646,7 +1646,7 @@ class ToolStreamingProgressTest {
             toolCallId = "narrow-approval",
             toolName = name,
             input = "{}",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(ChainOfThoughtStyle.TEXT, modifier = Modifier.widthIn(max = 300.dp)) {
@@ -1669,7 +1669,7 @@ class ToolStreamingProgressTest {
             toolCallId = "shell-approval",
             toolName = "workspace_shell",
             input = """{"command":"echo hello"}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(ChainOfThoughtStyle.CARD) { MessageNode(messages = listOf(message)) }
@@ -1686,7 +1686,7 @@ class ToolStreamingProgressTest {
             toolCallId = "workspace-shell-approval",
             toolName = "workspace_shell",
             input = """{"workspace":"docs","description":"Check output","command":"$command"}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(ChainOfThoughtStyle.CARD) { MessageNode(messages = listOf(message)) }
@@ -2129,7 +2129,7 @@ class ToolStreamingProgressTest {
             toolCallId = "partial-edit",
             toolName = name,
             input = """{$target,"revision":"abc","edits":[{"oldText":"冬雨","newText":"春雨"}]}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
         showMessage(style) { MessageNode(messages = listOf(message)) }

@@ -11,6 +11,8 @@ A skill is a directory with a `SKILL.md` file (YAML frontmatter + Markdown instr
 
 ## Where skills live
 
+Only the local PRoot workspace mounts the app's skills. Never install a skill in a remote workspace, including SSH and cloud sandboxes. If several workspaces are available, select the local one for skill files.
+
 - Agent Skills are stored on the user's device. Without a local PRoot workspace (including on SSH), use `use_skill` to read enabled skills and linked files, and `save_skill` to create or update user skills. The tool requests the user's approval for each write. Send `name` and `content` for SKILL.md first, then use `path` for each supporting text file.
 - In a local PRoot workspace, user skills are mounted at `/skills/<name>/`. You can use `workspace_write_file` and `workspace_edit_file` there. Built-in skills are mounted read-only at `/builtin_skills/<name>/`.
 - To customize a built-in skill, create a user skill with the same name. It will override the built-in version.
@@ -66,7 +68,7 @@ Use this layout:
   - In `SKILL.md`, refer to scripts by absolute path (e.g. `/skills/my-skill/scripts/convert.py`) so they work from any working directory, and document their arguments and output.
   - Start each script with a shebang and run `chmod +x` on it.
   - The workspace rootfs is chosen by the user, so do not assume any interpreter or package is installed. Check with `command -v python3` (or similar), and declare requirements in `compatibility`.
-- **Assets**: `use_skill` can only read text files. Binary files can only be used from the workspace.
+- **Assets**: `use_skill` can only read text files. Binary files can only be used from the local workspace.
 
 Do not add README, CHANGELOG or other files that do not help the model do the task.
 

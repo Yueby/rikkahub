@@ -32,7 +32,7 @@ class FloatingToolApprovalTest {
         toolCallId = toolCallId,
         toolName = toolName,
         input = input,
-        approvalState = ToolApprovalState.Pending,
+        approvalState = ToolApprovalState.Pending(),
         approvalRevision = approvalRevision,
     )
 

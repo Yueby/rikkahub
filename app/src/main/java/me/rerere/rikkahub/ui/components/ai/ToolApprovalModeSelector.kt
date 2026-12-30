@@ -359,7 +359,7 @@ private fun ToolApprovalMode.title(): String = when (this) {
 private fun ToolApprovalMode.subtitle(): String = when (this) {
     ToolApprovalMode.ASK -> "修改内容或执行命令前询问（默认）"
     ToolApprovalMode.ACCEPT_EDITS -> "自动批准普通文本、记忆和本地工作区文档编辑"
-    ToolApprovalMode.AUTO -> "另可自动调整部分显示设置、开关世界书条目"
+    ToolApprovalMode.AUTO -> "快速模型辅助审批，另可调整部分显示设置、开关世界书条目"
     ToolApprovalMode.FULL -> "已启用工具免审批，仍受系统权限约束"
 }
 
