@@ -573,7 +573,9 @@ class WorkspaceRepository(
                 return@runInterruptible block(backendOf(workspace)) to workspace.sourceKey()
             }
             sandboxSessions.exclusive(id) {
-                check(dao.getSandboxConfig(id) == workspace.sandboxConfig && dao.getSandboxId(id) == workspace.sandboxId) {
+                check(
+                    dao.getSandboxConfig(id) == workspace.sandboxConfig && dao.getSandboxId(id) == workspace.sandboxId
+                ) {
                     "Sandbox changed before the file operation. Try again."
                 }
                 checkSource()
@@ -600,7 +602,9 @@ class WorkspaceRepository(
         val workspace = requireWorkspace(id)
         // 旧版单工作区记录没有来源信息，且当时尚不支持沙箱。
         if (expectedSourceKey != null || workspace.isSandbox()) {
-            check(expectedSourceKey == workspace.sourceKey()) { "Workspace source changed since this file card was created" }
+            check(
+                expectedSourceKey == workspace.sourceKey()
+            ) { "Workspace source changed since this file card was created" }
         }
         return readWorkspaceFile(workspace) { backend ->
             writeWorkspaceCacheExport(cacheDir, path.substringAfterLast('/')) { backend.exportAbsoluteFile(path, it) }
@@ -923,7 +927,13 @@ internal fun WorkspaceEntity.sourceKey(): String = when {
     isSandbox() -> {
         val config = sandboxSettings() ?: error("Sandbox workspace config is missing: $id")
         val source = listOf(
-            id, sandboxId, config.provider.name, config.service.name, config.apiUrl, config.domain, config.workspaceDir,
+            id,
+            sandboxId,
+            config.provider.name,
+            config.service.name,
+            config.apiUrl,
+            config.domain,
+            config.workspaceDir,
         )
         "sandbox:${JsonInstant.encodeToString(source).encodeUtf8().sha256().hex()}"
     }

@@ -438,7 +438,10 @@ class FilesManager internal constructor(
         val removed = mutableListOf<File>()
         try {
             deleteAttachmentFiles(
-                directory, managedFiles, protectedFileNames, cutoffMillis,
+                directory,
+                managedFiles,
+                protectedFileNames,
+                cutoffMillis,
                 removeRecord = { repository.deleteById(it) },
                 onRemoved = { removed.add(it) },
             )

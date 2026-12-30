@@ -321,7 +321,10 @@ class AgentLoopTest {
         val executed = mutableListOf<String>()
         val tools = listOf(tool("shell", needsApproval = true) {
             error("automatic approvals must use the strict executor")
-        }.copy(canReview = { true }, executeAuto = { executed += "shell"; ok() }))
+        }.copy(canReview = { true }, executeAuto = {
+            executed += "shell"
+            ok()
+        }))
         val message = assistant(UIMessagePart.Tool("call-1", "shell", "{}"))
         provider.stream {
             text("done")
@@ -394,12 +397,18 @@ class AgentLoopTest {
             }.copy(canReview = { enabled }, approvalRevision = "v1")
             val batch = assistant(UIMessagePart.Tool("a", "first", "{}"), UIMessagePart.Tool("b", "second", "{}"))
             val reviewer = object : AgentHooks by hooks {
-                override suspend fun reviewApprovals(message: UIMessage, calls: List<UIMessagePart.Tool>): Map<String, ApprovalReview> {
+                override suspend fun reviewApprovals(
+                    message: UIMessage,
+                    calls: List<UIMessagePart.Tool>
+                ): Map<String, ApprovalReview> {
                     if (duringReview) enabled = false
                     return mapOf("b" to ApprovalReview(true))
                 }
             }
-            val result = runToEnd(request(listOf(UIMessage.user("run"), batch), listOf(first, second)), reviewer).finished()
+            val result = runToEnd(
+                request(listOf(UIMessage.user("run"), batch), listOf(first, second)),
+                reviewer
+            ).finished()
             assertEquals(AgentFinishReason.AwaitingApproval(setOf("b")), result.reason)
             assertEquals(!duringReview, result.message.tool("a").isExecuted)
             assertEquals("v1", result.message.tool("b").approvalRevision)
@@ -411,7 +420,10 @@ class AgentLoopTest {
     fun `revocation at tool execution waits for manual approval and resumes after user approval`() = runTest {
         var reviewAllowed = true
         val executed = mutableListOf<String>()
-        val reviewed = tool("shell", needsApproval = true) { executed += "shell"; ok() }.copy(
+        val reviewed = tool("shell", needsApproval = true) {
+            executed += "shell"
+            ok()
+        }.copy(
             approvalRevision = "v1",
             canReview = { reviewAllowed },
             executeAuto = { error("The reviewed call must use its guarded executor") },
@@ -421,7 +433,10 @@ class AgentLoopTest {
                 error("The revoked call must wait for the user")
             },
         )
-        val next = tool("next") { executed += "next"; ok() }
+        val next = tool("next") {
+            executed += "next"
+            ok()
+        }
         val tools = listOf(reviewed, next)
         val batch = assistant(UIMessagePart.Tool("a", "shell", "{}"), UIMessagePart.Tool("b", "next", "{}"))
         val user = UIMessage.user("run")
@@ -458,7 +473,10 @@ class AgentLoopTest {
         val definition = tool("action", needsApproval = true) { error("must not run") }
         for (current in listOf(definition, definition.copy(canReview = { true }, approvalRevision = "new"))) {
             val reviewer = ReviewingHooks(hooks, ApprovalReview(true))
-            val result = runToEnd(request(listOf(UIMessage.user("run"), assistant(call)), listOf(current)), reviewer).finished()
+            val result = runToEnd(
+                request(listOf(UIMessage.user("run"), assistant(call)), listOf(current)),
+                reviewer
+            ).finished()
             assertEquals(AgentFinishReason.AwaitingApproval(setOf("a")), result.reason)
             assertTrue(reviewer.reviewed.isEmpty())
             assertTrue(result.message.tool("a").isPending)

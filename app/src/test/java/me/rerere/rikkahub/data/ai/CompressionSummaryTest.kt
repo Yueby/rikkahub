@@ -90,7 +90,14 @@ class CompressionSummaryTest {
 
     @Test
     fun `stream with an abnormal finish reason is rejected even if it has text`() = runTest {
-        for (reason in listOf("length", "max_tokens", "MAX_TOKENS", "incomplete:max_output_tokens", "SAFETY", "failed")) {
+        for (reason in listOf(
+            "length",
+            "max_tokens",
+            "MAX_TOKENS",
+            "incomplete:max_output_tokens",
+            "SAFETY",
+            "failed"
+        )) {
             val result = runCatching {
                 flowOf(
                     StreamChunk.TextDelta("t", "[Summary of previous conversation]"),

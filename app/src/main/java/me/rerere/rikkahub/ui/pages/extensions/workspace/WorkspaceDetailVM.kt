@@ -147,7 +147,8 @@ class WorkspaceDetailVM(
     init {
         viewModelScope.launch {
             val startsOnAccess = repository.getById(id)?.capabilities()?.startsOnAccess ?: return@launch
-            if (startsOnAccess) loadWorkspace() else refresh()
+            loadWorkspace()
+            if (!startsOnAccess) refresh()
         }
     }
 

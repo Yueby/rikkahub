@@ -146,7 +146,9 @@ internal fun approvalUserRequest(messages: List<UIMessage>): String? {
         if (message.getTools().any {
                 it.approvalState is ToolApprovalState.Denied || it.approvalState is ToolApprovalState.Answered
             }
-        ) return null
+        ) {
+            return null
+        }
         if (message.role != MessageRole.USER) continue
         if (message.parts.any { it !is UIMessagePart.Text }) return null
         return message.toText().takeIf { it.isNotBlank() && it.length <= MAX_USER_TEXT_LENGTH && it.safeForReview() }
