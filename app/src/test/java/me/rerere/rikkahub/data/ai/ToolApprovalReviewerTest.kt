@@ -80,6 +80,8 @@ class ToolApprovalReviewerTest {
             models = listOf(chat.copy(providerOverwrite = ProviderSetting.OpenAI())),
         )
         assertNull(settings.copy(providers = listOf(disabledProvider)).resolveToolApprovalModel())
+        val disabledOverride = chat.copy(providerOverwrite = ProviderSetting.OpenAI(enabled = false))
+        assertNull(settings.copy(providers = listOf(provider.copy(models = listOf(disabledOverride)))).resolveToolApprovalModel())
     }
 
     @Test

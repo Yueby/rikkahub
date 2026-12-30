@@ -62,10 +62,12 @@ class ToolApprovalReviewer(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         calls: List<UIMessagePart.Tool>,
+        currentSettings: () -> Settings,
     ): Map<String, ApprovalReview> {
         val userRequest = approvalUserRequest(messages) ?: return emptyMap()
-        val settings = turn.settings
-        val (model, providerSetting) = settings.resolveToolApprovalModel() ?: return emptyMap()
+        val settings = currentSettings()
+        val target = settings.resolveToolApprovalModel() ?: return emptyMap()
+        val (model, providerSetting) = target
         val provider = usageRecorder.wrap(
             providerManager.getProviderByType(providerSetting),
             UsageTag(UsageSource.TOOL_APPROVAL, turn.assistant.id, turn.conversationId),
@@ -91,6 +93,8 @@ class ToolApprovalReviewer(
                         val reply = withRetry(settings.retryPolicy()) {
                             // 重试前也要读实时档位和工具自身的审批条件。
                             if (!tool.canReview(call.inputAsJson())) return@withRetry null
+                            // 不把已准备的审核内容转发给中途切换的模型或已禁用的提供商。
+                            if (currentSettings().resolveToolApprovalModel() != target) return@withRetry null
                             provider.generateText(
                                 providerSetting = providerSetting,
                                 messages = listOf(UIMessage.system(systemPrompt), UIMessage.user(input)),
@@ -110,7 +114,7 @@ class ToolApprovalReviewer(
 internal fun Settings.resolveToolApprovalModel(): Pair<Model, ProviderSetting>? {
     val enabledProviders = providers.filter { it.enabled }
     val model = enabledProviders.findModelById(fastModelId)?.takeIf { it.type == ModelType.CHAT } ?: return null
-    val provider = model.findProvider(enabledProviders) ?: return null
+    val provider = model.findProvider(enabledProviders)?.takeIf { it.enabled } ?: return null
     // 审核只看给它的内容，不需要联网搜索等内置工具
     return model.copy(tools = emptySet()) to provider
 }

@@ -1104,7 +1104,7 @@ class ChatService(
         fun enabled() = session.state.value.assistantId == turn.assistant.id && isAutoApprovalEnabled(turn.assistant.id)
         if (!enabled()) return emptyMap()
         return try {
-            val reviews = toolApprovalReviewer.review(turn, messages, calls)
+            val reviews = toolApprovalReviewer.review(turn, messages, calls) { settingsStore.settingsFlow.value }
             if (enabled()) reviews else emptyMap()
         } catch (e: CancellationException) {
             throw e
