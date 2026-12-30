@@ -441,6 +441,43 @@ class SandboxSessionsTest {
     }
 
     @Test
+    fun `closing during a failed reconnect stops the terminal input worker`() {
+        val inputWorker = CompletableFuture<Thread>()
+        val reconnectStarted = CountDownLatch(1)
+        val failReconnect = CountDownLatch(1)
+        val sessions = SandboxSessions(http, store) {
+            val caller = Thread.currentThread()
+            if (caller.name == "sandbox-shell-input") inputWorker.complete(caller)
+            time
+        }
+        backend(sessions).openShell(80, 24).use { shell ->
+            val output = shell.collectOutput()
+            waitUntil { "Press any key to reconnect" in output() }
+
+            commandError = 400
+            beforeCommand = {
+                reconnectStarted.countDown()
+                failReconnect.await(5, TimeUnit.SECONDS)
+            }
+            shell.outputStream.write('x'.code)
+            try {
+                assertTrue(reconnectStarted.await(5, TimeUnit.SECONDS))
+                shell.close()
+            } finally {
+                failReconnect.countDown()
+            }
+
+            val worker = inputWorker.get(5, TimeUnit.SECONDS)
+            try {
+                worker.join(5_000)
+                assertTrue("Terminal input worker should exit after close", !worker.isAlive)
+            } finally {
+                if (worker.isAlive) shell.outputStream.write(0)
+            }
+        }
+    }
+
+    @Test
     fun `a terminal does not move to a new sandbox after a reset`() {
         val sessions = SandboxSessions(http, store) { time }
         val shell = backend(sessions).openShell(80, 24)

@@ -109,7 +109,7 @@ class SandboxShell private constructor(
     }
 
     private fun sendInput() {
-        while (true) {
+        while (!exit.isDone) {
             val first = input.take()
             if (exit.isDone) return
             val pty = synchronized(this) { pty }
