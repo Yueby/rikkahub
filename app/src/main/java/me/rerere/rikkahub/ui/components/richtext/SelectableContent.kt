@@ -35,20 +35,25 @@ fun SelectableContent(
         content()
         return
     }
+    if (onQuoteSelection == null) {
+        BetterSelectionContainer {
+            CompositionLocalProvider(LocalInSelectionContainer provides true, content = content)
+        }
+        return
+    }
     val view = LocalView.current
     val baseClipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val quoteLabel = stringResource(R.string.chat_message_quote_and_ask)
     val currentOnQuote by rememberUpdatedState(onQuoteSelection)
-    val quoteEnabled = onQuoteSelection != null
     val quoteClipboard = remember(baseClipboard) { QuoteInterceptingClipboard(baseClipboard) }
     val toolbar = remember(view, quoteClipboard, scope) {
-        QuoteTextToolbar(view, quoteLabel, quoteEnabled) { triggerCopy, finish ->
+        QuoteTextToolbar(view, quoteLabel, true) { triggerCopy, finish ->
             val consumer: (String?) -> Unit = { selected ->
                 extractQuoteAndClearSelection(
                     selectedText = selected,
                     clearSelection = {},
-                    onQuote = { quote -> currentOnQuote?.invoke(quote) },
+                    onQuote = { quote -> currentOnQuote(quote) },
                 )
             }
             quoteClipboard.armNextCopyForQuote(consumer)
@@ -59,7 +64,6 @@ fun SelectableContent(
     }
     SideEffect {
         toolbar.quoteLabel = quoteLabel
-        toolbar.quoteEnabled = quoteEnabled
     }
     DisposableEffect(toolbar, quoteClipboard) {
         onDispose {

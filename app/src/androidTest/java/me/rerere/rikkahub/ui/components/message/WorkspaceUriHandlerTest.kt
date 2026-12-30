@@ -115,7 +115,7 @@ class WorkspaceUriHandlerTest {
             repository.writeText(workspaceId, "other/报告 1.html", "second", overwrite = true)
         }
         setMarkdown(
-            "[first](</workspace/dir/报告 1.html>)\n\n[second](<file:///workspace/other/报告 1.html>)",
+            "[first](</workspace/dir/报告 1.html>)\n\n[second](<sandbox:/workspace/other/报告 1.html>)",
             workspaceId,
         )
         compose.onNodeWithText("first").performClick()
