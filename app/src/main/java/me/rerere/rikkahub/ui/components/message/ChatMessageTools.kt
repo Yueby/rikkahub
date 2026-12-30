@@ -68,6 +68,7 @@ import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.ExclamationMark
 import me.rerere.hugeicons.stroke.McpServer
 import me.rerere.hugeicons.stroke.Notification01
+import me.rerere.hugeicons.stroke.SecurityCheck
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
@@ -436,13 +437,16 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     val hasToolError = isDenied || shellResult == false ||
         outputJson?.jsonObjectOrNull?.get("error").let { it != null && it !is JsonNull }
     val failed = hasToolError || context.memoryRead?.allMissing == true
+    val isAutoApproved = tool.approvalState is ToolApprovalState.AutoApproved
+    // 自动审核没有放行的理由，帮助用户判断要不要批准
+    val pendingReason = (tool.approvalState as? ToolApprovalState.Pending)?.reason?.takeIf { isPending }.orEmpty()
     val images = tool.output.filterIsInstance<UIMessagePart.Image>()
     val duration = rememberToolDuration(tool, isExecuting)
 
     val baseTitle = renderer.title(context, inheritedContext = null)
     val showRendererSummary = renderer.hasSummary(context)
     // 摘要由注册的渲染器决定; 图片输出与拒绝原因为所有工具通用
-    val hasExtraContent = showRendererSummary || isDenied || images.isNotEmpty()
+    val hasExtraContent = showRendererSummary || isDenied || pendingReason.isNotEmpty() || images.isNotEmpty()
     ControlledChainOfThoughtStep(
         expanded = hasExtraContent,
         onExpandedChange = null,
@@ -556,11 +560,12 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                     failed -> ToolCompletionStatus.FAILED
                     else -> null
                 }
-                if (completedDuration != null || completionStatus != null) {
+                if (isAutoApproved || completedDuration != null || completionStatus != null) {
                     {
                         ToolCompletedExtra(
                             duration = completedDuration,
                             status = completionStatus,
+                            autoApproved = isAutoApproved,
                             failed = failed && !isDenied,
                         )
                     }
@@ -593,6 +598,16 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                 )
                             }
                         }
+                    }
+                    if (pendingReason.isNotEmpty()) {
+                        Text(
+                            text = stringResource(
+                                R.string.chat_message_tool_review_reason,
+                                redactFreeTextSecrets(pendingReason),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     if (isDenied) {
                         val reason = redactFreeTextSecrets((tool.approvalState as ToolApprovalState.Denied).reason)
@@ -628,6 +643,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             ),
             onDismissRequest = { showResult = false },
             content = {
+                (tool.approvalState as? ToolApprovalState.AutoApproved)?.let { AutoApprovalBanner(reason = it.reason) }
                 if (outputUnparsable) {
                     DefaultToolPreview(context = context)
                 } else {
@@ -638,6 +654,39 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 }
             },
         )
+    }
+}
+
+/** 工具详情顶部的提示：这个调用没有经过用户，由自动审核放行 */
+@Composable
+private fun AutoApprovalBanner(reason: String) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = HugeIcons.SecurityCheck,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.chat_message_tool_auto_approved),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                if (reason.isNotBlank()) {
+                    Text(text = redactFreeTextSecrets(reason), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 
@@ -1177,11 +1226,20 @@ private fun ChainOfThoughtScope.ToolCompletedExtra(
     duration: Duration?,
     status: ToolCompletionStatus?,
     failed: Boolean = false,
+    autoApproved: Boolean = false,
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (autoApproved) {
+            Icon(
+                imageVector = HugeIcons.SecurityCheck,
+                contentDescription = stringResource(R.string.chat_message_tool_auto_approved),
+                modifier = Modifier.size(14.dp),
+                tint = stepIconTint(),
+            )
+        }
         if (duration != null) {
             Text(
                 text = duration.toString(DurationUnit.SECONDS, 1),

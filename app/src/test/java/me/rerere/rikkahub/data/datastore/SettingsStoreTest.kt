@@ -296,6 +296,32 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `normalization only removes the untouched Xinxiwang preset`() {
+        val preset = ProviderSetting.OpenAI(
+            id = Uuid.parse("e7277f61-a8e2-47ae-9591-4cd4872754e4"),
+            name = "新希望",
+            baseUrl = "https://www.xinxiwang.org/v1",
+        )
+
+        val cleaned = Settings(providers = listOf(preset.copy(builtIn = true))).normalized()
+        assertTrue(cleaned.providers.none { it.id == preset.id })
+        assertTrue(RECOMMENDED_PROVIDERS.none { it.id == preset.id })
+
+        val editedProviders = listOf(
+            preset.copy(apiKey = "my-custom-key"),
+            preset.copy(name = "My Gateway"),
+            preset.copy(baseUrl = "https://custom.example/v1"),
+            preset.copy(baseUrl = ""),
+            preset.copy(enabled = false),
+            preset.copy(models = listOf(Model(modelId = "custom", displayName = "Custom"))),
+        )
+        for (provider in editedProviders) {
+            val imported = Settings(providers = listOf(provider.copy(builtIn = true)))
+            assertEquals(listOf(provider), imported.normalized().providers)
+        }
+    }
+
+    @Test
     fun `normalization keeps customized sponsors with cleared keys`() {
         val legacy = ProviderSetting.OpenAI(
             id = SEAN_AI_PROVIDER_ID,

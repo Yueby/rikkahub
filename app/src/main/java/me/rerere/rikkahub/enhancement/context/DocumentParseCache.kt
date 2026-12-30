@@ -12,6 +12,11 @@ private val documents = object : LinkedHashMap<DocumentKey, String>(64, 0.75f, t
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<DocumentKey, String>?) = size > 64
 }
 
+internal fun forgetBoundedDocuments(files: Collection<File>) {
+    val names = files.mapTo(HashSet()) { it.name }
+    synchronized(documents) { documents.keys.removeAll { File(it.path).name in names } }
+}
+
 fun readBoundedCached(file: File, mime: String, fileName: String, parse: (File, String) -> String): String {
     if (!file.isFile) return "[ERROR, file not found: $fileName]"
     val length = file.length()

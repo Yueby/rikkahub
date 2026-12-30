@@ -42,6 +42,9 @@ internal fun truncateHeadTail(text: String, maxChars: Int, separator: String = "
 internal fun Tool.mapExecutionOutput(transform: (List<UIMessagePart>) -> List<UIMessagePart>): Tool = copy(
     execute = { input -> transform(execute(input)) },
     executeAuto = executeAuto?.let { automatic -> { input -> transform(automatic(input)) } },
+    executeReviewed = executeReviewed?.let { reviewed ->
+        { input, allowed -> transform(reviewed(input, allowed)) }
+    },
 )
 
 fun wrapToolWithInlineTruncation(tool: Tool, exemptNames: Set<String> = setOf("search_web")): Tool {

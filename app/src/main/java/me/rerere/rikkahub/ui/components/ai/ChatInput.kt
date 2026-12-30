@@ -68,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -128,6 +129,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.utils.SoundEffectPlayer
+import me.rerere.rikkahub.utils.stripMarkdown
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.pages.chat.VoicePhase
 import me.rerere.rikkahub.ui.pages.chat.VoiceSessionState
@@ -288,14 +290,14 @@ fun ChatInput(
                     if (state.messageContent.isNotEmpty()) {
                         MediaFileInputRow(state = state)
                     }
-                    state.quotedText?.takeIf { it.isNotBlank() }?.let { quote ->
+                    state.quote?.let { quote ->
                         ChatQuotePreview(
-                            text = quote,
+                            text = remember(quote) { quote.stripMarkdown().ifBlank { quote } },
                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             maxLines = 2,
                             modifier = Modifier.fillMaxWidth(),
-                            onDismiss = { state.quotedText = null },
+                            onDismiss = state::clearQuote,
                         )
                     }
 
@@ -681,6 +683,7 @@ private fun TextInputRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("chat_input")
+                .focusRequester(state.focusRequester)
                 .contentReceiver(receiveContentListener)
                 .onFocusChanged {
                     isFocused = it.isFocused

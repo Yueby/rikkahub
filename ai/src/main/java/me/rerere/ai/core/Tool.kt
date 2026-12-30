@@ -22,8 +22,16 @@ data class Tool(
     @Transient val approvalRevision: String? = null,
     /** Optional stricter implementation for calls without explicit user approval. */
     @Transient val executeAuto: (suspend (JsonElement) -> List<UIMessagePart>)? = null,
+    /** 审批其实是等用户作答（比如提问），只能由用户本人处理，不交给自动审核 */
+    @Transient val requiresUserInput: Boolean = false,
+    /** 仅本地策略明确允许时才可送审或执行自动放行的调用，每次都检查当前权限。 */
+    @Transient val canReview: (JsonElement) -> Boolean = { false },
+    /** 自动审核专用执行器。副作用发生前复核权限，失效时抛出 [ToolApprovalRequiredException]。 */
+    @Transient val executeReviewed: (suspend (JsonElement, () -> Boolean) -> List<UIMessagePart>)? = null,
     val execute: suspend (JsonElement) -> List<UIMessagePart>
 )
+
+class ToolApprovalRequiredException : Exception()
 
 @Serializable
 sealed class InputSchema {

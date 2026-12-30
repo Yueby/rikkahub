@@ -9,6 +9,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.eligibleHistoryMessageIds
 import me.rerere.rikkahub.data.ai.transformers.MISSING_OCR_MODEL
+import me.rerere.rikkahub.data.files.DocumentReader
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import org.junit.Assert.assertEquals
@@ -21,6 +22,7 @@ import kotlin.uuid.Uuid
 
 class TransientContextPrunerTest {
     @get:Rule val files = TemporaryFolder()
+    private val reader by lazy { DocumentReader(files.newFolder(), files.root) }
 
     @Test
     fun foldsOldAttachmentsAndKeepsToolPairingAndTwoRecentTurns() {
@@ -79,7 +81,9 @@ class TransientContextPrunerTest {
             assistantId = Uuid.random(),
             messageNodes = listOf(MessageNode(messages = listOf(old))),
         )
-        val tool = createReadHistoryMessageTool(conversation.id, true, files.root, { setOf(old.id) }) { conversation }
+        val tool = createReadHistoryMessageTool(conversation.id, true, files.root, { setOf(old.id) }, reader) {
+            conversation
+        }
         suspend fun read(offset: Int) = tool.execute(buildJsonObject {
             put("messageId", old.id.toString())
             put("mediaOffset", offset)
@@ -107,6 +111,7 @@ class TransientContextPrunerTest {
             true,
             files.root,
             { eligibleHistoryMessageIds(messages, 1) },
+            reader,
         ) { conversation }
         suspend fun read(message: UIMessage) = tool.execute(buildJsonObject { put("messageId", message.id.toString()) })
 
@@ -126,7 +131,13 @@ class TransientContextPrunerTest {
             messageNodes = listOf(MessageNode(messages = listOf(foreign)))
         )
         val tool =
-            createReadHistoryMessageTool(conversation.id, false, files.root, { setOf(own.id, foreign.id) }) { id ->
+            createReadHistoryMessageTool(
+                conversation.id,
+                false,
+                files.root,
+                { setOf(own.id, foreign.id) },
+                reader
+            ) { id ->
                 assertEquals(conversation.id, id)
                 mapOf(conversation.id to conversation, other.id to other).getValue(id)
             }
@@ -154,7 +165,13 @@ class TransientContextPrunerTest {
             ),
         )
         val tool =
-            createReadHistoryMessageTool(conversation.id, false, files.root, { setOf(selected.id, alternative.id) }) {
+            createReadHistoryMessageTool(
+                conversation.id,
+                false,
+                files.root,
+                { setOf(selected.id, alternative.id) },
+                reader,
+            ) {
                 conversation
             }
         suspend fun read(message: UIMessage) = tool.execute(buildJsonObject { put("messageId", message.id.toString()) })
@@ -190,9 +207,10 @@ class TransientContextPrunerTest {
         val message = UIMessage.user("").copy(parts = listOf(part))
         val conversation =
             Conversation(assistantId = Uuid.random(), messageNodes = listOf(MessageNode(messages = listOf(message))))
-        val tool = createReadHistoryMessageTool(conversation.id, supportsImages, files.root, { setOf(message.id) }) {
-            conversation
-        }
+        val tool =
+            createReadHistoryMessageTool(conversation.id, supportsImages, files.root, { setOf(message.id) }, reader) {
+                conversation
+            }
         return tool.execute(buildJsonObject { put("messageId", message.id.toString()) })
     }
 

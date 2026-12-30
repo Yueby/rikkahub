@@ -40,7 +40,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import me.rerere.ai.ui.DiffMetadata
+import me.rerere.ai.ui.DocumentMetadata
 import me.rerere.ai.ui.ToolApprovalState
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.metadataAs
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.ui.components.richtext.CodeHighlightText
@@ -52,6 +54,7 @@ import me.rerere.hugeicons.stroke.FileAdd
 import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.FileView
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.tools.READ_DOCUMENT_TOOL
 import me.rerere.rikkahub.data.ai.tools.workspaceNameOfLabel
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.enhancement.settingsagent.CollapsibleRawCallDetails
@@ -573,6 +576,50 @@ object ReadFileToolUI : ToolUIRenderer {
             path = context.arguments.getStringContent("path"),
             code = text,
         )
+    }
+}
+
+/**
+ * 读取对话附件，文件名和搜索词显示在内容区。
+ */
+object ReadDocumentToolUI : ToolUIRenderer {
+    override val toolName: String = READ_DOCUMENT_TOOL
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.FileView
+
+    private fun nameOf(context: ToolUIContext): String? =
+        context.tool.output.firstOrNull()?.metadataAs<DocumentMetadata>()?.documentName
+
+    private fun textOf(context: ToolUIContext): String? =
+        (context.tool.output.firstOrNull() as? UIMessagePart.Text)?.text
+
+    override val genericTitleRes: Int = R.string.tool_ui_read_file_default
+
+    @Composable
+    override fun title(context: ToolUIContext): String = stringResource(genericTitleRes)
+
+    private fun target(context: ToolUIContext) = listOfNotNull(
+        nameOf(context),
+        context.arguments.getStringContent("query")?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ").takeIf { it.isNotBlank() }?.let(::redactFreeTextSecrets)
+
+    override fun hasSummary(context: ToolUIContext): Boolean = textOf(context) != null
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        val text = textOf(context) ?: return
+        ToolWorkspaceTargetLine(workspaceName = null, path = target(context), isPending = context.tool.isPending)
+        FileContentSummary(text = text, path = null, loading = context.loading)
+    }
+
+    @Composable
+    override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        val text = textOf(context)
+        if (text == null) {
+            DefaultToolPreview(context = context)
+            return
+        }
+        FileContentPreview(renderer = this, context = context, workspaceName = null, path = target(context), code = text)
     }
 }
 

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -46,7 +47,7 @@ import kotlin.uuid.Uuid
  * - LocalContext 为 Application（无 Activity）
  * - LocalActivityResultRegistryOwner 与 LocalOnBackPressedDispatcherOwner 为 null
  * - 不提供 LocalNavController、LocalToaster 或外层 LocalSettings
- * - 任何展开详情或二次确认都不能弹出 Dialog / ModalBottomSheet
+ * - 任何展开详情或审批操作都不能弹出 Dialog / ModalBottomSheet，且点击一次批准即生效
  */
 @RunWith(AndroidJUnit4::class)
 class FloatingToolApprovalOverlayTest {
@@ -94,7 +95,7 @@ class FloatingToolApprovalOverlayTest {
             toolCallId = toolCallId,
             toolName = toolName,
             input = input,
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         ),
     )
 
@@ -146,7 +147,7 @@ class FloatingToolApprovalOverlayTest {
     }
 
     @Test
-    fun sensitivePermissionPatchRedactsSecretRequiresInlineConfirmationAndGuidesToApp() {
+    fun sensitivePermissionPatchRedactsSecretAndApprovesDirectlyWithoutSecondaryConfirmation() {
         val rawSecret = "sk-topsecret_overlay_123456"
         val request = pendingRequest(
             toolName = SettingsAgentToolNames.SETTINGS_PATCH,
@@ -176,9 +177,11 @@ class FloatingToolApprovalOverlayTest {
             }
         }
 
-        // 绝不在桌面浮层暴露原始敏感输入
+        // 绝不在桌面浮层暴露原始敏感输入，且不显示冗余风险/二次确认提示
         compose.onAllNodesWithText(rawSecret, substring = true).assertCountEquals(0)
-        compose.onNodeWithText("回应用查看").assertIsDisplayed().performClick()
+        compose.onAllNodesWithText("二次确认", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("请留意", substring = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("在应用中查看").performClick()
         assertEquals(1, openAppCount)
 
         // 展开脱敏参数后依然不暴露原始密钥
@@ -186,22 +189,18 @@ class FloatingToolApprovalOverlayTest {
         compose.onAllNodesWithText(rawSecret, substring = true).assertCountEquals(0)
         compose.onAllNodes(isDialog()).assertCountEquals(0)
 
-        // 权限变更需原地二次确认，不弹 Dialog
+        // 点击一次批准直接生效，不触发二次确认面板
         val approveDesc = compose.activity.getString(R.string.chat_message_tool_approve)
         compose.onNodeWithContentDescription(approveDesc).performScrollTo().performClick()
-        assertEquals(0, submitted.size)
-        compose.onAllNodes(isDialog()).assertCountEquals(0)
-        compose.onNodeWithTag("floating_second_confirm_panel").assertIsDisplayed()
-
-        // 点击「确认批准」才真正提交原请求
-        compose.onNodeWithText("确认批准").performScrollTo().performClick()
+        compose.onAllNodesWithTag("floating_second_confirm_panel").assertCountEquals(0)
+        compose.onAllNodesWithText("确认批准").assertCountEquals(0)
         assertEquals(1, submitted.size)
         assertSame(request, submitted.single().first)
         assertEquals(true, submitted.single().second)
     }
 
     @Test
-    fun expandedAndConfirmationStateDoNotLeakAcrossRequestsWithReusedToolCallId() {
+    fun expandedStateDoesNotLeakAcrossRequestsWithReusedToolCallId() {
         val first = pendingRequest(
             toolName = "workspace_shell",
             input = """{"command":"rm -rf tmp_dir"}""",
@@ -230,17 +229,13 @@ class FloatingToolApprovalOverlayTest {
             }
         }
 
-        // 在第一个请求上展开详情并进入二次确认
+        // 在第一个请求上展开详情
         compose.onNodeWithText("展开详情").performClick()
         compose.onNodeWithText("收起详情").assertIsDisplayed()
-        val approveDesc = compose.activity.getString(R.string.chat_message_tool_approve)
-        compose.onNodeWithContentDescription(approveDesc).performScrollTo().performClick()
-        compose.onNodeWithTag("floating_second_confirm_panel").assertIsDisplayed()
 
-        // 切换为同一 toolCallId 的新请求后，展开与确认态必须重置
+        // 切换为同一 toolCallId 的新请求后，展开态必须重置
         compose.runOnIdle { current = listOf(second) }
         compose.onNodeWithText("展开详情").assertIsDisplayed()
-        compose.onAllNodesWithText("确认批准").assertCountEquals(0)
     }
 
     @Test
@@ -279,8 +274,9 @@ class FloatingToolApprovalOverlayTest {
             }
         }
 
-        // 多项汇总标题
+        // 多项汇总标题（不显示冗余「请逐项核对」）
         compose.onNodeWithText("待处理审批（3 项）").assertIsDisplayed()
+        compose.onAllNodesWithText("请逐项核对").assertCountEquals(0)
         // 脱敏保护：edit diff 里的密钥不外露
         compose.onAllNodesWithText("sk-secret123456", substring = true).assertCountEquals(0)
 

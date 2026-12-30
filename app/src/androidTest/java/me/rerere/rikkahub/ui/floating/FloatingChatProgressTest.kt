@@ -97,7 +97,7 @@ class FloatingChatProgressTest {
             toolCallId = "1",
             toolName = tool,
             input = "{}",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         check(
             finished.copy(pendingTools = listOf(PendingToolApproval(Uuid.random(), pending))),

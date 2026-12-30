@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
@@ -239,6 +240,7 @@ fun ChatMessage(
     loading: Boolean = false,
     model: Model? = null,
     assistant: Assistant? = null,
+    firstMessage: Boolean = false,
     lastMessage: Boolean = false,
     onFork: () -> Unit,
     onRegenerate: () -> Unit,
@@ -271,6 +273,7 @@ fun ChatMessage(
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
+            hasEarlierMessages = !firstMessage,
             onEdit = onEdit,
             onDelete = onDelete,
             modifier = modifier,
@@ -327,9 +330,11 @@ fun ChatMessage(
                 )
             }
         }
+        val workspaceId = assistant?.workspaceId?.toString()
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
-            LocalWorkspaceId provides assistant?.workspaceId?.toString(),
+            LocalWorkspaceId provides workspaceId,
+            LocalUriHandler provides rememberWorkspaceUriHandler(workspaceId),
         ) {
             MessagePartsBlock(
                 assistant = assistant,
@@ -341,7 +346,7 @@ fun ChatMessage(
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
                 onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
-                onQuoteText = onQuoteText.takeIf { message.role == MessageRole.ASSISTANT && !loading },
+                onQuoteText = onQuoteText,
                 cardMessageKey = if (conversationId.isEmpty()) "" else "$conversationId:${node.id}:${message.id}",
                 messageDepth = messageDepth,
                 workspaceFileMessageKey = message.id.toString(),
@@ -839,7 +844,8 @@ private fun MessagePartsBlock(
                                                         Modifier.animateContentSize()
                                                     },
                                                 ) {
-                                                    val canQuote = onQuoteText != null && paragraphs.size > 1 && paragraph.isNotBlank()
+                                                    val canQuote = onQuoteText != null && !loading &&
+                                                        paragraphs.size > 1 && paragraph.isNotBlank()
                                                     Row(verticalAlignment = Alignment.Top) {
                                                         MarkdownBlock(
                                                             content = paragraph,

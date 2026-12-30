@@ -18,6 +18,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ToolApprovalRequiredException
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.StreamChunk
@@ -93,23 +94,62 @@ internal class AgentLoop(
         }
     }
 
-    // 新的工具调用按定义判断是否需要审批，需要的标为 Pending；返回仍在等待审批的调用
+    // 新的工具调用按定义判断是否需要审批，先交给 hooks 审核，没有放行的标为 Pending；返回仍在等待审批的调用
     private suspend fun requestApprovals(current: UIMessage): Set<String> {
-        val updated = current.copy(
-            parts = current.parts.map { part ->
-                if (part is UIMessagePart.Tool && !part.isExecuted) pendingApproval(part) ?: part else part
+        val calls = current.getTools().filterNot { it.isExecuted }
+        val counts = calls.groupingBy { it.toolCallId }.eachCount()
+        val reviewable = mutableListOf<UIMessagePart.Tool>()
+        val parts = current.parts.map { part ->
+            if (part !is UIMessagePart.Tool || part.isExecuted) return@map part
+            val pending = pendingApproval(part) ?: return@map part
+            // 审核结果按 id 返回，不能把一个调用的授权套给另一个调用。
+            if (part.approvalState == ToolApprovalState.Auto && part.toolCallId.isNotBlank() &&
+                counts[part.toolCallId] == 1 && canReview(pending)
+            ) {
+                reviewable += pending
             }
-        )
-        if (updated != current) update(updated)
-        return updated.getTools().filter { it.isPending }.mapTo(LinkedHashSet()) { it.toolCallId }
+            pending
+        }
+        if (reviewable.isNotEmpty()) {
+            events.emit(AgentEvent.ReviewingApprovals)
+            val reviews = hooks.reviewApprovals(current, reviewable)
+            update(current.copy(parts = parts.map { part ->
+                if (part !is UIMessagePart.Tool || part !in reviewable) return@map part
+                val review = reviews[part.toolCallId] ?: return@map part
+                if (!canReview(part)) return@map part
+                part.copy(approvalState = if (review.approved) {
+                    ToolApprovalState.AutoApproved(review.reason)
+                } else {
+                    ToolApprovalState.Pending(review.reason)
+                })
+            }))
+        } else if (parts != current.parts) {
+            update(current.copy(parts = parts))
+        }
+        return checkNotNull(message).getTools().filter { it.isPending }.mapTo(LinkedHashSet()) { it.toolCallId }
+    }
+
+    private fun canReview(part: UIMessagePart.Tool): Boolean {
+        val definition = findTool(part.toolName) ?: return false
+        if (definition.requiresUserInput || part.approvalRevision != definition.approvalRevision) return false
+        val args = try {
+            json.parseToJsonElement(part.input.ifBlank { "{}" })
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        return definition.canReview(args)
     }
 
     private fun pendingApproval(part: UIMessagePart.Tool): UIMessagePart.Tool? {
+        if (part.approvalState is ToolApprovalState.AutoApproved) {
+            if (canReview(part)) return null
+            return part.awaitingManualApproval()
+        }
         if (part.approvalState != ToolApprovalState.Auto) return null
         val definition = findTool(part.toolName) ?: return null
         if (!definition.needsApproval(part.inputAsJson())) return null
         return part.copy(
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
             approvalRevision = definition.approvalRevision,
             startedAt = null,
             finishedAt = null,
@@ -335,7 +375,8 @@ internal class AgentLoop(
             if (awaitingApproval) break
             if (part !is UIMessagePart.Tool || part.isExecuted) continue
 
-            val runs = part.approvalState == ToolApprovalState.Auto || part.approvalState == ToolApprovalState.Approved
+            val runs = part.approvalState == ToolApprovalState.Auto || part.approvalState == ToolApprovalState.Approved ||
+                part.approvalState is ToolApprovalState.AutoApproved
             if (!runs) {
                 updateTool(index, part.copy(output = execute(part)))
                 continue
@@ -365,8 +406,15 @@ internal class AgentLoop(
     private suspend fun runTool(started: UIMessagePart.Tool): UIMessagePart.Tool {
         // 批次检查后可能等待前一个工具、事件收集器或并发读取的调度，执行前再读一次当前权限。
         pendingApproval(started)?.let { return it }
-        return started.copy(output = execute(started), finishedAt = Clock.System.now())
+        return try {
+            started.copy(output = execute(started), finishedAt = Clock.System.now())
+        } catch (_: ToolApprovalRequiredException) {
+            started.awaitingManualApproval()
+        }
     }
+
+    private fun UIMessagePart.Tool.awaitingManualApproval() =
+        copy(approvalState = ToolApprovalState.Pending(), startedAt = null, finishedAt = null)
 
     private suspend fun execute(tool: UIMessagePart.Tool): List<UIMessagePart> =
         when (val state = tool.approvalState) {
@@ -375,13 +423,15 @@ internal class AgentLoop(
             )
 
             is ToolApprovalState.Answered -> listOf(UIMessagePart.Text(state.answer))
-            ToolApprovalState.Auto, ToolApprovalState.Approved -> invokeTool(tool)
-            ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")
+            ToolApprovalState.Auto, ToolApprovalState.Approved, is ToolApprovalState.AutoApproved -> invokeTool(tool)
+            is ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")
         }
 
     private suspend fun invokeTool(tool: UIMessagePart.Tool): List<UIMessagePart> {
         val definition = findTool(tool.toolName)
-        if (tool.approvalState == ToolApprovalState.Approved && tool.approvalRevision != definition?.approvalRevision) {
+        if ((tool.approvalState == ToolApprovalState.Approved || tool.approvalState is ToolApprovalState.AutoApproved) &&
+            tool.approvalRevision != definition?.approvalRevision
+        ) {
             return errorOutput(
                 "Tool changed since approval was requested. Request a new approval before running it.",
                 "stale_tool_approval",
@@ -397,12 +447,16 @@ internal class AgentLoop(
             return errorOutput("Invalid tool arguments. Provide valid JSON matching the schema.", "invalid_arguments")
         }
         return try {
-            val execute = if (tool.approvalState == ToolApprovalState.Auto) {
-                definition.executeAuto ?: definition.execute
-            } else {
-                definition.execute
+            val reviewed = definition.executeReviewed
+            val output = when {
+                tool.approvalState is ToolApprovalState.AutoApproved && reviewed != null ->
+                    reviewed(args) { definition.canReview(args) }
+                tool.approvalState == ToolApprovalState.Approved -> definition.execute(args)
+                else -> (definition.executeAuto ?: definition.execute)(args)
             }
-            execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+            output.ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+        } catch (e: ToolApprovalRequiredException) {
+            throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

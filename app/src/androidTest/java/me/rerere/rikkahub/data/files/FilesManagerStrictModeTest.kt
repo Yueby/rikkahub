@@ -40,6 +40,7 @@ class FilesManagerStrictModeTest {
             context = context,
             repository = FilesRepository(database.managedFileDao()),
             appScope = appScope,
+            documentReader = DocumentReader(context.cacheDir, context.filesDir),
         )
         sourceFile = File(context.cacheDir, "strict_mode_source_${System.nanoTime()}.bin").apply {
             writeBytes(ByteArray(3 * 1024 * 1024) { (it % 251).toByte() })

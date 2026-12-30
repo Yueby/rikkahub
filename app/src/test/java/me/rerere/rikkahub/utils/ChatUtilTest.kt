@@ -9,22 +9,23 @@ import org.junit.Test
 
 class ChatUtilTest {
     @Test
-    fun `allows agc camera configs as text documents`() {
-        assertTrue(isAllowedFileType("camera-config.agc", "application/octet-stream"))
-        assertTrue(isAllowedFileType("CAMERA-CONFIG.AGC", "application/octet-stream"))
+    fun `documents and text mime types are allowed without reading the file`() {
+        val notRead = { error("should not read the content") }
+
+        assertTrue(isAllowedFileType("application/pdf", notRead))
+        assertTrue(isAllowedFileType("text/x-kotlin", notRead))
     }
 
     @Test
-    fun `still rejects unknown binary file types`() {
-        assertFalse(isAllowedFileType("archive.unknown", "application/octet-stream"))
+    fun `other files are allowed only when the content is text`() {
+        assertTrue(isAllowedFileType("application/octet-stream") { true })
+        assertFalse(isAllowedFileType("application/octet-stream") { false })
     }
 
     @Test
-    fun `preserves allowlisted extensions and MIME types`() {
-        assertTrue(isAllowedFileType("script.kt", ""))
-        assertTrue(isAllowedFileType("document.unknown", "application/pdf"))
-        assertTrue(isAllowedFileType("data.unknown", "text/x-log"))
-        assertFalse(isAllowedFileType("notes.dat", ""))
+    fun `missing MIME requires a valid text sample`() {
+        assertTrue(isAllowedFileType("") { readUnknownTextAttachment("\u001B[31mred".byteInputStream()) != null })
+        assertFalse(isAllowedFileType("") { readUnknownTextAttachment("a\u0000b".byteInputStream()) != null })
     }
 
     @Test

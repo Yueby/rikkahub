@@ -19,6 +19,8 @@ val DEEPSEEK_PROVIDER_ID = Uuid.parse("f099ad5b-ef03-446d-8e78-7e36787f780b")
 /** 用于识别历史设置中的 Sean AI 提供商。 */
 val SEAN_AI_PROVIDER_ID = Uuid.parse("d8a0f36a-4b57-4d6d-9952-cf63bd2fc4e7")
 
+internal val XINXIWANG_PROVIDER_ID = Uuid.parse("e7277f61-a8e2-47ae-9591-4cd4872754e4")
+
 /** 用于识别历史设置中的预填体验密钥。 */
 internal val SEAN_AI_TRIAL_API_KEY = "c2stTmpNTnk1RUtLZFNTWWxNR05hSFhKN1NjczJmZDRLUEREYURmaHpjcmVDa0RhYW5J".base64Decode()
 
@@ -31,6 +33,7 @@ internal val REMOVED_SPONSOR_PRESETS = mapOf(
     Uuid.parse("228e2443-f3bb-4222-970c-2c800aff514d") to ("钠API" to "https://naapi.cc/v1"),
     Uuid.parse("12570f38-c170-4ef6-b92c-d02f5646902a") to ("砂糖酒馆" to "https://ai.ota1245.top/v1"),
     SEAN_AI_PROVIDER_ID to ("Sean AI" to "https://api.seanaiai.org/v1"),
+    XINXIWANG_PROVIDER_ID to ("新希望" to "https://www.xinxiwang.org/v1"),
 )
 
 internal val REMOVED_SPONSOR_PROVIDER_URLS: Map<Uuid, String> =

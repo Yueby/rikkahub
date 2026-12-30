@@ -70,15 +70,14 @@ import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.sseFailure
 import me.rerere.ai.util.toHttpException
+import me.rerere.ai.util.toJsonRequestBody
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
@@ -227,9 +226,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 .url(url)
                 .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
                 .configureSessionHeaders(url.toString(), params.sessionId)
-                .post(
-                    json.encodeToString(requestBody).toRequestBody("application/json".toMediaType())
-                )
+                .post(requestBody.toJsonRequestBody())
                 .configureReferHeaders(providerSetting.baseUrl)
                 .build()
         )
@@ -301,9 +298,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 .url(url)
                 .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
                 .configureSessionHeaders(url.toString(), params.sessionId)
-                .post(
-                    json.encodeToString(requestBody).toRequestBody("application/json".toMediaType())
-                )
+                .post(requestBody.toJsonRequestBody())
                 .configureReferHeaders(providerSetting.baseUrl)
                 .build()
         )
@@ -468,7 +463,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                                     put(
                                         key = "parameters",
                                         element = json.encodeToJsonElement(tool.parameters())
-                                            .toGoogleFunctionSchema()
+                                            .toGoogleToolSchema()
                                     )
                                 })
                             }

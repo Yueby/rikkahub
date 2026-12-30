@@ -48,6 +48,21 @@ class ConversationNodeIncrementalDiffTest {
     }
 
     @Test
+    fun `large updates serialize only one batch ahead and preserve node indices`() = runBlocking {
+        val dao = RecordingMessageNodeDAO()
+        val nodes = makeNodes(65)
+        var encoded = 0
+        syncMessageNodes(dao, conversationId, emptyList(), nodes) {
+            assertTrue(++encoded - dao.insertedRowCount <= 32)
+            encodeNodeMessages(it)
+        }
+        assertEquals(3, dao.insertAllCalls)
+        val saved = dao.getNodesOfConversation(conversationId)
+        assertEquals(nodes.indices.toList(), saved.map { it.nodeIndex })
+        assertEquals(nodes.map { it.id.toString() }, saved.map { it.id })
+    }
+
+    @Test
     fun `metadata-only or identical messageNodes writes zero rows and performs zero serializations`() = runBlocking {
         val dao = RecordingMessageNodeDAO()
         val previousNodes = makeNodes(200)

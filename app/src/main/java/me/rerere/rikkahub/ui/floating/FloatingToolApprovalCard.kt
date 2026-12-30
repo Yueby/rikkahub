@@ -61,20 +61,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.bettertext.highlight.HighlightTextColorPalette
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.BubbleChatQuestion
@@ -85,23 +82,17 @@ import me.rerere.hugeicons.stroke.Shield01
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
-import me.rerere.rikkahub.data.ai.tools.WORKSPACE_PRESENT_FILE_TOOL_NAME
-import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
-import me.rerere.rikkahub.data.ai.tools.canAutoEditWorkspace
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
-import me.rerere.rikkahub.data.ai.tools.readyWorkspacesOf
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.PendingToolApproval
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
-import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillValidator
 import me.rerere.rikkahub.enhancement.extensions.ExtensionModuleMode
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.extensions.InstalledExtension
-import me.rerere.rikkahub.enhancement.extensions.addsGrantsComparedTo
 import me.rerere.rikkahub.enhancement.settingsagent.AgentEditHunk
 import me.rerere.rikkahub.enhancement.settingsagent.DiffStatsRow
 import me.rerere.rikkahub.enhancement.settingsagent.EditHunkKind
@@ -126,13 +117,10 @@ import me.rerere.rikkahub.enhancement.settingsagent.TextDiffDocument
 import me.rerere.rikkahub.enhancement.settingsagent.ToolErrorBanner
 import me.rerere.rikkahub.enhancement.settingsagent.applySimulatedEditMatchOffsets
 import me.rerere.rikkahub.enhancement.settingsagent.buildExpandableTextDiff
-import me.rerere.rikkahub.enhancement.settingsagent.checkAgentMutationRevision
 import me.rerere.rikkahub.enhancement.settingsagent.effectiveExtensionManifest
-import me.rerere.rikkahub.enhancement.settingsagent.extensionStructureError
 import me.rerere.rikkahub.enhancement.settingsagent.formatSnapshotSummary
 import me.rerere.rikkahub.enhancement.settingsagent.isFastSyncDiff
 import me.rerere.rikkahub.enhancement.settingsagent.isSensitiveSettingsPath
-import me.rerere.rikkahub.enhancement.settingsagent.missingExtensionPermissionDeclaration
 import me.rerere.rikkahub.enhancement.settingsagent.parseAgentTextEdits
 import me.rerere.rikkahub.enhancement.settingsagent.parseExtensionFilesPlan
 import me.rerere.rikkahub.enhancement.settingsagent.parseExtensionUpsert
@@ -160,7 +148,6 @@ import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.components.DotLoading
 import me.rerere.ui.richtext.ExpandableDiffView
 import me.rerere.ui.theme.semanticColors
-import me.rerere.workspace.WorkspaceManager
 import org.koin.core.context.GlobalContext
 import java.io.IOException
 
@@ -203,11 +190,6 @@ internal fun FloatingPendingApprovalsSection(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = "请逐项核对",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
 
@@ -242,7 +224,6 @@ internal fun FloatingPendingApprovalsSection(
 }
 
 private data class FloatingApprovalLoadedExtras(
-    val runtimeContext: FloatingToolRuntimeContext = FloatingToolRuntimeContext(),
     val extensionFilesSimulation: ExtensionApprovalSimulation = ExtensionApprovalSimulation.Idle,
     val extensionFilesBatch: ParsedExtensionFilesBatch? = null,
     val extensionEditSimulation: ExtensionApprovalSimulation = ExtensionApprovalSimulation.Idle,
@@ -254,7 +235,6 @@ private data class FloatingApprovalLoadedExtras(
     val assistantImpact: Pair<Int, Int>? = null,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FloatingPendingToolCard(
     requestKey: PendingRequestKey,
@@ -279,6 +259,7 @@ private fun FloatingPendingToolCard(
     }
     val renderer = remember(tool.toolName) { ToolUIRegistry.resolve(tool.toolName) }
     val isAskUser = tool.toolName == ASK_USER_TOOL_NAME
+    val isMalformedInput = !isAskUser && parsedInput.isMalformed
 
     val extras = rememberFloatingApprovalExtras(
         tool = tool,
@@ -286,33 +267,21 @@ private fun FloatingPendingToolCard(
         parsedInput = parsedInput,
         settings = settings,
     )
-    val assessment = remember(tool, parsedInput, settings, extras.runtimeContext) {
-        assessFloatingToolApproval(
-            tool = tool,
-            parsedInput = parsedInput,
-            settings = settings,
-            runtimeContext = extras.runtimeContext,
-        )
-    }
 
     var detailsExpanded by remember(requestKey) { mutableStateOf(false) }
-    var awaitingSecondConfirm by remember(requestKey) { mutableStateOf(false) }
     var submittedDecision by remember(requestKey) { mutableStateOf<Boolean?>(null) }
 
     fun submit(approved: Boolean) {
         if (submittedDecision != null) return
         submittedDecision = approved
-        awaitingSecondConfirm = false
         onApproval(approved)
     }
 
     val colors = MaterialTheme.colorScheme
-    val semantic = MaterialTheme.semanticColors
-    val (iconBg, iconTint) = when {
-        isAskUser -> colors.primaryContainer to colors.onPrimaryContainer
-        assessment.riskLevel == FloatingApprovalRiskLevel.HIGH -> colors.errorContainer to colors.onErrorContainer
-        assessment.riskLevel == FloatingApprovalRiskLevel.ELEVATED -> semantic.warning.container to semantic.warning.foreground
-        else -> colors.secondaryContainer to colors.onSecondaryContainer
+    val (iconBg, iconTint) = if (isAskUser) {
+        colors.primaryContainer to colors.onPrimaryContainer
+    } else {
+        colors.secondaryContainer to colors.onSecondaryContainer
     }
     val actionTitle = if (isAskUser) {
         val qCount = remember(parsedInput) { parseAskUserQuestions(parsedInput.asJsonObjectOrNull).size }
@@ -349,7 +318,7 @@ private fun FloatingPendingToolCard(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // 1. 仅展示动作的标题栏 + 风险/序号标签（目标与详情放在内容区）
+            // 1. 仅展示动作的标题栏与序号（目标与详情放在内容区）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -372,7 +341,7 @@ private fun FloatingPendingToolCard(
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
                         text = actionTitle,
@@ -381,51 +350,12 @@ private fun FloatingPendingToolCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val showRiskPill = !isAskUser && assessment.riskLevel != FloatingApprovalRiskLevel.NORMAL
-                    if (totalCount > 1 || showRiskPill) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (totalCount > 1) {
-                                Text(
-                                    text = "第 ${index + 1}/$totalCount 项",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
-                            if (showRiskPill) {
-                                val (pillText, pillBg, pillFg, pillIcon) = when {
-                                    assessment.riskLevel == FloatingApprovalRiskLevel.HIGH -> Quad(
-                                        "高风险 · 需二次确认",
-                                        colors.errorContainer,
-                                        colors.onErrorContainer,
-                                        HugeIcons.Shield01,
-                                    )
-
-                                    assessment.requiresSecondConfirmation -> Quad(
-                                        "需二次确认",
-                                        semantic.warning.container,
-                                        semantic.warning.foreground,
-                                        HugeIcons.Alert02,
-                                    )
-
-                                    else -> Quad(
-                                        "请留意",
-                                        semantic.warning.container,
-                                        semantic.warning.foreground,
-                                        null,
-                                    )
-                                }
-                                StatusPill(
-                                    text = pillText,
-                                    containerColor = pillBg,
-                                    contentColor = pillFg,
-                                    icon = pillIcon,
-                                )
-                            }
-                        }
+                    if (totalCount > 1) {
+                        Text(
+                            text = "第 ${index + 1}/$totalCount 项",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = colors.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -435,32 +365,26 @@ private fun FloatingPendingToolCard(
                 tool = tool,
                 toolContext = toolContext,
                 parsedInput = parsedInput,
-                assessment = assessment,
+                isAskUser = isAskUser,
+                isMalformedInput = isMalformedInput,
                 settings = settings,
                 assistant = assistant,
                 extras = extras,
             )
 
-            // 3. 风险提示条
-            if (!isAskUser && assessment.riskReasons.isNotEmpty()) {
-                FloatingRiskReasonsBanner(
-                    riskLevel = assessment.riskLevel,
-                    reasons = assessment.riskReasons,
+            val reviewReason = (tool.approvalState as? ToolApprovalState.Pending)?.reason.orEmpty()
+            if (!isAskUser && reviewReason.isNotBlank()) {
+                Text(
+                    text = stringResource(R.string.chat_message_tool_review_reason, redactFreeTextSecrets(reviewReason)),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
-            // 4. 无法完整安全预览时，明确引导回应用查看
-            if (!isAskUser && assessment.previewIncompleteReason != null) {
-                FloatingIncompletePreviewBanner(
-                    reason = assessment.previewIncompleteReason,
-                    isError = assessment.isMalformedInput,
-                    onOpenConversation = onOpenConversation,
-                )
-            }
-
-            // 5. 原地展开完整脱敏详情 / 差异（无 Dialog/BottomSheet，长内容内部可滚）
+            // 3. 原地展开完整脱敏详情 / 差异（无 Dialog/BottomSheet，长内容内部可滚）
             AnimatedVisibility(
-                visible = !isAskUser && !assessment.isMalformedInput && detailsExpanded,
+                visible = !isAskUser && !isMalformedInput && detailsExpanded,
                 enter = expandVertically(
                     animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                     expandFrom = Alignment.Top,
@@ -494,262 +418,18 @@ private fun FloatingPendingToolCard(
                 }
             }
 
-            // 6. 权限变更与危险操作的原地二次确认区
-            AnimatedVisibility(
-                visible = !isAskUser && awaitingSecondConfirm && submittedDecision == null,
-                enter = expandVertically(
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                    expandFrom = Alignment.Top,
-                ) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-                exit = shrinkVertically(
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                    shrinkTowards = Alignment.Top,
-                ) + fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
-            ) {
-                FloatingInlineSecondConfirmPanel(
-                    assessment = assessment,
-                    onCancel = { awaitingSecondConfirm = false },
-                    onConfirm = { submit(true) },
-                )
-            }
-
-            // 7. 底部操作栏（M3E 圆形按钮 + 展开切换 + 回应用入口）
+            // 4. 底部操作栏（M3E 圆形按钮 + 展开切换 + 回应用入口）
             FloatingApprovalActionBar(
                 isAskUser = isAskUser,
-                canExpandDetails = !isAskUser && !assessment.isMalformedInput,
+                canExpandDetails = !isAskUser && !isMalformedInput,
                 hasDiffView = hasDiffView,
                 detailsExpanded = detailsExpanded,
-                assessment = assessment,
-                awaitingSecondConfirm = awaitingSecondConfirm,
                 submittedDecision = submittedDecision,
                 onToggleDetails = { detailsExpanded = !detailsExpanded },
                 onOpenConversation = onOpenConversation,
                 onReject = { submit(false) },
-                onApproveClick = {
-                    if (assessment.requiresSecondConfirmation) {
-                        awaitingSecondConfirm = true
-                    } else {
-                        submit(true)
-                    }
-                },
+                onApproveClick = { submit(true) },
             )
-        }
-    }
-}
-
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-
-@Composable
-private fun FloatingRiskReasonsBanner(
-    riskLevel: FloatingApprovalRiskLevel,
-    reasons: List<String>,
-) {
-    val useError = riskLevel == FloatingApprovalRiskLevel.HIGH
-    val container = if (useError) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.semanticColors.warning.container
-    }
-    val content = if (useError) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.semanticColors.warning.foreground
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = container,
-        contentColor = content,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = if (useError) HugeIcons.Shield01 else HugeIcons.Alert02,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(top = 1.dp)
-                    .size(15.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                reasons.take(4).forEach { reason ->
-                    Text(
-                        text = reason,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FloatingIncompletePreviewBanner(
-    reason: String,
-    isError: Boolean,
-    onOpenConversation: () -> Unit,
-) {
-    val container = if (isError) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val content = if (isError) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val accentTint = if (isError) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.semanticColors.warning.foreground
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = container,
-        contentColor = content,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = HugeIcons.Alert02,
-                    contentDescription = null,
-                    tint = accentTint,
-                    modifier = Modifier
-                        .padding(top = 1.dp)
-                        .size(14.dp),
-                )
-                Text(
-                    text = reason,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = content,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                FilledTonalButton(
-                    onClick = onOpenConversation,
-                    shapes = ButtonDefaults.shapes(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Fullscreen,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(
-                        text = "回应用查看",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FloatingInlineSecondConfirmPanel(
-    assessment: FloatingToolApprovalAssessment,
-    onCancel: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    val isHigh = assessment.riskLevel == FloatingApprovalRiskLevel.HIGH
-    val container = if (isHigh) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.semanticColors.warning.container
-    }
-    val content = if (isHigh) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.semanticColors.warning.foreground
-    }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("floating_second_confirm_panel"),
-        shape = RoundedCornerShape(16.dp),
-        color = container,
-        contentColor = content,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = HugeIcons.Shield01,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = assessment.confirmationTitle.ifBlank { "确认批准当前操作？" },
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                )
-            }
-            if (assessment.confirmationDetail.isNotBlank()) {
-                Text(
-                    text = assessment.confirmationDetail,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FilledTonalButton(
-                    onClick = onCancel,
-                    shapes = ButtonDefaults.shapes(),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                ) {
-                    Text(text = stringResource(android.R.string.cancel))
-                }
-                Button(
-                    onClick = onConfirm,
-                    shapes = ButtonDefaults.shapes(),
-                    colors = if (isHigh) {
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        )
-                    } else {
-                        ButtonDefaults.buttonColors()
-                    },
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    Text(text = "确认批准")
-                }
-            }
         }
     }
 }
@@ -760,8 +440,6 @@ private fun FloatingApprovalActionBar(
     canExpandDetails: Boolean,
     hasDiffView: Boolean,
     detailsExpanded: Boolean,
-    assessment: FloatingToolApprovalAssessment,
-    awaitingSecondConfirm: Boolean,
     submittedDecision: Boolean?,
     onToggleDetails: () -> Unit,
     onOpenConversation: () -> Unit,
@@ -872,23 +550,13 @@ private fun FloatingApprovalActionBar(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            val highRiskApprove = assessment.requiresSecondConfirmation &&
-                assessment.riskLevel == FloatingApprovalRiskLevel.HIGH
             FilledIconButton(
                 onClick = onApproveClick,
-                enabled = !awaitingSecondConfirm,
                 shapes = buttonShapes,
-                colors = if (highRiskApprove) {
-                    IconButtonDefaults.filledIconButtonColors(
-                        containerColor = colors.errorContainer,
-                        contentColor = colors.onErrorContainer,
-                    )
-                } else {
-                    IconButtonDefaults.filledIconButtonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    )
-                },
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary,
+                ),
             ) {
                 Icon(
                     imageVector = HugeIcons.Tick02,
@@ -912,47 +580,12 @@ private fun rememberFloatingApprovalExtras(
     val appContext = LocalContext.current.applicationContext
     val args = parsedInput.asJsonObjectOrNull
 
-    if (parsedInput is ParsedFloatingToolInput.Malformed || parsedInput is ParsedFloatingToolInput.ValidOther) {
+    if (parsedInput.isMalformed) {
         return FloatingApprovalLoadedExtras()
     }
 
-    return when {
-        tool.toolName in WorkspaceFileWriteToolNames || tool.toolName == "workspace_read_file" ||
-            tool.toolName == WORKSPACE_PRESENT_FILE_TOOL_NAME -> {
-            val assistant = toolContext.assistant ?: return FloatingApprovalLoadedExtras()
-            if (args == null || assistant.workspaceId == null) return FloatingApprovalLoadedExtras()
-            key(tool, assistant) {
-                val verified by produceState<JsonObject?>(null) {
-                    val koin = GlobalContext.getOrNull() ?: return@produceState
-                    val repo = koin.getOrNull<WorkspaceRepository>() ?: return@produceState
-                    val manager = koin.getOrNull<WorkspaceManager>() ?: return@produceState
-                    repo.listFlow().catch { value = null }.collectLatest {
-                        value = null
-                        value = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val ready = repo.readyWorkspacesOf(assistant, workspaceCwd = null)
-                                verifiedFloatingWorkspaceInput(tool.toolName, args, ready) { workspace, input, creating ->
-                                    canAutoEditWorkspace(workspace, input, creating, manager::filesDir)
-                                }
-                            }.getOrNull()
-                        }
-                    }
-                }
-                FloatingApprovalLoadedExtras(runtimeContext = FloatingToolRuntimeContext(verifiedWorkspaceInput = verified))
-            }
-        }
-
-        tool.toolName == SettingsAgentToolNames.SETTINGS_PATCH -> {
-            val repo = remember(appContext) { ExtensionRepository.forContext(appContext) }
-            val installed by repo.extensionsFlow.collectAsStateWithLifecycle()
-            val localIds = remember(installed) {
-                installed.filter { it.manifest.permissions.allowedDomains.isEmpty() }
-                    .mapTo(mutableSetOf()) { it.manifest.id }
-            }
-            FloatingApprovalLoadedExtras(runtimeContext = FloatingToolRuntimeContext(localExtensionIds = localIds))
-        }
-
-        tool.toolName == SettingsAgentToolNames.EXTENSION_FILES -> {
+    return when (tool.toolName) {
+        SettingsAgentToolNames.EXTENSION_FILES -> {
             val simulation = rememberExtensionFilesSimulation(toolContext)
             val existing = when (simulation) {
                 is ExtensionApprovalSimulation.Ready -> simulation.existing
@@ -972,153 +605,67 @@ private fun rememberFloatingApprovalExtras(
                     libraryNames = libraryNames,
                 )
             }
-            val runtime = remember(simulation, batch) {
-                FloatingToolRuntimeContext(
-                    extensionSimulationFailed = simulation is ExtensionApprovalSimulation.Failed,
-                    extensionHasNetworkPermission = batch?.grants?.allowedDomains?.isNotEmpty() == true,
-                    extensionHasKvPermission = batch?.grants?.kv == true,
-                    extensionHasElevatedGrants = batch?.grants?.capabilities?.isNotEmpty() == true,
-                    extensionHasDependencyMutation = batch?.operations?.any { it.isDependencyMutation } == true,
-                    extensionHasDestructiveOp = batch?.operations?.any {
-                        it.opType == ExtensionFileOpType.DELETE ||
-                            it.opType == ExtensionFileOpType.CONVERT_TO_ESM ||
-                            it.opType == ExtensionFileOpType.SET_ENTRY
-                    } == true,
-                    extensionDetailsTruncated = batch?.detailsTruncated == true ||
-                        batch?.operations?.any { it.contentTruncated || it.changesTruncated || it.affectedPathsTruncated } == true,
-                    extensionBatchUnparsed = batch == null,
-                )
-            }
             FloatingApprovalLoadedExtras(
-                runtimeContext = runtime,
                 extensionFilesSimulation = simulation,
                 extensionFilesBatch = batch,
                 installedExtension = existing,
             )
         }
 
-        tool.toolName == SettingsAgentToolNames.EXTENSION_EDIT -> {
+        SettingsAgentToolNames.EXTENSION_EDIT -> {
             val simulation = rememberExtensionEditSimulation(toolContext)
             val existing = when (simulation) {
                 is ExtensionApprovalSimulation.Ready -> simulation.existing
                 is ExtensionApprovalSimulation.Failed -> simulation.existing
                 else -> null
             }
-            val runtime = remember(simulation, existing) {
-                val manifest = existing?.manifest
-                FloatingToolRuntimeContext(
-                    extensionSimulationFailed = simulation is ExtensionApprovalSimulation.Failed,
-                    extensionHasNetworkPermission = manifest?.permissions?.allowedDomains?.isNotEmpty() == true,
-                    extensionHasKvPermission = manifest?.permissions?.kv == true,
-                    extensionHasElevatedGrants = manifest?.capabilities?.isNotEmpty() == true,
-                )
-            }
             FloatingApprovalLoadedExtras(
-                runtimeContext = runtime,
                 extensionEditSimulation = simulation,
                 installedExtension = existing,
             )
         }
 
-        tool.toolName == SettingsAgentToolNames.EXTENSION_UPSERT -> {
+        SettingsAgentToolNames.EXTENSION_UPSERT -> {
             val parsed = remember(args) { args?.let { runCatching { parseExtensionUpsert(it) }.getOrNull() } }
             val repo = remember(appContext) { ExtensionRepository.forContext(appContext) }
             val installed by repo.extensionsFlow.collectAsStateWithLifecycle()
-            val loaded by produceState(false, repo) {
-                value = try {
+            LaunchedEffect(repo) {
+                try {
                     withContext(Dispatchers.IO) { repo.listInstalled() }
-                    true
                 } catch (_: IOException) {
-                    false
                 } catch (_: IllegalArgumentException) {
-                    false
                 }
             }
             val existing = remember(installed, parsed?.id) {
                 parsed?.id?.let { id -> installed.firstOrNull { it.manifest.id == id } }
             }
-            val runtime = remember(parsed, existing, loaded) {
-                if (parsed == null) {
-                    FloatingToolRuntimeContext()
-                } else {
-                    val replacingSource = existing != null && parsed.source != null && parsed.source != existing.scriptSource
-                    val effective = runCatching {
-                        effectiveExtensionManifest(parsed.id, parsed.manifest, existing, replacingSource)
-                    }.getOrNull()
-                    val multiFileBlocked = loaded && effective != null &&
-                        extensionStructureError(existing, effective, replacingSource) != null
-                    val revisionInvalid = loaded && runCatching {
-                        if (existing != null) existing.checkAgentMutationRevision(
-                            parsed.revision,
-                            required = parsed.source == null || effective?.addsGrantsComparedTo(existing.manifest) == true,
-                        ) else require(parsed.revision == null && parsed.source != null)
-                    }.isFailure
-                    val missingDecl = missingExtensionPermissionDeclaration(existing, parsed.manifest, parsed.source, parsed.enabled)
-                    FloatingToolRuntimeContext(
-                        extensionHasNetworkPermission = effective?.permissions?.allowedDomains?.isNotEmpty() == true,
-                        extensionHasKvPermission = effective?.permissions?.kv == true,
-                        extensionHasElevatedGrants = effective?.capabilities?.isNotEmpty() == true,
-                        extensionOverwritesExisting = existing != null && replacingSource,
-                        extensionMultiFileBlocked = multiFileBlocked,
-                        extensionMissingGrantDeclaration = missingDecl,
-                        extensionMissingOrStale = revisionInvalid || (loaded && effective == null),
-                    )
-                }
-            }
             FloatingApprovalLoadedExtras(
-                runtimeContext = runtime,
                 installedExtension = existing,
             )
         }
 
-        tool.toolName == SettingsAgentToolNames.EXTENSION_DELETE || tool.toolName.startsWith("ext__") -> {
-            val targetId = remember(tool.toolName, args) {
-                if (tool.toolName == SettingsAgentToolNames.EXTENSION_DELETE) {
-                    args?.getStringContent("id")?.trim()?.takeIf { it.isNotEmpty() }
-                } else {
-                    tool.toolName.removePrefix("ext__").substringBefore("__", "").takeIf { it.isNotEmpty() }
-                }
+        SettingsAgentToolNames.EXTENSION_DELETE -> {
+            val targetId = remember(args) {
+                args?.getStringContent("id")?.trim()?.takeIf { it.isNotEmpty() }
             }
             val repo = remember(appContext) { ExtensionRepository.forContext(appContext) }
             val installed by repo.extensionsFlow.collectAsStateWithLifecycle()
-            val loaded by produceState(false, repo) {
-                value = try {
+            LaunchedEffect(repo) {
+                try {
                     withContext(Dispatchers.IO) { repo.listInstalled() }
-                    true
                 } catch (_: IOException) {
-                    false
                 } catch (_: IllegalArgumentException) {
-                    false
                 }
             }
             val existing = remember(installed, targetId) {
                 targetId?.let { id -> installed.firstOrNull { it.manifest.id == id } }
             }
-            val runtime = remember(tool.toolName, tool.approvalRevision, args, existing, loaded) {
-                val missingOrStale = if (!loaded) {
-                    false
-                } else if (tool.toolName == SettingsAgentToolNames.EXTENSION_DELETE) {
-                    existing == null || runCatching {
-                        existing.checkAgentMutationRevision(args?.getStringContent("revision"))
-                    }.isFailure
-                } else {
-                    existing == null || !existing.enabled ||
-                        (tool.approvalRevision != null && existing.revision != tool.approvalRevision)
-                }
-                FloatingToolRuntimeContext(
-                    extensionHasNetworkPermission = existing?.manifest?.permissions?.allowedDomains?.isNotEmpty() == true,
-                    extensionHasKvPermission = existing?.manifest?.permissions?.kv == true,
-                    extensionHasElevatedGrants = existing?.manifest?.capabilities?.isNotEmpty() == true,
-                    extensionMissingOrStale = missingOrStale,
-                )
-            }
             FloatingApprovalLoadedExtras(
-                runtimeContext = runtime,
                 installedExtension = existing,
             )
         }
 
-        tool.toolName == SettingsAgentToolNames.SETTINGS_ROLLBACK -> {
+        SettingsAgentToolNames.SETTINGS_ROLLBACK -> {
             val targetId = args?.getStringContent("snapshotId")?.trim()?.takeIf { it.isNotEmpty() }
             val store = remember(appContext) { SettingsSnapshotStore.forContext(appContext) }
             val snapshots by store.snapshotsFlow.collectAsState()
@@ -1132,13 +679,12 @@ private fun rememberFloatingApprovalExtras(
             }
             val meta = remember(snapshots, targetId) { targetId?.let { id -> snapshots.find { it.id == id } } }
             FloatingApprovalLoadedExtras(
-                runtimeContext = FloatingToolRuntimeContext(snapshotMetaMissing = loaded && meta == null),
                 snapshotMeta = meta,
                 snapshotLoaded = loaded,
             )
         }
 
-        tool.toolName == SettingsAgentToolNames.ASSISTANT_DELETE -> {
+        SettingsAgentToolNames.ASSISTANT_DELETE -> {
             val selector = args?.getStringContent("assistant_id")?.trim()?.takeIf { it.isNotEmpty() }
             val target = remember(settings.assistants, selector) {
                 selector?.let { runCatching { settings.assistants.resolveAgentAssistant(it) }.getOrNull() }
@@ -1159,14 +705,11 @@ private fun rememberFloatingApprovalExtras(
                 }
             }
             FloatingApprovalLoadedExtras(
-                runtimeContext = FloatingToolRuntimeContext(
-                    assistantTargetMissing = selector != null && settings.assistants.isNotEmpty() && target == null,
-                ),
                 assistantImpact = impact,
             )
         }
 
-        tool.toolName == SettingsAgentToolNames.SKILL_WRITE || tool.toolName == "save_skill" -> {
+        SettingsAgentToolNames.SKILL_WRITE, "save_skill" -> {
             val name = args?.getStringContent("name")?.trim()?.takeIf { it.isNotEmpty() }
             val overwriteState by produceState(false to false, name) {
                 value = if (name == null) false to false else withContext(Dispatchers.IO) {
@@ -1184,10 +727,6 @@ private fun rememberFloatingApprovalExtras(
                 }
             }
             FloatingApprovalLoadedExtras(
-                runtimeContext = FloatingToolRuntimeContext(
-                    skillOverridesBuiltin = overwriteState.first,
-                    skillOverwritesExisting = overwriteState.second,
-                ),
                 skillOverridesBuiltin = overwriteState.first,
                 skillOverwritesUser = overwriteState.second,
             )
@@ -1204,20 +743,22 @@ private fun FloatingToolSummaryContent(
     tool: UIMessagePart.Tool,
     toolContext: ToolUIContext,
     parsedInput: ParsedFloatingToolInput,
-    assessment: FloatingToolApprovalAssessment,
+    isAskUser: Boolean,
+    isMalformedInput: Boolean,
     settings: Settings,
     assistant: Assistant?,
     extras: FloatingApprovalLoadedExtras,
 ) {
-    if (assessment.isAskUser) {
+    if (isAskUser) {
         FloatingAskUserSummary(parsedInput.asJsonObjectOrNull)
         return
     }
-    if (assessment.isMalformedInput) {
-        val renderer = remember(tool.toolName) { ToolUIRegistry.resolve(tool.toolName) }
-        if (renderer.toolName.isEmpty() && renderer.hasSummary(toolContext)) {
-            renderer.Summary(toolContext)
-        }
+    if (isMalformedInput) {
+        Text(
+            text = "参数格式异常，无法预览",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         return
     }
 

@@ -11,12 +11,16 @@ import org.junit.Test
 
 class ToolOutputTruncatorTest {
     @Test
-    fun boundsBothExecutionPathsWithoutMixingTheirResults() = runBlocking {
+    fun boundsAllExecutionPathsWithoutMixingTheirResults() = runBlocking {
         val long = "x".repeat(5_000)
         val tool = Tool(
             name = "workspace_edit_file",
             description = "",
             executeAuto = { listOf(UIMessagePart.Text("auto$long")) },
+            executeReviewed = { _, allowed ->
+                check(allowed())
+                listOf(UIMessagePart.Text("reviewed$long"))
+            },
         ) { listOf(UIMessagePart.Text("approved$long")) }
         val wrapped = wrapToolWithInlineTruncation(tool)
         assertEquals(
@@ -24,6 +28,10 @@ class ToolOutputTruncatorTest {
             checkNotNull(wrapped.executeAuto)(JsonNull).single()
         )
         assertEquals(UIMessagePart.Text(truncateToolText("approved$long")), wrapped.execute(JsonNull).single())
+        assertEquals(
+            UIMessagePart.Text(truncateToolText("reviewed$long")),
+            checkNotNull(wrapped.executeReviewed)(JsonNull) { true }.single(),
+        )
     }
 
     @Test

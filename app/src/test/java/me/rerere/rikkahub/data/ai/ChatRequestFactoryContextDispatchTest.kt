@@ -12,24 +12,35 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.READ_DOCUMENT_TOOL
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.files.DocumentReader
+import me.rerere.rikkahub.data.files.shortId
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.parseSkillDir
 import me.rerere.rikkahub.service.BackgroundShellManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -38,6 +49,7 @@ import org.junit.rules.TemporaryFolder
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import kotlin.uuid.Uuid
@@ -50,7 +62,7 @@ class ChatRequestFactoryContextDispatchTest {
     fun `createContext runs SkillManager listSkills off Dispatchers_Main`() = withTestEnv { env ->
         val turn = withContext(Dispatchers.Main) {
             assertTrue(Thread.currentThread().name.startsWith(MAIN_THREAD_NAME))
-            env.requestFactory.createContext(env.settings, env.conversation)
+            env.requestFactory.createContext(env.settings, env.conversation, env.conversation.currentMessages)
         }
 
         assertTrue("Expected use_skill tool to be created", turn.tools.any { it.name == "use_skill" })
@@ -65,7 +77,12 @@ class ChatRequestFactoryContextDispatchTest {
     fun `createFallbackContext runs SkillManager listSkills off Dispatchers_Main`() = withTestEnv { env ->
         val turn = withContext(Dispatchers.Main) {
             assertTrue(Thread.currentThread().name.startsWith(MAIN_THREAD_NAME))
-            env.requestFactory.createFallbackContext(env.settings, env.conversation, env.fallbackModel.id)
+            env.requestFactory.createFallbackContext(
+                env.settings,
+                env.conversation,
+                env.fallbackModel.id,
+                env.conversation.currentMessages,
+            )
         }
 
         assertNotNull(turn)
@@ -77,7 +94,44 @@ class ChatRequestFactoryContextDispatchTest {
         )
     }
 
+    @Test
+    fun `primary and fallback page only the turn history without truncating long lines`() = withTestEnv { env ->
+        val upload = env.filesDir.resolve("upload").apply { mkdirs() }
+        fun attach(name: String, text: String): UIMessagePart.Document {
+            val file = upload.resolve(name).apply { writeText(text) }
+            return UIMessagePart.Document(file.toURI().toString(), name, "text/plain")
+        }
+        val text = "a".repeat(70_000) + "needle" + "z".repeat(30_000)
+        val earlier = attach("earlier.txt", text)
+        val later = attach("later.txt", "private".repeat(4_000))
+        val history = listOf(UIMessage.user("").copy(parts = listOf(earlier)))
+        val conversation = env.conversation.copy(
+            messageNodes = (history + UIMessage.user("").copy(parts = listOf(later))).map { MessageNode.of(it) },
+        )
+        val primary = env.requestFactory.createContext(env.settings, conversation, history)
+        val fallback = checkNotNull(
+            env.requestFactory.createFallbackContext(env.settings, conversation, env.fallbackModel.id, history)
+        )
+        for (turn in listOf(primary, fallback)) {
+            val tool = turn.tools.single { it.name == READ_DOCUMENT_TOOL }
+            suspend fun call(document: UIMessagePart.Document, query: String = ""): String {
+                val result = tool.execute(buildJsonObject {
+                    put("file_id", document.shortId)
+                    put("offset", 60_000)
+                    put("query", query)
+                })
+                return (result.single() as UIMessagePart.Text).text
+            }
+            assertEquals(text.substring(60_000, 80_000), call(earlier).substringAfter("]\n"))
+            assertTrue("offset 70000" in call(earlier, "needle"))
+            val unknown = call(later)
+            assertTrue("unknown file_id" in unknown)
+            assertFalse(later.fileName in unknown)
+        }
+    }
+
     private data class TestEnv(
+        val filesDir: File,
         val requestFactory: ChatRequestFactory,
         val settings: Settings,
         val conversation: Conversation,
@@ -140,12 +194,14 @@ class ChatRequestFactoryContextDispatchTest {
                 id = Uuid.random(),
                 modelId = "gpt-4o-mini",
                 displayName = "Primary",
+                abilities = listOf(ModelAbility.TOOL),
                 type = ModelType.CHAT,
             )
             val fallbackModel = Model(
                 id = Uuid.random(),
                 modelId = "gpt-4o",
                 displayName = "Fallback",
+                abilities = listOf(ModelAbility.TOOL),
                 type = ModelType.CHAT,
             )
             val provider = ProviderSetting.OpenAI(
@@ -180,6 +236,7 @@ class ChatRequestFactoryContextDispatchTest {
             )
 
             val contextStub: ContextWrapper = allocateStub()
+            val documentReader = DocumentReader(tempFolder.newFolder(), filesDir)
             val toolFactory = ChatToolFactory(
                 context = contextStub,
                 memoryRepository = allocateStub(),
@@ -189,6 +246,7 @@ class ChatRequestFactoryContextDispatchTest {
                 skillManager = skillManager,
                 workspaceRepository = allocateStub(),
                 backgroundShellManager = allocateStub(),
+                documentReader = documentReader,
             )
             val requestFactory = ChatRequestFactory(
                 context = contextStub,
@@ -198,10 +256,12 @@ class ChatRequestFactoryContextDispatchTest {
                 memoryRepository = allocateStub(),
                 templateTransformer = allocateStub(),
                 workspaceRepository = allocateStub(),
+                documentReader = documentReader,
             )
 
             block(
                 TestEnv(
+                    filesDir = filesDir,
                     requestFactory = requestFactory,
                     settings = settings,
                     conversation = conversation,

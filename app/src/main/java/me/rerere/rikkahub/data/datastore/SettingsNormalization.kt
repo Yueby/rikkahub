@@ -67,11 +67,15 @@ internal fun Settings.withBuiltInDefaults(): Settings {
 private fun ProviderSetting.isUnconfiguredSponsor(): Boolean {
     val (presetName, legacyUrl) = REMOVED_SPONSOR_PRESETS[id] ?: return false
     val provider = this as? ProviderSetting.OpenAI ?: return false
+    val matchesPresetConnection = if (id == XINXIWANG_PROVIDER_ID) {
+        provider.enabled && provider.apiKey.isEmpty() && provider.baseUrl == legacyUrl
+    } else {
+        (provider.apiKey.isBlank() || provider.apiKey == SEAN_AI_TRIAL_API_KEY) &&
+            (provider.baseUrl.isBlank() || provider.baseUrl.trimEnd('/') == legacyUrl)
+    }
     val presetModels = if (id == SEAN_AI_PROVIDER_ID) SEAN_AI_MODELS else emptyList()
     val presetUsesResponses = legacyUrl == "https://api.muteki.site/v1"
-    return (provider.apiKey.isBlank() || provider.apiKey == SEAN_AI_TRIAL_API_KEY) &&
-        provider.name == presetName &&
-        (provider.baseUrl.isBlank() || provider.baseUrl.trimEnd('/') == legacyUrl) &&
+    return matchesPresetConnection && provider.name == presetName &&
         provider.customHeaders.isEmpty() && provider.models == presetModels &&
         provider.quotaQuery == QuotaQuery() && provider.chatCompletionsPath == "/chat/completions" &&
         provider.responsesPath == "/responses" && provider.includeHistoryReasoning &&

@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.transformers.normalizedQuote
 import me.rerere.rikkahub.data.ai.transformers.quotedText
@@ -19,10 +20,17 @@ class ChatInputState {
     var messageContent by mutableStateOf(listOf<UIMessagePart>())
     var editingMessage by mutableStateOf<Uuid?>(null)
         private set
-    var quotedText by mutableStateOf<String?>(null)
     private var draftVersion = 0
     private var pendingAttachmentImports by mutableIntStateOf(0)
     val isImportingAttachments: Boolean get() = pendingAttachmentImports > 0
+
+    /** 新引用拼进 Markdown 正文，旧消息的引用仍保留在元数据中。输入框只显示一条。 */
+    private var markdownQuote by mutableStateOf<String?>(null)
+    var quotedText by mutableStateOf<String?>(null)
+    val quote: String? get() = markdownQuote ?: quotedText
+
+    /** 聊天页输入框的焦点 */
+    val focusRequester = FocusRequester()
 
     /** 编辑中的消息允许改思考内容时不为 null，见 [setContents] */
     var editingReasoning by mutableStateOf<TextFieldState?>(null)
@@ -34,7 +42,7 @@ class ChatInputState {
         resetAttachmentImports()
         textContent.setTextAndPlaceCursorAtEnd("")
         messageContent = emptyList()
-        quotedText = null
+        clearQuote()
         editingMessage = null
         editingReasoning = null
         editingParts = null
@@ -46,6 +54,16 @@ class ChatInputState {
     fun beginEditing(messageId: Uuid, contents: List<UIMessagePart>) {
         editingMessage = messageId
         setContents(contents)
+    }
+
+    fun quoteText(text: String) {
+        quotedText = null
+        markdownQuote = text.trim().ifEmpty { null }
+    }
+
+    fun clearQuote() {
+        markdownQuote = null
+        quotedText = null
     }
 
     /** 退出编辑，保留输入的文字和新加的附件；原消息的附件仍归原消息 */
@@ -66,17 +84,19 @@ class ChatInputState {
         editingParts = editingParts.takeIf { editingMessage != null },
         editingReasoning = editingReasoning?.text?.toString(),
         quotedText = quotedText,
+        quote = markdownQuote,
     )
 
     fun restoreDraft(draft: ChatDraft) {
         resetAttachmentImports()
         textContent.setTextAndPlaceCursorAtEnd(draft.text)
         messageContent = draft.parts
+        markdownQuote = draft.quote?.takeIf { it.isNotBlank() }
+        quotedText = draft.quotedText?.takeIf { markdownQuote == null }?.normalizedQuote()
         editingMessage = draft.editingMessageId
         editingParts = draft.editingParts
         editingAttachmentUrls = draft.editingParts.orEmpty().mapNotNull { it.attachmentUrlOrNull() }.toSet()
         editingReasoning = draft.editingReasoning?.let { TextFieldState(it) }
-        quotedText = draft.quotedText?.normalizedQuote()
     }
 
     fun setMessageText(text: String) {
@@ -104,6 +124,7 @@ class ChatInputState {
             ""
         }
         textContent.setTextAndPlaceCursorAtEnd(text)
+        markdownQuote = null
         val reasoning = contents.editableReasoningOrNull()
         editingReasoning = reasoning?.let { TextFieldState(it.reasoning) }
         messageContent =
@@ -113,7 +134,9 @@ class ChatInputState {
     }
 
     fun getContents(): List<UIMessagePart> {
-        val text = textContent.text.toString()
+        // 只有引用、没写别的内容不算一条消息
+        val quoteBlock = markdownQuote?.takeUnless { isEmpty() }?.toMarkdownQuote()
+        val text = listOfNotNull(quoteBlock, textContent.text.toString().ifBlank { null }).joinToString("\n\n")
         if (isEditing()) {
             val originalParts = editingParts
             if (originalParts != null) {
@@ -240,6 +263,9 @@ class ChatInputState {
         val reasoning = filterIsInstance<UIMessagePart.Reasoning>().singleOrNull() ?: return null
         return reasoning.takeIf { it.metadata.isNullOrEmpty() }
     }
+
+    private fun String.toMarkdownQuote(): String =
+        lines().joinToString("\n") { if (it.isBlank()) ">" else "> $it" }
 
     private fun UIMessagePart.attachmentUrlOrNull(): String? {
         return when (this) {

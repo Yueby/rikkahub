@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import me.rerere.ai.core.ToolApprovalRequiredException
+import me.rerere.rikkahub.data.ai.tools.WORKSPACE_SHELL_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.resolveWorkspaceToolApproval
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
@@ -32,6 +35,7 @@ import me.rerere.rikkahub.data.model.normalizeStorageMountPath
 import me.rerere.rikkahub.data.model.withoutWorkspace
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.SecretCipher
+import me.rerere.workspace.RemoteShell
 import me.rerere.workspace.RootfsArchitectureMismatchException
 import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstaller
@@ -54,7 +58,6 @@ import me.rerere.workspace.ssh.SshConnectionConfig
 import me.rerere.workspace.ssh.SshConnectionPool
 import me.rerere.workspace.ssh.SshJumpHostConfig
 import me.rerere.workspace.ssh.SshProbeResult
-import me.rerere.workspace.ssh.SshShell
 import me.rerere.workspace.ssh.SshWorkspaceBackend
 import okio.ByteString.Companion.encodeUtf8
 import java.io.ByteArrayOutputStream
@@ -570,7 +573,9 @@ class WorkspaceRepository(
                 return@runInterruptible block(backendOf(workspace)) to workspace.sourceKey()
             }
             sandboxSessions.exclusive(id) {
-                check(dao.getSandboxConfig(id) == workspace.sandboxConfig && dao.getSandboxId(id) == workspace.sandboxId) {
+                check(
+                    dao.getSandboxConfig(id) == workspace.sandboxConfig && dao.getSandboxId(id) == workspace.sandboxId
+                ) {
                     "Sandbox changed before the file operation. Try again."
                 }
                 checkSource()
@@ -597,7 +602,9 @@ class WorkspaceRepository(
         val workspace = requireWorkspace(id)
         // 旧版单工作区记录没有来源信息，且当时尚不支持沙箱。
         if (expectedSourceKey != null || workspace.isSandbox()) {
-            check(expectedSourceKey == workspace.sourceKey()) { "Workspace source changed since this file card was created" }
+            check(
+                expectedSourceKey == workspace.sourceKey()
+            ) { "Workspace source changed since this file card was created" }
         }
         return readWorkspaceFile(workspace) { backend ->
             writeWorkspaceCacheExport(cacheDir, path.substringAfterLast('/')) { backend.exportAbsoluteFile(path, it) }
@@ -620,10 +627,18 @@ class WorkspaceRepository(
         cwd: String = "",
         timeoutMillis: Long = WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS,
         stdin: ByteArray? = null,
-    ): WorkspaceCommandResult {
-        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        isReviewAllowed: (() -> Boolean)? = null,
+    ): WorkspaceCommandResult = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id)
+        // 使用即将执行命令的同一份工作区配置，复核等待审核期间可能变化的权限。
+        if (isReviewAllowed != null) {
+            val requiresApproval = workspace == null || workspace.isRemote() ||
+                resolveWorkspaceToolApproval(WORKSPACE_SHELL_TOOL_NAME, workspace.toolApprovalOverrides())
+            if (requiresApproval || !isReviewAllowed()) throw ToolApprovalRequiredException()
+        }
+        checkNotNull(workspace) { "Workspace not found: $id" }
         // runInterruptible 让协程取消转化为线程中断，从而打断阻塞的 Process.waitFor 并杀掉进程
-        return runInterruptible(Dispatchers.IO) {
+        runInterruptible {
             backendOf(workspace).executeCommand(command, cwd, timeoutMillis, stdin)
         }
     }
@@ -668,12 +683,13 @@ class WorkspaceRepository(
         }
     }
 
-    /** 打开 SSH 工作区的交互式 shell, 阻塞到连接和 shell 都建立好, 不能在主线程调用 */
-    fun openSshShell(workspace: WorkspaceEntity, columns: Int, rows: Int): SshShell {
-        val backend = backendOf(workspace) as? SshWorkspaceBackend
-            ?: error("Not an SSH workspace: ${workspace.id}")
-        return backend.openShell(columns, rows)
-    }
+    /** 打开远程工作区的交互式 shell, 阻塞到连接和 shell 都建立好, 不能在主线程调用 */
+    fun openRemoteShell(workspace: WorkspaceEntity, columns: Int, rows: Int): RemoteShell =
+        when (val backend = backendOf(workspace)) {
+            is SshWorkspaceBackend -> backend.openShell(columns, rows)
+            is SandboxWorkspaceBackend -> backend.openShell(columns, rows)
+            else -> error("Not a remote workspace: ${workspace.id}")
+        }
 
     private fun backendOf(workspace: WorkspaceEntity): WorkspaceBackend =
         when {
@@ -911,7 +927,13 @@ internal fun WorkspaceEntity.sourceKey(): String = when {
     isSandbox() -> {
         val config = sandboxSettings() ?: error("Sandbox workspace config is missing: $id")
         val source = listOf(
-            id, sandboxId, config.provider.name, config.service.name, config.apiUrl, config.domain, config.workspaceDir,
+            id,
+            sandboxId,
+            config.provider.name,
+            config.service.name,
+            config.apiUrl,
+            config.domain,
+            config.workspaceDir,
         )
         "sandbox:${JsonInstant.encodeToString(source).encodeUtf8().sha256().hex()}"
     }

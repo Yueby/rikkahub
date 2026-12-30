@@ -43,6 +43,24 @@ class FilesManagerTest {
     val tempFolder = TemporaryFolder()
 
     @Test
+    fun `bulk deletion clears only unprotected document cache entries`() = runBlocking {
+        val filesDir = tempFolder.newFolder("files")
+        val manager = createTestFilesManager(filesDir, FakeManagedFileDAO(), this)
+        val reader = DocumentReader(filesDir.resolve("cache"), filesDir)
+        val upload = filesDir.resolve(FileFolders.UPLOAD).apply { mkdirs() }
+        val removed = upload.resolve("removed.txt").apply { writeText("first") }
+        val kept = upload.resolve("kept.txt").apply { writeText("first") }
+        val timestamp = removed.lastModified()
+        for (file in listOf(removed, kept)) reader.read(file, "text/plain", bounded = true)
+        assertTrue(manager.deleteAll(FileFolders.UPLOAD, setOf(kept.name)))
+        assertTrue(kept.exists())
+        assertFalse(removed.exists())
+        removed.writeText("other")
+        assertTrue(removed.setLastModified(timestamp))
+        assertEquals(DocumentContent.Text("other"), reader.read(removed, "text/plain", bounded = true))
+    }
+
+    @Test
     fun `createChatFilesByContents executes off caller thread and preserves copied bytes and uris`() {
         val callerDispatcher = Executors.newSingleThreadExecutor {
             Thread(
@@ -278,6 +296,7 @@ class FilesManagerTest {
             openInputStream = openInputStream,
             buildFileName = buildFileName,
             guessFileMimeType = { _, _ -> "application/octet-stream" },
+            documentReader = DocumentReader(filesDir.resolve("cache"), filesDir),
         )
     }
 

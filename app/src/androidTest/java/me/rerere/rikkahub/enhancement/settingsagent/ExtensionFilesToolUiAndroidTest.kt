@@ -75,7 +75,7 @@ class ExtensionFilesToolUiAndroidTest {
             toolCallId = "pending-files-$style",
             toolName = SettingsAgentToolNames.EXTENSION_FILES,
             input = input,
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         showMessage(style, listOf(tool))
 
@@ -280,7 +280,7 @@ class ExtensionFilesToolUiAndroidTest {
             toolCallId = "edit-rel-pending",
             toolName = SettingsAgentToolNames.EXTENSION_EDIT,
             input = """{"id":"multi-kit","revision":"rev1","relativePath":"src/nested/panel.js","edits":[{"oldText":"oldVal","newText":"newVal","matchOffset":12}]}""",
-            approvalState = ToolApprovalState.Pending,
+            approvalState = ToolApprovalState.Pending(),
         )
         val completedEdit = UIMessagePart.Tool(
             toolCallId = "edit-rel-done",

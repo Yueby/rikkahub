@@ -276,11 +276,12 @@ private fun ChatHeatmap(requestsPerDay: Map<LocalDate, Int>) {
                     val labelDate = (0..6)
                         .map { weekStart.plusDays(it.toLong()) }
                         .firstOrNull { it.dayOfMonth == 1 }
+                    val alignEnd = weekIdx >= numWeeks - 2
                     Box(
                         modifier = Modifier
                             .width(cellSize)
                             .height(monthLabelHeight),
-                        contentAlignment = Alignment.BottomStart,
+                        contentAlignment = if (alignEnd) Alignment.BottomEnd else Alignment.BottomStart,
                     ) {
                         if (labelDate != null) {
                             Text(
@@ -289,7 +290,10 @@ private fun ChatHeatmap(requestsPerDay: Map<LocalDate, Int>) {
                                 } else {
                                     labelDate.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
                                 },
-                                modifier = Modifier.wrapContentWidth(unbounded = true),
+                                modifier = Modifier.wrapContentWidth(
+                                    align = if (alignEnd) Alignment.End else Alignment.Start,
+                                    unbounded = true,
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.75,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -725,6 +729,7 @@ private fun sourceLabel(source: SourceUsage): String {
             UsageSource.TRANSLATION -> R.string.stats_page_source_translation
             UsageSource.MEMORY -> R.string.stats_page_source_memory
             UsageSource.OCR -> R.string.stats_page_source_ocr
+            UsageSource.TOOL_APPROVAL -> R.string.stats_page_source_tool_approval
         }
     )
 }
