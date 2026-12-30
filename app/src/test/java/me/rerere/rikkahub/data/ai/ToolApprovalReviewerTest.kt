@@ -5,9 +5,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.agent.ApprovalReview
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.BuiltInTools
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -39,6 +45,41 @@ class ToolApprovalReviewerTest {
         )
         assertEquals(ApprovalReview(false, "Deletes the repo."), parseApprovalReview("Deletes the repo.\nASK"))
         assertEquals(ApprovalReview(false, "Not sure"), parseApprovalReview("Not sure"))
+    }
+
+    @Test
+    fun `allow verdict is used only after a successful finish`() {
+        val reply = TextGenerationResult(
+            id = "result",
+            model = "fast-chat",
+            message = UIMessage.assistant("Lists files.\nALLOW"),
+        )
+        for (reason in listOf("stop", "STOP", "end_turn", "stop_sequence", "completed")) {
+            assertEquals(ApprovalReview(true, "Lists files."), reply.copy(finishReason = reason).approvalReviewOrNull())
+        }
+        val abnormalReasons = listOf(
+            null, "length", "max_tokens", "MAX_TOKENS", "incomplete", "incomplete:max_output_tokens",
+            "content_filter", "tool_calls", "failed", "unknown",
+        )
+        for (reason in abnormalReasons) {
+            assertNull("Expected manual approval for $reason", reply.copy(finishReason = reason).approvalReviewOrNull())
+        }
+    }
+
+    @Test
+    fun `only a chat model belonging to an enabled provider can review`() {
+        val chat = Model(modelId = "fast-chat", tools = setOf(BuiltInTools.Search))
+        val embedding = Model(modelId = "embedding", type = ModelType.EMBEDDING)
+        val provider = ProviderSetting.OpenAI(models = listOf(chat, embedding))
+        val settings = Settings(providers = listOf(provider), fastModelId = chat.id)
+        assertEquals(chat.copy(tools = emptySet()) to provider, settings.resolveToolApprovalModel())
+        assertNull(settings.copy(fastModelId = embedding.id).resolveToolApprovalModel())
+
+        val disabledProvider = provider.copy(
+            enabled = false,
+            models = listOf(chat.copy(providerOverwrite = ProviderSetting.OpenAI())),
+        )
+        assertNull(settings.copy(providers = listOf(disabledProvider)).resolveToolApprovalModel())
     }
 
     @Test

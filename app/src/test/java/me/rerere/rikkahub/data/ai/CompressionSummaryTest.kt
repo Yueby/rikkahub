@@ -87,4 +87,30 @@ class CompressionSummaryTest {
 
         assertTrue(result.exceptionOrNull() is IOException)
     }
+
+    @Test
+    fun `stream with an abnormal finish reason is rejected even if it has text`() = runTest {
+        for (reason in listOf("length", "max_tokens", "MAX_TOKENS", "incomplete:max_output_tokens", "SAFETY", "failed")) {
+            val result = runCatching {
+                flowOf(
+                    StreamChunk.TextDelta("t", "[Summary of previous conversation]"),
+                    StreamChunk.Finish(finishReason = reason),
+                ).collectCompressionReply(Model(modelId = "test"))
+            }
+
+            assertTrue("Expected $reason to reject the summary", result.exceptionOrNull() is IllegalStateException)
+        }
+    }
+
+    @Test
+    fun `stream reset discards the previous attempt before taking the final snapshot`() = runTest {
+        val reply = flowOf(
+            StreamChunk.TextDelta("t", "discarded text"),
+            StreamChunk.ResetAttempt,
+            StreamChunk.TextDelta("t", "[Summary of previous conversation]"),
+            StreamChunk.Finish(finishReason = "completed"),
+        ).collectCompressionReply(Model(modelId = "test"))
+
+        assertEquals("[Summary of previous conversation]", reply.compressionSummaryOrNull())
+    }
 }

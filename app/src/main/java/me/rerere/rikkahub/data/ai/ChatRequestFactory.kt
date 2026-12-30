@@ -572,15 +572,14 @@ internal fun List<UIMessage>.withContinuationHint(): List<UIMessage> {
 /**
  * 把压缩请求的响应流合并成一条消息，收到第一份内容时调用 [onReceiving]。
  *
- * 连接中途正常关闭时流也会正常结束，只是没有结束原因。半截摘要会让之后的请求丢掉没写到的历史，
- * 所以当成网络中断报错，可以自动重试。
+ * 缺少结束原因时按网络中断重试。模型明确报告异常结束时也丢弃摘要，避免后续请求丢失历史。
  */
 internal suspend fun Flow<StreamChunk>.collectCompressionReply(
     model: Model,
     onReceiving: () -> Unit = {},
 ): UIMessage {
     val handler = StreamChunkHandler(model)
-    var reply = UIMessage(role = MessageRole.ASSISTANT, parts = emptyList(), modelId = model.id)
+    val base = UIMessage(role = MessageRole.ASSISTANT, parts = emptyList(), modelId = model.id)
     var receiving = false
     var finishReason: String? = null
     collect { chunk ->
@@ -588,11 +587,21 @@ internal suspend fun Flow<StreamChunk>.collectCompressionReply(
             receiving = true
             onReceiving()
         }
-        if (chunk is StreamChunk.Finish) finishReason = chunk.finishReason
-        reply = handler.handle(listOf(reply), chunk).single()
+        when (chunk) {
+            is StreamChunk.Finish -> finishReason = chunk.finishReason
+            StreamChunk.ResetAttempt -> finishReason = null
+            else -> Unit
+        }
+        handler.ingest(base, chunk)
     }
-    if (finishReason == null) throw IOException("The response ended before the summary was complete")
-    return reply
+    val reason = finishReason ?: throw IOException("The response ended before the summary was complete")
+    check(reason.isSuccessfulTextFinish()) { "The summary response ended with finish reason: $reason" }
+    return handler.snapshot()
+}
+
+internal fun String.isSuccessfulTextFinish(): Boolean = when (lowercase()) {
+    "stop", "end_turn", "stop_sequence", "completed" -> true
+    else -> false
 }
 
 /**

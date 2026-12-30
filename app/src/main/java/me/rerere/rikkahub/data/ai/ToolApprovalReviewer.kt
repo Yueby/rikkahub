@@ -15,13 +15,18 @@ import kotlinx.serialization.json.putJsonObject
 import me.rerere.ai.agent.ApprovalReview
 import me.rerere.ai.agent.withRetry
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.TOOL_APPROVAL_REVIEW_PROMPT
 import me.rerere.rikkahub.data.ai.tools.findForbiddenMemoryContent
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.enhancement.settingsagent.isEditableText
@@ -60,9 +65,7 @@ class ToolApprovalReviewer(
     ): Map<String, ApprovalReview> {
         val userRequest = approvalUserRequest(messages) ?: return emptyMap()
         val settings = turn.settings
-        // 审核只看给它的内容，不需要联网搜索等内置工具
-        val model = settings.findModelById(settings.fastModelId)?.copy(tools = emptySet()) ?: return emptyMap()
-        val providerSetting = model.findProvider(settings.providers) ?: return emptyMap()
+        val (model, providerSetting) = settings.resolveToolApprovalModel() ?: return emptyMap()
         val provider = usageRecorder.wrap(
             providerManager.getProviderByType(providerSetting),
             UsageTag(UsageSource.TOOL_APPROVAL, turn.assistant.id, turn.conversationId),
@@ -93,8 +96,8 @@ class ToolApprovalReviewer(
                                 messages = listOf(UIMessage.system(systemPrompt), UIMessage.user(input)),
                                 params = params,
                             )
-                        }?.message?.toText() ?: return@async null
-                        val review = parseApprovalReview(reply)
+                        } ?: return@async null
+                        val review = reply.approvalReviewOrNull() ?: return@async null
                         Log.i(TAG, "review ${call.toolName}: approved=${review.approved}")
                         call.toolCallId to review
                     }
@@ -102,6 +105,19 @@ class ToolApprovalReviewer(
             }
         } ?: throw IllegalStateException(context.getString(R.string.error_auto_approval_timeout))
     }
+}
+
+internal fun Settings.resolveToolApprovalModel(): Pair<Model, ProviderSetting>? {
+    val enabledProviders = providers.filter { it.enabled }
+    val model = enabledProviders.findModelById(fastModelId)?.takeIf { it.type == ModelType.CHAT } ?: return null
+    val provider = model.findProvider(enabledProviders) ?: return null
+    // 审核只看给它的内容，不需要联网搜索等内置工具
+    return model.copy(tools = emptySet()) to provider
+}
+
+internal fun TextGenerationResult.approvalReviewOrNull(): ApprovalReview? {
+    if (finishReason?.isSuccessfulTextFinish() != true) return null
+    return parseApprovalReview(message.toText())
 }
 
 /**
