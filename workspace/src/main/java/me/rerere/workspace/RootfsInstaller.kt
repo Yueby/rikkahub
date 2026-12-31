@@ -15,14 +15,11 @@ import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.util.Locale
 import java.util.zip.GZIPInputStream
-import kotlin.io.path.ExperimentalPathApi
-import kotlin.io.path.deleteRecursively
 
 class RootfsInstaller(
     private val manager: WorkspaceManager,
     private val patcher: RootfsPatcher = RootfsPatcher(),
 ) {
-    @OptIn(ExperimentalPathApi::class)
     fun install(
         root: String,
         url: String,
@@ -37,13 +34,12 @@ class RootfsInstaller(
         val linuxDir = manager.linuxDir(root)
 
         try {
-            // Rootfs 允许绝对软链。Path.deleteRecursively 只删除链接，不进入其指向的目录。
-            stagingDir.toPath().deleteRecursively()
+            stagingDir.deleteRecursivelyNoFollow()
             stagingDir.mkdirs()
             download(url, archive, onProgress)
             extractTar(archive, stagingDir, format, onProgress)
             RootfsArchitecture.requireCompatible(stagingDir)
-            linuxDir.toPath().deleteRecursively()
+            linuxDir.deleteRecursivelyNoFollow()
             require(stagingDir.renameTo(linuxDir)) {
                 "Failed to move rootfs into workspace"
             }
@@ -51,7 +47,7 @@ class RootfsInstaller(
             onProgress(RootfsInstallProgress(stage = RootfsInstallStage.INSTALLED))
         } finally {
             archive.delete()
-            stagingDir.toPath().deleteRecursively()
+            stagingDir.deleteRecursivelyNoFollow()
         }
     }
 
