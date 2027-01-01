@@ -18,6 +18,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,6 +96,8 @@ fun ReasoningPicker(
     reasoningLevel: ReasoningLevel,
     onDismissRequest: () -> Unit = {},
     onUpdateReasoningLevel: (ReasoningLevel) -> Unit,
+    onResetToDefault: (() -> Unit)? = null,
+    resetLabel: String? = null,
 ) {
     val currentIndex = levels.indexOf(reasoningLevel).coerceAtLeast(0)
     val sliderState = remember {
@@ -179,11 +182,20 @@ fun ReasoningPicker(
                     )
                 }
             )
+
+            if (onResetToDefault != null) {
+                TextButton(
+                    onClick = onResetToDefault,
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(resetLabel ?: stringResource(R.string.clear))
+                }
+            }
         }
     }
 }
 
-private fun ReasoningLevel.icon(): ImageVector = when (this) {
+internal fun ReasoningLevel.icon(): ImageVector = when (this) {
     ReasoningLevel.OFF -> HugeIcons.Idea
     ReasoningLevel.AUTO -> HugeIcons.Idea01
     ReasoningLevel.LOW -> ReasoningLow
@@ -204,7 +216,7 @@ private fun ReasoningLevel.shape(): RoundedPolygon = when (this) {
 }
 
 @Composable
-private fun ReasoningLevel.label(): String = when (this) {
+internal fun ReasoningLevel.label(): String = when (this) {
     ReasoningLevel.OFF -> stringResource(R.string.reasoning_off)
     ReasoningLevel.AUTO -> stringResource(R.string.reasoning_auto)
     ReasoningLevel.LOW -> stringResource(R.string.reasoning_light)

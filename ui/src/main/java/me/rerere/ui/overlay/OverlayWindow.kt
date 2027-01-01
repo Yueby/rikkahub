@@ -166,6 +166,14 @@ class OverlayWindow(
 
     val isShowing: Boolean get() = targetVisible
 
+    val screenBounds: Rect?
+        get() {
+            if (!attached || !positioned || dragging || settleAnimator?.isRunning == true ||
+                root.width <= 0 || root.height <= 0) return null
+            val loc = IntArray(2).also(root::getLocationOnScreen)
+            return Rect(loc[0], loc[1], loc[0] + root.width, loc[1] + root.height)
+        }
+
     init {
         root.setViewTreeLifecycleOwner(owner)
         root.setViewTreeViewModelStoreOwner(owner)
@@ -205,6 +213,8 @@ class OverlayWindow(
         if (disposed || !attached) return
         owner.moveTo(Lifecycle.State.STARTED)
         targetVisible = false
+        // 已经透明时无需等退场动画，立即释放面板的输入焦点。
+        if (alpha == 0f) root.visibility = View.INVISIBLE
     }
 
     fun dispose() {

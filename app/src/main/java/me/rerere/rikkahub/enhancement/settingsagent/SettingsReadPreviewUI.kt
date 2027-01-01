@@ -1202,6 +1202,7 @@ internal fun SettingsOverviewReadBody(context: ToolUIContext) {
         sections?.size?.let { stringResource(R.string.ex_agent_section_count, it) },
         extensionCount?.let { stringResource(R.string.ex_agent_extension_count, it) },
         skillCount?.let { stringResource(R.string.ex_agent_skill_count, it) },
+        safeObj.readInt("automationTaskCount")?.let { stringResource(R.string.ex_agent_automation_count, it) },
         snapshots?.size?.let { stringResource(R.string.ex_agent_overview_snapshot_count, it) },
     ).joinToString(" · ")
 

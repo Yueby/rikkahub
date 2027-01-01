@@ -8,7 +8,13 @@ import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.DocumentReader
+import me.rerere.rikkahub.enhancement.automation.AutomationScheduler
+import me.rerere.rikkahub.enhancement.automation.AutomationStore
+import me.rerere.rikkahub.enhancement.automation.ChinaHolidaySyncManager
+import me.rerere.rikkahub.phoneuse.DevicePinStore
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.phoneuse.ShizukuPhoneBridge
+import me.rerere.rikkahub.phoneuse.createShizukuPhoneBridge
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatNotificationManager
@@ -36,6 +42,16 @@ val appModule = module {
         PhoneUseManager()
     }
 
+    single { DevicePinStore(get()) }
+
+    single<ShizukuPhoneBridge> { createShizukuPhoneBridge(get()) }
+
+    single { AutomationStore(context = get(), json = get()) }
+
+    single { ChinaHolidaySyncManager(context = get(), okHttpClient = get(), json = get()) }
+
+    single { AutomationScheduler(context = get(), store = get(), holidaySync = get(), scope = get<AppScope>()) }
+
     single {
         LocalTools(
             context = get(),
@@ -43,6 +59,9 @@ val appModule = module {
             ttsManager = get(),
             settingsStore = get(),
             phoneUseManager = get(),
+            automationStore = get(),
+            automationScheduler = get(),
+            devicePinStore = get(),
             filesManager = get(),
             skillManager = get(),
             memoryRepository = get(),
@@ -165,6 +184,7 @@ val appModule = module {
             folderRepository = get(),
             backgroundShellManager = get(),
             draftStore = get(),
+            phoneUseManager = get(),
         )
     }
 

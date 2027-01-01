@@ -12,6 +12,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -38,6 +39,7 @@ import me.rerere.ai.agent.RetryAttempt
 import me.rerere.ai.agent.isAdmissionTimeout
 import me.rerere.ai.agent.runAgent
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -94,6 +96,7 @@ import me.rerere.rikkahub.data.model.selectBranch
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.model.unreferencedFileUrlsSince
 import me.rerere.rikkahub.data.model.withAssistantUpdate
+import me.rerere.rikkahub.data.model.withAutomationOverrides
 import me.rerere.rikkahub.data.model.withNodeFavorite
 import me.rerere.rikkahub.data.model.withoutMessages
 import me.rerere.rikkahub.data.model.withToolApproval
@@ -102,6 +105,7 @@ import me.rerere.rikkahub.data.model.withoutConversationFields
 import me.rerere.rikkahub.data.model.withoutUnresumableToolCalls
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import java.net.ConnectException
@@ -118,6 +122,14 @@ private const val TAG = "ChatService"
 
 // 一轮回复里连续调用工具可以跑很久，每隔这么久把已经执行完的步骤落一次库
 private val TurnCheckpointInterval = 30.seconds
+
+data class AutomationTurnOutcome(
+    val success: Boolean,
+    val awaitingApproval: Boolean = false,
+    val summary: String,
+    val conversationId: Uuid,
+    val error: String? = null,
+)
 
 internal fun Settings.prepareUserMessageParts(
     conversation: Conversation,
@@ -189,6 +201,7 @@ class ChatService(
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val draftStore: ChatDraftStore,
+    private val phoneUseManager: PhoneUseManager,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
@@ -592,8 +605,135 @@ class ChatService(
         }
     }
 
+    suspend fun preflightAutomationTurn(conversationId: Uuid, assistantId: Uuid): String? {
+        if (settingsStore.awaitLoaded().assistants.none { it.id == assistantId }) {
+            return "定时任务指定的助手不存在"
+        }
+        return sessionManager.withSession(conversationId) { session ->
+            if (session.getJob() != null) return@withSession "会话正在执行其他任务"
+            // Do not initialize a new draft here. The actual turn supplies the task title and preset messages.
+            val stored = if (!session.isInitialized) conversationRepo.getConversationById(conversationId) else null
+            val conversation = if (session.isInitialized) session.state.value else stored
+            when {
+                session.getJob() != null -> "会话正在执行其他任务"
+                conversation == null -> null
+                conversation.assistantId != assistantId -> "现有会话属于另一位助手"
+                conversation.isAwaitingToolApproval -> "会话正在等待工具审批"
+                else -> null
+            }
+        }
+    }
+
+    suspend fun runAutomationTurn(
+        conversationId: Uuid,
+        assistantId: Uuid,
+        prompt: String,
+        approvalModeOverride: ToolApprovalMode?,
+        defaultTitle: String? = null,
+        modelIdOverride: Uuid? = null,
+        reasoningLevelOverride: ReasoningLevel? = null,
+    ): AutomationTurnOutcome = sessionManager.withSession(conversationId) { session ->
+        fun failure(message: String) =
+            AutomationTurnOutcome(success = false, summary = "", conversationId = conversationId, error = message)
+
+        val settings = settingsStore.awaitLoaded()
+        if (settings.assistants.none { it.id == assistantId }) {
+            return@withSession failure("定时任务指定的助手不存在")
+        }
+
+        val outcome = CompletableDeferred<AutomationTurnOutcome>()
+        val job = synchronized(session) {
+            if (session.getJob() != null) return@withSession failure("会话正在执行其他任务")
+
+            launchGenerationJob(conversationId, keepAliveInBackground = false) {
+                var appended = false
+                try {
+                    session.initialize(
+                        load = { loadConversation(conversationId) },
+                        create = { newConversation(conversationId, assistantId).copy(title = defaultTitle.orEmpty()) },
+                    )
+                    val conversation = session.state.value
+                    if (conversation.assistantId != assistantId) {
+                        outcome.complete(failure("现有会话属于另一位助手"))
+                        return@launchGenerationJob
+                    }
+                    if (conversation.isAwaitingToolApproval) {
+                        outcome.complete(
+                            failure("会话正在等待工具审批").copy(awaitingApproval = true)
+                        )
+                        return@launchGenerationJob
+                    }
+
+                    finishInterruptedPendingTools(session)
+                    val messageId = Uuid.random()
+                    session.update { latest ->
+                        check(latest.assistantId == assistantId) { "现有会话属于另一位助手" }
+                        val message = UIMessage(
+                            id = messageId,
+                            role = MessageRole.USER,
+                            parts = settings.prepareUserMessageParts(latest, listOf(UIMessagePart.Text(prompt)))
+                        )
+                        latest.copy(messageNodes = latest.messageNodes + message.toMessageNode())
+                            .withAutomationOverrides(settings, modelIdOverride, reasoningLevelOverride)
+                    }
+                    appended = true
+                    session.flush()
+
+                    val result = phoneUseManager.withAutomationRun {
+                        runTurn(
+                            session,
+                            approvalModeOverride = approvalModeOverride,
+                            expectedAssistantId = assistantId,
+                            modelIdOverride = modelIdOverride,
+                            reasoningLevelOverride = reasoningLevelOverride,
+                        )
+                    }
+                    val summary = session.state.value.currentMessages
+                        .dropWhile { it.id != messageId }
+                        .filter { it.role == MessageRole.ASSISTANT }
+                        .joinToString("\n") { it.toText() }
+                    val reason = (result as? TurnResult.Finished)?.reason
+                    val turnOutcome = when (reason) {
+                        AgentFinishReason.Completed ->
+                            AutomationTurnOutcome(success = true, summary = summary, conversationId = conversationId)
+                        is AgentFinishReason.AwaitingApproval ->
+                            failure("等待工具审批").copy(awaitingApproval = true, summary = summary)
+                        AgentFinishReason.StepLimitReached -> failure("已达到工具执行步数上限").copy(summary = summary)
+                        else -> failure(context.getString(R.string.error_title_generation)).copy(summary = summary)
+                    }
+                    _generationDoneFlow.emit(conversationId)
+                    outcome.complete(turnOutcome)
+                } catch (e: CancellationException) {
+                    if (appended) {
+                        withContext(NonCancellable) {
+                            runCatching { finishInterruptedPendingTools(session) }.onFailure {
+                                Log.w(TAG, "Could not finish interrupted automation tool calls", it)
+                            }
+                        }
+                    }
+                    throw e
+                } catch (e: Exception) {
+                    reportFailure(session, e, R.string.error_title_generation)
+                    outcome.complete(failure(e.message ?: context.getString(R.string.error_title_generation)))
+                }
+            }.also { generation ->
+                generation.invokeOnCompletion { cause ->
+                    if (cause != null) outcome.completeExceptionally(cause)
+                }
+                session.setJob(generation)
+            }
+        }
+        try {
+            outcome.await().also { job.join() }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { job.cancelAndJoin() }
+            throw e
+        }
+    }
+
     private fun sendQueuedMessage(session: ConversationSession, queued: QueuedMessage): Job {
         val conversationId = session.id
+        session.pendingApprovalModeOverride = null
         // 新消息开始初始化前就清掉旧回复，初始化失败或任务启动前取消也不能留下旧预览。
         session.replyMessageId.value = null
         val job = launchGenerationJob(
@@ -703,26 +843,28 @@ class ChatService(
             val previousJob = session.getJob()
             val job = launchGenerationJob(conversationId = conversationId) {
                 try {
-                    previousJob?.join()
-                    session.replyMessageId.value = null
-                    ensureInitialized(session)
-                    val node = session.state.value.getMessageNodeByMessageId(messageId)
-                        ?: return@launchGenerationJob
+                    afterPreviousGeneration(previousJob) {
+                        session.pendingApprovalModeOverride = null
+                        session.replyMessageId.value = null
+                        ensureInitialized(session)
+                        val node = session.state.value.getMessageNodeByMessageId(messageId)
+                            ?: return@afterPreviousGeneration
 
-                    if (node.role == MessageRole.USER) {
-                        session.tryUpdate { conversation ->
-                            val index = conversation.messageNodes.indexOfFirst { it.id == node.id }
-                            // 查找之后这条消息被删掉了
-                            if (index == -1) return@tryUpdate null
-                            conversation.copy(messageNodes = conversation.messageNodes.take(index + 1))
-                        } ?: return@launchGenerationJob
-                        session.flush()
-                        runTurn(session)
-                    } else {
-                        runTurn(session, regenerateNodeId = node.id)
+                        if (node.role == MessageRole.USER) {
+                            session.tryUpdate { conversation ->
+                                val index = conversation.messageNodes.indexOfFirst { it.id == node.id }
+                                // 查找之后这条消息被删掉了
+                                if (index == -1) return@tryUpdate null
+                                conversation.copy(messageNodes = conversation.messageNodes.take(index + 1))
+                            } ?: return@afterPreviousGeneration
+                            session.flush()
+                            runTurn(session)
+                        } else {
+                            runTurn(session, regenerateNodeId = node.id)
+                        }
+
+                        _generationDoneFlow.emit(conversationId)
                     }
-
-                    _generationDoneFlow.emit(conversationId)
                 } catch (e: Exception) {
                     reportFailure(session, e, R.string.error_title_regenerate_message)
                 }
@@ -787,12 +929,16 @@ class ChatService(
 
                         // 并发提交的审批排在前一个任务后面，写入后才知道是否已处理完所有待批项。
                         if (!updated.isAwaitingToolApproval && !session.state.value.isAwaitingToolApproval) {
-                            withGenerationForegroundService(conversationId) { runTurn(session) }
+                            val override = session.pendingApprovalModeOverride
+                            withGenerationForegroundService(conversationId) {
+                                runTurn(session, approvalModeOverride = override)
+                            }
                         }
 
                         _generationDoneFlow.emit(conversationId)
                     }
                 } catch (e: Exception) {
+                    session.pendingApprovalModeOverride = null
                     reportFailure(session, e, R.string.error_title_tool_approval)
                 }
             }
@@ -811,8 +957,17 @@ class ChatService(
      * 开了自动压缩时，工具执行完发现上下文占用达到阈值就在这里压缩，之后的步骤写进检查点后面新的一条回复。
      * 失败时报告错误、暂停消息队列并返回 [TurnResult.Failed]；取消时直接抛出。
      */
-    private suspend fun runTurn(session: ConversationSession, regenerateNodeId: Uuid? = null): TurnResult {
+    private suspend fun runTurn(
+        session: ConversationSession,
+        regenerateNodeId: Uuid? = null,
+        approvalModeOverride: ToolApprovalMode? = null,
+        expectedAssistantId: Uuid? = null,
+        modelIdOverride: Uuid? = null,
+        reasoningLevelOverride: ReasoningLevel? = null,
+    ): TurnResult {
         val conversationId = session.id
+        // Consume the previous override. Only a new approval pause below may carry it into the next turn.
+        session.pendingApprovalModeOverride = null
         // 先清理上一轮状态；确定历史后，仅为真正的续写恢复消息 ID。
         session.replyMessageId.value = null
         // 生成开始前失败时通知只用来取消 Live Update，用不到发送者名称
@@ -822,13 +977,18 @@ class ChatService(
             // 清掉上一轮的建议；没法继续执行的工具调用发给模型会被拒绝，先去掉。
             // 重新生成时只清理要发给模型的节点，被重新生成的节点保持原样，旧回复留作分支
             val conversation = session.update { latest ->
+                check(expectedAssistantId == null || latest.assistantId == expectedAssistantId) { "现有会话属于另一位助手" }
                 val untilNode = regenerateNodeId
                     ?.let { nodeId -> latest.messageNodes.indexOfFirst { it.id == nodeId } }
                     ?.takeIf { it != -1 }
                     ?: latest.messageNodes.size
                 val cleaned = latest.copy(chatSuggestions = emptyList()).withoutUnresumableToolCalls(untilNode)
                 // 等待同批审批期间可能已切换档位。
-                if (isAutoApprovalEnabled(latest.assistantId)) cleaned else cleaned.revokeAutoApprovals(regenerateNodeId)
+                if (isAutoApprovalEnabled(latest.assistantId, approvalModeOverride)) {
+                    cleaned
+                } else {
+                    cleaned.revokeAutoApprovals(regenerateNodeId)
+                }
             }
 
             var target = replyTargetOf(conversation, regenerateNodeId)
@@ -841,8 +1001,14 @@ class ChatService(
             val continuedReply = target.history.lastOrNull()?.takeIf { it.id == target.continuedMessageId }
             val resumedFallback = settings.enhancementSetting.fallbackModelId
                 ?.takeIf { it == continuedReply?.modelId && it != settings.getChatModelOf(conversation)?.id }
-                ?.let { requestFactory.createFallbackContext(settings, conversation, it, target.history) }
-            var turn = resumedFallback ?: requestFactory.createContext(settings, conversation, target.history)
+                ?.let {
+                    requestFactory.createFallbackContext(
+                        settings, conversation, it, target.history, approvalModeOverride, reasoningLevelOverride
+                    )
+                }
+            var turn = resumedFallback ?: requestFactory.createContext(
+                settings, conversation, target.history, approvalModeOverride, modelIdOverride, reasoningLevelOverride
+            )
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
@@ -919,7 +1085,9 @@ class ChatService(
                         if (usedFallback || hasReplyContent || fallbackId == null || fallbackId == activeTurn.model.id ||
                             !error.isFallbackEligible(admissionRetriesExhausted = retriesExhausted)
                         ) throw error
-                        fallback = requestFactory.createFallbackContext(fallbackSettings, conversation, fallbackId, target.history)
+                        fallback = requestFactory.createFallbackContext(
+                            fallbackSettings, conversation, fallbackId, target.history, approvalModeOverride, reasoningLevelOverride
+                        )
                             ?: throw error
                     }.collect { event ->
                         when (event) {
@@ -953,7 +1121,7 @@ class ChatService(
                                 session.processingStatus.value = retryStatus(event.attempt)
                             }
 
-                            AgentEvent.ReviewingApprovals -> if (isAutoApprovalEnabled(activeTurn.assistant.id)) {
+                            AgentEvent.ReviewingApprovals -> if (isAutoApprovalEnabled(activeTurn.assistant.id, activeTurn.approvalModeOverride)) {
                                 session.processingStatus.value =
                                     context.getString(R.string.chat_page_auto_approval_reviewing)
                             }
@@ -1043,7 +1211,9 @@ class ChatService(
 
             val reason = checkNotNull(finishReason)
             // 等待审批时这一轮还没结束，标题、建议和记忆整理等审批之后再做
-            if (reason !is AgentFinishReason.AwaitingApproval) {
+            if (reason is AgentFinishReason.AwaitingApproval) {
+                session.pendingApprovalModeOverride = approvalModeOverride
+            } else {
                 sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
                 sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
                 if (turn.assistant.enableMemory) memoryConsolidationScheduler.onTurnFinished(session.state.value)
@@ -1091,8 +1261,8 @@ class ChatService(
         }
     }
 
-    private fun isAutoApprovalEnabled(assistantId: Uuid): Boolean =
-        ToolApprovalModeStore.forContext(context).modeFlow(assistantId).value == ToolApprovalMode.AUTO
+    private fun isAutoApprovalEnabled(assistantId: Uuid, approvalModeOverride: ToolApprovalMode?): Boolean =
+        (approvalModeOverride ?: ToolApprovalModeStore.forContext(context).modeFlow(assistantId).value) == ToolApprovalMode.AUTO
 
     /** 自动审批开启时让快速模型审核工具调用，审核失败时报告错误，全部留给用户审批 */
     private suspend fun reviewToolApprovals(
@@ -1101,7 +1271,8 @@ class ChatService(
         messages: List<UIMessage>,
         calls: List<UIMessagePart.Tool>,
     ): Map<String, ApprovalReview> {
-        fun enabled() = session.state.value.assistantId == turn.assistant.id && isAutoApprovalEnabled(turn.assistant.id)
+        fun enabled() = session.state.value.assistantId == turn.assistant.id &&
+            isAutoApprovalEnabled(turn.assistant.id, turn.approvalModeOverride)
         if (!enabled()) return emptyMap()
         return try {
             val reviews = toolApprovalReviewer.review(turn, messages, calls) { settingsStore.settingsFlow.value }

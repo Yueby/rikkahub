@@ -365,6 +365,7 @@ internal val GROUPABLE_SAFE_SETTINGS_READ_TOOLS: Set<String> = setOf(
     SettingsAgentToolNames.LOREBOOK_SEARCH,
     SettingsAgentToolNames.EXTENSION_GET,
     SettingsAgentToolNames.SKILL_GET,
+    SettingsAgentToolNames.AUTOMATION_LIST,
 )
 
 /**

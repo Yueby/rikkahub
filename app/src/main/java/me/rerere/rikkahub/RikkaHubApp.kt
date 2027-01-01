@@ -43,6 +43,10 @@ import me.rerere.rikkahub.di.appModule
 import me.rerere.rikkahub.di.dataSourceModule
 import me.rerere.rikkahub.di.repositoryModule
 import me.rerere.rikkahub.di.viewModelModule
+import me.rerere.rikkahub.enhancement.automation.AutomationForegroundService
+import me.rerere.rikkahub.enhancement.automation.AutomationScheduler
+import me.rerere.rikkahub.enhancement.automation.AutomationStore
+import me.rerere.rikkahub.enhancement.automation.ChinaHolidaySyncManager
 import me.rerere.rikkahub.enhancement.cards.CardStateStore
 import me.rerere.rikkahub.enhancement.context.ContextStatePersistence
 import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
@@ -50,6 +54,7 @@ import me.rerere.rikkahub.enhancement.context.PrefixStabilizer
 import me.rerere.rikkahub.enhancement.context.TransientContextPruner
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.reliability.PromptDebugCache
+import me.rerere.rikkahub.phoneuse.ShizukuPhoneBridge
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.MediaCreationService
 import me.rerere.rikkahub.service.WebServerService
@@ -73,6 +78,8 @@ const val CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID = "chat_live_update"
 const val WEB_SERVER_NOTIFICATION_CHANNEL_ID = "web_server"
 const val MEDIA_CREATION_NOTIFICATION_CHANNEL_ID = "media_creation"
 const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
+const val AUTOMATION_NOTIFICATION_CHANNEL_ID = "automation"
+const val AUTOMATION_GUARD_CHANNEL_ID = "automation_guard"
 
 class RikkaHubApp : Application() {
     @OptIn(ExperimentalComposeUiApi::class)
@@ -100,7 +107,19 @@ class RikkaHubApp : Application() {
             workManagerFactory()
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule)
         }
+        runCatching { get<ShizukuPhoneBridge>().startObserving(get()) }
         this.createNotificationChannel()
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                get<AutomationStore>().recoverInterruptedRuns { AutomationForegroundService.runningTaskId.value }
+            }
+                .onFailure { Log.w(TAG, "Unable to recover interrupted automation", it) }
+            runCatching {
+                get<ChinaHolidaySyncManager>().loadCachedYears()
+                get<AutomationScheduler>().rescheduleAll()
+            }
+                .onFailure { Log.w(TAG, "Unable to schedule automation", it) }
+        }
 
         // set cursor window size to 32MB
         DatabaseUtil.setCursorWindowSize(32 * 1024 * 1024)
@@ -359,6 +378,18 @@ class RikkaHubApp : Application() {
             .setShowBadge(false)
             .build()
         notificationManager.createNotificationChannel(memoryDreamChannel)
+
+        val automationChannel = NotificationChannelCompat
+            .Builder(AUTOMATION_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+            .setName(getString(R.string.ex_automation_title))
+            .build()
+        notificationManager.createNotificationChannel(automationChannel)
+
+        val automationGuardChannel = NotificationChannelCompat
+            .Builder(AUTOMATION_GUARD_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_HIGH)
+            .setName(getString(R.string.ex_automation_guard_channel))
+            .build()
+        notificationManager.createNotificationChannel(automationGuardChannel)
     }
 
     override fun onTerminate() {

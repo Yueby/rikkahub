@@ -40,6 +40,7 @@ import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.tools.BoundWorkspace
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.READ_DOCUMENT_TOOL
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalMode
 import me.rerere.rikkahub.data.ai.tools.attachedDocuments
 import me.rerere.rikkahub.data.ai.tools.bindImplicitWorkspaceCalls
 import me.rerere.rikkahub.data.ai.tools.readyWorkspacesOf
@@ -110,6 +111,7 @@ class ChatTurnContext(
     val tools: List<Tool>,
     internal val eligibleHistoryMessageIds: AtomicReference<Set<Uuid>> = AtomicReference(emptySet()),
     internal val mcpInstructionsPrompt: String = "",
+    val approvalModeOverride: ToolApprovalMode? = null,
 )
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
@@ -153,11 +155,24 @@ class ChatRequestFactory(
         settings: Settings,
         conversation: Conversation,
         history: List<UIMessage>,
+        approvalModeOverride: ToolApprovalMode? = null,
+        modelIdOverride: Uuid? = null,
+        reasoningLevelOverride: ReasoningLevel? = null,
     ): ChatTurnContext {
-        val model = settings.getChatModelOf(conversation)
+        val model = settings.findModelById(modelIdOverride)?.takeIf {
+            it.type == ModelType.CHAT && it.findProvider(settings.providers, checkOverwrite = false)?.enabled == true
+        } ?: settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
-        return createContext(settings, conversation, history, model, provider)
+        return createContext(
+            settings,
+            conversation,
+            history,
+            model,
+            provider,
+            approvalModeOverride,
+            reasoningLevelOverride
+        )
     }
 
     suspend fun createFallbackContext(
@@ -165,12 +180,22 @@ class ChatRequestFactory(
         conversation: Conversation,
         fallbackModelId: Uuid,
         history: List<UIMessage>,
+        approvalModeOverride: ToolApprovalMode? = null,
+        reasoningLevelOverride: ReasoningLevel? = null,
     ): ChatTurnContext? {
         val providers = settings.providers.filter { it.enabled }
         val model = providers.findModelById(fallbackModelId)?.takeIf { it.type == ModelType.CHAT } ?: return null
         val provider = model.findProvider(providers) ?: return null
         val fallback = settings.applyFallbackSearchMode(conversation, model)
-        return createContext(settings, conversation, history, fallback, provider)
+        return createContext(
+            settings,
+            conversation,
+            history,
+            fallback,
+            provider,
+            approvalModeOverride,
+            reasoningLevelOverride
+        )
     }
 
     private suspend fun createContext(
@@ -179,11 +204,17 @@ class ChatRequestFactory(
         history: List<UIMessage>,
         model: Model,
         provider: ProviderSetting,
+        approvalModeOverride: ToolApprovalMode?,
+        reasoningLevelOverride: ReasoningLevel?,
     ): ChatTurnContext = withContext(Dispatchers.IO) {
-        val assistant = settings.getAssistantOf(conversation)
+        val effectiveAssistant = settings.getAssistantOf(conversation)
+        val assistant =
+            reasoningLevelOverride?.let { effectiveAssistant.copy(reasoningLevel = it) } ?: effectiveAssistant
+        check(approvalModeOverride == null || assistant.id == conversation.assistantId) { "定时任务指定的助手不存在" }
         val eligibleHistoryMessageIds = AtomicReference<Set<Uuid>>(emptySet())
         val workspaces = workspaceRepository.readyWorkspacesOf(assistant, conversation.workspaceCwd)
         ChatTurnContext(
+            approvalModeOverride = approvalModeOverride,
             settings = settings,
             assistant = assistant,
             model = model,
@@ -193,6 +224,7 @@ class ChatRequestFactory(
             workspaces = workspaces,
             memories = if (assistant.enableMemory) memoryRepository.getFiles(assistant.memoryId) else emptyList(),
             tools = chatToolFactory.createTools(
+                approvalModeOverride = approvalModeOverride,
                 settings = settings,
                 assistant = assistant,
                 model = model,

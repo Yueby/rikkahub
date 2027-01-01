@@ -105,4 +105,48 @@ class ChatFloatingTrackerTest {
             .reduce(Action.JobsChanged(emptySet())) { true }
         assertNull(state.window)
     }
+
+    @Test
+    fun `silent automation neither opens a bubble nor replaces a manual panel`() {
+        val silent = mapOf(a to false)
+        assertNull(reduce(Action.JobsChanged(setOf(a), automationRuns = silent)).window)
+        val manual = reduce(Action.JobsChanged(setOf(b)), Action.Expand)
+        val during = manual.reduce(Action.JobsChanged(setOf(a, b), automationRuns = silent))
+        assertEquals(manual.window, during.window)
+        assertEquals(manual.window, during.reduce(Action.JobsChanged(setOf(b))).window)
+    }
+
+    @Test
+    fun `interactive automation opens collapsed and follows normal finish behavior`() {
+        val interactive = mapOf(a to true)
+        val state = reduce(
+            Action.JobsChanged(setOf(b)),
+            Action.Expand,
+            Action.JobsChanged(setOf(a, b), automationRuns = interactive),
+        )
+        assertEquals(FloatingChatWindow(a, expanded = false), state.window)
+        val finished = state.reduce(Action.JobsChanged(setOf(b), automationRuns = interactive)) { it == a }
+        assertEquals(FloatingChatWindow(a, expanded = true), finished.window)
+        assertEquals(FloatingChatWindow(a, expanded = true), finished.reduce(Action.JobsChanged(setOf(b))).window)
+    }
+
+    @Test
+    fun `interactive automation ending before job finishes still expands when phone use completes`() {
+        val state = reduce(Action.JobsChanged(setOf(a), automationRuns = mapOf(a to true)))
+        val clearedRun = state.reduce(Action.JobsChanged(setOf(a)))
+        assertEquals(FloatingChatWindow(a, expanded = false), clearedRun.window)
+        val finished = clearedRun.reduce(Action.JobsChanged(emptySet())) { it == a }
+        assertEquals(FloatingChatWindow(a, expanded = true), finished.window)
+    }
+
+    @Test
+    fun `starting phone use mid run opens once and dismissal lasts until the next run`() {
+        val interactive = Action.JobsChanged(setOf(a), automationRuns = mapOf(a to true))
+        val state = reduce(Action.JobsChanged(setOf(a), automationRuns = mapOf(a to false)), interactive)
+        assertEquals(FloatingChatWindow(a, expanded = false), state.window)
+        val dismissed = state.reduce(Action.Dismiss).reduce(interactive)
+        assertNull(dismissed.window)
+        val restarted = dismissed.reduce(Action.JobsChanged(emptySet())).reduce(interactive)
+        assertEquals(FloatingChatWindow(a, expanded = false), restarted.window)
+    }
 }

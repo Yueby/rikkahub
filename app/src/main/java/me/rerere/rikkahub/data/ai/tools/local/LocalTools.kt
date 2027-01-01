@@ -6,6 +6,7 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.AppScope
@@ -18,14 +19,19 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.enhancement.automation.AutomationScheduler
+import me.rerere.rikkahub.enhancement.automation.AutomationStore
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.settingsagent.AssistantCleanupResult
 import me.rerere.rikkahub.enhancement.settingsagent.AssistantDeletionCleaner
+import me.rerere.rikkahub.enhancement.settingsagent.AutomationEnvironmentSnapshot
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentPolicyStore
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentTools
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsSnapshotStore
+import me.rerere.rikkahub.enhancement.settingsagent.StoreAutomationAgentAdapter
 import me.rerere.rikkahub.enhancement.settingsagent.createAssistantDeleteTool
 import me.rerere.rikkahub.enhancement.settingsagent.createExtensionBindTool
+import me.rerere.rikkahub.phoneuse.DevicePinStore
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
@@ -34,6 +40,11 @@ import me.rerere.tts.provider.TTSManager
 import kotlin.uuid.Uuid
 
 private const val TAG = "LocalTools"
+
+internal fun SettingsAgentPolicyStore.forTurn(
+    mode: StateFlow<ToolApprovalMode>?,
+    approvalModeOverride: ToolApprovalMode?,
+) = forAssistant { (approvalModeOverride ?: mode?.value) == ToolApprovalMode.FULL }
 
 class LocalTools(
     private val context: Context,
@@ -46,6 +57,9 @@ class LocalTools(
     private val memoryRepository: MemoryRepository,
     private val lazyChatService: Lazy<ChatService>,
     private val appScope: AppScope,
+    automationStore: AutomationStore,
+    automationScheduler: AutomationScheduler,
+    devicePinStore: DevicePinStore,
 ) {
     val javascriptTool by lazy { buildJavascriptTool() }
 
@@ -67,11 +81,25 @@ class LocalTools(
 
     private val settingsAgentMutationLock = Mutex()
 
+    private val automation = StoreAutomationAgentAdapter(automationStore, automationScheduler::rescheduleAll) {
+        AutomationEnvironmentSnapshot(
+            phoneUseSupported = PhoneUseManager.isSupported,
+            shizukuStatus = phoneUseManager.shizukuStatus.value.name,
+            phoneUseBackend = phoneUseManager.backend.value.name,
+            hasDevicePin = devicePinStore.hasPin(),
+            canScheduleExactAlarms = automationScheduler.canScheduleExactAlarms(),
+            ignoringBatteryOptimizations = automationScheduler.isIgnoringBatteryOptimizations(),
+            floatingWindowReady = isFloatingChatWindowOn(context, settingsStore.settingsFlow.value),
+        )
+    }
+
     private val settingsSnapshotStore by lazy { SettingsSnapshotStore.forContext(context) }
 
     private val assistantDeletionCleaner = AssistantDeletionCleaner { deleted, remaining ->
         // Run cleanup in appScope so a cancelled generation still finishes removing orphan files/memories/chats.
         appScope.async(Dispatchers.IO) {
+            automationStore.disableTasksOfAssistant(deleted.id.toString())
+            automationScheduler.rescheduleAll()
             cleanupAssistantFiles(deleted, remaining)
             val deletedMemories = runCatching {
                 val count = memoryRepository.getFiles(deleted.id.toString()).size
@@ -112,7 +140,7 @@ class LocalTools(
         }
     }
 
-    private fun appSettingsBaseTools(policy: SettingsAgentPolicyStore) =
+    private fun appSettingsBaseTools(policy: SettingsAgentPolicyStore, currentAssistantId: Uuid?, automationTurn: Boolean) =
         SettingsAgentTools.createTools(
             settingsStore = settingsStore,
             extensions = ExtensionRepository.forContext(context),
@@ -121,9 +149,13 @@ class LocalTools(
             snapshots = settingsSnapshotStore,
             mutationLock = settingsAgentMutationLock,
             includeAssistantDelete = false,
+            currentAssistantId = currentAssistantId,
+            automation = automation,
+            // An approval continuation retains the task mode but is outside the original phone-use scope.
+            isAutomationRun = { automationTurn || phoneUseManager.isCurrentAutomationRun() },
         )
 
-    val phoneUseTool by lazy {
+    private fun createPhoneUseTool() =
         buildPhoneUseTool(
             ownPackageName = context.packageName,
             manager = phoneUseManager,
@@ -137,12 +169,12 @@ class LocalTools(
                 ).first().toString()
             },
         )
-    }
 
     fun getTools(
         options: List<LocalToolOption>,
         currentAssistantId: Uuid? = null,
         conversationId: Uuid? = null,
+        approvalModeOverride: ToolApprovalMode? = null,
     ): List<Tool> {
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
@@ -172,10 +204,8 @@ class LocalTools(
         }
         if (options.contains(LocalToolOption.AppSettings)) {
             val mode = currentAssistantId?.let { ToolApprovalModeStore.forContext(context).modeFlow(it) }
-            val policy = SettingsAgentPolicyStore.forContext(context).forAssistant {
-                mode?.value == ToolApprovalMode.FULL
-            }
-            tools.addAll(appSettingsBaseTools(policy))
+            val policy = SettingsAgentPolicyStore.forContext(context).forTurn(mode, approvalModeOverride)
+            tools.addAll(appSettingsBaseTools(policy, currentAssistantId, automationTurn = approvalModeOverride != null))
             if (conversationId != null && currentAssistantId != null) {
                 addConversationExtensionTool(tools, conversationId, currentAssistantId, policy)
             }
@@ -191,7 +221,7 @@ class LocalTools(
         }
         // 不支持的渠道和系统版本上，之前在别处开过（比如导入的备份）也不提供
         if (options.contains(LocalToolOption.PhoneUse) && PhoneUseManager.isSupported) {
-            tools.add(phoneUseTool)
+            tools.add(createPhoneUseTool())
         }
         return tools
     }

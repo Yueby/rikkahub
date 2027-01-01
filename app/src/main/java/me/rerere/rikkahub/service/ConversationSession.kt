@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.ai.ui.withoutStreamingTools
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalMode
 import me.rerere.rikkahub.data.ai.transformers.localizeBase64Images
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
@@ -80,6 +81,9 @@ class ConversationSession(
         private set
 
     val inbox = ConversationInbox()
+
+    @Volatile
+    var pendingApprovalModeOverride: ToolApprovalMode? = null
 
     /**
      * 页面切换和 SSE 重连只加载一次。[load] 返回 null 表示数据库里没有这个会话，改用 [create] 新建。
@@ -221,6 +225,7 @@ class ConversationSession(
                 withContext(NonCancellable) {
                     write(state.value.takeIf { isInitialized })
                     synchronized(this) {
+                        pendingApprovalModeOverride = null
                         _state.value = conversation
                         isInitialized = true
                         incarnation++
@@ -291,6 +296,7 @@ class ConversationSession(
 
     val isInUse: Boolean
         get() = refCount.get() > 0 || _generationJob.value != null ||
+            (pendingApprovalModeOverride != null && state.value.isAwaitingToolApproval) ||
             inbox.state.value.items.isNotEmpty()
 
     // 空闲检查任务

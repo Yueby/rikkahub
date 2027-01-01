@@ -16,13 +16,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.rikkahub.R
+import me.rerere.hugeicons.stroke.AlarmClock
 import me.rerere.hugeicons.stroke.Book03
 import me.rerere.hugeicons.stroke.Code
-import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -87,6 +88,19 @@ fun ExtensionsPage() {
                         leadingContent = { CardGroupIcon(HugeIcons.Code, containerColor = containerColor, contentColor = contentColor) },
                         headlineContent = { Text(stringResource(R.string.ex_core_scripts_title)) },
                         supportingContent = { Text(stringResource(R.string.ex_core_scripts_description)) },
+                    )
+                    item(
+                        onClick = { navController.navigate(Screen.Automation) },
+                        leadingContent = { CardGroupIcon(HugeIcons.AlarmClock, containerColor = containerColor, contentColor = contentColor) },
+                        headlineContent = { Text(stringResource(R.string.ex_automation_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(
+                                    if (PhoneUseManager.isSupported) R.string.ex_automation_extension_phone
+                                    else R.string.ex_automation_extension_basic
+                                )
+                            )
+                        },
                     )
                 }
             }

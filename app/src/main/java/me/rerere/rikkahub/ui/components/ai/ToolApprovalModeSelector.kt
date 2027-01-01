@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
@@ -147,18 +149,84 @@ fun ToolApprovalModeCardGroup(
             onClick = controller::openMenu,
             overlineContent = { Text("当前助手 · 本设备生效") },
             headlineContent = { Text("工具权限") },
-            supportingContent = { Text(mode.subtitle()) },
+            supportingContent = { Text(mode.approvalSubtitle()) },
             leadingContent = {
                 CardGroupIcon(
-                    icon = mode.icon(),
-                    containerColor = mode.containerColor(),
-                    contentColor = mode.iconTint(),
+                    icon = mode.approvalIcon(),
+                    containerColor = mode.approvalContainerColor(),
+                    contentColor = mode.approvalIconTint(),
                 )
             },
             trailingContent = {
                 ToolApprovalModeTrailingAnchor(controller = controller)
             },
         )
+    }
+}
+
+// 无状态的工具审批档位选择行，点击整行弹出共享的 ToolApprovalModeDropdownMenu
+@Composable
+internal fun ToolApprovalModeField(
+    selectedMode: ToolApprovalMode,
+    onSelectMode: (ToolApprovalMode) -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = "工具权限",
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Surface(
+        onClick = { expanded = true },
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CardGroupIcon(
+                    icon = selectedMode.approvalIcon(),
+                    containerColor = selectedMode.approvalContainerColor(),
+                    contentColor = selectedMode.approvalIconTint(),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box {
+                    ToolApprovalModeBadge(
+                        mode = selectedMode,
+                        expanded = expanded,
+                    )
+                    ToolApprovalModeDropdownMenu(
+                        expanded = expanded,
+                        selectedMode = selectedMode,
+                        onDismissRequest = { expanded = false },
+                        onSelectMode = { mode ->
+                            expanded = false
+                            onSelectMode(mode)
+                        },
+                    )
+                }
+            }
+            Text(
+                text = selectedMode.approvalSubtitle(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -171,7 +239,7 @@ internal fun ToolApprovalModeIconButton(
     val controller = rememberToolApprovalModeController(assistantId)
     val mode = controller.mode
     val contentColor by animateColorAsState(
-        targetValue = mode.iconTint(),
+        targetValue = mode.approvalIconTint(),
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "ToolApprovalIconButtonContent",
     )
@@ -186,8 +254,8 @@ internal fun ToolApprovalModeIconButton(
             ),
         ) {
             Icon(
-                imageVector = mode.icon(),
-                contentDescription = "工具权限，当前为${mode.title()}",
+                imageVector = mode.approvalIcon(),
+                contentDescription = "工具权限，当前为${mode.approvalTitle()}",
             )
         }
         ToolApprovalModeDropdownMenu(
@@ -219,18 +287,18 @@ private fun ToolApprovalModeTrailingAnchor(
 }
 
 @Composable
-private fun ToolApprovalModeBadge(
+internal fun ToolApprovalModeBadge(
     mode: ToolApprovalMode,
     expanded: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val containerColor by animateColorAsState(
-        targetValue = mode.containerColor(),
+        targetValue = mode.approvalContainerColor(),
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "ToolApprovalBadgeContainer",
     )
     val contentColor by animateColorAsState(
-        targetValue = mode.iconTint(),
+        targetValue = mode.approvalIconTint(),
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "ToolApprovalBadgeContent",
     )
@@ -252,7 +320,7 @@ private fun ToolApprovalModeBadge(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = mode.title(),
+                text = mode.approvalTitle(),
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -269,7 +337,7 @@ private fun ToolApprovalModeBadge(
 }
 
 @Composable
-private fun ToolApprovalModeDropdownMenu(
+internal fun ToolApprovalModeDropdownMenu(
     expanded: Boolean,
     selectedMode: ToolApprovalMode,
     onDismissRequest: () -> Unit,
@@ -295,7 +363,7 @@ private fun ToolApprovalModeDropdownMenu(
                     colors = itemColors,
                     leadingIcon = {
                         Icon(
-                            imageVector = option.icon(),
+                            imageVector = option.approvalIcon(),
                             contentDescription = null,
                             modifier = Modifier.size(20.dp),
                             tint = option.menuIconTint(selected = selected),
@@ -307,7 +375,7 @@ private fun ToolApprovalModeDropdownMenu(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = option.title(),
+                                text = option.approvalTitle(),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = if (isFull) {
                                     option.menuIconTint(selected = selected)
@@ -318,7 +386,7 @@ private fun ToolApprovalModeDropdownMenu(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = option.subtitle(),
+                                text = option.approvalSubtitle(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (selected) {
                                     LocalContentColor.current.copy(alpha = 0.8f)
@@ -349,21 +417,21 @@ private fun ToolApprovalModeDropdownMenu(
     }
 }
 
-private fun ToolApprovalMode.title(): String = when (this) {
+internal fun ToolApprovalMode.approvalTitle(): String = when (this) {
     ToolApprovalMode.ASK -> "需审批"
     ToolApprovalMode.ACCEPT_EDITS -> "自动接受编辑"
     ToolApprovalMode.AUTO -> "自动"
     ToolApprovalMode.FULL -> "完全访问"
 }
 
-private fun ToolApprovalMode.subtitle(): String = when (this) {
+internal fun ToolApprovalMode.approvalSubtitle(): String = when (this) {
     ToolApprovalMode.ASK -> "修改内容或执行命令前询问（默认）"
     ToolApprovalMode.ACCEPT_EDITS -> "自动批准普通文本、记忆和本地工作区文档编辑"
     ToolApprovalMode.AUTO -> "快速模型辅助审批，另可调整部分显示设置、开关世界书条目"
     ToolApprovalMode.FULL -> "已启用工具免审批，仍受系统权限约束"
 }
 
-private fun ToolApprovalMode.icon(): ImageVector = when (this) {
+internal fun ToolApprovalMode.approvalIcon(): ImageVector = when (this) {
     ToolApprovalMode.ASK -> HugeIcons.ShieldCheck
     ToolApprovalMode.ACCEPT_EDITS -> HugeIcons.FileEdit
     ToolApprovalMode.AUTO -> HugeIcons.Flash
@@ -371,7 +439,7 @@ private fun ToolApprovalMode.icon(): ImageVector = when (this) {
 }
 
 @Composable
-private fun ToolApprovalMode.containerColor(): Color {
+internal fun ToolApprovalMode.approvalContainerColor(): Color {
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
     val semantic = MaterialTheme.semanticColors
     return when (this) {
@@ -383,7 +451,7 @@ private fun ToolApprovalMode.containerColor(): Color {
 }
 
 @Composable
-private fun ToolApprovalMode.iconTint(): Color {
+internal fun ToolApprovalMode.approvalIconTint(): Color {
     val primary = MaterialTheme.colorScheme.primary
     val semantic = MaterialTheme.semanticColors
     return when (this) {
@@ -396,7 +464,7 @@ private fun ToolApprovalMode.iconTint(): Color {
 
 @Composable
 private fun ToolApprovalMode.menuIconTint(selected: Boolean): Color {
-    val baseTint = iconTint()
+    val baseTint = approvalIconTint()
     if (!selected) return baseTint
     val onSelected = LocalContentColor.current
     if (this == ToolApprovalMode.ASK) return onSelected

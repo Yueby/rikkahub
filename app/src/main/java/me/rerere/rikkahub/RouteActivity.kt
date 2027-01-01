@@ -73,6 +73,8 @@ import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
+import me.rerere.rikkahub.enhancement.automation.AutomationPage
+import me.rerere.rikkahub.enhancement.automation.AutomationSettingsPage
 import me.rerere.rikkahub.enhancement.distribution.ExDistributionConfig
 import me.rerere.rikkahub.enhancement.extensions.ScriptExtensionDetailPage
 import me.rerere.rikkahub.enhancement.extensions.ScriptExtensionsPage
@@ -651,6 +653,14 @@ class RouteActivity : ComponentActivity() {
                                 ScriptExtensionDetailPage(key.extensionId)
                             }
 
+                            entry<Screen.Automation> {
+                                AutomationPage()
+                            }
+
+                            entry<Screen.AutomationSettings> {
+                                AutomationSettingsPage()
+                            }
+
                             entry<Screen.Workspaces> {
                                 WorkspacePage()
                             }
@@ -926,6 +936,12 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class ScriptExtensionDetail(val extensionId: String) : Screen
+
+    @Serializable
+    data object Automation : Screen
+
+    @Serializable
+    data object AutomationSettings : Screen
 
     @Serializable
     data object Workspaces : Screen

@@ -53,7 +53,10 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.phoneuse.PhoneUseBackend
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.phoneuse.ShizukuPhoneBridge
+import me.rerere.rikkahub.phoneuse.ShizukuStatus
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.ui.components.ai.ToolApprovalModeCardGroup
@@ -120,11 +123,15 @@ private fun AssistantLocalToolContent(
     val navController = LocalNavController.current
     val settingsStore: SettingsStore = koinInject()
     val phoneUseManager: PhoneUseManager = koinInject()
-    val phoneUseServiceOn = phoneUseManager.controller.collectAsStateWithLifecycle().value != null
+    val shizukuPhoneBridge: ShizukuPhoneBridge = koinInject()
+    val phoneUseBackend by phoneUseManager.backend.collectAsStateWithLifecycle()
+    val shizukuStatus by phoneUseManager.shizukuStatus.collectAsStateWithLifecycle()
+    val phoneUseServiceOn = phoneUseBackend != PhoneUseBackend.NONE
     // 系统设置里勾选着但服务没连上：被系统停掉了，要关掉重开。从系统设置回来时重新读
     var phoneUseCheckedInSystem by remember { mutableStateOf(isPhoneUseCheckedInSystem(context)) }
     LifecycleResumeEffect(Unit) {
         phoneUseCheckedInSystem = isPhoneUseCheckedInSystem(context)
+        shizukuPhoneBridge.refreshStatus()
         onPauseOrDispose {}
     }
     val phoneUseServiceStopped = !phoneUseServiceOn && phoneUseCheckedInSystem
@@ -154,21 +161,32 @@ private fun AssistantLocalToolContent(
     PermissionManager(permissionState = calendarPermissionState)
 
     fun toggleLocalTool(option: LocalToolOption, enabled: Boolean) {
-        // 没有悬浮窗就看不到 AI 在做什么、也不方便随时停下，先去把它打开，这次不开启工具
-        if (enabled && option == LocalToolOption.PhoneUse &&
-            !isFloatingChatWindowOn(context, settingsStore.settingsFlow.value)
-        ) {
-            toaster.show(message = floatingWindowRequiredText, type = ToastType.Warning)
-            navController.navigate(Screen.SettingPreferencesNotification)
-            return
-        }
-        // 无障碍服务还没开时带用户去系统设置，开关照常打开，开完服务就能用
-        if (enabled && option == LocalToolOption.PhoneUse && !phoneUseServiceOn) {
-            toaster.show(
-                message = if (phoneUseServiceStopped) restartServiceText else enableServiceText,
-                type = ToastType.Warning,
-            )
-            context.openAccessibilitySettings()
+        if (enabled && option == LocalToolOption.PhoneUse) {
+            val floatingWindowOn = isFloatingChatWindowOn(context, settingsStore.settingsFlow.value)
+            if (phoneUseBackend == PhoneUseBackend.SHIZUKU) {
+                // Shizuku 增强模式已就绪时直接放行，不再强制要求开启无障碍或拦截定时自动化配置
+                if (!floatingWindowOn) {
+                    toaster.show(
+                        message = context.getString(R.string.ex_automation_phone_enabled_shizuku),
+                        type = ToastType.Info,
+                    )
+                }
+            } else {
+                // 没有悬浮窗就看不到 AI 在做什么、也不方便随时停下，先去把它打开，这次不开启工具
+                if (!floatingWindowOn) {
+                    toaster.show(message = floatingWindowRequiredText, type = ToastType.Warning)
+                    navController.navigate(Screen.SettingPreferencesNotification)
+                    return
+                }
+                // 无障碍服务还没开时带用户去系统设置，开关照常打开，开完服务就能用
+                if (!phoneUseServiceOn) {
+                    toaster.show(
+                        message = if (phoneUseServiceStopped) restartServiceText else enableServiceText,
+                        type = ToastType.Warning,
+                    )
+                    context.openAccessibilitySettings()
+                }
+            }
         }
         if (enabled && option == LocalToolOption.ScreenTime && !context.hasUsageStatsPermission()) {
             toaster.show(message = permissionRequiredText, type = ToastType.Warning)
@@ -332,20 +350,68 @@ private fun AssistantLocalToolContent(
                     icon = HugeIcons.Tap01,
                     title = { Text(stringResource(R.string.assistant_page_local_tools_phone_use_title)) },
                     description = {
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(stringResource(R.string.assistant_page_local_tools_phone_use_desc))
-                            // 开了工具但服务没开时模型调用会直接报错，在这里说明原因
-                            if (LocalToolOption.PhoneUse in assistant.localTools && !phoneUseServiceOn) {
-                                Text(
-                                    text = stringResource(
-                                        if (phoneUseServiceStopped) {
-                                            R.string.assistant_page_local_tools_phone_use_service_stopped
-                                        } else {
-                                            R.string.assistant_page_local_tools_phone_use_service_off
-                                        }
-                                    ),
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                            when (phoneUseBackend) {
+                                PhoneUseBackend.SHIZUKU -> {
+                                    Text(
+                                        text = stringResource(R.string.ex_automation_engine_shizuku),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+
+                                PhoneUseBackend.ACCESSIBILITY -> {
+                                    Text(
+                                        text = stringResource(R.string.ex_automation_engine_accessibility),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                PhoneUseBackend.NONE -> {
+                                    // 开了工具但服务没开时模型调用会直接报错，在这里说明原因
+                                    if (LocalToolOption.PhoneUse in assistant.localTools) {
+                                        Text(
+                                            text = when (shizukuStatus) {
+                                                ShizukuStatus.UNAUTHORIZED ->
+                                                    stringResource(R.string.ex_automation_engine_permission_missing)
+                                                ShizukuStatus.NOT_RUNNING ->
+                                                    stringResource(R.string.ex_automation_engine_services_off)
+                                                else -> stringResource(
+                                                    if (phoneUseServiceStopped) {
+                                                        R.string.assistant_page_local_tools_phone_use_service_stopped
+                                                    } else {
+                                                        R.string.assistant_page_local_tools_phone_use_service_off
+                                                    }
+                                                )
+                                            },
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = { navController.navigate(Screen.AutomationSettings) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.ex_automation_engine_settings),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                    Icon(
+                                        imageVector = HugeIcons.ArrowRight01,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
                         }
                     },

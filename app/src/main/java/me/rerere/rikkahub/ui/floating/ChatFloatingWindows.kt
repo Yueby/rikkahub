@@ -42,6 +42,8 @@ import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.data.model.generationPhase
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.pendingToolApprovals
+import me.rerere.rikkahub.enhancement.automation.AutomationForegroundService
+import me.rerere.rikkahub.phoneuse.PhoneOverlayYield
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatFloatingTracker
@@ -105,23 +107,34 @@ class ChatFloatingWindows(
             tracker.window.map { it?.expanded }.distinctUntilChanged().collect(::render)
         }
         appScope.launch {
-            phoneUseManager.acting.collect(::yieldScreen)
+            phoneUseManager.overlayYield.collect(::applyOverlayYield)
         }
     }
 
-    /**
-     * Phone Use 截图或执行手势时让出屏幕：悬浮窗不能出现在截图里，也不能挡住落在它位置上的点击。
-     * 不用 hide()，它带动画，每个动作都收起再弹出会一直闪；这里只让窗口透明并且不接收触摸。
-     * 透明度要改窗口参数而不是 View：Android 12 起，触摸穿过不透明的悬浮窗落到别的应用上会被系统丢弃，
-     * 系统看的是窗口的透明度。
-     */
-    private fun yieldScreen(yielding: Boolean) {
-        // 展开的面板盖住屏幕上半部分还占着输入焦点，模型操作时直接收起
-        if (yielding) tracker.collapse()
-        listOfNotNull(bubble, panel).forEach { window ->
-            window.alpha = if (yielding) 0f else 1f
-            window.touchable = !yielding
+    private fun applyOverlayYield(yield: PhoneOverlayYield) {
+        val collapsePanel = yield != PhoneOverlayYield.None
+        panel?.setYielding(collapsePanel)
+        if (collapsePanel) tracker.collapse()
+        val hideBubble = when (yield) {
+            PhoneOverlayYield.None, PhoneOverlayYield.CollapsePanelOnly -> false
+            PhoneOverlayYield.FullScreen -> true
+            is PhoneOverlayYield.TouchSegment -> {
+                val bounds = bubble?.screenBounds
+                bounds == null || touchSegmentIntersectsRect(
+                    yield.fromX, yield.fromY, yield.toX, yield.toY,
+                    bounds.left, bounds.top, bounds.right, bounds.bottom,
+                    marginPx = 24f * context.resources.displayMetrics.density,
+                )
+            }
         }
+        bubble?.setYielding(hideBubble)
+    }
+
+    // Android 12 起系统按窗口透明度判断能否穿透触摸，避让时不播放气泡的退场动画。
+    private fun OverlayWindow.setYielding(yielding: Boolean) {
+        val targetAlpha = if (yielding) 0f else 1f
+        if (alpha != targetAlpha) alpha = targetAlpha
+        if (touchable != !yielding) touchable = !yielding
     }
 
     private fun chatState(id: Uuid): Flow<FloatingChatUiState> {
@@ -151,11 +164,14 @@ class ChatFloatingWindows(
             return
         }
         val bubble = bubble ?: createBubble().also { bubble = it }
-        if (expanded) {
+        val yield = phoneUseManager.overlayYield.value
+        if (expanded && yield == PhoneOverlayYield.None) {
             bubble.hide()
             (panel ?: createPanel().also { panel = it }).show()
         } else {
             panel?.hide()
+            // 首次执行 Phone Use 时可能已经在截图或操作，新建的气泡也要让出屏幕。
+            applyOverlayYield(yield)
             bubble.show()
         }
     }
@@ -209,7 +225,10 @@ class ChatFloatingWindows(
                                 chatService.handleFloatingToolApproval(conversationId, request, approved)
                             }
                         },
-                        onStop = { appScope.launch { chatService.stopGeneration(conversationId) } },
+                        onStop = {
+                            AutomationForegroundService.cancelByConversation(context, conversationId)
+                            appScope.launch { chatService.stopGeneration(conversationId) }
+                        },
                         onSend = { text -> chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text))) },
                         onResumeQueue = { chatService.resumeInbox(conversationId) },
                         settings = settings,
@@ -270,6 +289,32 @@ class ChatFloatingWindows(
             conversationIntent(context, conversationId.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
+}
+
+/** 将线段的参数区间 [0, 1] 依次裁剪到矩形的两个轴上，区间非空即相交。 */
+internal fun touchSegmentIntersectsRect(
+    fromX: Float,
+    fromY: Float,
+    toX: Float,
+    toY: Float,
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+    marginPx: Float,
+): Boolean {
+    var enter = 0f
+    var exit = 1f
+    fun clip(start: Float, end: Float, low: Float, high: Float): Boolean {
+        if (start == end) return start in low..high
+        val a = (low - start) / (end - start)
+        val b = (high - start) / (end - start)
+        enter = maxOf(enter, minOf(a, b))
+        exit = minOf(exit, maxOf(a, b))
+        return enter <= exit
+    }
+    return clip(fromX, toX, left - marginPx, right + marginPx) &&
+        clip(fromY, toY, top - marginPx, bottom + marginPx)
 }
 
 /** [replyMessageId] 是本轮正在写的助手消息，这一轮还没有输出时为空 */

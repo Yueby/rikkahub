@@ -130,7 +130,7 @@ class ChatRequestFactoryContextDispatchTest {
         }
     }
 
-    private data class TestEnv(
+    internal data class TestEnv(
         val filesDir: File,
         val requestFactory: ChatRequestFactory,
         val settings: Settings,
@@ -139,7 +139,10 @@ class ChatRequestFactoryContextDispatchTest {
         val parseThreads: CopyOnWriteArrayList<String>,
     )
 
-    private fun withTestEnv(block: suspend (TestEnv) -> Unit) = runBlocking {
+    internal fun withTestEnv(
+        context: ContextWrapper? = null,
+        block: suspend (TestEnv) -> Unit,
+    ) = runBlocking {
         val mainExecutor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, MAIN_THREAD_NAME)
         }
@@ -235,13 +238,17 @@ class ChatRequestFactoryContextDispatchTest {
                 messageNodes = emptyList(),
             )
 
-            val contextStub: ContextWrapper = allocateStub()
+            val contextStub: ContextWrapper = context ?: allocateStub()
             val documentReader = DocumentReader(tempFolder.newFolder(), filesDir)
             val toolFactory = ChatToolFactory(
                 context = contextStub,
                 memoryRepository = allocateStub(),
                 conversationRepository = allocateStub(),
-                localTools = allocateStub(),
+                localTools = LocalTools(
+                    contextStub, allocateStub(), allocateStub(), settingsStore, allocateStub(), allocateStub(),
+                    skillManager, allocateStub(), lazy { error("Unexpected chat service access") }, allocateStub(),
+                    automationStore = allocateStub(), automationScheduler = allocateStub(), devicePinStore = allocateStub(),
+                ),
                 mcpManager = mcpManager,
                 skillManager = skillManager,
                 workspaceRepository = allocateStub(),

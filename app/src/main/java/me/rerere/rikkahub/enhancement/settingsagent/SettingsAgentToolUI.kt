@@ -61,10 +61,12 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
@@ -72,10 +74,17 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillValidator
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalMode
+import me.rerere.rikkahub.enhancement.automation.automationShortLabel
+import me.rerere.rikkahub.enhancement.automation.formatRelativeDateTime
+import me.rerere.rikkahub.enhancement.automation.formatRunDuration
+import me.rerere.rikkahub.enhancement.automation.weekdayShortLabel
+import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.enhancement.extensions.ExtensionCapability
 import me.rerere.rikkahub.enhancement.extensions.ExtensionKind
 import me.rerere.rikkahub.enhancement.extensions.ExtensionModuleMode
@@ -85,6 +94,8 @@ import me.rerere.rikkahub.enhancement.extensions.detailCapabilityChoices
 import org.koin.compose.koinInject
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.AlarmClock
+import me.rerere.hugeicons.stroke.AlarmClockCheck
 import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Code
@@ -116,6 +127,7 @@ import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.theme.semanticColors
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kotlin.uuid.Uuid
 
 private const val MAX_INLINE_PATCH_ITEMS = 4
 private const val COMPACT_QUERY_MAX_CHARS = 20
@@ -203,6 +215,10 @@ object SettingsAgentToolUI {
         SettingsPatchToolUI,
         SettingsRollbackToolUI,
         AssistantDeleteToolUI,
+        AutomationToolUI(SettingsAgentToolNames.AUTOMATION_LIST, R.string.ex_agent_automation_list, HugeIcons.AlarmClock),
+        AutomationToolUI(SettingsAgentToolNames.AUTOMATION_UPSERT, R.string.ex_agent_automation_upsert, HugeIcons.FileEdit),
+        AutomationToolUI(SettingsAgentToolNames.AUTOMATION_TOGGLE, R.string.ex_agent_automation_toggle, HugeIcons.AlarmClockCheck),
+        AutomationToolUI(SettingsAgentToolNames.AUTOMATION_DELETE, R.string.ex_agent_automation_delete, HugeIcons.Delete01),
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_SEARCH, R.string.ex_agent_lorebook_search),
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_UPSERT_ENTRY, R.string.ex_agent_lorebook_upsert_entry),
         LorebookToolUI(SettingsAgentToolNames.LOREBOOK_TOGGLE_ENTRY, R.string.ex_agent_lorebook_toggle_entry),
@@ -247,6 +263,7 @@ private object SettingsOverviewToolUI : ToolUIRenderer {
             obj.intField("skillCount")?.let {
                 add(stringResource(R.string.ex_agent_skill_count, it))
             }
+            obj.intField("automationTaskCount")?.let { add(stringResource(R.string.ex_agent_automation_count, it)) }
         }
         return if (parts.isNotEmpty()) "$action · ${parts.joinToString(" · ")}" else action
     }
@@ -269,6 +286,7 @@ private object SettingsOverviewToolUI : ToolUIRenderer {
             sectionsCount?.let { add(stringResource(R.string.ex_agent_section_count, it)) }
             extCount?.let { add(stringResource(R.string.ex_agent_extension_count, it)) }
             skillCount?.let { add(stringResource(R.string.ex_agent_skill_count, it)) }
+            obj.intField("automationTaskCount")?.let { add(stringResource(R.string.ex_agent_automation_count, it)) }
             snapshotCount?.let { add(stringResource(R.string.ex_agent_overview_snapshot_count, it)) }
         }
         if (parts.isNotEmpty()) {
@@ -288,6 +306,464 @@ private object SettingsOverviewToolUI : ToolUIRenderer {
             structuredContent = { SettingsOverviewReadBody(context) },
         )
     }
+}
+
+private class AutomationToolUI(
+    override val toolName: String,
+    @StringRes override val genericTitleRes: Int,
+    private val symbol: ImageVector,
+) : ToolUIRenderer {
+    override fun icon(context: ToolUIContext) = symbol
+
+    @Composable
+    override fun title(context: ToolUIContext) = stringResource(genericTitleRes)
+
+    @Composable
+    override fun groupHeaderTitle(contexts: List<ToolUIContext>): String = stringResource(genericTitleRes)
+
+    @Composable
+    override fun groupItemTitle(context: ToolUIContext): ToolTargetLabel? {
+        if (toolName != SettingsAgentToolNames.AUTOMATION_LIST) return null
+        val result = context.content?.jsonObjectOrNull
+        val tasks = (result?.get("tasks") as? JsonArray)?.filterIsInstance<JsonObject>()
+        val requestedId = context.arguments.strField("id")
+        if (requestedId != null) {
+            val single = tasks?.singleOrNull()
+            val name = safeAgentLabel(single.strField("name")) ?: requestedId
+            return ToolTargetLabel(primary = redactFreeTextSecrets(name))
+        }
+        val total = result?.intField("total") ?: tasks?.size ?: return null
+        return ToolTargetLabel(
+            primary = if (total == 0) "暂无任务" else stringResource(R.string.ex_agent_automation_count, total),
+        )
+    }
+
+    override fun hasGroupItemSummary(context: ToolUIContext): Boolean {
+        if (toolName != SettingsAgentToolNames.AUTOMATION_LIST) return hasSummary(context)
+        val result = context.content?.jsonObjectOrNull
+        if (result.errorText() != null || result.strField("message") != null) return true
+        val tasks = (result?.get("tasks") as? JsonArray)?.filterIsInstance<JsonObject>()
+        return !tasks.isNullOrEmpty()
+    }
+
+    @Composable
+    override fun GroupItemSummary(context: ToolUIContext) {
+        if (toolName != SettingsAgentToolNames.AUTOMATION_LIST) {
+            Summary(context)
+            return
+        }
+        val result = context.content?.jsonObjectOrNull
+        val error = result.errorText() ?: result.strField("message")
+        if (error != null) {
+            ToolErrorBanner(redactFreeTextSecrets(error))
+            return
+        }
+        val tasks = (result?.get("tasks") as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+        if (tasks.isEmpty()) return
+        val settings = LocalSettings.current
+        val requestedId = context.arguments.strField("id")
+        val phoneUseSupported = (result?.get("environment") as? JsonObject)?.boolField("phoneUseSupported")
+            ?: PhoneUseManager.isSupported
+        val line = if (requestedId != null && tasks.size == 1) {
+            automationSummary(
+                item = tasks.single(),
+                creating = false,
+                settings = settings,
+                hasResult = true,
+                phoneUseSupported = phoneUseSupported,
+                explicitArgs = context.arguments.jsonObjectOrNull,
+                includeRecentRunsCount = true,
+            )
+        } else {
+            val total = result?.intField("total") ?: tasks.size
+            val previewNames = tasks.take(3).mapNotNull { task ->
+                safeAgentLabel(task.strField("name"))?.let(::redactFreeTextSecrets)
+            }
+            if (previewNames.isEmpty()) {
+                ""
+            } else if (total > previewNames.size) {
+                "${previewNames.joinToString(" · ")} 等 $total 项"
+            } else {
+                previewNames.joinToString(" · ")
+            }
+        }
+        if (line.isNotEmpty()) {
+            Text(
+                text = line,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    @Composable
+    override fun compactTitle(context: ToolUIContext): String {
+        val result = context.content?.jsonObjectOrNull
+        val tasks = result?.get("tasks") as? JsonArray
+        val total = result?.intField("total") ?: tasks?.size
+        val action = if (toolName == SettingsAgentToolNames.AUTOMATION_TOGGLE) {
+            val enabled = result?.boolField("enabled") ?: context.arguments.jsonObjectOrNull?.boolField("enabled")
+            when (enabled) {
+                true -> "启用定时任务"
+                false -> "停用定时任务"
+                null -> title(context)
+            }
+        } else {
+            title(context)
+        }
+        val target = when {
+            total == 0 -> "暂无任务"
+            total != null && total != 1 -> stringResource(R.string.ex_agent_automation_count, total)
+            else -> safeAgentLabel(
+                tasks?.singleOrNull().strField("name") ?: result.strField("name") ?: context.arguments.strField("name")
+            )
+        }
+        return listOfNotNull(action, target).joinToString(" · ")
+    }
+
+    override fun hasSummary(context: ToolUIContext) = context.content != null || context.arguments.strField("id") != null ||
+        context.arguments.strField("name") != null
+
+    @Composable
+    override fun Summary(context: ToolUIContext) = Body(context, inline = true)
+
+    @Composable
+    override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
+        SettingsAgentToolPreview(this, context) { Body(context, inline = false) }
+    }
+
+    @Composable
+    private fun Body(context: ToolUIContext, inline: Boolean) {
+        val result = context.content?.jsonObjectOrNull
+        val error = result.errorText() ?: result.strField("message")
+        if (error != null) {
+            ToolErrorBanner(redactFreeTextSecrets(error))
+            return
+        }
+        val settings = LocalSettings.current
+        val tasks = (result?.get("tasks") as? JsonArray)?.filterIsInstance<JsonObject>()
+        val items = tasks ?: listOfNotNull(result ?: context.arguments.jsonObjectOrNull)
+        val shown = if (inline) items.take(MAX_INLINE_PATCH_ITEMS) else items
+        val creating = toolName == SettingsAgentToolNames.AUTOMATION_UPSERT && context.arguments.strField("id") == null
+        val hasResult = result != null
+        val explicitArgs = context.arguments.jsonObjectOrNull
+        val phoneUseSupported = (result?.get("environment") as? JsonObject)?.boolField("phoneUseSupported")
+            ?: PhoneUseManager.isSupported
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val total = result?.intField("total") ?: tasks?.size
+            if (total == 0) {
+                Text(
+                    text = "暂无任务",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (total != null && shown.size < total) {
+                Text(
+                    text = stringResource(R.string.ex_agent_automation_count, total),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            shown.forEachIndexed { index, item ->
+                ToolSegmentedItemSurface(index, shown.size) {
+                    val target = safeAgentLabel(item.strField("name")) ?: item.strField("id") ?: context.arguments.strField("id")
+                    target?.let { ToolTargetLine(ToolTargetLabel(primary = redactFreeTextSecrets(it))) }
+                    val info = automationSummary(
+                        item = item,
+                        creating = creating,
+                        settings = settings,
+                        hasResult = hasResult,
+                        phoneUseSupported = phoneUseSupported,
+                        explicitArgs = explicitArgs,
+                        includeRecentRunsCount = toolName == SettingsAgentToolNames.AUTOMATION_LIST,
+                    )
+                    if (info.isNotEmpty()) {
+                        Text(info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    item.strField("prompt")?.let {
+                        Text(
+                            redactFreeTextSecrets(it), style = MaterialTheme.typography.bodySmall,
+                            maxLines = if (inline) 3 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!inline) {
+                        item.strField("lastSummary")?.takeIf { it.isNotBlank() }?.let {
+                            Text(
+                                text = "上次结果：${redactFreeTextSecrets(it)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (toolName == SettingsAgentToolNames.AUTOMATION_LIST) {
+                            val recentRuns = (item["recentRuns"] as? JsonArray)
+                                ?.filterIsInstance<JsonObject>()
+                                .orEmpty()
+                            if (recentRuns.isNotEmpty()) {
+                                val now = System.currentTimeMillis()
+                                Column(
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "近期执行记录（${recentRuns.size} 条）",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    recentRuns.forEach { run ->
+                                        val startedAt = run.longField("startedAt")
+                                        val finishedAt = run.longField("finishedAt")
+                                        val statusLabel = run.strField("status")?.let(::localizedAutomationRunStatus)
+                                        val headerParts = buildList {
+                                            startedAt?.let { add(formatRelativeDateTime(it, now)) }
+                                            if (startedAt != null && finishedAt != null) {
+                                                add(formatRunDuration(startedAt, finishedAt))
+                                            }
+                                            statusLabel?.let(::add)
+                                            if (run.boolField("isManual") == true) add("手动")
+                                            if (run.boolField("isRetry") == true) add("重试")
+                                        }
+                                        val runSummary = run.strField("summary")
+                                            ?.trim()
+                                            ?.takeIf { it.isNotEmpty() }
+                                            ?.let(::redactFreeTextSecrets)
+                                        val line = listOfNotNull(
+                                            headerParts.takeIf { it.isNotEmpty() }?.joinToString(" · "),
+                                            runSummary,
+                                        ).joinToString("：")
+                                        if (line.isNotEmpty()) {
+                                            Text(
+                                                text = line,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (!inline) (result?.get("environment") as? JsonObject)?.let { env ->
+                val phoneUseSupported = env.boolField("phoneUseSupported") == true
+                val readiness = buildList {
+                    if (phoneUseSupported) {
+                        env.strField("phoneUseBackend")?.let(::localizedPhoneUseBackend)?.let { add("操控引擎：$it") }
+                        env.strField("shizukuStatus")?.let(::localizedShizukuStatus)?.let { add("Shizuku $it") }
+                        env.boolField("hasDevicePin")?.let { add(if (it) "PIN 已设置" else "PIN 未设置") }
+                    }
+                    env.boolField("canScheduleExactAlarms")?.let { add(if (it) "允许精确闹钟" else "未允许精确闹钟") }
+                    env.boolField("ignoringBatteryOptimizations")?.let { add(if (it) "已忽略电池优化" else "受电池优化限制") }
+                    if (phoneUseSupported) {
+                        env.boolField("floatingWindowReady")?.let { add(if (it) "悬浮窗已就绪" else "悬浮窗未就绪") }
+                    }
+                }
+                if (readiness.isNotEmpty()) {
+                    Text(
+                        text = readiness.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun localizedPhoneUseBackend(raw: String): String = when (raw) {
+    "SHIZUKU" -> "Shizuku 增强"
+    "ACCESSIBILITY" -> "无障碍"
+    "NONE" -> "未连接"
+    else -> raw
+}
+
+private fun localizedShizukuStatus(raw: String): String = when (raw) {
+    "READY" -> "已就绪"
+    "CONNECTING" -> "连接中"
+    "DISCONNECTED" -> "连接中断"
+    "UNAUTHORIZED" -> "待授权"
+    "NOT_RUNNING" -> "未启动"
+    "NOT_INSTALLED" -> "未安装"
+    "UNSUPPORTED" -> "不支持"
+    else -> raw
+}
+
+private fun localizedAutomationRunStatus(raw: String): String = when (raw) {
+    "SUCCESS" -> "成功"
+    "FAILED" -> "失败"
+    "TIMEOUT" -> "超时"
+    "RUNNING" -> "运行中"
+    "SKIPPED" -> "已跳过"
+    "NEVER" -> "未执行"
+    else -> raw
+}
+
+private fun formatAutomationDaysOfWeek(days: Set<Int>): String = when (days) {
+    setOf(1, 2, 3, 4, 5) -> "周一至周五"
+    setOf(6, 7) -> "周末"
+    setOf(1, 2, 3, 4, 5, 6, 7) -> "每天"
+    else -> "周" + days.sorted().joinToString("、", transform = ::weekdayShortLabel)
+}
+
+private fun automationSummary(
+    item: JsonObject,
+    creating: Boolean,
+    settings: Settings,
+    hasResult: Boolean,
+    phoneUseSupported: Boolean,
+    explicitArgs: JsonObject?,
+    includeRecentRunsCount: Boolean = false,
+): String {
+    val now = System.currentTimeMillis()
+    val schedule = item.strField("scheduleType") ?: if (creating) "WEEKLY" else null
+    val approval = item.strField("approvalMode") ?: if (creating) "FULL" else null
+    val daysOfWeek = if (schedule != "DAILY" && schedule != "ONCE") {
+        (item["daysOfWeek"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitiveOrNull?.intOrNull }
+            ?.filter { it in 1..7 }
+            ?.toSet()
+            ?.takeIf { it.isNotEmpty() }
+    } else {
+        null
+    }
+    val assistantLabel = safeAgentLabel(item.strField("assistantName"))
+        ?: item.strField("assistantId")?.let { id ->
+            settings.assistants.firstOrNull { it.id.toString() == id }?.name?.let(::safeAgentLabel)
+        }
+    val modelOverrideLabel = if ("modelIdOverride" in item) {
+        val raw = item.strField("modelIdOverride")?.takeIf { it.isNotBlank() }
+        when {
+            raw != null -> {
+                val resolved = Uuid.parseOrNull(raw)?.let { settings.findModelById(it) }?.displayName
+                "模型 ${resolved ?: raw}"
+            }
+            !hasResult -> "模型 跟随助手"
+            else -> null
+        }
+    } else {
+        null
+    }
+    val reasoningOverrideLabel = if ("reasoningLevelOverride" in item) {
+        val raw = item.strField("reasoningLevelOverride")?.takeIf { it.isNotBlank() }
+        when {
+            raw != null -> {
+                val label = ReasoningLevel.entries.find { it.name == raw }?.automationShortLabel() ?: raw
+                "思考 $label"
+            }
+            !hasResult -> "思考 跟随助手"
+            else -> null
+        }
+    } else {
+        null
+    }
+    val unlock = item.boolField("unlockBeforeRun")
+    val relock = item.boolField("relockAfterRun")
+    val lockScreenLabel = if (phoneUseSupported) {
+        when {
+            unlock == true && relock == true -> "执行前解锁并锁回"
+            unlock == true && relock == false -> "执行前解锁（不锁回）"
+            unlock == true -> "执行前解锁"
+            unlock == false -> "不解锁"
+            relock == true -> "完成后锁回"
+            relock == false -> "完成后不锁回"
+            else -> null
+        }
+    } else {
+        null
+    }
+    val holidayModeExplicit = !hasResult || (explicitArgs != null && "cnHolidayMode" in explicitArgs)
+    val holidayModeLabel = when (item.strField("cnHolidayMode")) {
+        "WORKDAYS_ONLY" -> "中国法定工作日（含调休）"
+        "NONE" -> if (holidayModeExplicit) "不限节假日" else null
+        else -> null
+    }
+    val randomOffsetExplicit = !hasResult || (explicitArgs != null && "randomOffsetMinutes" in explicitArgs)
+    val randomOffsetLabel = item.intField("randomOffsetMinutes")?.let { minutes ->
+        when {
+            minutes > 0 -> "+0~$minutes 分钟"
+            randomOffsetExplicit -> "不偏移"
+            else -> null
+        }
+    }
+    val retryExplicit = !hasResult || (explicitArgs != null && "retryOnFailure" in explicitArgs)
+    val retryLabel = item.boolField("retryOnFailure")?.let { enabled ->
+        when {
+            enabled -> "失败自动重试 1 次"
+            retryExplicit -> "不自动重试"
+            else -> null
+        }
+    }
+    val guardExplicit = !hasResult || (explicitArgs != null && "guardWhenScreenActive" in explicitArgs)
+    val guardLabel = if (phoneUseSupported) {
+        item.boolField("guardWhenScreenActive")?.let { enabled ->
+            when {
+                enabled -> "亮屏先提示 5 秒"
+                guardExplicit -> "不启用亮屏保护"
+                else -> null
+            }
+        }
+    } else {
+        null
+    }
+    val skipNextFlag = item.boolField("skipNext")
+    val skipCancelledExplicitly = (!hasResult && skipNextFlag == false) ||
+        (explicitArgs?.boolField("skipNext") == false)
+    val skipAtMillis = item.longField("skipNextTriggerAtMillis")?.takeIf { it > now }
+    val skipLabel = when {
+        skipNextFlag == true || skipAtMillis != null -> {
+            skipAtMillis?.let { "跳过下一次（${formatRelativeDateTime(it, now)}）" } ?: "跳过下一次"
+        }
+        skipNextFlag == false && skipCancelledExplicitly -> "恢复下次触发"
+        else -> null
+    }
+    val recentRunsCount = if (includeRecentRunsCount) {
+        (item["recentRuns"] as? JsonArray)?.size?.takeIf { it > 0 }
+    } else {
+        null
+    }
+    val conversationModeLabel = when (item.strField("conversationMode")) {
+        "REUSE_CONVERSATION" -> "复用会话"
+        "NEW_CONVERSATION" -> "每次新建"
+        else -> null
+    }
+    val timeoutLabel = item.intField("timeoutSeconds")?.let { sec ->
+        if (sec % 60 == 0) "超时 ${sec / 60} 分钟" else "超时 ${sec} 秒"
+    }
+
+    return listOfNotNull(
+        assistantLabel,
+        item.boolField("success")?.takeIf { it }?.let { "已删除" },
+        item.boolField("enabled")?.let { if (it) "启用" else "停用" },
+        when {
+            schedule == "DAILY" -> "每天"
+            schedule == "ONCE" -> "一次性"
+            daysOfWeek != null -> formatAutomationDaysOfWeek(daysOfWeek)
+            schedule == "WEEKLY" -> if (creating) "周一至周五" else "每周"
+            else -> null
+        },
+        if (schedule == "ONCE") null else (item["times"] as? JsonArray)?.mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull }
+            ?.joinToString("、") ?: if (creating) "18:05" else null,
+        holidayModeLabel,
+        randomOffsetLabel,
+        item.strField("oneShotEpochMillis")?.toLongOrNull()?.let { formatRelativeDateTime(it, now) },
+        skipLabel,
+        item.strField("nextTriggerAtMillis")?.toLongOrNull()?.takeUnless { schedule == "ONCE" }
+            ?.let { "下次 ${formatRelativeDateTime(it, now)}" },
+        modelOverrideLabel,
+        reasoningOverrideLabel,
+        ToolApprovalMode.entries.find { it.name == approval }?.automationShortLabel(),
+        conversationModeLabel,
+        lockScreenLabel,
+        guardLabel,
+        retryLabel,
+        timeoutLabel,
+        item.strField("lastStatus")?.takeUnless { it == "NEVER" }?.let { "上次 ${localizedAutomationRunStatus(it)}" },
+        recentRunsCount?.let { "近期记录 $it 条" },
+    ).joinToString(" · ").let(::redactFreeTextSecrets)
 }
 
 @Composable
@@ -3557,6 +4033,7 @@ internal fun redactPreviewJson(value: JsonElement): JsonElement {
 internal fun redactToolArguments(toolName: String, arguments: JsonElement): JsonElement {
     val base = redactPreviewJson(arguments)
     if (toolName == SettingsAgentToolNames.SETTINGS_EDIT ||
+        toolName == SettingsAgentToolNames.AUTOMATION_UPSERT ||
         toolName == SettingsAgentToolNames.SKILL_EDIT ||
         toolName == SettingsAgentToolNames.EXTENSION_EDIT ||
         toolName == SettingsAgentToolNames.EXTENSION_FILES ||
@@ -3592,6 +4069,9 @@ private fun JsonElement?.strField(key: String): String? =
 
 private fun JsonObject.intField(key: String): Int? =
     get(key)?.jsonPrimitiveOrNull?.intOrNull
+
+private fun JsonObject.longField(key: String): Long? =
+    get(key)?.jsonPrimitiveOrNull?.longOrNull
 
 private fun JsonObject.boolField(key: String): Boolean? =
     get(key)?.jsonPrimitiveOrNull?.booleanOrNull
