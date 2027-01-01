@@ -2885,14 +2885,14 @@
   <string name="ex_automation_shizuku_ready_description">Shizuku 增強模式已連線，支援鎖定時操作</string>
   <string name="ex_automation_shizuku_connecting_description">正在連線至 Shizuku 服務</string>
   <string name="ex_automation_shizuku_disconnected_description">連線中斷，點此重新偵測</string>
-  <string name="ex_automation_shizuku_unauthorized_description">Shizuku 已執行，點此要求授權</string>
+  <string name="ex_automation_shizuku_unauthorized_description">Shizuku 已執行，點擊請求授權；若提示 ADB 權限受限，請在 Shizuku 中手動授權或開啟「停用權限監控」</string>
   <string name="ex_automation_shizuku_stopped_accessibility">目前使用無障礙模式，點此開啟 Shizuku</string>
   <string name="ex_automation_shizuku_start">開啟 Shizuku 並透過無線偵錯啟動服務</string>
   <string name="ex_automation_shizuku_missing_accessibility">目前使用無障礙模式，鎖定時操作須安裝 Shizuku</string>
   <string name="ex_automation_shizuku_missing">只有鎖定畫面的自動操控需要安裝 Shizuku</string>
   <string name="ex_automation_shizuku_requirements">需要 Shizuku v13 以上版本，並以 ADB Shell 執行</string>
   <string name="ex_automation_shizuku_authorized">已授權 Shizuku</string>
-  <string name="ex_automation_shizuku_not_authorized">未取得 Shizuku 授權</string>
+  <string name="ex_automation_shizuku_not_authorized">未取得 Shizuku 授權；若提示 ADB 權限受限，請開啟 Shizuku 手動授權並在開發人員選項中開啟「停用權限監控」</string>
   <string name="ex_automation_shizuku_start_and_return">請先透過無線偵錯啟動 Shizuku，再返回此頁</string>
   <string name="ex_automation_shizuku_connected">Shizuku 增強模式連線正常</string>
   <string name="ex_automation_shizuku_install">未偵測到 Shizuku，請先安裝 Shizuku 或 Shizuku-Next</string>
@@ -3035,4 +3035,6 @@
   <string name="ex_automation_unlock_test_success">鎖定畫面解鎖測試成功</string>
   <string name="ex_automation_relock_failed_suffix">（無法自動關閉螢幕並重新鎖定）</string>
   <string name="ex_automation_relock_delayed_suffix">（螢幕已關閉，但系統未立即鎖定。請檢查電源鍵立即鎖定設定）</string>
+  <string name="ex_automation_shizuku_manual_authorize">在 Shizuku 中手動授權</string>
+  <string name="ex_automation_shizuku_manual_authorize_description">若應用程式內授權提示 ADB 權限受限，點此開啟 Shizuku 手動啟用授權；ColorOS 等系統請同時在開發人員選項中開啟「停用權限監控」</string>
 </resources>

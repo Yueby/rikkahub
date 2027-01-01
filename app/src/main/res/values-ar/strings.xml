@@ -2881,14 +2881,14 @@
   <string name="ex_automation_shizuku_ready_description">وضع Shizuku المحسّن متصل ويدعم التحكم من شاشة القفل</string>
   <string name="ex_automation_shizuku_connecting_description">جارٍ الاتصال بخدمة Shizuku</string>
   <string name="ex_automation_shizuku_disconnected_description">انقطع الاتصال. اضغط للتحقّق مجددًا</string>
-  <string name="ex_automation_shizuku_unauthorized_description">Shizuku قيد التشغيل. اضغط لطلب الإذن</string>
+  <string name="ex_automation_shizuku_unauthorized_description">Shizuku قيد التشغيل. انقر لطلب الإذن؛ وإذا كانت أذونات ADB مقيّدة فامنح الإذن يدويًا في Shizuku أو عطّل مراقبة الأذونات</string>
   <string name="ex_automation_shizuku_stopped_accessibility">وضع تسهيل الاستخدام نشط. اضغط لفتح Shizuku</string>
   <string name="ex_automation_shizuku_start">افتح Shizuku وشغّل الخدمة باستخدام التصحيح اللاسلكي</string>
   <string name="ex_automation_shizuku_missing_accessibility">وضع تسهيل الاستخدام نشط. ثبّت Shizuku للتحكم من شاشة القفل</string>
   <string name="ex_automation_shizuku_missing">يلزم Shizuku فقط للتحكم التلقائي من شاشة القفل</string>
   <string name="ex_automation_shizuku_requirements">يتطلّب Shizuku v13 أو أحدث ويجب تشغيله بصفة ADB shell</string>
   <string name="ex_automation_shizuku_authorized">تم منح إذن Shizuku</string>
-  <string name="ex_automation_shizuku_not_authorized">لم يُمنح إذن Shizuku</string>
+  <string name="ex_automation_shizuku_not_authorized">لم يتم منح إذن Shizuku. إذا كانت أذونات ADB مقيّدة فافتح Shizuku لمنحه يدويًا وعطّل مراقبة الأذونات</string>
   <string name="ex_automation_shizuku_start_and_return">شغّل Shizuku باستخدام التصحيح اللاسلكي ثم عُد إلى هنا</string>
   <string name="ex_automation_shizuku_connected">وضع Shizuku المحسّن متصل</string>
   <string name="ex_automation_shizuku_install">لم يُعثر على Shizuku. ثبّت Shizuku أو Shizuku-Next</string>
@@ -3031,4 +3031,6 @@
   <string name="ex_automation_unlock_test_success">نجح اختبار فتح القفل</string>
   <string name="ex_automation_relock_failed_suffix">" (تعذّر إطفاء الشاشة وإعادة قفلها)"</string>
   <string name="ex_automation_relock_delayed_suffix">" (انطفأت الشاشة لكنها لم تُقفل فورًا. تحقّق من إعداد القفل الفوري بزر الطاقة)"</string>
+  <string name="ex_automation_shizuku_manual_authorize">منح الإذن يدويًا في Shizuku</string>
+  <string name="ex_automation_shizuku_manual_authorize_description">إذا فشل التفويض داخل التطبيق بسبب تقييد أذونات ADB، افتح Shizuku لتفعيله يدويًا وعطّل مراقبة الأذونات في خيارات المطور</string>
 </resources>

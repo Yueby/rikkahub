@@ -2883,14 +2883,14 @@
   <string name="ex_automation_shizuku_ready_description">Расширенный режим Shizuku подключён. Экраном блокировки можно управлять</string>
   <string name="ex_automation_shizuku_connecting_description">Подключение к службе Shizuku</string>
   <string name="ex_automation_shizuku_disconnected_description">Связь потеряна. Нажмите, чтобы проверить снова</string>
-  <string name="ex_automation_shizuku_unauthorized_description">Shizuku запущен. Нажмите, чтобы запросить доступ</string>
+  <string name="ex_automation_shizuku_unauthorized_description">Shizuku запущен. Нажмите для запроса доступа; при ограничении прав ADB выдайте доступ вручную в Shizuku или отключите мониторинг разрешений</string>
   <string name="ex_automation_shizuku_stopped_accessibility">Используется режим спецвозможностей. Нажмите, чтобы открыть Shizuku</string>
   <string name="ex_automation_shizuku_start">Откройте Shizuku и запустите службу через беспроводную отладку</string>
   <string name="ex_automation_shizuku_missing_accessibility">Используется режим спецвозможностей. Для управления экраном блокировки установите Shizuku</string>
   <string name="ex_automation_shizuku_missing">Shizuku нужен только для автоматического управления экраном блокировки</string>
   <string name="ex_automation_shizuku_requirements">Требуется Shizuku v13 или новее, запущенный от имени ADB shell</string>
   <string name="ex_automation_shizuku_authorized">Доступ к Shizuku предоставлен</string>
-  <string name="ex_automation_shizuku_not_authorized">Доступ к Shizuku не предоставлен</string>
+  <string name="ex_automation_shizuku_not_authorized">Доступ Shizuku не выдан. При ограничении прав ADB откройте Shizuku для ручной выдачи и отключите мониторинг разрешений</string>
   <string name="ex_automation_shizuku_start_and_return">Запустите Shizuku через беспроводную отладку, затем вернитесь сюда</string>
   <string name="ex_automation_shizuku_connected">Расширенный режим Shizuku подключён</string>
   <string name="ex_automation_shizuku_install">Shizuku не найден. Установите Shizuku или Shizuku-Next</string>
@@ -3033,4 +3033,6 @@
   <string name="ex_automation_unlock_test_success">Проверка разблокировки успешна</string>
   <string name="ex_automation_relock_failed_suffix">" (не удалось выключить и заблокировать экран)"</string>
   <string name="ex_automation_relock_delayed_suffix">" (экран выключен, но не заблокирован сразу. Проверьте настройку блокировки кнопкой питания)"</string>
+  <string name="ex_automation_shizuku_manual_authorize">Выдать доступ вручную в Shizuku</string>
+  <string name="ex_automation_shizuku_manual_authorize_description">Если при запросе в приложении права ADB ограничены, откройте Shizuku для ручной выдачи и отключите мониторинг разрешений в настройках разработчика</string>
 </resources>

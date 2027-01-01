@@ -2883,14 +2883,14 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="ex_automation_shizuku_ready_description">Shizuku 확장 모드가 연결되어 잠금 화면을 조작할 수 있습니다</string>
   <string name="ex_automation_shizuku_connecting_description">Shizuku 서비스에 연결 중</string>
   <string name="ex_automation_shizuku_disconnected_description">연결이 끊겼습니다. 탭하여 다시 확인하세요</string>
-  <string name="ex_automation_shizuku_unauthorized_description">Shizuku가 실행 중입니다. 탭하여 권한을 요청하세요</string>
+  <string name="ex_automation_shizuku_unauthorized_description">Shizuku가 실행 중입니다. 탭하여 권한을 요청하세요. ADB 권한이 제한되면 Shizuku에서 수동으로 허용하거나 개발자 옵션의 권한 모니터링을 끄세요</string>
   <string name="ex_automation_shizuku_stopped_accessibility">접근성 모드를 사용 중입니다. 탭하여 Shizuku를 여세요</string>
   <string name="ex_automation_shizuku_start">Shizuku를 열고 무선 디버깅으로 서비스를 시작하세요</string>
   <string name="ex_automation_shizuku_missing_accessibility">접근성 모드를 사용 중입니다. 잠금 화면을 조작하려면 Shizuku를 설치하세요</string>
   <string name="ex_automation_shizuku_missing">잠금 화면을 자동으로 조작할 때만 Shizuku가 필요합니다</string>
   <string name="ex_automation_shizuku_requirements">ADB 셸로 실행 중인 Shizuku v13 이상이 필요합니다</string>
   <string name="ex_automation_shizuku_authorized">Shizuku 권한이 허용되었습니다</string>
-  <string name="ex_automation_shizuku_not_authorized">Shizuku 권한이 허용되지 않았습니다</string>
+  <string name="ex_automation_shizuku_not_authorized">Shizuku 권한이 허용되지 않았습니다. ADB 권한이 제한되면 Shizuku를 열어 수동으로 허용하고 권한 모니터링을 꺼 주세요</string>
   <string name="ex_automation_shizuku_start_and_return">무선 디버깅으로 Shizuku를 시작한 후 이 페이지로 돌아오세요</string>
   <string name="ex_automation_shizuku_connected">Shizuku 확장 모드가 연결되었습니다</string>
   <string name="ex_automation_shizuku_install">Shizuku를 찾을 수 없습니다. Shizuku 또는 Shizuku-Next를 설치하세요</string>
@@ -3033,4 +3033,6 @@ mDNS 주소: .local 호스트네임을 사용하며, IP를 몰라도 같은 네�
   <string name="ex_automation_unlock_test_success">잠금 해제 테스트에 성공했습니다</string>
   <string name="ex_automation_relock_failed_suffix">" (화면 자동 끄기 및 다시 잠금 실패)"</string>
   <string name="ex_automation_relock_delayed_suffix">" (화면은 꺼졌지만 바로 잠기지 않았습니다. 전원 버튼으로 즉시 잠금 설정을 확인하세요)"</string>
+  <string name="ex_automation_shizuku_manual_authorize">Shizuku에서 수동으로 허용</string>
+  <string name="ex_automation_shizuku_manual_authorize_description">앱 내 권한 요청에서 ADB 권한 제한이 표시되면 Shizuku를 열어 수동으로 허용하고 개발자 옵션에서 권한 모니터링을 꺼 주세요</string>
 </resources>

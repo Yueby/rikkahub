@@ -2890,14 +2890,14 @@
   <string name="ex_automation_shizuku_ready_description">Enhanced Shizuku mode is connected and supports lock screen control</string>
   <string name="ex_automation_shizuku_connecting_description">Connecting to the Shizuku service</string>
   <string name="ex_automation_shizuku_disconnected_description">Connection lost. Tap to check again</string>
-  <string name="ex_automation_shizuku_unauthorized_description">Shizuku is running. Tap to request access</string>
+  <string name="ex_automation_shizuku_unauthorized_description">Shizuku is running. Tap to request access; if ADB permissions are restricted, authorize manually in Shizuku or disable permission monitoring</string>
   <string name="ex_automation_shizuku_stopped_accessibility">Using accessibility mode. Tap to open Shizuku</string>
   <string name="ex_automation_shizuku_start">Open Shizuku and start it with wireless debugging</string>
   <string name="ex_automation_shizuku_missing_accessibility">Using accessibility mode. Install Shizuku for lock screen control</string>
   <string name="ex_automation_shizuku_missing">Shizuku is only required for automatic lock screen control</string>
   <string name="ex_automation_shizuku_requirements">Requires Shizuku v13+ running as ADB shell</string>
   <string name="ex_automation_shizuku_authorized">Shizuku access granted</string>
-  <string name="ex_automation_shizuku_not_authorized">Shizuku access not granted</string>
+  <string name="ex_automation_shizuku_not_authorized">Shizuku access not granted. If ADB permissions are restricted, open Shizuku to authorize manually and disable permission monitoring</string>
   <string name="ex_automation_shizuku_start_and_return">Start Shizuku using wireless debugging, then return here</string>
   <string name="ex_automation_shizuku_connected">Enhanced Shizuku mode is connected</string>
   <string name="ex_automation_shizuku_install">Shizuku was not found. Install Shizuku or Shizuku-Next</string>
@@ -3040,4 +3040,6 @@
   <string name="ex_automation_unlock_test_success">Unlock test succeeded</string>
   <string name="ex_automation_relock_failed_suffix">" (couldn’t turn off and relock the screen)"</string>
   <string name="ex_automation_relock_delayed_suffix">" (the screen turned off but didn’t lock immediately. Check the power button lock setting)"</string>
+  <string name="ex_automation_shizuku_manual_authorize">Authorize manually in Shizuku</string>
+  <string name="ex_automation_shizuku_manual_authorize_description">If in-app authorization fails with restricted ADB permissions, open Shizuku to enable it manually and disable permission monitoring in Developer Options</string>
 </resources>
