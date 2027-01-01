@@ -24,8 +24,8 @@ android {
         applicationId = "me.rerere.rikkahub.ex"
         minSdk = 26
         targetSdk = 37
-        versionCode = 229
-        versionName = "3.5.1-ex.2"
+        versionCode = 230
+        versionName = "3.5.1-ex.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

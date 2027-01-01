@@ -2892,14 +2892,14 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_automation_shizuku_ready_description">Shizuku 增强模式已连接，支持锁屏操控</string>
   <string name="ex_automation_shizuku_connecting_description">正在连接 Shizuku 服务</string>
   <string name="ex_automation_shizuku_disconnected_description">连接中断，点击重新检测</string>
-  <string name="ex_automation_shizuku_unauthorized_description">Shizuku 已运行，点击请求授权</string>
+  <string name="ex_automation_shizuku_unauthorized_description">Shizuku 已运行，点击请求授权；若提示 ADB 权限受限，请在 Shizuku 中手动授权或开启「禁止权限监控」</string>
   <string name="ex_automation_shizuku_stopped_accessibility">当前回退无障碍模式，点击打开 Shizuku</string>
   <string name="ex_automation_shizuku_start">打开 Shizuku 并通过无线调试启动服务</string>
   <string name="ex_automation_shizuku_missing_accessibility">当前使用无障碍模式，锁屏操控需安装 Shizuku</string>
   <string name="ex_automation_shizuku_missing">仅锁屏自动操控需要安装 Shizuku</string>
   <string name="ex_automation_shizuku_requirements">需 Shizuku v13+ 且以 ADB Shell 运行</string>
   <string name="ex_automation_shizuku_authorized">Shizuku 已授权</string>
-  <string name="ex_automation_shizuku_not_authorized">未获得 Shizuku 授权</string>
+  <string name="ex_automation_shizuku_not_authorized">未获得 Shizuku 授权；如提示 ADB 权限受限，请打开 Shizuku 手动授权并在开发者选项中开启「禁止权限监控」</string>
   <string name="ex_automation_shizuku_start_and_return">请先打开 Shizuku 并通过无线调试启动服务，再返回此页</string>
   <string name="ex_automation_shizuku_connected">Shizuku 增强模式连接正常</string>
   <string name="ex_automation_shizuku_install">未检测到 Shizuku，请先安装 Shizuku 或 Shizuku-Next</string>
@@ -3042,4 +3042,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_automation_unlock_test_success">锁屏解锁测试成功</string>
   <string name="ex_automation_relock_failed_suffix">（自动息屏锁回失败）</string>
   <string name="ex_automation_relock_delayed_suffix">（已息屏，但系统未立即锁定，请检查电源键立即锁定设置）</string>
+  <string name="ex_automation_shizuku_manual_authorize">在 Shizuku 中手动授权</string>
+  <string name="ex_automation_shizuku_manual_authorize_description">若应用内授权提示 ADB 权限受限，点此打开 Shizuku 手动开启授权；ColorOS 等系统请同时在开发者选项中开启「禁止权限监控」</string>
 </resources>

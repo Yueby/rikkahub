@@ -322,6 +322,40 @@ fun AutomationSettingsPage() {
                             },
                         )
 
+                        if (shizukuStatus == ShizukuStatus.UNAUTHORIZED) {
+                            item(
+                                onClick = {
+                                    val launched = launchShizukuApp(context)
+                                    shizukuPhoneBridge.refreshStatus()
+                                    if (!launched) {
+                                        toaster.show(
+                                            message = context.getString(R.string.ex_automation_shizuku_install),
+                                            type = ToastType.Warning,
+                                        )
+                                    }
+                                },
+                                leadingContent = {
+                                    CardGroupIcon(
+                                        icon = HugeIcons.ShieldKey,
+                                        containerColor = neutralBg,
+                                        contentColor = neutralFg,
+                                    )
+                                },
+                                headlineContent = {
+                                    Text(stringResource(R.string.ex_automation_shizuku_manual_authorize))
+                                },
+                                supportingContent = {
+                                    Text(stringResource(R.string.ex_automation_shizuku_manual_authorize_description))
+                                },
+                                trailingContent = {
+                                    EnvironmentTrailing(
+                                        statusText = null,
+                                        showChevron = true,
+                                    )
+                                },
+                            )
+                        }
+
                         item(
                             onClick = { showPinDialog = true },
                             leadingContent = {

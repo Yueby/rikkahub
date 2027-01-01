@@ -2881,14 +2881,14 @@
   <string name="ex_automation_shizuku_ready_description">Der erweiterte Shizuku-Modus ist verbunden und unterstützt die Steuerung des Sperrbildschirms</string>
   <string name="ex_automation_shizuku_connecting_description">Verbindung mit dem Shizuku-Dienst wird hergestellt</string>
   <string name="ex_automation_shizuku_disconnected_description">Verbindung unterbrochen. Tippe zum erneuten Prüfen</string>
-  <string name="ex_automation_shizuku_unauthorized_description">Shizuku läuft. Tippe, um Zugriff anzufordern</string>
+  <string name="ex_automation_shizuku_unauthorized_description">Shizuku läuft. Tippe zum Anfordern; bei eingeschränkten ADB-Rechten in Shizuku manuell freigeben oder Berechtigungsüberwachung deaktivieren</string>
   <string name="ex_automation_shizuku_stopped_accessibility">Bedienungshilfemodus aktiv. Tippe, um Shizuku zu öffnen</string>
   <string name="ex_automation_shizuku_start">Öffne Shizuku und starte den Dienst über WLAN-Debugging</string>
   <string name="ex_automation_shizuku_missing_accessibility">Bedienungshilfemodus aktiv. Installiere Shizuku für die Steuerung des Sperrbildschirms</string>
   <string name="ex_automation_shizuku_missing">Du brauchst Shizuku nur für die automatische Steuerung des Sperrbildschirms</string>
   <string name="ex_automation_shizuku_requirements">Benötigt Shizuku v13 oder neuer im ADB-Shell-Modus</string>
   <string name="ex_automation_shizuku_authorized">Zugriff auf Shizuku erlaubt</string>
-  <string name="ex_automation_shizuku_not_authorized">Zugriff auf Shizuku nicht erlaubt</string>
+  <string name="ex_automation_shizuku_not_authorized">Shizuku-Zugriff nicht erteilt. Bei eingeschränkten ADB-Rechten öffne Shizuku zur manuellen Freigabe und deaktiviere die Berechtigungsüberwachung</string>
   <string name="ex_automation_shizuku_start_and_return">Starte Shizuku per WLAN-Debugging und kehre hierher zurück</string>
   <string name="ex_automation_shizuku_connected">Erweiterter Shizuku-Modus verbunden</string>
   <string name="ex_automation_shizuku_install">Shizuku wurde nicht gefunden. Installiere Shizuku oder Shizuku-Next</string>
@@ -3031,4 +3031,6 @@
   <string name="ex_automation_unlock_test_success">Entsperrtest erfolgreich</string>
   <string name="ex_automation_relock_failed_suffix">" (Bildschirm konnte nicht ausgeschaltet und wieder gesperrt werden)"</string>
   <string name="ex_automation_relock_delayed_suffix">" (der Bildschirm ist aus, wurde aber nicht sofort gesperrt. Prüfe die Einstellung zum Sperren per Ein/Aus-Taste)"</string>
+  <string name="ex_automation_shizuku_manual_authorize">Manuell in Shizuku freigeben</string>
+  <string name="ex_automation_shizuku_manual_authorize_description">Falls die In-App-Freigabe wegen eingeschränkter ADB-Rechte fehlschlägt, öffne Shizuku zur manuellen Freigabe und deaktiviere die Berechtigungsüberwachung in den Entwickleroptionen</string>
 </resources>

@@ -2883,14 +2883,14 @@
   <string name="ex_automation_shizuku_ready_description">เชื่อมต่อโหมด Shizuku แบบเสริมแล้วและรองรับการควบคุมจากหน้าจอล็อก</string>
   <string name="ex_automation_shizuku_connecting_description">กำลังเชื่อมต่อบริการ Shizuku</string>
   <string name="ex_automation_shizuku_disconnected_description">การเชื่อมต่อขาดหาย แตะเพื่อตรวจสอบอีกครั้ง</string>
-  <string name="ex_automation_shizuku_unauthorized_description">Shizuku กำลังทำงาน แตะเพื่อขออนุญาต</string>
+  <string name="ex_automation_shizuku_unauthorized_description">Shizuku กำลังทำงาน แตะเพื่อขอสิทธิ์ หากสิทธิ์ ADB ถูกจำกัด ให้เปิด Shizuku เพื่ออนุญาตด้วยตนเองหรือปิดการตรวจสอบสิทธิ์ในตัวเลือกสำหรับนักพัฒนา</string>
   <string name="ex_automation_shizuku_stopped_accessibility">กำลังใช้โหมดการช่วยเหลือพิเศษ แตะเพื่อเปิด Shizuku</string>
   <string name="ex_automation_shizuku_start">เปิด Shizuku และเริ่มบริการผ่านการแก้ไขข้อบกพร่องแบบไร้สาย</string>
   <string name="ex_automation_shizuku_missing_accessibility">กำลังใช้โหมดการช่วยเหลือพิเศษ ติดตั้ง Shizuku เพื่อควบคุมจากหน้าจอล็อก</string>
   <string name="ex_automation_shizuku_missing">ต้องใช้ Shizuku เฉพาะการควบคุมอัตโนมัติจากหน้าจอล็อก</string>
   <string name="ex_automation_shizuku_requirements">ต้องใช้ Shizuku v13 ขึ้นไปที่ทำงานในฐานะ ADB Shell</string>
   <string name="ex_automation_shizuku_authorized">อนุญาตการเข้าถึง Shizuku แล้ว</string>
-  <string name="ex_automation_shizuku_not_authorized">ยังไม่ได้อนุญาตการเข้าถึง Shizuku</string>
+  <string name="ex_automation_shizuku_not_authorized">ไม่ได้รับสิทธิ์ Shizuku หากสิทธิ์ ADB ถูกจำกัด ให้เปิด Shizuku เพื่ออนุญาตด้วยตนเองและปิดการตรวจสอบสิทธิ์</string>
   <string name="ex_automation_shizuku_start_and_return">เริ่ม Shizuku ผ่านการแก้ไขข้อบกพร่องแบบไร้สาย แล้วกลับมาที่หน้านี้</string>
   <string name="ex_automation_shizuku_connected">เชื่อมต่อโหมด Shizuku แบบเสริมแล้ว</string>
   <string name="ex_automation_shizuku_install">ไม่พบ Shizuku โปรดติดตั้ง Shizuku หรือ Shizuku-Next</string>
@@ -3033,4 +3033,6 @@
   <string name="ex_automation_unlock_test_success">ทดสอบปลดล็อกสำเร็จ</string>
   <string name="ex_automation_relock_failed_suffix">" (ปิดหน้าจอและล็อกกลับไม่ได้)"</string>
   <string name="ex_automation_relock_delayed_suffix">" (หน้าจอดับแต่ไม่ได้ล็อกทันที โปรดตรวจการตั้งค่าล็อกทันทีด้วยปุ่มเปิดปิด)"</string>
+  <string name="ex_automation_shizuku_manual_authorize">อนุญาตด้วยตนเองใน Shizuku</string>
+  <string name="ex_automation_shizuku_manual_authorize_description">หากการขอสิทธิ์ในแอปติดข้อจำกัด ADB ให้แตะเพื่อเปิด Shizuku และอนุญาตด้วยตนเอง พร้อมปิดการตรวจสอบสิทธิ์ในตัวเลือกสำหรับนักพัฒนา</string>
 </resources>
