@@ -235,6 +235,7 @@ object SettingsPathEngine {
         extensions: List<InstalledExtension>,
         skills: List<SkillMetadata>,
         snapshots: List<SettingsSnapshotMeta>,
+        automationTaskCount: Int? = null,
     ): JsonObject {
         val sections = encodeSettingsJson(settings)
         return buildJsonObject {
@@ -295,6 +296,7 @@ object SettingsPathEngine {
                 }))
             }
             put("extensionCount", extensions.size)
+            automationTaskCount?.let { put("automationTaskCount", it) }
             put("extensions", JsonArray(extensions.take(20).map { extensionSummary(it) }))
             put("skillCount", skills.size)
             put("skills", JsonArray(skills.take(20).map { skillSummary(it) }))
@@ -593,7 +595,7 @@ private fun withGeneratedId(item: JsonElement, listName: String?): JsonElement =
         JsonObject(item + ("id" to JsonPrimitive(Uuid.random().toString())))
     } else item
 
-private const val SETTINGS_RESULT_MAX_BYTES = 24_000
+internal const val SETTINGS_RESULT_MAX_BYTES = 24_000
 
 private fun JsonElement?.summary(): String = when (this) {
     null -> "(missing)"

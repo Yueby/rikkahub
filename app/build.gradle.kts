@@ -24,8 +24,8 @@ android {
         applicationId = "me.rerere.rikkahub.ex"
         minSdk = 26
         targetSdk = 37
-        versionCode = 228
-        versionName = "3.5.1-ex.1"
+        versionCode = 229
+        versionName = "3.5.1-ex.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -116,6 +116,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
+        aidl = true
         compose = true
         buildConfig = true
         resValues = true
@@ -202,6 +203,8 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 }
 
 dependencies {
+    "githubImplementation"(libs.shizuku.api)
+    "githubImplementation"(libs.shizuku.provider)
     implementation(libs.quickjs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

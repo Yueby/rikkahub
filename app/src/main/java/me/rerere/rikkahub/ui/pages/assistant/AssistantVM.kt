@@ -15,6 +15,8 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.enhancement.automation.AutomationScheduler
+import me.rerere.rikkahub.enhancement.automation.AutomationStore
 import me.rerere.rikkahub.service.ChatService
 import java.io.IOException
 
@@ -24,6 +26,8 @@ class AssistantVM(
     private val chatService: ChatService,
     private val filesManager: FilesManager,
     private val appScope: AppScope,
+    private val automationStore: AutomationStore,
+    private val automationScheduler: AutomationScheduler,
 ) : ViewModel() {
     val settings: StateFlow<Settings> = settingsStore.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, Settings.dummy())
@@ -53,6 +57,8 @@ class AssistantVM(
             }
             // 只有真的删掉了才清理关联数据
             val target = removed ?: return@launch
+            automationStore.disableTasksOfAssistant(target.id.toString())
+            automationScheduler.rescheduleAll()
             cleanupAssistantFiles(target)
             try {
                 memoryRepository.deleteFilesOfAssistant(target.id.toString())

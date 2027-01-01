@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.model
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.datastore.Settings
@@ -77,6 +78,97 @@ class ConversationConfigTest {
         assertEquals(setOf(injection), bound.modeInjectionIds)
         assertEquals(setOf(lorebook), bound.lorebookIds)
         assertSame(bound, bound.bindConfig(settings(assistant.copy(reasoningLevel = ReasoningLevel.OFF))))
+    }
+
+    @Test
+    fun `automation binds model and reasoning without changing the assistant or sibling chats`() {
+        val settings = settings()
+        val sibling = conversation().bindConfig(settings)
+        val updated = conversation().withAutomationOverrides(settings, modelB.id, ReasoningLevel.LOW)
+
+        assertEquals(
+            sibling.config?.copy(chatModelId = modelB.id, builtInSearch = false, reasoningLevel = ReasoningLevel.LOW),
+            updated.config,
+        )
+        assertEquals(modelB, settings.getChatModelOf(updated))
+        assertEquals(ReasoningLevel.LOW, settings.getAssistantOf(updated).reasoningLevel)
+        assertSame(assistant, settings.getStoredAssistantOf(updated))
+        assertEquals(assistant, settings.getAssistantOf(sibling))
+        assertEquals(modelA, settings.getChatModelOf(sibling))
+    }
+
+    @Test
+    fun `automation model override preserves conversation choices and follows model search`() {
+        val settings = settings()
+        val config = ConversationConfig(
+            chatModelId = modelB.id,
+            reasoningLevel = ReasoningLevel.OFF,
+            enabledSkills = setOf("custom"),
+            extraWorkspaceIds = setOf(Uuid.random()),
+        )
+        val updated = conversation().copy(config = config).withAutomationOverrides(settings, modelA.id, null)
+
+        assertEquals(
+            config.copy(chatModelId = modelA.id, builtInSearch = true, reasoningLevel = assistant.reasoningLevel),
+            updated.config
+        )
+    }
+
+    @Test
+    fun `clearing automation overrides follows current assistant while preserving other conversation choices`() {
+        val previous = conversation().withAutomationOverrides(settings(), modelB.id, ReasoningLevel.LOW)
+        val config = previous.config!!.copy(
+            enableWebSearch = false,
+            mcpServers = setOf(Uuid.random()),
+            workspaceId = Uuid.random(),
+            extraWorkspaceIds = setOf(Uuid.random()),
+            enabledSkills = setOf("custom"),
+            enabledExtensionIds = setOf("extension"),
+        )
+        val reused = previous.copy(config = config)
+        val current = settings(assistant.copy(reasoningLevel = ReasoningLevel.MEDIUM))
+        val assistantModel = config.copy(chatModelId = modelA.id, builtInSearch = true)
+        assertEquals(assistantModel, reused.withAutomationOverrides(current, null, ReasoningLevel.LOW).config)
+        assertEquals(
+            config.copy(reasoningLevel = ReasoningLevel.MEDIUM),
+            reused.withAutomationOverrides(current, modelB.id, null).config,
+        )
+        assertEquals(
+            assistantModel.copy(reasoningLevel = ReasoningLevel.MEDIUM),
+            reused.withAutomationOverrides(current, null, null).config,
+        )
+    }
+
+    @Test
+    fun `disabled assistant and override models fall back to enabled global model`() {
+        val previous = conversation().bindConfig(settings())
+        val current = settings().copy(
+            providers = listOf(
+                ProviderSetting.OpenAI(enabled = false, models = listOf(modelA)),
+                ProviderSetting.OpenAI(models = listOf(modelB)),
+            )
+        )
+        assertEquals(
+            previous.config?.copy(chatModelId = modelB.id, builtInSearch = false),
+            previous.withAutomationOverrides(current, modelA.id, null).config,
+        )
+    }
+
+    @Test
+    fun `automation ignores missing disabled and non-chat models independently of reasoning`() {
+        val imageModel = modelB.copy(id = Uuid.random(), type = ModelType.IMAGE)
+        val settings = settings().copy(
+            providers = listOf(
+                ProviderSetting.OpenAI(models = listOf(modelA, imageModel)),
+                ProviderSetting.OpenAI(enabled = false, models = listOf(modelB)),
+            )
+        )
+        val bound = conversation().bindConfig(settings)
+        for (id in listOf(null, Uuid.random(), modelB.id, imageModel.id)) {
+            assertSame(bound, bound.withAutomationOverrides(settings, id, null))
+            val updated = bound.withAutomationOverrides(settings, id, ReasoningLevel.OFF)
+            assertEquals(bound.config?.copy(reasoningLevel = ReasoningLevel.OFF), updated.config)
+        }
     }
 
     @Test

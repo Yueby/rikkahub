@@ -6,7 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,8 +25,10 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.phoneuse.PhoneController
 import me.rerere.rikkahub.phoneuse.PhoneElement
 import me.rerere.rikkahub.phoneuse.PhoneKey
+import me.rerere.rikkahub.phoneuse.PhoneOverlayYield
 import me.rerere.rikkahub.phoneuse.PhoneScreen
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.phoneuse.ShizukuStatus
 
 const val PHONE_USE_TOOL_NAME = "phone_use"
 
@@ -45,7 +46,7 @@ private const val LONG_PRESS_MS = 700L
 private const val SWIPE_MS = 350L
 private const val SCREENSHOT_MAX_SIDE = 1568
 
-// 应用刚被拉起时系统还在绑定无障碍服务，稍等一下再判定服务没在运行
+// 应用刚被拉起时后端可能还在绑定，稍等一下再判定服务没在运行
 private const val SERVICE_CONNECT_WAIT_MS = 2000L
 
 /**
@@ -177,17 +178,22 @@ private class PhoneUseSession(
     private val isCheckedInSystem: () -> Boolean,
     private val isSelfInForeground: suspend () -> Boolean,
 ) {
-    // 模型可能一次发出多个调用，手势和元素编号都依赖顺序
-    private val mutex = Mutex()
+    private var screenRevision = 0L
 
     // 元素编号和坐标换算都以模型最后看到的那份为准
     private var lastScreen: PhoneScreen? = null
+    private var lastController: PhoneController? = null
 
     private suspend fun awaitController(): PhoneController {
-        check(isCheckedInSystem()) {
+        val shizukuReady = manager.shizukuStatus.value in setOf(ShizukuStatus.CONNECTING, ShizukuStatus.READY)
+        val accessibilityEnabled = isCheckedInSystem()
+        manager.controller.value?.let { return it }
+        check(shizukuReady || accessibilityEnabled) {
             "Phone Use is not enabled. Ask the user to turn on \"RikkaHub Phone Use\" in the system accessibility settings."
         }
-        return withTimeoutOrNull(SERVICE_CONNECT_WAIT_MS) { manager.controller.filterNotNull().first() } ?: error(
+        withTimeoutOrNull(SERVICE_CONNECT_WAIT_MS) { manager.controller.filterNotNull().first() }?.let { return it }
+        if (shizukuReady) error("Shizuku is authorized, but its Phone Use service did not connect. Ask the user to check Shizuku.")
+        error(
             "\"RikkaHub Phone Use\" is on in the system accessibility settings, but the system has stopped the service " +
                 "(some phones do this when the app is swiped away from recent apps) and will not restart it by itself. " +
                 "Ask the user to turn it off and on again in the accessibility settings. To keep it from happening again, " +
@@ -195,13 +201,20 @@ private class PhoneUseSession(
         )
     }
 
-    suspend fun execute(params: JsonObject): List<UIMessagePart> = mutex.withLock {
+    suspend fun execute(params: JsonObject): List<UIMessagePart> = manager.deviceMutex.withLock {
         // 开启工具时已经要求过，这里防的是之后又把悬浮窗或它的权限关掉
-        check(isFloatingWindowOn()) {
+        check(manager.isCurrentAutomationRun() || isFloatingWindowOn()) {
             "The background floating window is turned off, so the user cannot watch or stop you. " +
                 "Ask them to turn it on in Settings > Notifications (and grant the overlay permission) first."
         }
         val controller = manager.controller.value ?: awaitController()
+        if (lastController !== controller || screenRevision != manager.screenRevision) {
+            val staleIndex = lastScreen != null && params.int("element") != null
+            lastScreen = null
+            lastController = controller
+            check(!staleIndex) { "Another session changed the screen. Observe the screen again." }
+        }
+        screenRevision = ++manager.screenRevision
         when (val action = params.string("action") ?: error("action is required")) {
             "list_apps" -> text(
                 controller.listApps()
@@ -215,7 +228,7 @@ private class PhoneUseSession(
                 check(app.packageName !in PHONE_USE_BLOCKED_APPS) {
                     "${app.label} is blocked for safety. Tell the user to do this step themselves."
                 }
-                check(controller.openApp(app.packageName)) { "Failed to open ${app.label}" }
+                check(withContext(Dispatchers.IO) { controller.openApp(app.packageName) }) { "Failed to open ${app.label}" }
                 delay(OPEN_APP_SETTLE_MS)
                 text("Opened ${app.label}.\n" + describeCurrent(controller))
             }
@@ -235,7 +248,9 @@ private class PhoneUseSession(
                     PhoneKey.BACK -> ensureNotSelf()
                     else -> ensureOperable(controller)
                 }
-                act(controller, "press ${key.name.lowercase()}") { controller.pressKey(key) }
+                act(controller, "press ${key.name.lowercase()}", PhoneOverlayYield.CollapsePanelOnly) {
+                    controller.pressKey(key)
+                }
             }
 
             "observe" -> {
@@ -246,7 +261,9 @@ private class PhoneUseSession(
             "screenshot" -> {
                 ensureOperable(controller)
                 val screen = capture(controller)
+                screen.packages.blocked()?.let { error(blockedMessage(it)) }
                 val bytes = hidingOverlays { controller.screenshot(SCREENSHOT_MAX_SIDE) }
+                checkVisibleApps(controller)
                 listOf(
                     UIMessagePart.Image(url = saveScreenshot(bytes)),
                     UIMessagePart.Text(
@@ -260,7 +277,9 @@ private class PhoneUseSession(
                 ensureOperable(controller)
                 val (x, y) = targetPoint(controller, params)
                 val duration = if (action == "tap") TAP_MS else LONG_PRESS_MS
-                act(controller, action) { controller.gesture(x, y, x, y, duration) }
+                act(controller, action, PhoneOverlayYield.TouchSegment(x, y, x, y)) {
+                    controller.gesture(x, y, x, y, duration)
+                }
             }
 
             "swipe" -> {
@@ -269,7 +288,9 @@ private class PhoneUseSession(
                 val (fromX, fromY) = targetPoint(controller, params)
                 val toX = screen.gridToX(params.number("to_x") ?: error("to_x is required"))
                 val toY = screen.gridToY(params.number("to_y") ?: error("to_y is required"))
-                act(controller, action) { controller.gesture(fromX, fromY, toX, toY, SWIPE_MS) }
+                act(controller, action, PhoneOverlayYield.TouchSegment(fromX, fromY, toX, toY)) {
+                    controller.gesture(fromX, fromY, toX, toY, SWIPE_MS)
+                }
             }
 
             "scroll" -> {
@@ -292,14 +313,22 @@ private class PhoneUseSession(
                     "left" -> listOf(centerX - dx, centerY, centerX + dx, centerY)
                     else -> error("direction must be one of up, down, left, right")
                 }
-                act(controller, action) { controller.gesture(fromX, fromY, toX, toY, SWIPE_MS) }
+                act(controller, action, PhoneOverlayYield.TouchSegment(fromX, fromY, toX, toY)) {
+                    controller.gesture(fromX, fromY, toX, toY, SWIPE_MS)
+                }
             }
 
             "type" -> {
                 ensureOperable(controller)
                 val input = params.string("text") ?: error("text is required")
-                val element = params.int("element")?.also { (lastScreen ?: capture(controller)).element(it) }
-                act(controller, action) {
+                val element = params.int("element")
+                val yield = if (element != null) {
+                    val (x, y) = targetPoint(controller, params)
+                    PhoneOverlayYield.TouchSegment(x, y, x, y)
+                } else {
+                    PhoneOverlayYield.CollapsePanelOnly
+                }
+                act(controller, action, yield) {
                     controller.setText(element, input) &&
                         (params.boolean("submit") != true || controller.pressKey(PhoneKey.ENTER))
                 }
@@ -313,9 +342,10 @@ private class PhoneUseSession(
     private suspend fun act(
         controller: PhoneController,
         name: String,
+        yield: PhoneOverlayYield,
         block: suspend () -> Boolean,
     ): List<UIMessagePart> {
-        val done = hidingOverlays { block() }
+        val done = hidingOverlays(yield, block)
         if (!done) {
             return text("$name failed: the system rejected it. Observe the screen and try another way.")
         }
@@ -323,13 +353,16 @@ private class PhoneUseSession(
         return text("$name done.\n" + describeCurrent(controller))
     }
 
-    private suspend fun <T> hidingOverlays(block: suspend () -> T): T {
-        manager.setActing(true)
+    private suspend fun <T> hidingOverlays(
+        yield: PhoneOverlayYield = PhoneOverlayYield.FullScreen,
+        block: suspend () -> T,
+    ): T {
+        manager.setOverlayYield(yield)
         try {
-            delay(OVERLAY_HIDE_MS)
+            if (yield != PhoneOverlayYield.None) delay(OVERLAY_HIDE_MS)
             return block()
         } finally {
-            manager.setActing(false)
+            manager.setOverlayYield(PhoneOverlayYield.None)
         }
     }
 
@@ -347,7 +380,11 @@ private class PhoneUseSession(
     // 要看所有可见窗口：分屏或下拉通知栏时最上层是别的应用，被禁应用的界面照样会被读到、点到、截进图里
     private suspend fun ensureOperable(controller: PhoneController) {
         ensureNotSelf()
-        controller.visiblePackages().blocked()?.let { error(blockedMessage(it)) }
+        checkVisibleApps(controller)
+    }
+
+    private suspend fun checkVisibleApps(controller: PhoneController) {
+        withContext(Dispatchers.IO) { controller.visiblePackages() }.blocked()?.let { error(blockedMessage(it)) }
     }
 
     /** 读取并描述当前界面；到了被禁的应用里不把界面内容交给模型 */

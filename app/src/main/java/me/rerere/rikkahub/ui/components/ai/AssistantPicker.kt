@@ -95,24 +95,25 @@ fun AssistantPicker(
     if (showPicker) {
         AssistantPickerSheet(
             settings = settings,
-            currentAssistant = state.currentAssistant,
+            currentAssistantId = state.currentAssistant.id,
             onAssistantSelected = { assistant ->
                 showPicker = false
                 state.setSelectAssistant(assistant)
             },
             onDismiss = {
                 showPicker = false
-            }
+            },
         )
     }
 }
 
 @Composable
-private fun AssistantPickerSheet(
+internal fun AssistantPickerSheet(
     settings: Settings,
-    currentAssistant: Assistant,
+    currentAssistantId: Uuid?,
     onAssistantSelected: (Assistant) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    showEditButton: Boolean = true,
 ) {
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
@@ -172,7 +173,7 @@ private fun AssistantPickerSheet(
             }
 
             // 助手列表
-            val navController = LocalNavController.current
+            val navController = if (showEditButton) LocalNavController.current else null
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -182,7 +183,7 @@ private fun AssistantPickerSheet(
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
                 itemsIndexed(filteredAssistants, key = { _, it -> it.id }) { index, assistant ->
-                    val checked = assistant.id == currentAssistant.id
+                    val checked = assistant.id == currentAssistantId
                     AssistantItem(
                         assistant = assistant,
                         defaultAssistantName = defaultAssistantName,
@@ -192,12 +193,16 @@ private fun AssistantPickerSheet(
                             count = filteredAssistants.size,
                         ),
                         onClick = { onAssistantSelected(assistant) },
-                        onEdit = {
-                            scope.launch {
-                                sheetState.hide()
-                                onDismiss()
-                                navController.navigate(Screen.AssistantDetail(assistant.id.toString()))
+                        onEdit = if (showEditButton && navController != null) {
+                            {
+                                scope.launch {
+                                    sheetState.hide()
+                                    onDismiss()
+                                    navController.navigate(Screen.AssistantDetail(assistant.id.toString()))
+                                }
                             }
+                        } else {
+                            null
                         },
                         modifier = Modifier.animateItem(),
                     )
@@ -214,7 +219,7 @@ private fun AssistantItem(
     selected: Boolean,
     shapes: ListItemShapes,
     onClick: () -> Unit,
-    onEdit: () -> Unit,
+    onEdit: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val name = assistant.name.ifEmpty { defaultAssistantName }
@@ -232,14 +237,16 @@ private fun AssistantItem(
                 modifier = Modifier.size(32.dp)
             )
         },
-        trailingContent = {
-            IconButton(
-                onClick = onEdit
-            ) {
-                Icon(
-                    imageVector = HugeIcons.Edit03,
-                    contentDescription = stringResource(R.string.edit)
-                )
+        trailingContent = onEdit?.let { edit ->
+            {
+                IconButton(
+                    onClick = edit
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Edit03,
+                        contentDescription = stringResource(R.string.edit)
+                    )
+                }
             }
         },
     ) {

@@ -1,12 +1,10 @@
 package me.rerere.rikkahub.service
 
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -25,6 +23,8 @@ import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
+import me.rerere.rikkahub.enhancement.automation.ActiveAutomationRun
+import me.rerere.rikkahub.enhancement.automation.AutomationForegroundService
 import kotlin.uuid.Uuid
 
 /** 悬浮窗要显示的会话，[expanded] 为 true 时展开成面板 */
@@ -42,14 +42,18 @@ class ChatFloatingTracker(
     appScope: AppScope,
     lazyChatService: Lazy<ChatService>,
     settingsStore: SettingsStore,
+    private val activeAutomationRun: StateFlow<ActiveAutomationRun?> = AutomationForegroundService.activeRun,
 ) {
     // 只在后台用到，进程启动时不急着创建 ChatService
     private val chatService by lazyChatService
 
-    // 启动时当作在前台：没有界面时启动的进程也没有用户在等的生成
-    private val isForeground = MutableStateFlow(true)
+    // 在 AppScope 主线程上订阅当前状态。闹钟冷启动时没有 Activity，也就不会收到 ON_STOP。
+    private val isForeground = flow {
+        ProcessLifecycleOwner.get().lifecycle.currentStateFlow.collect { emit(it.isAtLeast(Lifecycle.State.STARTED)) }
+    }
     private val actions = MutableSharedFlow<Action>(extraBufferCapacity = 8)
     private var visibleConversation: (() -> Conversation?)? = null
+    private var dismissedAutomation: ActiveAutomationRun? = null
 
     val window: StateFlow<FloatingChatWindow?> = combine(
         settingsStore.settingsFlow.map { it.displaySetting.enableFloatingChatWindow },
@@ -60,17 +64,6 @@ class ChatFloatingTracker(
         .stateIn(appScope, SharingStarted.Eagerly, null)
 
     init {
-        appScope.launch {
-            ProcessLifecycleOwner.get().lifecycle.addObserver(
-                LifecycleEventObserver { _, event ->
-                    when (event) {
-                        Lifecycle.Event.ON_START -> isForeground.value = true
-                        Lifecycle.Event.ON_STOP -> isForeground.value = false
-                        else -> {}
-                    }
-                }
-            )
-        }
         // 持有目标会话的引用，悬浮窗显示期间会话不会因为没有页面打开而被回收；换会话或不再显示时释放
         appScope.launch {
             window.map { it?.conversationId }.distinctUntilChanged().collectLatest { id ->
@@ -103,6 +96,12 @@ class ChatFloatingTracker(
 
     /** 关掉悬浮窗，等下一个开始生成的会话 */
     fun dismiss() {
+        // 切回前台再退到后台也不重开。下一次执行会创建新的实例，即使任务和固定会话相同。
+        activeAutomationRun.value?.let { run ->
+            if (run.showFloatingBubble && run.conversationId == window.value?.conversationId) {
+                dismissedAutomation = run
+            }
+        }
         actions.tryEmit(Action.Dismiss)
     }
 
@@ -110,8 +109,13 @@ class ChatFloatingTracker(
     private fun trackInBackground(): Flow<FloatingChatWindow?> {
         val jobs = flow {
             var awaitingApproval = visibleConversation?.invoke()?.takeIf { it.isAwaitingToolApproval }?.id
-            chatService.getConversationJobs().collect {
-                emit(Action.JobsChanged(it.keys, awaitingApproval))
+            combine(chatService.getConversationJobs(), activeAutomationRun) { jobs, run ->
+                val automationRuns = run?.let {
+                    mapOf(it.conversationId to (it.showFloatingBubble && it !== dismissedAutomation))
+                }.orEmpty()
+                Action.JobsChanged(jobs.keys, awaitingApproval, automationRuns)
+            }.collect {
+                emit(it)
                 awaitingApproval = null
             }
         }
@@ -131,7 +135,11 @@ class ChatFloatingTracker(
     }
 
     internal sealed interface Action {
-        data class JobsChanged(val running: Set<Uuid>, val awaitingApprovalOnEntry: Uuid? = null) : Action
+        data class JobsChanged(
+            val running: Set<Uuid>,
+            val awaitingApprovalOnEntry: Uuid? = null,
+            val automationRuns: Map<Uuid, Boolean> = emptyMap(),
+        ) : Action
         data object Expand : Action
         data object Collapse : Action
         data object Dismiss : Action
@@ -142,6 +150,7 @@ class ChatFloatingTracker(
         val running: Set<Uuid> = emptySet(),
         val target: Uuid? = null,
         val expanded: Boolean = false,
+        val automationRuns: Map<Uuid, Boolean> = emptyMap(),
     ) {
         val window: FloatingChatWindow? get() = target?.let { FloatingChatWindow(it, expanded) }
 
@@ -152,13 +161,21 @@ class ChatFloatingTracker(
          */
         fun reduce(action: Action, expandWhenFinished: (Uuid) -> Boolean = { false }): TrackingState = when (action) {
             is Action.JobsChanged -> {
-                // 同时开始的会话任取一个
-                val started = (action.running - running).lastOrNull()
-                val finished = target?.takeIf { started == null && it in running && it !in action.running }
+                // 只响应开始生成或首次转为交互的瞬间，手动关闭后同一轮不会重新弹出。
+                val interactive = action.running.lastOrNull {
+                    action.automationRuns[it] == true && (it !in running || automationRuns[it] != true)
+                }
+                val started = action.running.lastOrNull { it !in running && it !in action.automationRuns }
+                val approval = action.awaitingApprovalOnEntry?.takeUnless { it in action.automationRuns }
+                val nextTarget = interactive ?: approval ?: started ?: target
+                val finished = target?.takeIf {
+                    interactive == null && started == null && it in running && it !in action.running
+                }
                 copy(
                     running = action.running,
-                    target = action.awaitingApprovalOnEntry ?: started ?: target,
-                    expanded = expanded || (finished != null && expandWhenFinished(finished)),
+                    automationRuns = action.automationRuns,
+                    target = nextTarget,
+                    expanded = interactive == null && (expanded || (finished != null && expandWhenFinished(finished))),
                 )
             }
 

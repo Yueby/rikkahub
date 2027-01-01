@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.getAssistantById
@@ -150,4 +151,31 @@ fun Conversation.bindConfig(settings: Settings): Conversation {
         modeInjectionIds = modeInjectionIds.ifEmpty { assistant.modeInjectionIds },
         lorebookIds = lorebookIds.ifEmpty { assistant.lorebookIds },
     )
+}
+
+/** 只把任务实际使用的模型和推理级别固定在当前会话上。 */
+fun Conversation.withAutomationOverrides(
+    settings: Settings,
+    modelIdOverride: Uuid?,
+    reasoningLevelOverride: ReasoningLevel?,
+): Conversation {
+    fun enabledChatModel(id: Uuid?): Model? = id?.let {
+        settings.providers.firstNotNullOfOrNull { provider ->
+            if (!provider.enabled) null else provider.models.firstOrNull { it.id == id && it.type == ModelType.CHAT }
+        }
+    }
+
+    val assistant = settings.getStoredAssistantOf(this)
+    val model = enabledChatModel(modelIdOverride)
+        ?: enabledChatModel(assistant.chatModelId)
+        ?: enabledChatModel(settings.chatModelId)
+        ?: settings.getChatModelOf(this)
+    val bound = bindConfig(settings)
+    val config = checkNotNull(bound.config)
+    val updated = config.copy(
+        chatModelId = model?.id,
+        builtInSearch = model?.tools?.contains(BuiltInTools.Search) == true,
+        reasoningLevel = reasoningLevelOverride ?: assistant.reasoningLevel,
+    )
+    return if (updated == config) bound else bound.copy(config = updated)
 }

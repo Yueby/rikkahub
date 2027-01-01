@@ -1,5 +1,6 @@
-package me.rerere.rikkahub.data.ai.tools
+package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -8,14 +9,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.data.ai.tools.local.buildPhoneUseTool
-import me.rerere.rikkahub.data.ai.tools.local.phoneUseActionOf
 import me.rerere.rikkahub.phoneuse.PhoneApp
-import me.rerere.rikkahub.phoneuse.PhoneController
 import me.rerere.rikkahub.phoneuse.PhoneElement
 import me.rerere.rikkahub.phoneuse.PhoneKey
 import me.rerere.rikkahub.phoneuse.PhoneScreen
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.phoneuse.PrivilegedPhoneController
+import me.rerere.rikkahub.phoneuse.ShizukuStatus
+import me.rerere.rikkahub.phoneuse.UnlockResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,7 +29,8 @@ class PhoneUseToolTest {
     private var selfInForeground = false
     private var floatingWindowOn = true
     private var checkedInSystem = false
-    private val tool: Tool = buildPhoneUseTool(
+    private val tool = newTurn()
+    private fun newTurn(): Tool = buildPhoneUseTool(
         ownPackageName = "me.rerere.rikkahub",
         manager = manager,
         saveScreenshot = { "file:///screenshot.jpg" },
@@ -39,6 +41,56 @@ class PhoneUseToolTest {
 
     private suspend fun call(build: JsonObjectBuilder.() -> Unit): String =
         tool.execute(buildJsonObject(build)).filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+
+    @Test
+    fun independentTurnsRejectAnIndexAfterAnotherTurnCapturedTheScreen() = runTest {
+        manager.attach(controller)
+        val other = newTurn()
+        call { put("action", "observe") }
+        other.execute(buildJsonObject { put("action", "observe") })
+        val failure = runCatching {
+            call {
+                put("action", "tap")
+                put("element", 0)
+            }
+        }.exceptionOrNull()
+        assertTrue(failure?.message.orEmpty().contains("Observe the screen again"))
+        assertTrue(controller.gestures.isEmpty())
+        other.execute(buildJsonObject {
+            put("action", "tap")
+            put("element", 0)
+        })
+        assertEquals(1, controller.gestures.size)
+    }
+
+    @Test
+    fun manualAndAutomationTurnsSerializeTheEntireAction() = runTest {
+        manager.attach(controller)
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        controller.beforeGesture = {
+            assertTrue(manager.deviceMutex.isLocked)
+            started.complete(Unit)
+            resume.await()
+        }
+        val first = launch {
+            call {
+                put("action", "tap")
+                put("x", 3)
+                put("y", 4)
+            }
+        }
+        started.await()
+        val second = launch {
+            manager.withAutomationRun { newTurn().execute(buildJsonObject { put("action", "list_apps") }) }
+        }
+        delay(100)
+        assertFalse(second.isCompleted)
+        resume.complete(Unit)
+        first.join()
+        second.join()
+        assertFalse(manager.deviceMutex.isLocked)
+    }
 
     @Test
     fun `fails with guidance when the accessibility service is off`() = runTest {
@@ -75,6 +127,36 @@ class PhoneUseToolTest {
         }.exceptionOrNull()
         assertTrue(error!!.message!!.contains("floating window"))
         assertTrue(controller.keys.isEmpty())
+    }
+
+    @Test
+    fun `only the automation coroutine can use phone tools with the floating window off`() = runTest {
+        manager.attach(controller)
+        floatingWindowOn = false
+        val active = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val job = launch {
+            manager.withAutomationRun {
+                active.complete(Unit)
+                release.await()
+                assertTrue(call { put("action", "observe") }.contains("Demo"))
+            }
+        }
+        active.await()
+        val error = runCatching { call { put("action", "observe") } }.exceptionOrNull()
+        assertTrue(error!!.message!!.contains("floating window"))
+        release.complete(Unit)
+        job.join()
+    }
+
+    @Test
+    fun `waits for Shizuku even with accessibility off`() = runTest {
+        manager.updateShizukuStatus(ShizukuStatus.CONNECTING)
+        launch {
+            delay(500)
+            manager.attachShizuku(controller)
+        }
+        assertTrue(call { put("action", "observe") }.contains("Demo"))
     }
 
     @Test
@@ -261,13 +343,14 @@ class PhoneUseToolTest {
         assertNull(phoneUseActionOf(""))
     }
 
-    private class FakeController(private val manager: PhoneUseManager) : PhoneController {
+    private class FakeController(private val manager: PhoneUseManager) : PrivilegedPhoneController {
         val gestures = mutableListOf<List<Float>>()
         val actingDuringGesture = mutableListOf<Boolean>()
         val keys = mutableListOf<PhoneKey>()
         val texts = mutableListOf<Pair<Int?, String>>()
         val opened = mutableListOf<String>()
         var afterGesture: () -> Unit = {}
+        var beforeGesture: suspend () -> Unit = {}
 
         // 最上层的在前
         var visible = listOf("com.demo")
@@ -292,6 +375,7 @@ class PhoneUseToolTest {
         override suspend fun screenshot(maxSide: Int) = ByteArray(0)
 
         override suspend fun gesture(fromX: Float, fromY: Float, toX: Float, toY: Float, durationMs: Long): Boolean {
+            beforeGesture()
             gestures += listOf(fromX, fromY, toX, toY)
             afterGesture()
             actingDuringGesture += manager.acting.value
@@ -317,6 +401,11 @@ class PhoneUseToolTest {
             opened += packageName
             return true
         }
+
+        override fun isDeviceLocked() = false
+        override fun isScreenInteractive() = true
+        override suspend fun wakeAndUnlock(pinBytes: ByteArray?) = UnlockResult(true, false)
+        override suspend fun sleepScreen() = true
 
         private fun element(
             index: Int,

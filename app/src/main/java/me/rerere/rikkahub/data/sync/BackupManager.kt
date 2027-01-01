@@ -25,6 +25,8 @@ import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.MediaCreationFiles
+import me.rerere.rikkahub.enhancement.automation.AutomationScheduler
+import me.rerere.rikkahub.enhancement.automation.AutomationStore
 import me.rerere.rikkahub.enhancement.context.ContextStatePersistence
 import me.rerere.rikkahub.enhancement.distribution.BackupPathMigrator
 import java.io.File
@@ -260,6 +262,8 @@ class BackupManager(
         suspend fun applyPendingRestore(context: Context, json: Json): Boolean = withContext(Dispatchers.IO) {
             pendingRestore(context).apply(
                 beforeCommit = {
+                    AutomationStore.disableAllOnDisk(File(context.filesDir, "automation/tasks.json"), json)
+                        .forEach { AutomationScheduler.cancelPendingFollowUpAlarms(context, it) }
                     ContextStatePersistence.clearAfterRestore(File(context.filesDir, "context_state"))
                 },
             ) { settingsJson ->

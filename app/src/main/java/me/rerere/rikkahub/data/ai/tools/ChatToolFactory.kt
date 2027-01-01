@@ -92,6 +92,7 @@ class ChatToolFactory(
         workspaces: List<BoundWorkspace>,
         eligibleMessageIds: () -> Set<Uuid>,
         documents: List<UIMessagePart.Document> = emptyList(),
+        approvalModeOverride: ToolApprovalMode? = null,
     ): List<Tool> {
         val local = workspaces.find { it.entity.capabilities().rootfs }
         val tools = buildList {
@@ -105,7 +106,8 @@ class ChatToolFactory(
                 localTools.getTools(
                     assistant.localTools,
                     currentAssistantId = assistant.id,
-                    conversationId = conversationId
+                    conversationId = conversationId,
+                    approvalModeOverride = approvalModeOverride,
                 )
             )
             if (assistant.enableRecentChatsReference) {
@@ -182,7 +184,10 @@ class ChatToolFactory(
             local != null && canAutoEditWorkspace(local, input, creating) { root -> workspaceManager.filesDir(root) }
         }
         return chatTools.map { tool ->
-            tool.withApprovalMode(mode = { approvalMode.value }, canAutoEditWorkspace = canEditLocalFile)
+            tool.withApprovalMode(
+                mode = { approvalModeOverride ?: approvalMode.value },
+                canAutoEditWorkspace = canEditLocalFile
+            )
         }
     }
 

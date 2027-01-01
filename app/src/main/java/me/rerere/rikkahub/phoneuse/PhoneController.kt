@@ -3,11 +3,17 @@ package me.rerere.rikkahub.phoneuse
 import android.content.ComponentName
 import android.content.Context
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.data.datastore.Settings
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 
 /** 屏幕上一个可以操作或带文字的元素，[index] 在下一次 [PhoneController.captureScreen] 之前有效，坐标是屏幕像素 */
 data class PhoneElement(
@@ -44,9 +50,25 @@ data class PhoneApp(val packageName: String, val label: String)
 
 enum class PhoneKey { BACK, HOME, RECENTS, NOTIFICATIONS, ENTER }
 
+enum class PhoneUseBackend { NONE, ACCESSIBILITY, SHIZUKU }
+
+enum class ShizukuStatus { UNSUPPORTED, NOT_INSTALLED, NOT_RUNNING, UNAUTHORIZED, CONNECTING, DISCONNECTED, READY }
+
+internal class WakeCancelledException(cause: CancellationException) : CancellationException(
+    "Unlock cancelled after wake"
+) {
+    init {
+        initCause(cause)
+    }
+}
+
+data class UnlockResult(val unlocked: Boolean, val wokeOrUnlockedByUs: Boolean, val error: String? = null)
+
+data class RelockResult(val screenOff: Boolean, val locked: Boolean)
+
 /**
  * 操作手机的底层能力，坐标都是屏幕像素。
- * 实现是 github 渠道的无障碍服务，用户在系统设置里开启后才存在；Play 版没有实现。
+ * github 渠道通过 Shizuku 或无障碍服务提供实现。
  */
 interface PhoneController {
     /**
@@ -74,6 +96,25 @@ interface PhoneController {
     fun openApp(packageName: String): Boolean
 }
 
+interface PrivilegedPhoneController : PhoneController {
+    fun isDeviceLocked(): Boolean
+    fun isScreenInteractive(): Boolean
+    suspend fun wakeAndUnlock(pinBytes: ByteArray?): UnlockResult
+    suspend fun sleepScreen(): Boolean
+    suspend fun sleepAndVerifyLocked(): RelockResult = RelockResult(sleepScreen(), isDeviceLocked())
+}
+
+interface ShizukuPhoneBridge {
+    val status: StateFlow<ShizukuStatus>
+    fun startObserving(manager: PhoneUseManager)
+    fun stopObserving()
+    fun refreshStatus()
+    fun requestPermission(onResult: (Boolean) -> Unit = {})
+    suspend fun testUnlock(pinStore: DevicePinStore): UnlockResult
+    suspend fun sleepScreen(): Boolean = sleepAndVerifyLocked().screenOff
+    suspend fun sleepAndVerifyLocked(): RelockResult
+}
+
 /**
  * 后台悬浮窗是否真的能显示：开关打开并且有悬浮窗权限。
  * Phone Use 要求它开着，用户才看得到 AI 在做什么、随时能停。
@@ -97,7 +138,14 @@ fun isPhoneUseCheckedInSystem(context: Context): Boolean {
     return enabled.split(':').any { ComponentName.unflattenFromString(it) == target }
 }
 
-/** 无障碍服务连接后把自己登记在这里，工具和设置页从这里拿 */
+sealed interface PhoneOverlayYield {
+    data object None : PhoneOverlayYield
+    data object FullScreen : PhoneOverlayYield
+    data object CollapsePanelOnly : PhoneOverlayYield
+    data class TouchSegment(val fromX: Float, val fromY: Float, val toX: Float, val toY: Float) : PhoneOverlayYield
+}
+
+/** 连接后端登记在这里，工具和设置页读取当前首选后端。 */
 class PhoneUseManager {
     companion object {
         /** Play 版没有无障碍服务；截图和回车键是 Android 11 才有的接口，更低的版本不提供 */
@@ -106,22 +154,96 @@ class PhoneUseManager {
     }
 
     private val _controller = MutableStateFlow<PhoneController?>(null)
+    val deviceMutex = Mutex()
+    internal var screenRevision = 0L // Only accessed while deviceMutex is held.
     val controller: StateFlow<PhoneController?> = _controller.asStateFlow()
 
-    private val _acting = MutableStateFlow(false)
+    private var accessibilityController: PhoneController? = null
+    private val _privilegedController = MutableStateFlow<PrivilegedPhoneController?>(null)
+    val privilegedController: StateFlow<PrivilegedPhoneController?> = _privilegedController.asStateFlow()
+    private val _backend = MutableStateFlow(PhoneUseBackend.NONE)
+    val backend: StateFlow<PhoneUseBackend> = _backend.asStateFlow()
+    private val _shizukuStatus = MutableStateFlow(ShizukuStatus.UNSUPPORTED)
+    val shizukuStatus: StateFlow<ShizukuStatus> = _shizukuStatus.asStateFlow()
 
-    /** 正在截图或执行手势，这期间悬浮窗要让出屏幕：不能出现在截图里，也不能挡住点击 */
+    private var automationRunCount = 0
+    private val _isAutomationRunActive = MutableStateFlow(false)
+    val isAutomationRunActive: StateFlow<Boolean> = _isAutomationRunActive.asStateFlow()
+
+    private val _overlayYield = MutableStateFlow<PhoneOverlayYield>(PhoneOverlayYield.None)
+    val overlayYield: StateFlow<PhoneOverlayYield> = _overlayYield.asStateFlow()
+
+    private val _acting = MutableStateFlow(false)
     val acting: StateFlow<Boolean> = _acting.asStateFlow()
 
+    @Synchronized
     fun attach(controller: PhoneController) {
-        _controller.value = controller
+        accessibilityController = controller
+        updateController()
     }
 
+    @Synchronized
     fun detach(controller: PhoneController) {
-        _controller.compareAndSet(controller, null)
+        if (accessibilityController !== controller) return
+        accessibilityController = null
+        updateController()
+    }
+
+    @Synchronized
+    fun attachShizuku(controller: PrivilegedPhoneController) {
+        _privilegedController.value = controller
+        updateController()
+    }
+
+    @Synchronized
+    fun detachShizuku(controller: PrivilegedPhoneController) {
+        if (_privilegedController.value !== controller) return
+        _privilegedController.value = null
+        updateController()
+    }
+
+    fun updateShizukuStatus(status: ShizukuStatus) {
+        _shizukuStatus.value = status
+    }
+
+    private fun updateController() {
+        val privileged = _privilegedController.value
+        _controller.value = privileged ?: accessibilityController
+        _backend.value = when {
+            privileged != null -> PhoneUseBackend.SHIZUKU
+            accessibilityController != null -> PhoneUseBackend.ACCESSIBILITY
+            else -> PhoneUseBackend.NONE
+        }
+    }
+
+    suspend fun <T> withAutomationRun(block: suspend () -> T): T {
+        updateAutomationRunCount(1)
+        try {
+            return withContext(AutomationRun(this)) { block() }
+        } finally {
+            updateAutomationRunCount(-1)
+        }
+    }
+
+    internal suspend fun isCurrentAutomationRun(): Boolean =
+        isAutomationRunActive.value && coroutineContext[AutomationRun]?.manager === this
+
+    @Synchronized
+    private fun updateAutomationRunCount(delta: Int) {
+        automationRunCount += delta
+        _isAutomationRunActive.value = automationRunCount > 0
+    }
+
+    private class AutomationRun(val manager: PhoneUseManager) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<AutomationRun>
     }
 
     fun setActing(acting: Boolean) {
-        _acting.value = acting
+        setOverlayYield(if (acting) PhoneOverlayYield.FullScreen else PhoneOverlayYield.None)
+    }
+
+    fun setOverlayYield(yield: PhoneOverlayYield) {
+        _overlayYield.value = yield
+        _acting.value = yield != PhoneOverlayYield.None
     }
 }

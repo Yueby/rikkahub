@@ -44,6 +44,10 @@ object SettingsAgentToolNames {
     const val SETTINGS_PATCH = "settings_patch"
     const val SETTINGS_ROLLBACK = "settings_rollback"
     const val ASSISTANT_DELETE = "assistant_delete"
+    const val AUTOMATION_LIST = "automation_list"
+    const val AUTOMATION_UPSERT = "automation_upsert"
+    const val AUTOMATION_TOGGLE = "automation_toggle"
+    const val AUTOMATION_DELETE = "automation_delete"
     const val LOREBOOK_SEARCH = "lorebook_search"
     const val LOREBOOK_UPSERT_ENTRY = "lorebook_upsert_entry"
     const val LOREBOOK_TOGGLE_ENTRY = "lorebook_toggle_entry"
@@ -61,6 +65,7 @@ object SettingsAgentToolNames {
     val ALL = setOf(
         SETTINGS_OVERVIEW, SETTINGS_SCHEMA, SETTINGS_GET, SETTINGS_EDIT, SETTINGS_PATCH, SETTINGS_ROLLBACK,
         ASSISTANT_DELETE,
+        AUTOMATION_LIST, AUTOMATION_UPSERT, AUTOMATION_TOGGLE, AUTOMATION_DELETE,
         LOREBOOK_SEARCH, LOREBOOK_UPSERT_ENTRY, LOREBOOK_TOGGLE_ENTRY,
         EXTENSION_GET, EXTENSION_UPSERT, EXTENSION_EDIT, EXTENSION_FILES, EXTENSION_DELETE, EXTENSION_BIND,
         SKILL_GET, SKILL_EDIT, SKILL_WRITE, SKILL_DELETE,
@@ -87,11 +92,14 @@ object SettingsAgentTools {
         assistantCleaner: AssistantDeletionCleaner = AssistantDeletionCleaner { _, _ -> AssistantCleanupResult() },
         mutationLock: Mutex = Mutex(),
         includeAssistantDelete: Boolean = true,
+        automation: AutomationAgentAdapter? = null,
+        isAutomationRun: suspend () -> Boolean = { false },
     ): List<Tool> {
         val baseTools = listOf(
-            tool(SettingsAgentToolNames.SETTINGS_OVERVIEW, "List settings sections, extensions, skills and recent snapshots.") {
+            tool(SettingsAgentToolNames.SETTINGS_OVERVIEW, "List settings sections, scheduled task count, extensions, skills and recent snapshots.") {
                 SettingsPathEngine.buildOverview(
                     settingsStore.awaitLoaded(), extensions.listInstalled(), skills.listSkills(), snapshots.listSnapshots(),
+                    automationTaskCount = automation?.listTasks()?.size,
                 )
             },
             tool(
@@ -187,7 +195,9 @@ object SettingsAgentTools {
                 }
                 deletionResult(skill.name)
             },
-        ) + createLorebookAgentTools(settingsStore, policy, snapshots, mutationLock)
+        ) + createLorebookAgentTools(settingsStore, policy, snapshots, mutationLock) + automation?.let {
+            createAutomationAgentTools(it, settingsStore::awaitLoaded, currentAssistantId, mutationLock, isAutomationRun)
+        }.orEmpty()
         return if (includeAssistantDelete) {
             baseTools + createAssistantDeleteTool(
                 settingsStore = settingsStore,
@@ -1150,6 +1160,7 @@ private fun toolWithMetadata(
     needsApproval = { settingsAgentToolNeedsApproval(name) },
     parallelRead = when (name) {
         SettingsAgentToolNames.SETTINGS_SCHEMA,
+        SettingsAgentToolNames.AUTOMATION_LIST,
         SettingsAgentToolNames.SETTINGS_GET,
         SettingsAgentToolNames.LOREBOOK_SEARCH -> true
         else -> false
@@ -1176,8 +1187,9 @@ private fun toolWithMetadata(
                     val visible = if (name.startsWith("extension_")) message?.let(::redactFreeTextSecrets) else message
                     put("error", visible?.take(300) ?: "Invalid tool input")
                 })
-            } catch (_: Exception) {
-                SettingsAgentToolResult(buildJsonObject { put("error", "Could not complete the operation") })
+            } catch (e: Exception) {
+                val safeError = e.message?.takeIf { it == AUTOMATION_MUTATION_BLOCKED }
+                SettingsAgentToolResult(buildJsonObject { put("error", safeError ?: "Could not complete the operation") })
             }
             listOf(UIMessagePart.Text(boundedSettingsResult(result.json).toString(), metadata = result.metadata))
         }
@@ -1198,7 +1210,7 @@ internal fun JsonObject.flag(key: String): Boolean? = get(key)?.let {
     requireNotNull((it as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull) { "Expected a boolean for $key" }
 }
 
-private fun JsonObject.stringList(key: String): List<String>? = get(key)?.let {
+internal fun JsonObject.stringList(key: String): List<String>? = get(key)?.let {
     require(it is JsonArray) { "Expected a string array for $key" }
     it.map { element ->
         require(element is JsonPrimitive && element.isString) { "Expected a string array for $key" }
@@ -1320,7 +1332,7 @@ internal fun buildFallbackPatchSummary(operations: List<SettingsPatchOperation>)
     }
 }
 
-private fun type(name: String, description: String? = null) = buildJsonObject {
+internal fun type(name: String, description: String? = null) = buildJsonObject {
     put("type", name)
     if (description != null) put("description", description)
 }

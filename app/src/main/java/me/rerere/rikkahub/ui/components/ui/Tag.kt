@@ -24,6 +24,7 @@ import me.rerere.ui.theme.semanticColors
 
 enum class TagType {
     DEFAULT,
+    NEUTRAL,
     SUCCESS,
     ERROR,
     WARNING,
@@ -42,6 +43,10 @@ fun Tag(
         TagType.ERROR -> MaterialTheme.semanticColors.error
         TagType.WARNING -> MaterialTheme.semanticColors.warning
         TagType.INFO -> MaterialTheme.semanticColors.info
+        TagType.NEUTRAL -> SemanticColor(
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+        )
         TagType.DEFAULT -> SemanticColor(
             MaterialTheme.colorScheme.onTertiaryContainer,
             MaterialTheme.colorScheme.tertiaryContainer,
@@ -90,6 +95,9 @@ private fun TagPreview() {
             Text("测试")
         }
         Tag(type = TagType.DEFAULT) {
+            Text("测试")
+        }
+        Tag(type = TagType.NEUTRAL) {
             Text("测试")
         }
     }

@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -27,6 +28,7 @@ import me.rerere.rikkahub.enhancement.settingsagent.parseSettingsPath
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.uuid.Uuid
 
+@Serializable
 enum class ToolApprovalMode {
     ASK,
     ACCEPT_EDITS,
@@ -84,6 +86,7 @@ private val readTools = setOf(
     "get_time_info", "get_screen_time", "calendar_query", "chart_display",
     SettingsAgentToolNames.SETTINGS_OVERVIEW, SettingsAgentToolNames.SETTINGS_SCHEMA, SettingsAgentToolNames.SETTINGS_GET,
     SettingsAgentToolNames.LOREBOOK_SEARCH, SettingsAgentToolNames.EXTENSION_GET, SettingsAgentToolNames.SKILL_GET,
+    SettingsAgentToolNames.AUTOMATION_LIST,
 )
 
 private fun Tool.automaticExecutor(mode: () -> ToolApprovalMode): (suspend (JsonElement) -> List<UIMessagePart>)? {
