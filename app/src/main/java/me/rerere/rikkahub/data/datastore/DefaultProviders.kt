@@ -21,6 +21,8 @@ val SEAN_AI_PROVIDER_ID = Uuid.parse("d8a0f36a-4b57-4d6d-9952-cf63bd2fc4e7")
 
 internal val XINXIWANG_PROVIDER_ID = Uuid.parse("e7277f61-a8e2-47ae-9591-4cd4872754e4")
 
+internal val STA1N_PROVIDER_ID = Uuid.parse("3de58b04-7ac6-4f25-8880-2e2638aeb1d6")
+
 /** 用于识别历史设置中的预填体验密钥。 */
 internal val SEAN_AI_TRIAL_API_KEY = "c2stTmpNTnk1RUtLZFNTWWxNR05hSFhKN1NjczJmZDRLUEREYURmaHpjcmVDa0RhYW5J".base64Decode()
 
@@ -28,12 +30,16 @@ internal val REMOVED_SPONSOR_PRESETS = mapOf(
     Uuid.parse("2a05506f-3a59-450a-a493-33a82bc85a81") to ("APIMart" to "https://api.apimart.ai/v1"),
     Uuid.parse("da93779f-3956-48cc-82ef-67bb482eaaf7") to ("302.AI" to "https://api.302.ai/v1"),
     Uuid.parse("afbc54ad-807e-4455-9594-7d7a546356ad") to ("MaruCode" to "https://api.muteki.site/v1"),
-    Uuid.parse("3de58b04-7ac6-4f25-8880-2e2638aeb1d6") to ("STA1N API🍪" to "https://sta1n.ai/v1"),
+    STA1N_PROVIDER_ID to ("STA1N API🍪" to "https://sta1n.ai/v1"),
     Uuid.parse("66b91691-6ea3-43d5-9cbf-256adf719206") to ("小力孩文游AI" to "https://wen.ygxnhzy.cn/v1"),
     Uuid.parse("228e2443-f3bb-4222-970c-2c800aff514d") to ("钠API" to "https://naapi.cc/v1"),
     Uuid.parse("12570f38-c170-4ef6-b92c-d02f5646902a") to ("砂糖酒馆" to "https://ai.ota1245.top/v1"),
     SEAN_AI_PROVIDER_ID to ("Sean AI" to "https://api.seanaiai.org/v1"),
     XINXIWANG_PROVIDER_ID to ("新希望" to "https://www.xinxiwang.org/v1"),
+)
+
+internal val REMOVED_SPONSOR_EXTRA_URLS: Map<Uuid, Set<String>> = mapOf(
+    STA1N_PROVIDER_ID to setOf("https://cdn.sta1n.cn/v1"),
 )
 
 internal val REMOVED_SPONSOR_PROVIDER_URLS: Map<Uuid, String> =

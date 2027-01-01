@@ -67,11 +67,12 @@ internal fun Settings.withBuiltInDefaults(): Settings {
 private fun ProviderSetting.isUnconfiguredSponsor(): Boolean {
     val (presetName, legacyUrl) = REMOVED_SPONSOR_PRESETS[id] ?: return false
     val provider = this as? ProviderSetting.OpenAI ?: return false
+    val presetUrls = REMOVED_SPONSOR_EXTRA_URLS[id].orEmpty() + legacyUrl
     val matchesPresetConnection = if (id == XINXIWANG_PROVIDER_ID) {
-        provider.enabled && provider.apiKey.isEmpty() && provider.baseUrl == legacyUrl
+        provider.enabled && provider.apiKey.isEmpty() && provider.baseUrl in presetUrls
     } else {
         (provider.apiKey.isBlank() || provider.apiKey == SEAN_AI_TRIAL_API_KEY) &&
-            (provider.baseUrl.isBlank() || provider.baseUrl.trimEnd('/') == legacyUrl)
+            (provider.baseUrl.isBlank() || provider.baseUrl.trimEnd('/') in presetUrls)
     }
     val presetModels = if (id == SEAN_AI_PROVIDER_ID) SEAN_AI_MODELS else emptyList()
     val presetUsesResponses = legacyUrl == "https://api.muteki.site/v1"

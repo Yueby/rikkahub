@@ -322,6 +322,28 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `normalization removes unconfigured STA1N preset for both legacy and updated domains`() {
+        val legacyPreset = ProviderSetting.OpenAI(
+            id = STA1N_PROVIDER_ID,
+            name = "STA1N API🍪",
+            baseUrl = "https://sta1n.ai/v1",
+            builtIn = true,
+        )
+        val updatedPreset = legacyPreset.copy(baseUrl = "https://cdn.sta1n.cn/v1")
+
+        assertTrue(
+            Settings(providers = listOf(legacyPreset)).normalized().providers.none { it.id == STA1N_PROVIDER_ID }
+        )
+        assertTrue(
+            Settings(providers = listOf(updatedPreset)).normalized().providers.none { it.id == STA1N_PROVIDER_ID }
+        )
+
+        val configuredUpdated = updatedPreset.copy(apiKey = "sk-user-key")
+        val normalized = Settings(providers = listOf(configuredUpdated)).normalized()
+        assertEquals(listOf(configuredUpdated.copy(builtIn = false)), normalized.providers)
+    }
+
+    @Test
     fun `normalization keeps customized sponsors with cleared keys`() {
         val legacy = ProviderSetting.OpenAI(
             id = SEAN_AI_PROVIDER_ID,
