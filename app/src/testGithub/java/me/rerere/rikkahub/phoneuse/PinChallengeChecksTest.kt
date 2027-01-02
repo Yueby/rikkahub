@@ -15,6 +15,22 @@ class PinChallengeChecksTest {
     }
 
     @Test
+    fun bouncerExplicitlyHiddenOnlyWhenAllPresentSignalsAreFalse() {
+        assertTrue(
+            isSystemUiBouncerExplicitlyHidden(
+                "mBouncerVisible=false\n  bouncerShowing: false\n  isPrimaryBouncerShowingOrWillBeShowing=false"
+            )
+        )
+        assertFalse(
+            isSystemUiBouncerExplicitlyHidden(
+                "mBouncerVisible=false\n  bouncerShowing: true"
+            )
+        )
+        assertFalse(isSystemUiBouncerExplicitlyHidden("unrelated systemui dump"))
+        assertFalse(isSystemUiBouncerExplicitlyHidden(""))
+    }
+
+    @Test
     fun imeMustBeExplicitlyClosedWithoutPartialOrFailedDumps() {
         val closed = """
             fallbackInputConnection=com.android.internal.inputmethod.IRemoteInputConnection${'$'}Stub${'$'}Proxy@a2ae95c
@@ -47,6 +63,9 @@ class PinChallengeChecksTest {
         assertFalse(isSystemUiPinWindowFocus(focus, windows.replace("a123", "c234")))
         assertFalse(isSystemUiPinWindowFocus(focus, windows.replace("package=com.android.systemui", "package=other")))
         assertFalse(isSystemUiPinWindowFocus(focus, windows.substringBefore("Window #1")))
+        assertTrue(isSameSystemUiPinWindowFocused(focus, "a123"))
+        assertFalse(isSameSystemUiPinWindowFocused(focus, "b234"))
+        assertFalse(isSameSystemUiPinWindowFocused("  mCurrentFocus=Window{a123 u0 KeyguardSimPin}", "a123"))
     }
 
     @Test

@@ -247,9 +247,11 @@ internal class ShizukuPhoneController(
         try {
             if (!wasInteractive) {
                 markWoken()
-                runCatching { wakeLock.acquire(8_000L) }
+                runCatching { wakeLock.acquire(10_000L) }
                 service.injectKeyEvent(KeyEvent.KEYCODE_WAKEUP, 0, -1)
                 if (!waitFor(1_500L, ::isScreenInteractive)) return failure("无法唤醒屏幕")
+                // ColorOS 等系统从 DOZING 切到 LOCKSCREEN 往往耗时 ~600ms，立即上滑会被吞掉
+                delay(750L)
             }
             if (isUnlocked()) return UnlockResult(true, intervened)
 
@@ -262,14 +264,26 @@ internal class ShizukuPhoneController(
             markWoken()
             val revealed = service.injectGesture(
                 centerX,
-                bounds.height() * 0.92f,
+                bounds.height() * 0.78f,
                 centerX,
-                bounds.height() * 0.18f,
-                260L,
+                bounds.height() * 0.22f,
+                300L,
                 systemUiUid
             )
             if (!revealed) return failure("无法显示系统锁屏界面")
-            delay(350)
+            delay(550L)
+            if (!isUnlocked() && runCatching { service.isBouncerExplicitlyHidden() }.getOrDefault(false)) {
+                currentCoroutineContext().ensureActive()
+                service.injectGesture(
+                    centerX,
+                    bounds.height() * 0.75f,
+                    centerX,
+                    bounds.height() * 0.20f,
+                    320L,
+                    systemUiUid
+                )
+                delay(600L)
+            }
             if (isUnlocked()) return UnlockResult(true, intervened)
             if (pinBytes == null || pinBytes.size !in 4..16) {
                 return failure("设备已设密码锁，但未配置锁屏数字 PIN")
@@ -281,7 +295,7 @@ internal class ShizukuPhoneController(
             }
             markWoken()
             if (!sendPin(pinBytes, systemUiUid)) return failure("无法确认系统锁屏 PIN 界面，请关闭软键盘和通知回复后重试")
-            if (waitFor(800L, ::isUnlocked)) return UnlockResult(true, intervened)
+            if (waitFor(1_500L, ::isUnlocked)) return UnlockResult(true, intervened)
             return failure("锁屏解锁失败，请检查数字 PIN 是否正确")
         } finally {
             if (wakeLock.isHeld) wakeLock.release()

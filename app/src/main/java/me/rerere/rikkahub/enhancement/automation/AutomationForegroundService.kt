@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -684,16 +685,19 @@ class AutomationForegroundService : Service() {
 
     private suspend fun testUnlock() {
         val wakeLock = newWakeLock()
+        val title = getString(R.string.ex_automation_unlock_test)
         var summary = getString(R.string.ex_automation_unlock_test_cancelled)
+        var unlocked = false
         var shouldRelock = false
         try {
             wakeLock.acquire(60_000L)
-            updateForeground(getString(R.string.ex_automation_unlock_test))
+            updateForeground(title)
             awaitPrivilegedController()
             val result = phoneUseManager.deviceMutex.withLock {
                 phoneUseManager.screenRevision++
                 shizukuPhoneBridge.testUnlock(devicePinStore)
             }
+            unlocked = result.unlocked
             shouldRelock = result.wokeOrUnlockedByUs
             summary = when {
                 !result.unlocked -> result.error ?: getString(R.string.ex_automation_unlock_test_failed)
@@ -707,14 +711,25 @@ class AutomationForegroundService : Service() {
             Log.w(TAG, "Unlock test failed", e)
             summary = e.message ?: getString(R.string.ex_automation_unlock_test_failed)
         } finally {
-            if (shouldRelock) {
-                withContext(NonCancellable) {
-                    delay(1000L)
-                    summary += relockWarning()
+            withContext(NonCancellable) {
+                postResult(this@AutomationForegroundService, title, summary, highPriority = true)
+                if (unlocked && shouldRelock) {
+                    runCatching {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(this@AutomationForegroundService, summary, Toast.LENGTH_SHORT).show()
+                        }
+                    }.onFailure { Log.w(TAG, "Unable to show unlock test toast", it) }
                 }
+                if (shouldRelock) {
+                    delay(if (unlocked) 2_500L else 2_000L)
+                    val warning = relockWarning()
+                    if (warning.isNotEmpty()) {
+                        summary += warning
+                        postResult(this@AutomationForegroundService, title, summary, highPriority = true)
+                    }
+                }
+                if (wakeLock.isHeld) wakeLock.release()
             }
-            if (wakeLock.isHeld) wakeLock.release()
-            postResult(this, getString(R.string.ex_automation_unlock_test), summary)
         }
     }
 
@@ -868,6 +883,7 @@ class AutomationForegroundService : Service() {
             text: String,
             conversationId: Uuid? = null,
             notificationKey: String = "unlock_test",
+            highPriority: Boolean = false,
         ) {
             val intent = conversationId?.let { conversationIntent(context, it.toString()) }
                 ?: Intent(context, RouteActivity::class.java)
@@ -878,14 +894,18 @@ class AutomationForegroundService : Service() {
                 intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            val notification = NotificationCompat.Builder(context, AUTOMATION_NOTIFICATION_CHANNEL_ID)
+            val channelId = if (highPriority) AUTOMATION_GUARD_CHANNEL_ID else AUTOMATION_NOTIFICATION_CHANNEL_ID
+            val notification = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_rikkahub)
                 .setContentTitle(name)
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(open)
                 .setAutoCancel(true)
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPriority(if (highPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+                .setVisibility(
+                    if (highPriority) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE
+                )
                 .build()
             runCatching {
                 context.getSystemService(NotificationManager::class.java)
