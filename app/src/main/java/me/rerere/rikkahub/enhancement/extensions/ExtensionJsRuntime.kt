@@ -14,11 +14,16 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.rikkahub.enhancement.cards.CardDocumentBuilder
+import me.rerere.rikkahub.enhancement.cards.areCardResourceAddressesAllowed
+import me.rerere.rikkahub.enhancement.cards.isAllowedFakeIpTarget
+import me.rerere.rikkahub.enhancement.cards.publicCardImageUrl
+import me.rerere.rikkahub.enhancement.cards.resolveCardResourceRedirect
 import me.rerere.rikkahub.enhancement.extensions.ExtensionStorage.Companion.encodeKv
 import me.rerere.rikkahub.enhancement.extensions.ExtensionStorage.Companion.withoutPrototypeKeys
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dns
+import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -33,10 +38,24 @@ import java.util.concurrent.TimeUnit
 
 data class ExtensionCallResult(val ok: Boolean, val output: String?, val error: String?)
 
-class ExtensionJsRuntime(
+class ExtensionJsRuntime private constructor(
     private val storage: ExtensionStorage,
-    private val isCurrent: (InstalledExtension) -> Boolean = { true },
+    private val allowFakeIp: () -> Boolean,
+    private val isCurrent: (InstalledExtension) -> Boolean,
+    private val httpTransport: ((Request, Boolean, Long) -> ExtensionHttpResponse)?,
 ) {
+    constructor(
+        storage: ExtensionStorage,
+        allowFakeIp: () -> Boolean = { false },
+        isCurrent: (InstalledExtension) -> Boolean = { true },
+    ) : this(storage, allowFakeIp, isCurrent, null)
+
+    internal constructor(
+        storage: ExtensionStorage,
+        allowFakeIp: () -> Boolean,
+        httpTransport: (Request, Boolean, Long) -> ExtensionHttpResponse,
+    ) : this(storage, allowFakeIp, { true }, httpTransport)
+
     suspend fun runRender(
         ext: InstalledExtension,
         text: String,
@@ -89,13 +108,23 @@ class ExtensionJsRuntime(
         messageCount: Int,
         conversationId: String? = null,
         assistantId: String? = null,
+    ) = runAfterResponse(ext, text, assistantName, messageCount, conversationId, assistantId, BackgroundHttpBudget())
+
+    internal suspend fun runAfterResponse(
+        ext: InstalledExtension,
+        text: String,
+        assistantName: String,
+        messageCount: Int,
+        conversationId: String?,
+        assistantId: String?,
+        budget: BackgroundHttpBudget,
     ) {
         capture(ext, Invocation.AFTER_RESPONSE) {
             run(ext, Invocation.AFTER_RESPONSE, conversationId, assistantId, buildJsonObject {
                 put("text", text)
                 put("assistantName", assistantName)
                 put("messageCount", messageCount)
-            })
+            }, backgroundBudget = budget)
         }
     }
 
@@ -121,7 +150,15 @@ class ExtensionJsRuntime(
     ): ExtensionCallResult =
         capture(ext, Invocation.COMMAND) {
             require(ext.manifest.commands.any { it.name == commandName }) { "Unknown extension command: $commandName" }
-            run(ext, Invocation.COMMAND, conversationId, assistantId, JsonPrimitive(commandName), JsonPrimitive(args))
+            run(
+                ext,
+                Invocation.COMMAND,
+                conversationId,
+                assistantId,
+                JsonPrimitive(commandName),
+                JsonPrimitive(args),
+                commandInput = args,
+            )
         }
 
     suspend fun validateSyntax(source: String): String? =
@@ -161,20 +198,39 @@ class ExtensionJsRuntime(
         assistantId: String?,
         vararg args: JsonElement,
         suppressLogs: Boolean = false,
+        commandInput: String? = null,
+        backgroundBudget: BackgroundHttpBudget? = null,
     ): String? {
         require(
             ext.enabled && ext.manifest.kind == ExtensionKind.SCRIPT &&
                 invocation.capability in ext.manifest.capabilities
         ) { "Extension hook is unavailable" }
-        val canUseKv = ext.manifest.permissions.kv
+        val permissions = ext.manifest.permissions
+        val canUseKv = permissions.kv
+        val backgroundHttp = invocation == Invocation.AFTER_RESPONSE && permissions.allowBackgroundHttp
+        val canUseHttp = (invocation.allowsHttp || backgroundHttp) && permissions.allowedDomains.isNotEmpty()
         val context = buildJsonObject {
             put("conversationId", conversationId?.let { JsonPrimitive(it) } ?: JsonNull)
             put("assistantId", assistantId?.let { JsonPrimitive(it) } ?: JsonNull)
         }
-        return if (canUseKv && invocation.writesKv) {
-            storage.transactionWithSession(ext.manifest.id, conversationId) { snapshot, session ->
+        return if ((canUseKv && invocation.writesKv) ||
+            (conversationId != null && (commandInput != null || canUseHttp))) {
+            val observed = linkedSetOf<String>()
+            commandInput?.let { collectExtensionImageUrls(it, observed) }
+            val writtenGlobalKeys = mutableSetOf<String>()
+            storage.transactionWithSession(
+                ext.manifest.id,
+                conversationId,
+                observed,
+                writtenGlobalKeys,
+                useKv = canUseKv,
+            ) { snapshot, session ->
                 check(isCurrent(ext)) { "Extension is no longer active" }
-                evaluate(ext, invocation, context, snapshot, session, args, snapshot, session, suppressLogs)
+                val global = snapshot.takeIf { canUseKv }
+                evaluate(
+                    ext, invocation, context, global, session, args, global, session, suppressLogs,
+                    canUseHttp, backgroundBudget, observed, writtenGlobalKeys,
+                ).also { check(isCurrent(ext)) { "Extension is no longer active" } }
             }
         } else {
             val snapshot = if (canUseKv) storage.readSnapshot(ext.manifest.id) else null
@@ -184,7 +240,10 @@ class ExtensionJsRuntime(
                 null
             }
             check(isCurrent(ext)) { "Extension is no longer active" }
-            evaluate(ext, invocation, context, snapshot, session, args, suppressLogs = suppressLogs)
+            evaluate(
+                ext, invocation, context, snapshot, session, args, suppressLogs = suppressLogs,
+                canUseHttp = canUseHttp, backgroundBudget = backgroundBudget,
+            )
         }
     }
 
@@ -198,6 +257,10 @@ class ExtensionJsRuntime(
         writable: MutableMap<String, JsonElement>? = null,
         sessionWritable: MutableMap<String, JsonElement>? = null,
         suppressLogs: Boolean = false,
+        canUseHttp: Boolean = false,
+        backgroundBudget: BackgroundHttpBudget? = null,
+        observedUrls: MutableSet<String>? = null,
+        writtenGlobalKeys: MutableSet<String>? = null,
     ): String? = withContext(Dispatchers.Default) {
         val manifest = ext.manifest
         val esm = manifest.moduleMode == ExtensionModuleMode.ESM
@@ -206,12 +269,18 @@ class ExtensionJsRuntime(
             put("name", manifest.name)
             put("version", manifest.version)
         }
-        val result = withTimeoutOrNull(invocation.timeoutMillis) {
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(invocation.timeoutMillis)
+        val timeoutMillis = if (canUseHttp && backgroundBudget != null) {
+            maxOf(invocation.timeoutMillis, minOf(5000L, backgroundBudget.remainingMillis()))
+        } else {
+            invocation.timeoutMillis
+        }
+        val result = withTimeoutOrNull(timeoutMillis) {
+            val hookDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+            val deadline = if (canUseHttp && backgroundBudget != null) backgroundBudget.deadline else hookDeadline
             quickJs(Dispatchers.Default, ext.moduleLoaderForProject()) {
                 memoryLimit = 8L * 1024 * 1024
                 maxStackSize = 512L * 1024
-                evaluationTimeoutMillis = invocation.timeoutMillis
+                evaluationTimeoutMillis = timeoutMillis
                 var logs = 0
                 function("__extLog") { values ->
                     if (!suppressLogs && logs < 10) {
@@ -230,7 +299,8 @@ class ExtensionJsRuntime(
                 fun bindKv(
                     prefix: String,
                     valuesByKey: Map<String, JsonElement>?,
-                    draft: MutableMap<String, JsonElement>?
+                    draft: MutableMap<String, JsonElement>?,
+                    writtenKeys: MutableSet<String>? = null,
                 ) {
                     if (valuesByKey != null) {
                         function("${prefix}Get") { values -> valuesByKey[values[0] as String]?.toString() }
@@ -248,6 +318,7 @@ class ExtensionJsRuntime(
                             val value = Json.parseToJsonElement(encoded).withoutPrototypeKeys()
                             (draft + (key to value)).encodeKv()
                             draft[key] = value
+                            writtenKeys?.add(key)
                         }
                         Unit
                     }
@@ -256,11 +327,32 @@ class ExtensionJsRuntime(
                         Unit
                     }
                 }
-                bindKv("__extKv", snapshot, writable)
+                bindKv("__extKv", snapshot, writable, writtenGlobalKeys)
                 bindKv("__extSessionKv", sessionSnapshot, sessionWritable)
-                if (invocation.allowsHttp && manifest.permissions.allowedDomains.isNotEmpty()) {
+                if (canUseHttp) {
                     function("__extHttp") { values ->
-                        request(manifest.permissions, values[0] as String, values[1] as? String, deadline)
+                        val useFakeIp = allowFakeIp()
+                        requestExtensionHttp(
+                            manifest.permissions,
+                            values[0] as String,
+                            values[1] as? String,
+                            values[2] as? String,
+                            useFakeIp,
+                        ) { request ->
+                            backgroundBudget?.claimRequest(manifest.id)
+                            val transport = httpTransport
+                            if (transport != null) {
+                                transport(request, useFakeIp, deadline)
+                            } else {
+                                executeHttp(
+                                    if (useFakeIp) fakeIpHttpClient else publicHttpClient,
+                                    request,
+                                    deadline
+                                )
+                            }
+                        }.also { response ->
+                            if (observedUrls != null) collectExtensionImageUrls(response, observedUrls)
+                        }
                     }
                 }
                 val bootstrap = """
@@ -289,8 +381,10 @@ class ExtensionJsRuntime(
                             });
                         }
                         if (http) ext.http = Object.freeze({
-                            get: url => http(asString(url), null),
-                            post: (url, body) => http(asString(url), typeof body === 'string' ? body : stringify(body ?? null))
+                            get: (url, headers) => http(asString(url), null, headers == null ? null : stringify(headers)),
+                            post: (url, body, headers) => http(asString(url),
+                                typeof body === 'string' ? body : stringify(body ?? null),
+                                headers == null ? null : stringify(headers))
                         });
                         Object.defineProperty(globalThis, 'RikkaExt', { value: Object.freeze(ext) });
                         return entry => {
@@ -328,21 +422,11 @@ class ExtensionJsRuntime(
         result.output
     }
 
-    private fun request(permissions: ExtensionPermissions, url: String, body: String?, deadline: Long): String {
-        require(CardDocumentBuilder.isAllowedExternalResourceUrl(url)) { "HTTPS public URL required" }
-        val parsed = url.toHttpUrl()
-        require(parsed.isHttps && parsed.host in permissions.allowedDomains) { "Domain is not allowed" }
-        val request = Request.Builder().url(parsed).apply {
-            if (body != null) {
-                val bytes = body.encodeToByteArray()
-                require(bytes.size <= MAX_HTTP_BYTES)
-                post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            }
-        }.build()
+    private fun executeHttp(client: OkHttpClient, request: Request, deadline: Long): ExtensionHttpResponse {
         val remaining = minOf(deadline - System.nanoTime(), TimeUnit.SECONDS.toNanos(5))
         require(remaining > 0) { "Extension deadline reached" }
-        val call = httpClient.newCall(request)
-        val result = CompletableFuture<String>()
+        val call = client.newCall(request)
+        val result = CompletableFuture<ExtensionHttpResponse>()
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 result.completeExceptionally(e)
@@ -350,10 +434,7 @@ class ExtensionJsRuntime(
 
             override fun onResponse(call: Call, response: Response) {
                 try {
-                    result.complete(response.use {
-                        check(it.isSuccessful) { "HTTP request failed" }
-                        checkNotNull(it.body).byteStream().readBounded(MAX_HTTP_BYTES).decodeToString()
-                    })
+                    result.complete(readExtensionHttpResponse(response))
                 } catch (e: Exception) {
                     result.completeExceptionally(e)
                 }
@@ -397,16 +478,18 @@ class ExtensionJsRuntime(
         val allowsHttp: Boolean = false,
     ) {
         RENDER(ExtensionCapability.RENDER, "renderMessage", 400, 128 * 1024),
-        TOOL(ExtensionCapability.TOOLS, "runTool", 2000, 32 * 1024, writesKv = true, allowsHttp = true),
+        TOOL(ExtensionCapability.TOOLS, "runTool", 5000, 32 * 1024, writesKv = true, allowsHttp = true),
         PROMPT(ExtensionCapability.PROMPT, "buildPrompt", 500, 4 * 1024),
         AFTER_RESPONSE(ExtensionCapability.AFTER_RESPONSE, "onAfterResponse", 800, 32 * 1024, writesKv = true),
         CARD_ACTION(ExtensionCapability.CARD_ACTIONS, "onCardAction", 1000, 32 * 1024, writesKv = true),
-        COMMAND(ExtensionCapability.COMMANDS, "runCommand", 2000, 32 * 1024, writesKv = true, allowsHttp = true),
+        COMMAND(ExtensionCapability.COMMANDS, "runCommand", 5000, 32 * 1024, writesKv = true, allowsHttp = true),
     }
 
     private companion object {
-        const val MAX_HTTP_BYTES = 64 * 1024
-        val httpClient = OkHttpClient.Builder()
+        val publicHttpClient by lazy { httpClient(allowFakeIp = false) }
+        val fakeIpHttpClient by lazy { httpClient(allowFakeIp = true) }
+
+        fun httpClient(allowFakeIp: Boolean) = OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
             .followRedirects(false)
             .followSslRedirects(false)
@@ -414,11 +497,150 @@ class ExtensionJsRuntime(
             .callTimeout(5, TimeUnit.SECONDS)
             .dns { host ->
                 Dns.SYSTEM.lookup(host).also { addresses ->
-                    if (addresses.isEmpty() || addresses.any { !CardDocumentBuilder.isPublicAddress(it) }) {
+                    if (!areCardResourceAddressesAllowed(addresses, allowFakeIp)) {
                         throw UnknownHostException("Extension HTTP requires a public IP address")
                     }
                 }
             }
             .build()
     }
+}
+
+internal class BackgroundHttpBudget(
+    private val maxRequestsPerExtension: Int = 2,
+    private val durationNanos: Long = TimeUnit.SECONDS.toNanos(5),
+    private val nanoTime: () -> Long = System::nanoTime,
+) {
+    val deadline: Long by lazy { nanoTime() + durationNanos }
+    private val requestCounts = mutableMapOf<String, Int>()
+
+    fun remainingMillis(): Long = TimeUnit.NANOSECONDS.toMillis((deadline - nanoTime()).coerceAtLeast(0))
+
+    @Synchronized
+    fun claimRequest(extensionId: String) {
+        if (maxRequestsPerExtension <= 0 || deadline - nanoTime() <= 0) {
+            throw IOException("Extension deadline reached")
+        }
+        val count = requestCounts.getOrDefault(extensionId, 0)
+        if (count >= maxRequestsPerExtension) throw IOException("Background HTTP request limit reached")
+        requestCounts[extensionId] = count + 1
+    }
+
+    companion object {
+        fun exhausted(): BackgroundHttpBudget = BackgroundHttpBudget(
+            maxRequestsPerExtension = 0,
+            durationNanos = 0L,
+        )
+    }
+}
+
+private const val MAX_HTTP_BYTES = 256 * 1024
+private const val MAX_HTTP_REDIRECTS = 3
+private val extensionHttpRedirectCodes = setOf(301, 302, 303, 307, 308)
+private val headerNamePattern = Regex("[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}")
+private val forbiddenHeaders = setOf(
+    "host", "cookie", "connection", "content-length", "transfer-encoding", "upgrade", "te", "trailer", "keep-alive",
+)
+private val safeRedirectHeaders = setOf(
+    "accept",
+    "accept-language",
+    "user-agent",
+    "cache-control",
+    "if-none-match",
+    "if-modified-since",
+)
+private val observedUrlPattern = Regex("""https://[^\s<>"'\\]+""", RegexOption.IGNORE_CASE)
+
+internal fun collectExtensionImageUrls(input: String, observed: MutableSet<String>) {
+    for (match in observedUrlPattern.findAll(input.replace("\\/", "/"))) {
+        val candidate = match.value.trimEnd(',', '}', ']', ')', '.')
+        if (candidate.length > ExtensionStorage.MAX_AUTHORIZED_IMAGE_URL_LENGTH) continue
+        val url = publicCardImageUrl(candidate)
+            ?.takeIf { it.length <= ExtensionStorage.MAX_AUTHORIZED_IMAGE_URL_LENGTH } ?: continue
+        observed.remove(url)
+        observed.add(url)
+    }
+}
+
+internal fun parseExtensionHttpHeaders(encoded: String?): Headers {
+    if (encoded == null) return Headers.Builder().build()
+    val objectValue = Json.parseToJsonElement(encoded) as? JsonObject ?: error("Expected HTTP headers object")
+    require(objectValue.size <= 16) { "Too many HTTP headers" }
+    return Headers.Builder().apply {
+        for ((name, element) in objectValue) {
+            require(headerNamePattern.matches(name)) { "Invalid HTTP header name" }
+            val lower = name.lowercase()
+            require(lower !in forbiddenHeaders && !lower.startsWith("proxy-") && !lower.startsWith("sec-")) {
+                "HTTP header is not allowed"
+            }
+            require(element is JsonPrimitive && element.isString) { "Expected HTTP header string" }
+            val value = element.content
+            require(value.length <= 2048 && value.none { it == '\r' || it == '\n' || it == '\u0000' }) {
+                "Invalid HTTP header value"
+            }
+            addUnsafeNonAscii(name, value)
+        }
+    }.build()
+}
+
+internal sealed interface ExtensionHttpResponse {
+    data class Body(val text: String) : ExtensionHttpResponse
+    data class Redirect(val location: String) : ExtensionHttpResponse
+}
+
+internal fun readExtensionHttpResponse(response: Response): ExtensionHttpResponse = response.use {
+    if (it.request.method == "GET" && it.code in extensionHttpRedirectCodes) {
+        ExtensionHttpResponse.Redirect(requireNotNull(it.header("Location")) { "Missing redirect location" })
+    } else {
+        check(it.isSuccessful) { "HTTP request failed" }
+        ExtensionHttpResponse.Body(checkNotNull(it.body).byteStream().readBounded(MAX_HTTP_BYTES).decodeToString())
+    }
+}
+
+internal fun requestExtensionHttp(
+    permissions: ExtensionPermissions,
+    url: String,
+    body: String?,
+    encodedHeaders: String?,
+    allowFakeIp: Boolean,
+    execute: (Request) -> ExtensionHttpResponse,
+): String {
+    require(CardDocumentBuilder.isAllowedExternalResourceUrl(url)) { "HTTPS public URL required" }
+    var target = url.toHttpUrl()
+    var headers = parseExtensionHttpHeaders(encodedHeaders)
+    val postBody = body?.let {
+        val bytes = it.encodeToByteArray()
+        require(bytes.size <= MAX_HTTP_BYTES) { "HTTP request body is too large" }
+        bytes.toRequestBody(if (headers["Content-Type"] ==
+            null) {
+            "application/json; charset=utf-8".toMediaType()
+        } else {
+            null
+        })
+    }
+    val visited = mutableSetOf<String>()
+    repeat(MAX_HTTP_REDIRECTS + 1) { hop ->
+        val normalized = target.toString().substringBefore('#')
+        require(CardDocumentBuilder.isAllowedExternalResourceUrl(normalized) &&
+            target.isHttps && target.host in permissions.allowedDomains) { "Domain is not allowed" }
+        require(!allowFakeIp || isAllowedFakeIpTarget(target)) { "Fake-IP target is not allowed" }
+        require(visited.add(normalized)) { "HTTP redirect loop" }
+        val request = Request.Builder().url(target).headers(headers).apply {
+            if (postBody != null) post(postBody)
+        }.build()
+        when (val response = execute(request)) {
+            is ExtensionHttpResponse.Body -> return response.text
+            is ExtensionHttpResponse.Redirect -> {
+                require(postBody == null && hop < MAX_HTTP_REDIRECTS) { "HTTP redirect is not allowed" }
+                val next =
+                    requireNotNull(target.resolveCardResourceRedirect(response.location)) { "Invalid HTTP redirect" }
+                if (target.scheme != next.scheme || target.host != next.host || target.port != next.port) {
+                    val unsafe = headers.names().filter { it.lowercase() !in safeRedirectHeaders }
+                    headers = headers.newBuilder().apply { unsafe.forEach(::removeAll) }.build()
+                }
+                target = next
+            }
+        }
+    }
+    error("HTTP redirect limit reached")
 }

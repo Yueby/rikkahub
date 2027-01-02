@@ -9,8 +9,15 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.ToolApprovalMode
+import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.enhancement.cards.HtmlCardSplitter
 import me.rerere.rikkahub.enhancement.cards.MessagePiece
+import me.rerere.rikkahub.service.ConversationSession
+import me.rerere.rikkahub.service.ConversationStore
+import me.rerere.rikkahub.service.PendingApprovalContinuation
+import me.rerere.rikkahub.service.resolveTurnBackgroundHttpBudget
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +28,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import kotlin.uuid.Uuid
 
 class ExtensionJsRuntimeTest {
     @get:Rule val folder = TemporaryFolder()
@@ -131,6 +141,265 @@ class ExtensionJsRuntimeTest {
         val withArgs = provider.complete(ChatCompletionContext("/rol 2d6", TextRange(4)))!!
         assertEquals(TextRange(0, 5), withArgs.replacementRange)
         assertEquals("/roll ", withArgs.items.single().insertText)
+    }
+
+    @Test fun backgroundHttpIsOptInAndUnavailableToRenderPromptAndCardActions() = runBlocking {
+        val storage = ExtensionStorage(folder.newFolder())
+        val repo = ExtensionRepository(folder.newFolder(), storage)
+        val script = """
+            function onAfterResponse() { RikkaExt.kv.set("after", typeof RikkaExt.http); }
+            function renderMessage() { return typeof RikkaExt.http; }
+            function buildPrompt() { return typeof RikkaExt.http; }
+            function onCardAction() { return typeof RikkaExt.http; }
+        """.trimIndent()
+        val base = extension(script, kv = true).manifest
+        for ((index, permissions) in listOf(
+            ExtensionPermissions(kv = true, allowedDomains = listOf("example.org"), allowBackgroundHttp = true),
+            ExtensionPermissions(kv = true, allowBackgroundHttp = true),
+            ExtensionPermissions(kv = true, allowedDomains = listOf("example.org")),
+        ).withIndex()) {
+            val ext = repo.createExtension(base.copy(id = "background-$index", permissions = permissions), script)
+            repo.runtime.runAfterResponse(ext, "done", "Assistant", 1, "one")
+            val expected = if (index == 0) "object" else "undefined"
+            assertEquals(JsonPrimitive(expected), storage.readSnapshot(ext.manifest.id)["after"])
+            assertEquals("undefined", repo.runtime.runRender(ext, "", 0, "assistant", "one"))
+            assertEquals("undefined", repo.runtime.runPrompt(ext, "Assistant", 1, "one"))
+            assertEquals("undefined", repo.runtime.runCardAction(ext, "test", JsonObject(emptyMap()), "one").output)
+        }
+    }
+
+    @Test fun backgroundRequestsObserveResponseUrlsAndRollbackOnBudgetExhaustion() = runBlocking {
+        val storage = ExtensionStorage(folder.newFolder())
+        val fakeIpSettings = mutableListOf<Boolean>()
+        val firstUrl = "https://cdn.example.org/global"
+        val secondUrl = "https://cdn.example.org/session"
+        var fakeIp = false
+        val runtime = ExtensionJsRuntime(storage, allowFakeIp = { fakeIp }) { request, useFakeIp, _ ->
+            fakeIpSettings += useFakeIp
+            assertEquals("yes", request.header("X-Test"))
+            fakeIp = true
+            when (request.url.encodedPath) {
+                "/1" -> ExtensionHttpResponse.Body("""{"url":"https:\/\/cdn.example.org\/global"}""")
+                else -> ExtensionHttpResponse.Body("""{"url":"$secondUrl"}""")
+            }
+        }
+        val permissions = ExtensionPermissions(
+            kv = true,
+            allowedDomains = listOf("api.example.org"),
+            allowBackgroundHttp = true,
+        )
+        val script = """
+            function onAfterResponse({text}) {
+                const url = "https://api.example.org/";
+                const headers = {"X-Test": "yes"};
+                const first = JSON.parse(RikkaExt.http.get(url + "1", headers)).url;
+                const second = JSON.parse(RikkaExt.http.post(url + "2", {name: "avatar"}, headers)).url;
+                RikkaExt.kv.set("global", first);
+                RikkaExt.sessionKv.set("session", second);
+                if (text === "try a third") RikkaExt.http.get(url + "3", headers);
+            }
+        """.trimIndent()
+        val base = extension(script)
+        val ext = base.copy(manifest = base.manifest.copy(permissions = permissions))
+        val id = ext.manifest.id
+        runtime.runAfterResponse(ext, "try a third", "Assistant", 1, "one")
+        assertEquals(listOf(false, true), fakeIpSettings)
+        assertTrue(storage.readSnapshot(id).isEmpty())
+        assertTrue(storage.authorizedCardImageUrls(id, "one", permissions).isEmpty())
+
+        runtime.runAfterResponse(ext, "done", "Assistant", 1, "one")
+        assertEquals(listOf(false, true, true, true), fakeIpSettings)
+        assertEquals(setOf(firstUrl, secondUrl), storage.authorizedCardImageUrls(id, "one", permissions))
+        assertEquals(setOf(firstUrl), storage.authorizedCardImageUrls(id, "two", permissions))
+    }
+
+    @Test fun backgroundRequestsCountRedirectHopsAcrossResponseSteps() = runBlocking {
+        val storage = ExtensionStorage(folder.newFolder())
+        val repo = ExtensionRepository(folder.newFolder(), storage)
+        val manifest = ExtensionManifest(
+            "http-kit",
+            "HTTP kit",
+            capabilities = setOf(ExtensionCapability.AFTER_RESPONSE),
+            permissions = ExtensionPermissions(allowedDomains = listOf("api.example.org"), allowBackgroundHttp = true),
+        )
+        repo.createExtension(manifest, """
+            function onAfterResponse({text}) { RikkaExt.http.get('https://api.example.org/' + text); }
+        """.trimIndent())
+        val requested = mutableListOf<String>()
+        val runtime = ExtensionJsRuntime(storage, allowFakeIp = { false }) { request, _, _ ->
+            requested += request.url.encodedPath
+            if (request.url.encodedPath == "/start") {
+                ExtensionHttpResponse.Redirect("/target")
+            } else {
+                ExtensionHttpResponse.Body("{}")
+            }
+        }
+        val message = UIMessage.assistant("start")
+        val budget = BackgroundHttpBudget()
+        ExtensionResponseTransformer.finish(
+            setOf(manifest.id),
+            "Assistant",
+            listOf(message),
+            budget = budget,
+            runtime = { runtime }
+        ) { repo }
+        val nextStep = message.copy(parts = listOf(UIMessagePart.Text("next")))
+        ExtensionResponseTransformer.finish(
+            setOf(manifest.id),
+            "Assistant",
+            listOf(nextStep),
+            budget = budget,
+            runtime = { runtime }
+        ) { repo }
+        assertEquals(listOf("/start", "/target"), requested)
+        ExtensionResponseTransformer.finish(
+            setOf(manifest.id),
+            "Assistant",
+            listOf(nextStep),
+            runtime = { runtime }
+        ) { repo }
+        assertEquals(listOf("/start", "/target", "/next"), requested)
+    }
+
+    @Test fun afterResponseExtensionsShareOneDeadline() = runBlocking {
+        val storage = ExtensionStorage(folder.newFolder())
+        val repo = ExtensionRepository(folder.newFolder(), storage)
+        val ids = setOf("a-http-kit", "b-http-kit")
+        for (id in ids) {
+            repo.createExtension(
+                ExtensionManifest(
+                    id,
+                    id,
+                    capabilities = setOf(ExtensionCapability.AFTER_RESPONSE),
+                    permissions = ExtensionPermissions(
+                        allowedDomains = listOf("api.example.org"),
+                        allowBackgroundHttp = true
+                    ),
+                ),
+                "function onAfterResponse() { RikkaExt.http.get('https://api.example.org/$id'); }",
+            )
+        }
+        var now = System.nanoTime()
+        val deadlines = mutableListOf<Long>()
+        val runtime = ExtensionJsRuntime(storage, allowFakeIp = { false }) { _, _, deadline ->
+            deadlines += deadline
+            now += TimeUnit.MILLISECONDS.toNanos(3000)
+            ExtensionHttpResponse.Body("{}")
+        }
+        val budget = BackgroundHttpBudget { now }
+        val messages = listOf(UIMessage.assistant("done"))
+        repeat(2) {
+            ExtensionResponseTransformer.finish(
+                ids,
+                "Assistant",
+                messages,
+                budget = budget,
+                runtime = { runtime }
+            ) { repo }
+        }
+        assertEquals(listOf(budget.deadline, budget.deadline), deadlines)
+    }
+
+    @Test fun approvalContinuationKeepsBudgetSpentOnFailedHttpHops() = runBlocking {
+        val storage = ExtensionStorage(folder.newFolder())
+        val repository = ExtensionRepository(folder.newFolder(), storage)
+        val extension = repository.createExtension(
+            ExtensionManifest(
+                "http-kit",
+                "HTTP kit",
+                capabilities = setOf(ExtensionCapability.AFTER_RESPONSE),
+                permissions = ExtensionPermissions(
+                    allowedDomains = listOf("api.example.org"),
+                    allowBackgroundHttp = true
+                ),
+            ),
+            """function onAfterResponse({text}) { RikkaExt.http.get('https://api.example.org/' + text); }""",
+        )
+        val requested = mutableListOf<String>()
+        val runtime = ExtensionJsRuntime(storage, allowFakeIp = { false }) { request, _, _ ->
+            requested += request.url.encodedPath
+            throw UnknownHostException("Fixture DNS failure")
+        }
+        val id = Uuid.random()
+        val session = ConversationSession(id, Conversation.ofId(id), this, object : ConversationStore {
+            override suspend fun prepareWrite(): (Conversation) -> Conversation = error("Unexpected write")
+            override suspend fun saveGeneratedImage(bytes: ByteArray): String? = error("Unexpected image")
+            override suspend fun write(previous: Conversation?, current: Conversation, forceFullSync: Boolean) {
+                error("Unexpected write")
+            }
+        }, {})
+        suspend fun request(path: String, budget: BackgroundHttpBudget) {
+            runtime.runAfterResponse(extension, path, "Assistant", 1, id.toString(), null, budget)
+        }
+
+        val firstBudget = BackgroundHttpBudget()
+        request("before", firstBudget)
+        session.pendingApprovalContinuation = PendingApprovalContinuation(ToolApprovalMode.AUTO, firstBudget)
+        val continuation = checkNotNull(session.takePendingApprovalContinuation())
+        assertSame(firstBudget, continuation.backgroundHttpBudget)
+        assertEquals(ToolApprovalMode.AUTO, continuation.approvalModeOverride)
+        assertNull(session.takePendingApprovalContinuation())
+        request("resumed", continuation.backgroundHttpBudget)
+        request("blocked", continuation.backgroundHttpBudget)
+        assertEquals(listOf("/before", "/resumed"), requested)
+
+        session.pendingApprovalContinuation = continuation
+        session.cancelJobs()
+        assertNull(session.takePendingApprovalContinuation())
+
+        // Process restart loses in-memory pendingApprovalContinuation; resuming after approval must disable background HTTP.
+        val restartedBudget = resolveTurnBackgroundHttpBudget(resumeAfterApproval = true, pendingApproval = null)
+        request("after-restart", restartedBudget)
+        assertEquals(listOf("/before", "/resumed"), requested)
+    }
+
+    @Test fun expiredHttpBudgetStillRunsLocalKvAfterResponseHooks() = runBlocking {
+        val storage = ExtensionStorage(folder.root.resolve("kv-expired"))
+        val repo = ExtensionRepository(folder.root.resolve("ext-expired"), storage)
+        val localExt = repo.createExtension(
+            extension("", kv = true).manifest.copy(id = "local-after"),
+            """function onAfterResponse({text}) { RikkaExt.kv.set('seen', text); }""",
+        )
+        val httpExt = repo.createExtension(
+            extension("", kv = true).manifest.copy(
+                id = "http-after",
+                permissions = ExtensionPermissions(
+                    kv = true,
+                    allowedDomains = listOf("api.example.org"),
+                    allowBackgroundHttp = true,
+                ),
+            ),
+            """
+                function onAfterResponse({text}) {
+                    let blocked = false;
+                    try { RikkaExt.http.get('https://api.example.org/ping'); } catch (e) { blocked = true; }
+                    RikkaExt.kv.set('result', text + ':' + blocked);
+                }
+            """.trimIndent(),
+        )
+        var nowNanos = 0L
+        val budget = BackgroundHttpBudget(nanoTime = { nowNanos })
+        assertEquals(5000L, budget.remainingMillis())
+        nowNanos = 6_000_000_000L
+        assertEquals(0L, budget.remainingMillis())
+
+        var httpCalls = 0
+        val runtime = ExtensionJsRuntime(storage, allowFakeIp = { false }) { _, _, _ ->
+            httpCalls++
+            ExtensionHttpResponse.Body("ok")
+        }
+        ExtensionResponseTransformer.finish(
+            ids = setOf(localExt.manifest.id, httpExt.manifest.id),
+            assistantName = "Assistant",
+            messages = listOf(UIMessage.assistant("final")),
+            conversationId = "conv-1",
+            budget = budget,
+            runtime = { runtime },
+        ) { repo }
+
+        assertEquals(0, httpCalls)
+        assertEquals(JsonPrimitive("final"), storage.listEntries(localExt.manifest.id)["seen"])
+        assertEquals(JsonPrimitive("final:true"), storage.listEntries(httpExt.manifest.id)["result"])
     }
 
     @Test fun blocksUnavailableQualifiedCommandsAndRepositoryReadFailures() = runBlocking {

@@ -84,6 +84,7 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.FileExport
 import me.rerere.hugeicons.stroke.FloppyDisk
 import me.rerere.hugeicons.stroke.Folder01
+import me.rerere.hugeicons.stroke.GlobalRefresh
 import me.rerere.hugeicons.stroke.GridView
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Package
@@ -151,6 +152,14 @@ internal val detailCapabilityChoices = listOf(
 private class BasicInfoConflictException :
     IllegalStateException("基本信息已被外部更新，请还原后重新编辑")
 
+private data class PendingBasicInfoPermissionSave(
+    val expectedRevision: String,
+    val updatedManifest: ExtensionManifest,
+    val addedDomains: List<String>,
+    val addedImageDomains: List<String>,
+    val addedBackgroundHttp: Boolean,
+)
+
 @Serializable
 internal data class BasicInfoDraft(
     val name: String,
@@ -160,6 +169,8 @@ internal data class BasicInfoDraft(
     val capabilities: Set<ExtensionCapability>,
     val allowKv: Boolean,
     val allowedDomainsText: String,
+    val allowedImageDomainsText: String = "",
+    val allowBackgroundHttp: Boolean = false,
 ) {
     fun mergeInto(current: ExtensionManifest, baseline: BasicInfoDraft): ExtensionManifest {
         fun <T> merge(draft: T, original: T, latest: T, submitted: T = draft): T {
@@ -185,6 +196,20 @@ internal data class BasicInfoDraft(
                         current.permissions.allowedDomains,
                     )
                 },
+                allowedImageDomains = if (allowedImageDomainsText == baseline.allowedImageDomainsText) {
+                    current.permissions.allowedImageDomains
+                } else {
+                    merge(
+                        parseAllowedDomains(allowedImageDomainsText),
+                        parseAllowedDomains(baseline.allowedImageDomainsText),
+                        current.permissions.allowedImageDomains,
+                    )
+                },
+                allowBackgroundHttp = merge(
+                    allowBackgroundHttp,
+                    baseline.allowBackgroundHttp,
+                    current.permissions.allowBackgroundHttp,
+                ),
             ),
         )
     }
@@ -198,12 +223,18 @@ internal data class BasicInfoDraft(
             capabilities = manifest.capabilities,
             allowKv = manifest.permissions.kv,
             allowedDomainsText = manifest.permissions.allowedDomains.joinToString(", "),
+            allowedImageDomainsText = manifest.permissions.allowedImageDomains.joinToString(", "),
+            allowBackgroundHttp = manifest.permissions.allowBackgroundHttp,
         )
     }
 }
 
 private val domainSplitRegex = Regex("""[\s,，]+""")
 private val domainLabelRegex = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+private val imageDomainValidationProbe = ExtensionManifest(
+    id = "probe-id",
+    name = "probe",
+)
 
 private fun parseAllowedDomains(raw: String): List<String> =
     raw.split(domainSplitRegex)
@@ -213,6 +244,15 @@ private fun parseAllowedDomains(raw: String): List<String> =
 
 private fun isValidAllowedDomain(domain: String): Boolean =
     domain.length <= 253 && domain.split('.').all(domainLabelRegex::matches)
+
+internal fun isValidAllowedImageDomain(domain: String): Boolean =
+    runCatching {
+        validateManifest(
+            imageDomainValidationProbe.copy(
+                permissions = ExtensionPermissions(allowedImageDomains = listOf(domain)),
+            ),
+        )
+    }.isSuccess
 
 private val kvPreviewJson = Json {
     prettyPrint = true
@@ -249,6 +289,7 @@ fun ScriptExtensionDetailPage(extensionId: String) {
     var libraryLockError by remember(extensionId) { mutableStateOf<String?>(null) }
     var inspectLockedLibrary by remember(extensionId) { mutableStateOf<LockedLibrary?>(null) }
     var removeLibraryTarget by remember(extensionId) { mutableStateOf<LockedLibraryItemState?>(null) }
+    var pendingPermissionSave by remember(extensionId) { mutableStateOf<PendingBasicInfoPermissionSave?>(null) }
 
     val sessionId = rememberSaveable(extensionId) { UUID.randomUUID().toString() }
     val editor = viewModel<ScriptExtensionEditor>(key = "$extensionId:$sessionId") {
@@ -675,6 +716,8 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                             val trimmedVersion = draftBasicInfo.version.trim()
                             val parsedDomains = if (isLibrary) emptyList() else parseAllowedDomains(draftBasicInfo.allowedDomainsText)
                             val invalidDomain = parsedDomains.firstOrNull { !isValidAllowedDomain(it) }
+                            val parsedImageDomains = if (isLibrary) emptyList() else parseAllowedDomains(draftBasicInfo.allowedImageDomainsText)
+                            val invalidImageDomain = parsedImageDomains.firstOrNull { !isValidAllowedImageDomain(it) }
 
                             when {
                                 trimmedName.isEmpty() -> {
@@ -689,6 +732,10 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                                     basicInfoError = context.getString(R.string.ex_ext_domain_invalid, invalidDomain)
                                     return@ExtensionBasicInfoTab
                                 }
+                                invalidImageDomain != null -> {
+                                    basicInfoError = "可信图片域名格式无效：$invalidImageDomain"
+                                    return@ExtensionBasicInfoTab
+                                }
                             }
 
                             val submitted = draftBasicInfo
@@ -698,6 +745,24 @@ fun ScriptExtensionDetailPage(extensionId: String) {
                                 try {
                                     val current = repository.project(manifest.id)
                                     val updatedManifest = submitted.mergeInto(current.manifest, baseline)
+                                    val addedDomains = updatedManifest.permissions.allowedDomains -
+                                        current.manifest.permissions.allowedDomains.toSet()
+                                    val addedImageDomains = updatedManifest.permissions.allowedImageDomains -
+                                        current.manifest.permissions.allowedImageDomains.toSet()
+                                    val addedBackgroundHttp = updatedManifest.permissions.allowBackgroundHttp &&
+                                        !current.manifest.permissions.allowBackgroundHttp
+
+                                    if (addedDomains.isNotEmpty() || addedImageDomains.isNotEmpty() || addedBackgroundHttp) {
+                                        pendingPermissionSave = PendingBasicInfoPermissionSave(
+                                            expectedRevision = current.revision,
+                                            updatedManifest = updatedManifest,
+                                            addedDomains = addedDomains,
+                                            addedImageDomains = addedImageDomains,
+                                            addedBackgroundHttp = addedBackgroundHttp,
+                                        )
+                                        return@launch
+                                    }
+
                                     val updated = repository.mutateProject(
                                         id = manifest.id,
                                         expectedRevision = current.revision,
@@ -1170,6 +1235,71 @@ fun ScriptExtensionDetailPage(extensionId: String) {
         )
     }
 
+    pendingPermissionSave?.let { pending ->
+        RikkaConfirmDialog(
+            show = true,
+            title = "确认新增权限",
+            confirmText = "确认授权并保存",
+            dismissText = stringResource(R.string.ex_ext_cancel),
+            onConfirm = {
+                pendingPermissionSave = null
+                if (effectiveBusy) return@RikkaConfirmDialog
+                scope.launch {
+                    isBusy = true
+                    try {
+                        val updated = repository.mutateProject(
+                            id = manifest.id,
+                            expectedRevision = pending.expectedRevision,
+                            confirmedPermissions = pending.updatedManifest.permissions,
+                            confirmedCapabilities = pending.updatedManifest.capabilities,
+                        ) {
+                            this.manifest = pending.updatedManifest
+                        }
+                        if (workspaceBaselineRevision == pending.expectedRevision) {
+                            workspaceBaselineRevision = updated.revision
+                        }
+                        val synced = BasicInfoDraft.fromManifest(updated.manifest)
+                        draftBasicInfo = synced
+                        baselineBasicInfo = synced
+                        basicInfoError = null
+                        toaster.show(context.getString(R.string.ex_ext_basic_info_saved))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: ExtensionRevisionMismatch) {
+                        basicInfoError = context.getString(R.string.ex_ext_basic_info_conflict)
+                    } catch (error: Exception) {
+                        basicInfoError = error.message ?: context.getString(R.string.ex_ext_save_failed)
+                    } finally {
+                        isBusy = false
+                    }
+                }
+            },
+            onDismiss = { pendingPermissionSave = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("本次保存将为扩展「${manifest.name}」授予以下新增权限：")
+                if (pending.addedDomains.isNotEmpty()) {
+                    Text(
+                        text = "• 允许访问网络域名：${pending.addedDomains.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    )
+                }
+                if (pending.addedImageDomains.isNotEmpty()) {
+                    Text(
+                        text = "• 可信图片域名：${pending.addedImageDomains.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    )
+                }
+                if (pending.addedBackgroundHttp) {
+                    Text(
+                        text = "• 回复后后台联网：允许每轮回复结束后自动请求白名单域名（最多 2 次）",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+
     removeLibraryTarget?.let { target ->
         RikkaConfirmDialog(
             show = true,
@@ -1483,6 +1613,20 @@ private fun ExtensionBasicInfoTab(
             }
 
             item(key = "basic_permissions_group") {
+                val parsedDomains = remember(draft.allowedDomainsText) {
+                    parseAllowedDomains(draft.allowedDomainsText)
+                }
+                val invalidDomain = remember(parsedDomains) {
+                    parsedDomains.firstOrNull { !isValidAllowedDomain(it) }
+                }
+                val parsedImageDomains = remember(draft.allowedImageDomainsText) {
+                    parseAllowedDomains(draft.allowedImageDomainsText)
+                }
+                val invalidImageDomain = remember(parsedImageDomains) {
+                    parsedImageDomains.firstOrNull { !isValidAllowedImageDomain(it) }
+                }
+                val hasAllowedDomains = parsedDomains.isNotEmpty()
+
                 CardGroup(title = { Text(stringResource(R.string.ex_ext_permissions)) }) {
                     switchItem(
                         checked = draft.allowKv,
@@ -1519,12 +1663,77 @@ private fun ExtensionBasicInfoTab(
                             placeholder = { Text(stringResource(R.string.ex_ext_domains_hint)) },
                             minLines = 1,
                             maxLines = 3,
+                            isError = invalidDomain != null,
+                            supportingText = invalidDomain?.let { bad ->
+                                { Text(stringResource(R.string.ex_ext_domain_invalid, bad)) }
+                            },
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = FontFamily.Monospace,
                             ),
                             shape = MaterialTheme.shapes.medium,
                         )
                     }
+
+                    formItem(
+                        headlineContent = { Text("可信图片域名") },
+                        supportingContent = {
+                            Text("例如 cdn.example.com, *.hdslb.com；支持精确域名或 *. 通配子域，允许渲染 KV 中命中域名的外链图片")
+                        },
+                    ) {
+                        OutlinedTextField(
+                            value = draft.allowedImageDomainsText,
+                            onValueChange = { onDraftChange(draft.copy(allowedImageDomainsText = it)) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("cdn.example.com, *.hdslb.com") },
+                            minLines = 1,
+                            maxLines = 3,
+                            isError = invalidImageDomain != null,
+                            supportingText = invalidImageDomain?.let { bad ->
+                                { Text("无效图片域名「$bad」（仅支持小写公网域名或 *.example.com）") }
+                            },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            shape = MaterialTheme.shapes.medium,
+                        )
+                    }
+
+                    switchItem(
+                        checked = draft.allowBackgroundHttp,
+                        onCheckedChange = { onDraftChange(draft.copy(allowBackgroundHttp = it)) },
+                        enabled = !busy && (hasAllowedDomains || draft.allowBackgroundHttp),
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = HugeIcons.GlobalRefresh,
+                                containerColor = if (draft.allowBackgroundHttp) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (draft.allowBackgroundHttp) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        },
+                        headlineContent = { Text("回复后后台联网（onAfterResponse HTTP）") },
+                        supportingContent = {
+                            when {
+                                draft.allowBackgroundHttp && !hasAllowedDomains -> Text(
+                                    text = "已开启，但上方未配置允许访问的网络域名，后台请求不会生效",
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                !hasAllowedDomains -> Text(
+                                    text = "允许扩展在每轮回复结束后自动请求上方白名单域名，每轮最多 2 次；请先配置允许访问的网络域名",
+                                )
+                                else -> Text(
+                                    text = "允许扩展在每轮回复结束后自动请求上方白名单域名，每轮最多 2 次；需同时配置允许访问的网络域名",
+                                )
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -2094,6 +2303,8 @@ internal fun buildExtensionDebugPrompt(extension: InstalledExtension, logs: List
         appendLine("能力：${manifest.capabilities.joinToString()}")
         appendLine("KV 权限：${manifest.permissions.kv}")
         appendLine("HTTP 允许域名（最多 10 项）：${manifest.permissions.allowedDomains.take(10).joinToString()}")
+        appendLine("可信图片域名（最多 10 项）：${manifest.permissions.allowedImageDomains.take(10).joinToString()}")
+        appendLine("回复后后台联网：${manifest.permissions.allowBackgroundHttp}")
         if (extension.lockedLibraries.isNotEmpty()) {
             appendLine("已锁定公共库：")
             for ((id, lock) in extension.lockedLibraries.toSortedMap()) {

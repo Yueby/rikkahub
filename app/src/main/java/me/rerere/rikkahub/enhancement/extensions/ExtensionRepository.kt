@@ -14,12 +14,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.enhancement.cards.CardDocumentBuilder
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.koin.core.context.GlobalContext
 import java.io.File
 import java.io.IOException
 import java.net.Proxy
@@ -38,11 +40,18 @@ enum class UpdateExtensionResult { UPDATED, UP_TO_DATE }
 
 internal class ExtensionRevisionMismatch : IllegalArgumentException("Extension project changed. Read it again.")
 
-class ExtensionRepository(private val rootDir: File, val storage: ExtensionStorage) {
+class ExtensionRepository(
+    private val rootDir: File,
+    val storage: ExtensionStorage,
+    allowFakeIp: () -> Boolean = { false },
+) {
     private val lock = Mutex()
+    private val imageGrantLock = Mutex()
+    private val imageGrants = LinkedHashMap<ImageGrantKey, Map<String, Set<String>>>(16, 0.75f, true)
+    private var imageGrantRevision = -1L
     private val installed = MutableStateFlow<List<InstalledExtension>>(emptyList())
     val extensionsFlow = installed.asStateFlow()
-    internal val runtime = ExtensionJsRuntime(storage) { it in installed.value }
+    internal val runtime = ExtensionJsRuntime(storage, allowFakeIp = allowFakeIp, isCurrent = { it in installed.value })
     private var loaded = false
 
     suspend fun listInstalled(): List<InstalledExtension> = access {
@@ -64,6 +73,64 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
     suspend fun dependents(libraryId: String): List<InstalledExtension> =
         listInstalled().filter { libraryId in it.lockedLibraries }
 
+    suspend fun authorizedCardImageUrls(extensionIds: Set<String>, conversationId: String?): Set<String> =
+        authorizedCardImageUrlsByExtension(extensionIds, conversationId).values.flatten().toSet()
+
+    internal suspend fun authorizedCardImageUrlsByExtension(
+        extensionIds: Set<String>,
+        conversationId: String?,
+    ): Map<String, Set<String>> {
+        if (extensionIds.isEmpty()) return emptyMap()
+        val key = ImageGrantKey(extensionIds.toSet(), conversationId)
+        return imageGrantLock.withLock {
+            var revision: Long
+            var snapshot: ImageGrantSnapshot
+            do {
+                revision = ExtensionMessageRenderer.revisionFlow.value
+                if (revision != imageGrantRevision) {
+                    imageGrants.clear()
+                    imageGrantRevision = revision
+                }
+                imageGrants[key]?.let { return@withLock it }
+                snapshot = loadImageGrants(key.extensionIds, key.conversationId)
+            } while (revision != ExtensionMessageRenderer.revisionFlow.value)
+            if (snapshot.complete) {
+                imageGrants[key] = snapshot.grants
+                if (imageGrants.size > MAX_IMAGE_GRANT_SNAPSHOTS) imageGrants.remove(imageGrants.keys.first())
+            }
+            snapshot.grants
+        }
+    }
+
+    private data class ImageGrantKey(val extensionIds: Set<String>, val conversationId: String?)
+
+    private data class ImageGrantSnapshot(val grants: Map<String, Set<String>>, val complete: Boolean)
+
+    private suspend fun loadImageGrants(extensionIds: Set<String>, conversationId: String?): ImageGrantSnapshot {
+        val extensions = try {
+            selectInstalled(extensionIds, ExtensionCapability.RENDER)
+        } catch (_: IOException) {
+            return ImageGrantSnapshot(emptyMap(), complete = false)
+        } catch (_: IllegalArgumentException) {
+            return ImageGrantSnapshot(emptyMap(), complete = false)
+        }
+        var complete = true
+        val grants = buildMap {
+            for (extension in extensions) {
+                val manifest = extension.manifest
+                try {
+                    val urls = storage.authorizedCardImageUrls(manifest.id, conversationId, manifest.permissions)
+                    if (urls.isNotEmpty() && extension in installed.value) put(manifest.id, urls)
+                } catch (_: IOException) {
+                    complete = false
+                } catch (_: IllegalArgumentException) {
+                    complete = false
+                }
+            }
+        }
+        return ImageGrantSnapshot(grants, complete)
+    }
+
     suspend fun previewImport(fileName: String, bytes: ByteArray): InstalledExtension = withContext(Dispatchers.IO) {
         readImport(fileName, bytes).frozen().also { validateProject(it) }
     }
@@ -75,10 +142,12 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
 
     suspend fun importFromBytes(fileName: String, bytes: ByteArray): InstalledExtension {
         val preview = previewImport(fileName, bytes)
+        val permissions = preview.manifest.permissions
         require(
             preview.lockedLibraries.isEmpty() &&
-                (preview.manifest.permissions == ExtensionPermissions() ||
-                    (!preview.requiresZip && preview.manifest.moduleMode == ExtensionModuleMode.CLASSIC))
+                (permissions == ExtensionPermissions() ||
+                    (!preview.requiresZip && preview.manifest.moduleMode == ExtensionModuleMode.CLASSIC &&
+                        permissions.allowedImageDomains.isEmpty() && !permissions.allowBackgroundHttp))
         ) { "请先确认扩展权限和锁定的依赖" }
         return installReviewed(preview, preview.contentDigest)
     }
@@ -152,11 +221,9 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
             }
             require(candidate.lockedLibraries == baseline.lockedLibraries) { "更新包更改了锁定依赖，请先确认" }
             require(!baseline.requiresZip || fileName.endsWith(".zip", ignoreCase = true)) { "项目更新需要 ZIP" }
-            val granted = baseline.manifest.permissions
-            require(
-                (!manifest.permissions.kv || granted.kv) &&
-                    granted.allowedDomains.containsAll(manifest.permissions.allowedDomains)
-            ) { "更新包请求了额外权限，请先检查并授权" }
+            require(!manifest.permissions.addsGrantsComparedTo(baseline.manifest.permissions)) {
+                "更新包请求了额外权限，请先检查并授权"
+            }
             val added = manifest.capabilities - baseline.manifest.capabilities
             require(added.isEmpty()) { "Extension update requests new capabilities: ${added.joinToString()}" }
             replaceProject(baseline, candidate)
@@ -301,15 +368,17 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
 
     internal suspend fun selected(ids: Set<String>, capability: ExtensionCapability): List<InstalledExtension> {
         if (ids.isEmpty()) return emptyList()
-        val extensions = try {
-            listInstalled()
+        return try {
+            selectInstalled(ids, capability)
         } catch (_: IOException) {
-            return emptyList()
+            emptyList()
         } catch (_: IllegalArgumentException) {
-            return emptyList()
+            emptyList()
         }
-        return extensions.filter { it.enabled && it.manifest.id in ids && capability in it.manifest.capabilities }
     }
+
+    private suspend fun selectInstalled(ids: Set<String>, capability: ExtensionCapability): List<InstalledExtension> =
+        listInstalled().filter { it.enabled && it.manifest.id in ids && capability in it.manifest.capabilities }
 
     private suspend fun <T> access(block: suspend () -> T): T = withContext(Dispatchers.IO) {
         lock.withLock { block() }
@@ -407,12 +476,17 @@ class ExtensionRepository(private val rootDir: File, val storage: ExtensionStora
 
     companion object {
         private const val PACKAGE_FILE = "package.json"
+        private const val MAX_IMAGE_GRANT_SNAPSHOTS = 16
         private val repositories = ConcurrentHashMap<File, ExtensionRepository>()
 
         fun forContext(context: Context): ExtensionRepository {
             val files = context.applicationContext.filesDir
             return repositories.computeIfAbsent(files.resolve("extensions")) {
-                ExtensionRepository(it, ExtensionStorage(files.resolve("extensions_kv")))
+                ExtensionRepository(it, ExtensionStorage(files.resolve("extensions_kv"))) {
+                    GlobalContext.getOrNull()?.getOrNull<SettingsStore>()?.settingsFlow?.value?.displaySetting?.let {
+                        it.enableHtmlCards && it.allowHtmlCardExternalResources && it.allowHtmlCardFakeIp
+                    } == true
+                }
             }
         }
     }
@@ -554,9 +628,27 @@ internal fun validateExtensionExport(extension: InstalledExtension, fileName: St
 }
 
 internal fun ExtensionManifest.addsGrantsComparedTo(previous: ExtensionManifest): Boolean =
-    (permissions.kv && !previous.permissions.kv) ||
-        !previous.permissions.allowedDomains.containsAll(permissions.allowedDomains) ||
-        !previous.capabilities.containsAll(capabilities)
+    permissions.addsGrantsComparedTo(previous.permissions) || !previous.capabilities.containsAll(capabilities)
+
+private fun ExtensionPermissions.addsGrantsComparedTo(previous: ExtensionPermissions): Boolean =
+    (kv && !previous.kv) ||
+        !previous.allowedDomains.containsAll(allowedDomains) ||
+        !previous.allowedImageDomains.containsAll(allowedImageDomains) ||
+        (allowBackgroundHttp && !previous.allowBackgroundHttp)
+
+internal fun matchesAllowedImageDomain(host: String, pattern: String): Boolean {
+    if (!pattern.startsWith("*.")) return host == pattern
+    val suffix = pattern.removePrefix("*.")
+    return host.endsWith(".$suffix") && host.length > suffix.length + 1
+}
+
+private fun isAllowedImageDomainPattern(pattern: String): Boolean {
+    val host = pattern.removePrefix("*.")
+    val labels = host.split('.')
+    return pattern.length <= 253 && labels.size >= 2 && labels.all(domainLabel::matches) &&
+        !labels.last().all(Char::isDigit) && host != "home.arpa" && !host.endsWith(".home.arpa") &&
+        CardDocumentBuilder.isAllowedExternalResourceUrl("https://$host")
+}
 
 internal fun validateManifest(manifest: ExtensionManifest) {
     require(extensionIdPattern.matches(manifest.id)) { "Invalid extension ID" }
@@ -579,6 +671,9 @@ internal fun validateManifest(manifest: ExtensionManifest) {
     require(manifest.permissions.allowedDomains.all { domain ->
         domain.length <= 253 && domain.split('.').all(domainLabel::matches)
     }) { "Expected lowercase, exact domain names" }
+    require(manifest.permissions.allowedImageDomains.all(::isAllowedImageDomainPattern)) {
+        "Expected lowercase public image domains or leading wildcard patterns"
+    }
 }
 
 private fun readScript(bytes: ByteArray): InstalledExtension {

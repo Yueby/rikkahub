@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.enhancement.cards.CardRenderConfig
 import me.rerere.rikkahub.enhancement.extensions.ExtensionMessageRenderer
@@ -116,6 +117,76 @@ class StreamingCardRenderConfigTest {
         assertEquals(history, ExtensionMessageRenderer.cardImageUrls("next", card, history, false))
         assertTrue(ExtensionMessageRenderer.cardImageUrls("next", card, emptySet(), false).isEmpty())
         assertTrue(ExtensionMessageRenderer.cardImageUrls("next", "<div>local</div>", history, false).isEmpty())
+    }
+
+    @Test
+    fun wholeConversationIncludesLaterSelectedUrlsAndWaitsForStreamingTail() {
+        val first = "https://images.example/first"
+        val later = "https://images.example/later"
+        val tail = "https://images.example/unfinished"
+        val nodes = listOf(
+            MessageNode.of(UIMessage.assistant(first)),
+            MessageNode.of(UIMessage.user("https://images.example/user")),
+            MessageNode(
+                messages = listOf(
+                    UIMessage.assistant("https://images.example/unselected"),
+                    UIMessage.assistant("avatar $later\nnext $tail"),
+                ),
+                selectIndex = 1,
+            ),
+        )
+        val duringStream = conversationAssistantImageUrls(nodes, lastNodeStreaming = true)
+        assertEquals(setOf(first, later), duringStream)
+        val historicalCard = """<img src="$later"><img src="$tail">"""
+        assertEquals(
+            setOf(later),
+            ExtensionMessageRenderer.cardImageUrls("earlier card", historicalCard, duringStream, false)
+        )
+        assertEquals(setOf(first, later, tail), conversationAssistantImageUrls(nodes))
+        assertEquals(
+            setOf(later, tail),
+            conversationAssistantImageUrls(nodes, streamingMessageId = nodes.first().currentMessage.id),
+        )
+    }
+
+    @Test
+    fun conversationImageCacheReusesCompletedScansAndPrunesRemovedMessages() = runTest {
+        val scanned = mutableListOf<Pair<String, Boolean>>()
+        val cache = AssistantImageUrlCache { text, streaming ->
+            scanned += text to streaming
+            ExtensionMessageRenderer.originalCardImageUrls(text, streaming)
+        }
+        val first = "https://images.example/historical"
+        val edited = "https://images.example/edited"
+        val tail = "https://images.example/tail"
+        val historical = UIMessage.assistant(first)
+        val active = UIMessage.assistant("preview $tail")
+        val activeNode = MessageNode.of(active)
+
+        assertEquals(setOf(first), cache.urls(listOf(MessageNode.of(historical), activeNode), true, active.id))
+        val completedUrl = active.copy(parts = listOf(UIMessagePart.Text("preview $tail ")))
+        assertEquals(
+            setOf(first, tail),
+            cache.urls(listOf(MessageNode.of(historical), MessageNode.of(completedUrl)), true, active.id)
+        )
+        val revised = historical.copy(parts = listOf(UIMessagePart.Text(edited)))
+        assertEquals(
+            setOf(edited, tail),
+            cache.urls(listOf(MessageNode.of(revised), MessageNode.of(completedUrl)), false, null)
+        )
+        assertEquals(
+            listOf(
+                first to false,
+                "preview $tail" to true,
+                "preview $tail " to true,
+                edited to false,
+                "preview $tail " to false
+            ),
+            scanned,
+        )
+        assertEquals(emptySet<String>(), cache.urls(emptyList(), false, null))
+        assertEquals(setOf(edited), cache.urls(listOf(MessageNode.of(revised)), false, null))
+        assertEquals(2, scanned.count { it == edited to false })
     }
 
     @Test

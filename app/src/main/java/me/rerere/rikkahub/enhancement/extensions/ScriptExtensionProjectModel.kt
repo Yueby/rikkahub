@@ -956,6 +956,8 @@ internal data class ExtensionReviewSummary(
     val addedCapabilities: Set<ExtensionCapability>,
     val addedKvPermission: Boolean,
     val addedDomains: List<String>,
+    val addedImageDomains: List<String>,
+    val addedBackgroundHttp: Boolean,
     val libraryChanges: List<ReviewLibraryEntry>,
     val fileCount: Int,
     val directoryCount: Int,
@@ -971,7 +973,7 @@ internal data class ExtensionReviewSummary(
             current.contentDigest != preview.contentDigest
 
     val hasPermissionExpansion: Boolean
-        get() = addedKvPermission || addedDomains.isNotEmpty()
+        get() = addedKvPermission || addedDomains.isNotEmpty() || addedImageDomains.isNotEmpty() || addedBackgroundHttp
 
     val hasCapabilityExpansion: Boolean
         get() = addedCapabilities.isNotEmpty()
@@ -996,6 +998,10 @@ internal fun buildExtensionReviewSummary(
     val addedCapabilities = preview.manifest.capabilities - existingCaps
     val addedKvPermission = preview.manifest.permissions.kv && !existingKv
     val addedDomains = preview.manifest.permissions.allowedDomains.filter { it !in existingDomains }
+    val existingImageDomains = current?.manifest?.permissions?.allowedImageDomains.orEmpty().toSet()
+    val addedImageDomains = preview.manifest.permissions.allowedImageDomains.filter { it !in existingImageDomains }
+    val addedBackgroundHttp = preview.manifest.permissions.allowBackgroundHttp &&
+        current?.manifest?.permissions?.allowBackgroundHttp != true
 
     val previewSnapshot = verifyExtensionPackageSnapshot(preview)
     val currentSnapshot = current?.let(::verifyExtensionPackageSnapshot)
@@ -1071,6 +1077,8 @@ internal fun buildExtensionReviewSummary(
         addedCapabilities = addedCapabilities,
         addedKvPermission = addedKvPermission,
         addedDomains = addedDomains,
+        addedImageDomains = addedImageDomains,
+        addedBackgroundHttp = addedBackgroundHttp,
         libraryChanges = libraryChanges,
         fileCount = preview.files.size + 1,
         directoryCount = preview.directories.size,

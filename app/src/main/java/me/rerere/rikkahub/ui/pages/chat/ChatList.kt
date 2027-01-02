@@ -60,6 +60,7 @@ import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -68,6 +69,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.datastore.Settings
@@ -77,6 +79,7 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.withConversation
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatMessage
+import me.rerere.rikkahub.ui.components.message.AssistantImageUrlCache
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
@@ -439,6 +442,24 @@ private fun ChatListNormal(
             .associateBy { it.id }
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
+    val enableExtensionCardImages = settings.displaySetting.enableHtmlCards &&
+        settings.displaySetting.allowHtmlCardExternalResources && !assistant?.enabledExtensionIds.isNullOrEmpty()
+    val lastNode = conversation.messageNodes.lastOrNull()
+    val isLastMessageLoading = loading && !compressing && lastNode != null &&
+        (activeReplyNodeId == null || activeReplyNodeId == lastNode.id) &&
+        (replyMessageId == null || lastNode.currentMessage.id == replyMessageId)
+    val streamingMessageId = replyMessageId.takeIf { loading && !compressing }
+    val imageUrlCache = remember(conversation.id) { AssistantImageUrlCache() }
+    var conversationImageUrls by remember(conversation.id, enableExtensionCardImages) {
+        mutableStateOf(emptySet<String>())
+    }
+    LaunchedEffect(imageUrlCache, conversation.messageNodes, enableExtensionCardImages, isLastMessageLoading, streamingMessageId) {
+        if (enableExtensionCardImages) {
+            conversationImageUrls = withContext(Dispatchers.Default) {
+                imageUrlCache.urls(conversation.messageNodes, isLastMessageLoading, streamingMessageId)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -781,16 +802,7 @@ private fun ChatListNormal(
                         }
                         ChatMessage(
                             node = node,
-                            previousMessageNodes = if (
-                                node.currentMessage.role == MessageRole.ASSISTANT &&
-                                !assistant?.enabledExtensionIds.isNullOrEmpty() &&
-                                settings.displaySetting.enableHtmlCards &&
-                                settings.displaySetting.allowHtmlCardExternalResources
-                            ) {
-                                conversation.messageNodes.subList(0, index)
-                            } else {
-                                emptyList()
-                            },
+                            conversationImageUrls = conversationImageUrls,
                             conversationId = conversation.id.toString(),
                             messageDepth = lastMessageIndex - index,
                             model = node.currentMessage.modelId?.let(modelById::get)

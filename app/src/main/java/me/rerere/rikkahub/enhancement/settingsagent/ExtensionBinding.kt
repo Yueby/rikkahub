@@ -32,7 +32,7 @@ internal fun createExtensionBindTool(
 ) = tool(
     SettingsAgentToolNames.EXTENSION_BIND,
     "Bind (bound=true) or unbind one QuickJS script in this conversation only. " +
-        "Copy id, revision, capabilities and permissions from extension_get. Enable globally via extension_upsert first. " +
+        "Copy id, revision, capabilities and all permissions from extension_get. Enable globally via extension_upsert first. " +
         "For future chats change the assistant's enabledExtensionIds via settings_patch. New tools apply next turn.",
     mutationLock,
     extensionGrantProperties + mapOf(

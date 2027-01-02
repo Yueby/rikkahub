@@ -74,6 +74,8 @@ data class ExtensionCommandSpec(
 data class ExtensionPermissions(
     val kv: Boolean = false,
     val allowedDomains: List<String> = emptyList(),
+    val allowedImageDomains: List<String> = emptyList(),
+    val allowBackgroundHttp: Boolean = false,
 )
 
 @Serializable

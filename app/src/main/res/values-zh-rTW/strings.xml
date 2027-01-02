@@ -2761,7 +2761,7 @@
   <string name="ex_agent_path_selective_logic">關鍵字比對邏輯</string>
   <string name="tool_status_argument_progress">正在產生參數</string>
   <string name="ex_card_fake_ip">相容代理 Fake-IP</string>
-  <string name="ex_card_fake_ip_description">僅用於 HTTPS 圖片。實際位址由代理解析，請僅在信任代理時開啟。</string>
+  <string name="ex_card_fake_ip_description">僅用於卡片 HTTPS 圖片和擴充腳本 HTTPS 請求。實際位址由代理解析，請僅在信任代理時開啟。</string>
   <string name="setting_provider_page_category_all">全部</string>
   <string name="setting_provider_page_category_official">官方</string>
   <string name="setting_provider_page_category_aggregator">聚合</string>

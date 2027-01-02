@@ -51,6 +51,7 @@ import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
+import me.rerere.rikkahub.enhancement.extensions.BackgroundHttpBudget
 import me.rerere.rikkahub.data.ai.ChatTurnContext
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
@@ -682,7 +683,7 @@ class ChatService(
                     val result = phoneUseManager.withAutomationRun {
                         runTurn(
                             session,
-                            approvalModeOverride = approvalModeOverride,
+                            requestedApprovalMode = approvalModeOverride,
                             expectedAssistantId = assistantId,
                             modelIdOverride = modelIdOverride,
                             reasoningLevelOverride = reasoningLevelOverride,
@@ -733,7 +734,7 @@ class ChatService(
 
     private fun sendQueuedMessage(session: ConversationSession, queued: QueuedMessage): Job {
         val conversationId = session.id
-        session.pendingApprovalModeOverride = null
+        session.pendingApprovalContinuation = null
         // 新消息开始初始化前就清掉旧回复，初始化失败或任务启动前取消也不能留下旧预览。
         session.replyMessageId.value = null
         val job = launchGenerationJob(
@@ -844,7 +845,7 @@ class ChatService(
             val job = launchGenerationJob(conversationId = conversationId) {
                 try {
                     afterPreviousGeneration(previousJob) {
-                        session.pendingApprovalModeOverride = null
+                        session.pendingApprovalContinuation = null
                         session.replyMessageId.value = null
                         ensureInitialized(session)
                         val node = session.state.value.getMessageNodeByMessageId(messageId)
@@ -929,16 +930,15 @@ class ChatService(
 
                         // 并发提交的审批排在前一个任务后面，写入后才知道是否已处理完所有待批项。
                         if (!updated.isAwaitingToolApproval && !session.state.value.isAwaitingToolApproval) {
-                            val override = session.pendingApprovalModeOverride
                             withGenerationForegroundService(conversationId) {
-                                runTurn(session, approvalModeOverride = override)
+                                runTurn(session, resumeAfterApproval = true)
                             }
                         }
 
                         _generationDoneFlow.emit(conversationId)
                     }
                 } catch (e: Exception) {
-                    session.pendingApprovalModeOverride = null
+                    session.pendingApprovalContinuation = null
                     reportFailure(session, e, R.string.error_title_tool_approval)
                 }
             }
@@ -960,14 +960,16 @@ class ChatService(
     private suspend fun runTurn(
         session: ConversationSession,
         regenerateNodeId: Uuid? = null,
-        approvalModeOverride: ToolApprovalMode? = null,
+        requestedApprovalMode: ToolApprovalMode? = null,
         expectedAssistantId: Uuid? = null,
         modelIdOverride: Uuid? = null,
         reasoningLevelOverride: ReasoningLevel? = null,
+        resumeAfterApproval: Boolean = false,
     ): TurnResult {
         val conversationId = session.id
-        // Consume the previous override. Only a new approval pause below may carry it into the next turn.
-        session.pendingApprovalModeOverride = null
+        val pendingApproval = session.takePendingApprovalContinuation().takeIf { resumeAfterApproval }
+        val approvalModeOverride = pendingApproval?.approvalModeOverride ?: requestedApprovalMode
+        val backgroundHttpBudget = resolveTurnBackgroundHttpBudget(resumeAfterApproval, pendingApproval)
         // 先清理上一轮状态；确定历史后，仅为真正的续写恢复消息 ID。
         session.replyMessageId.value = null
         // 生成开始前失败时通知只用来取消 Live Update，用不到发送者名称
@@ -1046,6 +1048,7 @@ class ChatService(
                         processingStatus = session.processingStatus,
                         takePendingParts = session.inbox::takeNotices,
                         fallbackReply = fallbackReply,
+                        backgroundHttpBudget = backgroundHttpBudget,
                         pauseAfterTools = pause@{ message ->
                             if (!canCompress || compressionUseless) return@pause false
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
@@ -1212,7 +1215,11 @@ class ChatService(
             val reason = checkNotNull(finishReason)
             // 等待审批时这一轮还没结束，标题、建议和记忆整理等审批之后再做
             if (reason is AgentFinishReason.AwaitingApproval) {
-                session.pendingApprovalModeOverride = approvalModeOverride
+                val turnContext = currentCoroutineContext()
+                synchronized(session) {
+                    turnContext.ensureActive()
+                    session.pendingApprovalContinuation = PendingApprovalContinuation(approvalModeOverride, backgroundHttpBudget)
+                }
             } else {
                 sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
                 sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
@@ -2077,14 +2084,31 @@ class ChatService(
         val session = sessionManager.get(conversationId) ?: return
         val jobs = synchronized(session) {
             session.inbox.pause()
-            session.cancelJobs()
+            val wasAwaitingApproval = session.pendingApprovalContinuation != null && session.state.value.isAwaitingToolApproval
+            session.cancelJobs().also {
+                if (it.isEmpty()) {
+                    if (!wasAwaitingApproval || !session.isInitialized) return
+                    session.tryUpdate { conversation -> conversation.cancelInterruptedTools() }
+                }
+            }
         }
-        if (jobs.isEmpty()) return
         jobs.forEach { it.join() }
-        if (session.isInitialized) finishInterruptedPendingTools(session)
+        if (session.isInitialized) {
+            if (jobs.isEmpty()) session.flush() else finishInterruptedPendingTools(session)
+        }
     }
 }
 
 // 一批工具按顺序执行，最后一个有了结果就是都执行完了；模型开始回复后末尾是新内容，不再成立
 private fun UIMessage.endsWithExecutedTool(): Boolean =
     (parts.lastOrNull() as? UIMessagePart.Tool)?.isExecuted == true
+
+internal fun resolveTurnBackgroundHttpBudget(
+    resumeAfterApproval: Boolean,
+    pendingApproval: PendingApprovalContinuation?,
+): BackgroundHttpBudget = when {
+    pendingApproval != null -> pendingApproval.backgroundHttpBudget
+    // 进程重建后内存中不再保留原轮次预算，保守禁用本轮后台 HTTP，避免审批续跑获得额外配额。
+    resumeAfterApproval -> BackgroundHttpBudget.exhausted()
+    else -> BackgroundHttpBudget()
+}

@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.ai.tools.ToolApprovalMode
 import me.rerere.rikkahub.data.ai.transformers.localizeBase64Images
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
+import me.rerere.rikkahub.enhancement.extensions.BackgroundHttpBudget
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.uuid.Uuid
@@ -83,7 +84,11 @@ class ConversationSession(
     val inbox = ConversationInbox()
 
     @Volatile
-    var pendingApprovalModeOverride: ToolApprovalMode? = null
+    internal var pendingApprovalContinuation: PendingApprovalContinuation? = null
+
+    @Synchronized
+    internal fun takePendingApprovalContinuation(): PendingApprovalContinuation? =
+        pendingApprovalContinuation.also { pendingApprovalContinuation = null }
 
     /**
      * 页面切换和 SSE 重连只加载一次。[load] 返回 null 表示数据库里没有这个会话，改用 [create] 新建。
@@ -225,7 +230,7 @@ class ConversationSession(
                 withContext(NonCancellable) {
                     write(state.value.takeIf { isInitialized })
                     synchronized(this) {
-                        pendingApprovalModeOverride = null
+                        pendingApprovalContinuation = null
                         _state.value = conversation
                         isInitialized = true
                         incarnation++
@@ -296,7 +301,7 @@ class ConversationSession(
 
     val isInUse: Boolean
         get() = refCount.get() > 0 || _generationJob.value != null ||
-            (pendingApprovalModeOverride != null && state.value.isAwaitingToolApproval) ||
+            (pendingApprovalContinuation != null && state.value.isAwaitingToolApproval) ||
             inbox.state.value.items.isNotEmpty()
 
     // 空闲检查任务
@@ -326,6 +331,7 @@ class ConversationSession(
                 if (!cancelPrevious && cause is CancellationException) previous?.cancel()
                 // A replaced job must not clear or advance its successor.
                 if (_generationJob.compareAndSet(job, null)) {
+                    if (cause != null) pendingApprovalContinuation = null
                     _activity.value = null
                     onGenerationFinished(id, cause)
                     if (refCount.get() <= 0) scheduleIdleCheck()
@@ -345,6 +351,7 @@ class ConversationSession(
 
     @Synchronized
     fun cancelJobs(): List<Job> = activeJobs.toList().also { jobs ->
+        pendingApprovalContinuation = null
         // Cancel waiters first so a predecessor finishing cannot start the next approval.
         jobs.asReversed().forEach { it.cancel() }
     }
@@ -382,6 +389,11 @@ class ConversationSession(
         idleCheckJob = null
     }
 }
+
+internal data class PendingApprovalContinuation(
+    val approvalModeOverride: ToolApprovalMode?,
+    val backgroundHttpBudget: BackgroundHttpBudget,
+)
 
 /** Serialize approval saves without cancelling earlier decisions; stopping cancels the whole chain. */
 /** 会话任务槽里的任务类型 */

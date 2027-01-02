@@ -36,6 +36,38 @@ internal fun isExBackupAttachment(folder: String, relative: String): Boolean = w
     else -> false
 }
 
+internal fun restoredExtensionImageSidecars(stagedPaths: List<String>, liveFiles: File): List<String> {
+    val sidecarNames = stagedPaths.mapNotNullTo(mutableSetOf()) { path ->
+        val folder = path.substringBefore('/')
+        val relative = path.substringAfter('/')
+        val id = when {
+            folder == FileFolders.EXTENSIONS && relative != DISABLED_EXTENSIONS_FILE &&
+                isExBackupAttachment(folder, relative) -> relative.substringBefore('/')
+            folder == FileFolders.EXTENSIONS_KV &&
+                isExBackupAttachment(folder, relative) -> relative.removeSuffix(".json")
+            else -> return@mapNotNullTo null
+        }
+        ExtensionStorage.authorizedImagesFileName(id)
+    }
+    if (sidecarNames.isEmpty()) return emptyList()
+
+    fun entries(directory: File): Array<File> = if (directory.isDirectory) {
+        checkNotNull(directory.listFiles()) { "Cannot enumerate extension image grants" }
+    } else {
+        emptyArray()
+    }
+
+    val kv = liveFiles.resolve(FileFolders.EXTENSIONS_KV)
+    val sessions = kv.resolve(ExtensionStorage.SESSIONS_DIRECTORY)
+    return buildList {
+        for (directory in listOf(kv) + entries(sessions).filter(File::isDirectory)) {
+            for (file in entries(directory)) {
+                if (file.name in sidecarNames && file.isFile) add(file.relativeTo(liveFiles).invariantSeparatorsPath)
+            }
+        }
+    }.sorted()
+}
+
 internal fun readRestoredExAsset(path: String, input: InputStream, remainingBytes: Int): ByteArray? {
     val folder = path.substringBefore('/')
     val relative = path.substringAfter('/')
@@ -78,9 +110,22 @@ private fun validateCardStore(store: JsonObject) {
 
 internal fun disableRestoredExtensions(stagedFiles: File, liveFiles: File) {
     val extensions = stagedFiles.resolve(FileFolders.EXTENSIONS)
-    val restoredIds = extensions.listFiles().orEmpty().filter {
-        it.isDirectory && extensionIdPattern.matches(it.name) && it.resolve("package.json").isFile
-    }.mapTo(mutableSetOf()) { it.name }
+    val restoredIds = mutableSetOf<String>()
+    for (directory in extensions.listFiles().orEmpty()) {
+        val packageFile = directory.resolve("package.json")
+        if (!directory.isDirectory || !extensionIdPattern.matches(directory.name) || !packageFile.isFile) continue
+        val record = decodeExtensionPackage(directory.name, packageFile.readExtensionText(MAX_EXTENSION_PACKAGE_BYTES))
+        val permissions = record.manifest.permissions
+        if (permissions.allowedImageDomains.isNotEmpty() || permissions.allowBackgroundHttp) {
+            val updated = record.copy(
+                manifest = record.manifest.copy(
+                    permissions = permissions.copy(allowedImageDomains = emptyList(), allowBackgroundHttp = false),
+                ),
+            )
+            PendingRestore.writeDurably(packageFile, Json.encodeToString(updated))
+        }
+        restoredIds.add(directory.name)
+    }
     stagedFiles.resolve(FileFolders.EXTENSIONS_KV).listFiles().orEmpty().filter {
         it.isFile && isExBackupAttachment(FileFolders.EXTENSIONS_KV, it.name)
     }.mapTo(restoredIds) { it.name.removeSuffix(".json") }

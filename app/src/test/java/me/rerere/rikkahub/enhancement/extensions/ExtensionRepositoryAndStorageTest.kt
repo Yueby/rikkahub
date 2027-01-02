@@ -102,6 +102,13 @@ class ExtensionRepositoryAndStorageTest {
         }.exceptionOrNull()
         assertTrue(error is IllegalArgumentException)
         assertEquals("Extension update requests new capabilities: CARD_ACTIONS", error?.message)
+        for (permissions in listOf(
+            ExtensionPermissions(allowedImageDomains = listOf("*.example.org")),
+            ExtensionPermissions(allowBackgroundHttp = true),
+        )) {
+            val result = runCatching { update(baseline.manifest.copy(permissions = permissions)) }
+            assertEquals("更新包请求了额外权限，请先检查并授权", result.exceptionOrNull()?.message)
+        }
         assertEquals(baseline, repo.listInstalled().single())
         assertEquals(UpdateExtensionResult.UPDATED, update(baseline.manifest.copy(capabilities = emptySet())))
     }
