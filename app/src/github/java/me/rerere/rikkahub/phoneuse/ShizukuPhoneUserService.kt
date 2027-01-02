@@ -141,19 +141,38 @@ class ShizukuPhoneUserService : IShizukuPhoneService.Stub {
         return state.isNotBlank() && !isSimLockedState(state)
     }
 
+    override fun isBouncerExplicitlyHidden(): Boolean {
+        checkCaller()
+        val dump = runCommand(
+            "dumpsys",
+            "activity",
+            "service",
+            SYSTEM_UI,
+            maxBytes = MAX_HIERARCHY_BYTES,
+            timeoutSeconds = 2L
+        )?.decodeToString() ?: return false
+        return isSystemUiBouncerExplicitlyHidden(dump)
+    }
+
     private fun isKeyguardLocked(): Boolean =
         Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(windowManager) == true
 
-    private fun isDevicePinChallengeReady(): Boolean {
-        if (!isSimChallengeAbsent()) return false
+    private fun verifyDevicePinChallengeToken(): String? {
+        if (!isSimChallengeAbsent()) return null
         val ime = runCommand("dumpsys", "input_method", mergeErrors = true, timeoutSeconds = 2L)
-            ?.decodeToString() ?: return false
-        if (!isImeDumpCleanAndClosed(ime)) return false
+            ?.decodeToString() ?: return null
+        if (!isImeDumpCleanAndClosed(ime)) return null
+        val displays = runCommand("dumpsys", "window", "displays", timeoutSeconds = 2L)
+            ?.decodeToString() ?: return null
+        val windows = runCommand("dumpsys", "window", "windows", maxBytes = MAX_HIERARCHY_BYTES, timeoutSeconds = 2L)
+            ?.decodeToString() ?: return null
+        return systemUiPinWindowToken(displays, windows)
+    }
+
+    private fun isSamePinWindowFocused(verifiedToken: String): Boolean {
         val displays = runCommand("dumpsys", "window", "displays", timeoutSeconds = 2L)
             ?.decodeToString() ?: return false
-        val windows = runCommand("dumpsys", "window", "windows", maxBytes = MAX_HIERARCHY_BYTES, timeoutSeconds = 2L)
-            ?.decodeToString() ?: return false
-        return isSystemUiPinWindowFocus(displays, windows)
+        return isSameSystemUiPinWindowFocused(displays, verifiedToken)
     }
 
     override fun injectPinFromPipe(
@@ -176,18 +195,25 @@ class ShizukuPhoneUserService : IShizukuPhoneService.Stub {
             val injector = input ?: return false
             // A rejected targeted key must never be retried against whichever app then has focus.
             if (systemUiUid <= 0 || systemUiUid != this.systemUiUid || !injector.supportsTargeting) return false
-            fun mayInject() = !pinCancellation.isRequestCancelled(requestId) &&
-                isDevicePinChallengeReady() && isKeyguardLocked() && !pinCancellation.isRequestCancelled(requestId)
-            for (digit in digits) {
-                if (!mayInject()) return false
-                if (!injector.key(KeyEvent.KEYCODE_0 + digit - '0'.code, 0, systemUiUid)) return false
-                Thread.sleep(50)
+            if (pinCancellation.isRequestCancelled(requestId) || !isKeyguardLocked()) return false
+            val verifiedToken = verifyDevicePinChallengeToken() ?: return false
+            fun mayContinue() = !pinCancellation.isRequestCancelled(requestId) &&
+                isKeyguardLocked() && isSamePinWindowFocused(verifiedToken) &&
+                !pinCancellation.isRequestCancelled(requestId)
+            for (index in digits.indices) {
+                if (index == 0) {
+                    if (pinCancellation.isRequestCancelled(requestId) || !isKeyguardLocked()) return false
+                } else if (!mayContinue()) {
+                    return false
+                }
+                if (!injector.key(KeyEvent.KEYCODE_0 + digits[index] - '0'.code, 0, systemUiUid)) return false
+                if (index < digits.lastIndex) Thread.sleep(25)
             }
             // Some devices auto-confirm the last digit. Never send Enter to the newly unlocked screen.
-            Thread.sleep(250)
+            Thread.sleep(180)
             if (pinCancellation.isRequestCancelled(requestId)) return false
             if (!isKeyguardLocked()) return true
-            return mayInject() && injector.key(KeyEvent.KEYCODE_ENTER, 0, systemUiUid)
+            return mayContinue() && injector.key(KeyEvent.KEYCODE_ENTER, 0, systemUiUid)
         } catch (_: InterruptedException) {
             return false
         } catch (_: java.io.IOException) {

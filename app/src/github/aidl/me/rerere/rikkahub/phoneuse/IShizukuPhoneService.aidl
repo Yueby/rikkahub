@@ -19,4 +19,5 @@ interface IShizukuPhoneService {
     boolean isSimChallengeAbsent() = 11;
     boolean setClipboardText(String label, String text) = 12;
     boolean clearClipboardIfLabelMatches(String label) = 13;
+    boolean isBouncerExplicitlyHidden() = 14;
 }
