@@ -62,6 +62,8 @@ import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.File01
 import me.rerere.hugeicons.stroke.FileView
+import me.rerere.hugeicons.stroke.GlobalRefresh
+import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.Internet
 import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.Shield01
@@ -204,6 +206,12 @@ internal fun ExtensionImportReviewSheet(
                     if (summary.addedKvPermission) add("新增本地 KV 存储权限")
                     if (summary.addedDomains.isNotEmpty()) {
                         add("新增网络域名：${summary.addedDomains.joinToString(", ")}")
+                    }
+                    if (summary.addedImageDomains.isNotEmpty()) {
+                        add("新增可信图片域名：${summary.addedImageDomains.joinToString(", ")}")
+                    }
+                    if (summary.addedBackgroundHttp) {
+                        add("新增回复后后台联网权限")
                     }
                     if (summary.addedCapabilities.isNotEmpty()) {
                         add("新增扩展能力：${summary.addedCapabilities.joinToString(", ") { capabilityLabel(it) }}")
@@ -382,6 +390,86 @@ internal fun ExtensionImportReviewSheet(
                                     }
                                 }
                             }
+                        },
+                    )
+
+                    item(
+                        leadingContent = {
+                            val hasImageDomains = manifest.permissions.allowedImageDomains.isNotEmpty()
+                            CardGroupIcon(
+                                icon = HugeIcons.Image02,
+                                containerColor = if (hasImageDomains) {
+                                    MaterialTheme.semanticColors.warning.container
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                                contentColor = if (hasImageDomains) {
+                                    MaterialTheme.semanticColors.warning.foreground
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        },
+                        headlineContent = { Text("可信图片域名（KV/卡片外链图）") },
+                        supportingContent = {
+                            val imageDomains = manifest.permissions.allowedImageDomains
+                            if (imageDomains.isEmpty()) {
+                                Text("未申请")
+                            } else {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(top = 4.dp),
+                                ) {
+                                    imageDomains.forEach { domain ->
+                                        val isNew = domain in summary.addedImageDomains && summary.isUpdate
+                                        ReviewTagPill(
+                                            text = if (isNew) "$domain · 新增" else domain,
+                                            monospace = true,
+                                            highlightWarning = isNew || !summary.isUpdate,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+
+                    item(
+                        leadingContent = {
+                            CardGroupIcon(
+                                icon = HugeIcons.GlobalRefresh,
+                                containerColor = if (manifest.permissions.allowBackgroundHttp) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                                contentColor = if (manifest.permissions.allowBackgroundHttp) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        },
+                        headlineContent = { Text("回复后后台联网") },
+                        supportingContent = {
+                            Text(
+                                when {
+                                    summary.addedBackgroundHttp && summary.isUpdate ->
+                                        "本次更新新增申请在回复结束后静默请求白名单域名（每轮最多 2 次）"
+                                    manifest.permissions.allowBackgroundHttp ->
+                                        "允许在回复结束后静默请求白名单域名（每轮最多 2 次）"
+                                    else -> "未申请"
+                                },
+                            )
+                        },
+                        trailingContent = when {
+                            summary.addedBackgroundHttp && summary.isUpdate -> {
+                                { ReviewTagPill("新增", highlightError = true) }
+                            }
+                            manifest.permissions.allowBackgroundHttp && !summary.isUpdate -> {
+                                { ReviewTagPill("已申请", highlightError = true) }
+                            }
+                            else -> null
                         },
                     )
                 }
@@ -610,13 +698,19 @@ internal fun LibraryLockReviewSheet(
                 if (hostPerms.allowedDomains.isNotEmpty()) {
                     add("宿主可访问域名：${hostPerms.allowedDomains.joinToString(", ")}")
                 }
-                if (isEmpty()) add("宿主暂未开启 KV 或网络权限，但库仍可读取本次调用传入的参数与上下文")
+                if (hostPerms.allowedImageDomains.isNotEmpty()) {
+                    add("宿主可信图片域名：${hostPerms.allowedImageDomains.joinToString(", ")}")
+                }
+                if (hostPerms.allowBackgroundHttp) {
+                    add("宿主已启用回复后后台联网权限")
+                }
+                if (isEmpty()) add("宿主暂未开启 KV、图片域名或网络权限，但库仍可读取本次调用传入的参数与上下文")
             }.joinToString("；")
 
             ReviewWarningBanner(
                 title = "公共库共享宿主权限与数据风险",
                 body = "公共库将与宿主「${host.manifest.name}」在同一个 QuickJS 实例中执行，可使用宿主本次调用获准的能力与数据（$hostRiskSummary）。添加或升级后将锁定当前源码快照，后续修改源库不会自动覆盖。",
-                isError = hostPerms.allowedDomains.isNotEmpty(),
+                isError = hostPerms.allowedDomains.isNotEmpty() || hostPerms.allowBackgroundHttp,
             )
 
             CardGroup(title = { Text("公共库与快照摘要") }) {

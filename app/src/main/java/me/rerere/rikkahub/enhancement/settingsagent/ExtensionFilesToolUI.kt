@@ -200,15 +200,20 @@ internal data class ExtensionGrantSummary(
     val capabilities: List<String>,
     val kv: Boolean?,
     val allowedDomains: List<String>,
+    val allowedImageDomains: List<String>,
+    val allowBackgroundHttp: Boolean?,
 ) {
     val hasElevatedRisk: Boolean
-        get() = kv == true || allowedDomains.isNotEmpty() || capabilities.isNotEmpty()
+        get() = kv == true || allowedDomains.isNotEmpty() || allowedImageDomains.isNotEmpty() ||
+            allowBackgroundHttp == true || capabilities.isNotEmpty()
 }
 
 internal data class HostPermissionSharingRisk(
     val hasNetworkAccess: Boolean,
     val hasKvAccess: Boolean,
     val allowedDomains: List<String>,
+    val allowedImageDomains: List<String>,
+    val allowBackgroundHttp: Boolean,
     val capabilities: List<String>,
     val dependencyIds: List<String>,
 )
@@ -869,12 +874,17 @@ internal fun parseExtensionFilesPlan(
         val effDomains = grants?.allowedDomains
             ?: existing?.manifest?.permissions?.allowedDomains?.map(::redactFreeTextSecrets).orEmpty()
         val effKv = grants?.kv ?: existing?.manifest?.permissions?.kv ?: false
+        val effImageDomains = grants?.allowedImageDomains
+            ?: existing?.manifest?.permissions?.allowedImageDomains?.map(::redactFreeTextSecrets).orEmpty()
+        val effBackgroundHttp = grants?.allowBackgroundHttp ?: existing?.manifest?.permissions?.allowBackgroundHttp ?: false
         val effCaps = grants?.capabilities
             ?: existing?.manifest?.capabilities?.map { it.name.lowercase() }.orEmpty()
         HostPermissionSharingRisk(
-            hasNetworkAccess = effDomains.isNotEmpty(),
+            hasNetworkAccess = effDomains.isNotEmpty() || effImageDomains.isNotEmpty() || effBackgroundHttp,
             hasKvAccess = effKv,
             allowedDomains = effDomains,
+            allowedImageDomains = effImageDomains,
+            allowBackgroundHttp = effBackgroundHttp,
             capabilities = effCaps,
             dependencyIds = depIds,
         )
@@ -919,6 +929,8 @@ private fun extractExtensionFilesGrants(
             capabilities = existingManifest.capabilities.map { it.name.lowercase() }.sorted(),
             kv = existingManifest.permissions.kv,
             allowedDomains = existingManifest.permissions.allowedDomains.map(::redactFreeTextSecrets),
+            allowedImageDomains = existingManifest.permissions.allowedImageDomains.map(::redactFreeTextSecrets),
+            allowBackgroundHttp = existingManifest.permissions.allowBackgroundHttp,
         )
     }
     val capabilities = capsArray.orEmpty().mapNotNull { el ->
@@ -926,15 +938,13 @@ private fun extractExtensionFilesGrants(
             ?.let(::redactFreeTextSecrets)
     }
     val kv = permsObj?.get("kv")?.jsonPrimitiveOrNull?.booleanOrNull
-    val domains = (permsObj?.get("allowedDomains") as? JsonArray).orEmpty().mapNotNull { el ->
-        (el as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
-            ?.let(::redactFreeTextSecrets)
-    }
     return ExtensionGrantSummary(
         declared = declared,
         capabilities = capabilities,
         kv = kv,
-        allowedDomains = domains,
+        allowedDomains = permsObj?.previewExtensionDomains("allowedDomains").orEmpty(),
+        allowedImageDomains = permsObj?.previewExtensionDomains("allowedImageDomains").orEmpty(),
+        allowBackgroundHttp = permsObj?.get("allowBackgroundHttp")?.jsonPrimitiveOrNull?.booleanOrNull,
     )
 }
 
@@ -1394,7 +1404,9 @@ internal fun ExtensionFilesSummary(
         }
 
         // 授权声明（审批态始终明确声明；完成态仅在有敏感权限或网络域名时简要展示）
-        if (isPending || batch.grants?.allowedDomains?.isNotEmpty() == true) {
+        if (isPending || batch.grants?.let {
+                it.allowedDomains.isNotEmpty() || it.allowedImageDomains.isNotEmpty() || it.allowBackgroundHttp == true
+            } == true) {
             batch.grants?.let { grants ->
                 ExtensionGrantsSection(
                     grants = grants,
@@ -2851,6 +2863,8 @@ internal fun HostPermissionRiskBanner(
     val hostScope = buildList {
         if (risk.hasKvAccess) add("KV 本地存储")
         if (risk.allowedDomains.isNotEmpty()) add("网络域名 ${risk.allowedDomains.joinToString(", ")}")
+        if (risk.allowedImageDomains.isNotEmpty()) add("卡片图片域名 ${risk.allowedImageDomains.joinToString(", ")}")
+        if (risk.allowBackgroundHttp) add("回复后允许 HTTP")
         if (risk.capabilities.isNotEmpty()) add("能力 ${risk.capabilities.joinToString(", ")}")
     }
     val detail = if (hostScope.isNotEmpty()) {
@@ -2901,7 +2915,7 @@ internal fun ExtensionGrantsSection(
     showEmptyDeclaration: Boolean,
     compact: Boolean,
 ) {
-    val hasAnyGrant = grants.capabilities.isNotEmpty() || grants.kv == true || grants.allowedDomains.isNotEmpty()
+    val hasAnyGrant = grants.hasElevatedRisk
     if (!hasAnyGrant && !showEmptyDeclaration) return
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2964,6 +2978,30 @@ internal fun ExtensionGrantsSection(
                 }
             }
         }
+        ExtensionImageAndBackgroundGrants(
+            grants.allowedImageDomains.takeIf { it.isNotEmpty() },
+            grants.allowBackgroundHttp?.takeIf { it },
+        )
+    }
+}
+
+internal fun JsonObject.previewExtensionDomains(key: String): List<String>? =
+    (get(key) as? JsonArray)?.mapNotNull { item ->
+        (item as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
+            ?.let(::redactFreeTextSecrets)
+    }
+
+@Composable
+internal fun ExtensionImageAndBackgroundGrants(imageDomains: List<String>?, allowBackgroundHttp: Boolean?) {
+    if (imageDomains != null) {
+        val label = if (imageDomains.isEmpty()) "卡片图片域名已清空" else "卡片图片域名 ${imageDomains.joinToString(", ")}"
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+    if (allowBackgroundHttp != null) {
+        Text(
+            if (allowBackgroundHttp) "回复后允许 HTTP" else "回复后 HTTP 已关闭",
+            style = MaterialTheme.typography.labelSmall,
+        )
     }
 }
 

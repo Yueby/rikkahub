@@ -2765,7 +2765,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="ex_agent_path_selective_logic">关键词匹配逻辑</string>
   <string name="tool_status_argument_progress">正在生成参数</string>
   <string name="ex_card_fake_ip">兼容代理 Fake-IP</string>
-  <string name="ex_card_fake_ip_description">仅用于 HTTPS 图片。实际地址由代理解析，请仅在信任代理时开启。</string>
+  <string name="ex_card_fake_ip_description">仅用于卡片 HTTPS 图片和扩展脚本 HTTPS 请求。实际地址由代理解析，请仅在信任代理时开启。</string>
   <string name="setting_provider_page_category_all">全部</string>
   <string name="setting_provider_page_category_official">官方</string>
   <string name="setting_provider_page_category_aggregator">聚合</string>

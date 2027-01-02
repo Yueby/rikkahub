@@ -280,6 +280,8 @@ private fun formatExtensionEditTargetLabel(
 private data class ExtensionEditPermissionsUpdate(
     val kv: Boolean?,
     val allowedDomains: List<String>?,
+    val allowedImageDomains: List<String>?,
+    val allowBackgroundHttp: Boolean?,
 )
 
 private data class ExtensionEditGrantDeclaration(
@@ -289,7 +291,8 @@ private data class ExtensionEditGrantDeclaration(
     val hasVisibleContent: Boolean
         get() = !capabilities.isNullOrEmpty() ||
             permissions?.kv == true ||
-            !permissions?.allowedDomains.isNullOrEmpty()
+            !permissions?.allowedDomains.isNullOrEmpty() ||
+            permissions?.allowedImageDomains != null || permissions?.allowBackgroundHttp != null
 }
 
 private fun extractCompleteExtensionId(context: ToolUIContext): String? {
@@ -320,16 +323,11 @@ private fun parseExtensionEditGrants(context: ToolUIContext): ExtensionEditGrant
     }
     val permissions = permissionsObj?.let { perm ->
         val kv = if ("kv" in perm) perm["kv"]?.jsonPrimitiveOrNull?.booleanOrNull else null
-        val allowedDomains = if ("allowedDomains" in perm) {
-            (perm["allowedDomains"] as? JsonArray)?.mapNotNull { item ->
-                (item as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
-                    ?.let(::redactFreeTextSecrets)
-            }
-        } else {
-            null
-        }
-        if (kv != null || allowedDomains != null) {
-            ExtensionEditPermissionsUpdate(kv = kv, allowedDomains = allowedDomains)
+        val allowedDomains = perm.previewExtensionDomains("allowedDomains")
+        val imageDomains = perm.previewExtensionDomains("allowedImageDomains")
+        val backgroundHttp = perm["allowBackgroundHttp"]?.jsonPrimitiveOrNull?.booleanOrNull
+        if (kv != null || allowedDomains != null || imageDomains != null || backgroundHttp != null) {
+            ExtensionEditPermissionsUpdate(kv, allowedDomains, imageDomains, backgroundHttp)
         } else {
             null
         }
@@ -367,6 +365,7 @@ private fun ExtensionEditGrants(grants: ExtensionEditGrantDeclaration) {
             }
 
             val domains = permissions.allowedDomains.orEmpty()
+            ExtensionImageAndBackgroundGrants(permissions.allowedImageDomains, permissions.allowBackgroundHttp)
             if (domains.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),

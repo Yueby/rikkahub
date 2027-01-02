@@ -14,6 +14,7 @@ object ExtensionResponseTransformer : OutputMessageTransformer {
             ctx.conversationMessageCount ?: messages.size,
             conversationId = ctx.conversationId?.toString(),
             assistantId = ctx.assistant.id.toString(),
+            budget = ctx.backgroundHttpBudget ?: BackgroundHttpBudget(),
         ) {
             ExtensionRepository.forContext(ctx.context)
         }
@@ -25,6 +26,8 @@ object ExtensionResponseTransformer : OutputMessageTransformer {
         messageCount: Int = messages.size,
         conversationId: String? = null,
         assistantId: String? = null,
+        budget: BackgroundHttpBudget = BackgroundHttpBudget(),
+        runtime: (ExtensionRepository) -> ExtensionJsRuntime = { it.runtime },
         repository: () -> ExtensionRepository,
     ): List<UIMessage> {
         if (ids.isEmpty()) return messages
@@ -32,7 +35,9 @@ object ExtensionResponseTransformer : OutputMessageTransformer {
         if (text.isNullOrBlank()) return messages
         val repo = repository()
         for (extension in repo.selected(ids, ExtensionCapability.AFTER_RESPONSE)) {
-            repo.runtime.runAfterResponse(extension, text, assistantName, messageCount, conversationId, assistantId)
+            runtime(
+                repo
+            ).runAfterResponse(extension, text, assistantName, messageCount, conversationId, assistantId, budget)
         }
         return messages
     }

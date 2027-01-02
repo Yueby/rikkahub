@@ -107,6 +107,8 @@ import me.rerere.rikkahub.enhancement.settingsagent.HostPermissionRiskBanner
 import me.rerere.rikkahub.enhancement.settingsagent.MonospaceChip
 import me.rerere.rikkahub.enhancement.settingsagent.ParsedAgentTextEdits
 import me.rerere.rikkahub.enhancement.settingsagent.ParsedExtensionFilesBatch
+import me.rerere.rikkahub.enhancement.settingsagent.ExtensionUpsertArguments
+import me.rerere.rikkahub.enhancement.settingsagent.previewExtensionDomains
 import me.rerere.rikkahub.enhancement.settingsagent.PreviewEditHunkCard
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsAgentToolNames
 import me.rerere.rikkahub.enhancement.settingsagent.SettingsPatchRequest
@@ -732,7 +734,29 @@ private fun rememberFloatingApprovalExtras(
             )
         }
 
-        else -> FloatingApprovalLoadedExtras()
+        else -> {
+            if (!tool.toolName.startsWith("ext__")) return FloatingApprovalLoadedExtras()
+            val repository = remember(appContext) { ExtensionRepository.forContext(appContext) }
+            val installed by repository.extensionsFlow.collectAsStateWithLifecycle()
+            LaunchedEffect(repository) {
+                try {
+                    repository.listInstalled()
+                } catch (_: IOException) {
+                } catch (_: IllegalArgumentException) {
+                }
+            }
+            val existing = remember(installed, tool.toolName, tool.approvalRevision) {
+                val name = tool.toolName.removePrefix("ext__")
+                val extensionId = name.substringBefore("__")
+                val toolName = name.substringAfter("__", "")
+                installed.firstOrNull { extension ->
+                    extension.enabled && extension.manifest.id == extensionId &&
+                        (tool.approvalRevision == null || tool.approvalRevision == extension.revision) &&
+                        extension.manifest.tools.any { it.name == toolName }
+                }
+            }
+            FloatingApprovalLoadedExtras(installedExtension = existing)
+        }
     }
 }
 
@@ -1430,6 +1454,13 @@ private fun FloatingToolExpandedDetails(
         SettingsAgentToolNames.EXTENSION_UPSERT -> {
             val parsed = remember(args) { args?.let { runCatching { parseExtensionUpsert(it) }.getOrNull() } }
             val existing = extras.installedExtension
+            remember(parsed) { parsed?.let(::floatingExtensionUpsertPermissions) }?.let { permissions ->
+                Text(
+                    text = permissions,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (parsed?.source != null) {
                 val safeNewSource = remember(parsed.source) { redactFreeTextSecrets(parsed.source) }
                 val safeOldSource = remember(existing?.scriptSource) {
@@ -1738,19 +1769,11 @@ private fun FloatingToolExpandedDetails(
         else -> {
             if (tool.toolName.startsWith("ext__")) {
                 extras.installedExtension?.let { ext ->
-                    val domains = ext.manifest.permissions.allowedDomains
-                    val meta = buildList {
-                        add(if (ext.manifest.moduleMode == ExtensionModuleMode.ESM) "ESM" else "Classic")
-                        if (ext.manifest.permissions.kv) add("KV 存储")
-                        if (domains.isNotEmpty()) add("网络：${domains.joinToString(", ")}")
-                    }.joinToString(" · ")
-                    if (meta.isNotEmpty()) {
-                        Text(
-                            text = "扩展权限：$meta",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = floatingExtensionToolPermissions(ext),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             FloatingCollapsibleRedactedArgs(
@@ -1761,6 +1784,32 @@ private fun FloatingToolExpandedDetails(
             )
         }
     }
+}
+
+internal fun floatingExtensionToolPermissions(extension: InstalledExtension): String = buildList {
+    val permissions = extension.manifest.permissions
+    add(if (extension.manifest.moduleMode == ExtensionModuleMode.ESM) "ESM" else "Classic")
+    if (permissions.kv) add("KV 存储")
+    if (permissions.allowedDomains.isNotEmpty()) add("网络：${permissions.allowedDomains.joinToString(", ")}")
+    if (permissions.allowedImageDomains.isNotEmpty()) add("卡片图片域名：${permissions.allowedImageDomains.joinToString(", ")}")
+    if (permissions.allowBackgroundHttp) add("允许回复后 HTTP")
+}.joinToString(" · ", prefix = "扩展权限：")
+
+internal fun floatingExtensionUpsertPermissions(parsed: ExtensionUpsertArguments): String? {
+    val permissions = parsed.manifest["permissions"]?.jsonObjectOrNull ?: return null
+    val summary = buildList {
+        permissions["kv"]?.jsonPrimitiveOrNull?.booleanOrNull?.let { add(if (it) "KV 存储" else "关闭 KV 存储") }
+        permissions.previewExtensionDomains("allowedDomains")?.let {
+            add(if (it.isEmpty()) "清空网络域名" else "网络域名：${it.joinToString(", ")}")
+        }
+        permissions.previewExtensionDomains("allowedImageDomains")?.let {
+            add(if (it.isEmpty()) "清空卡片图片域名" else "卡片图片域名：${it.joinToString(", ")}")
+        }
+        permissions["allowBackgroundHttp"]?.jsonPrimitiveOrNull?.booleanOrNull?.let {
+            add(if (it) "允许回复后 HTTP" else "关闭回复后 HTTP")
+        }
+    }
+    return summary.takeIf { it.isNotEmpty() }?.joinToString(" · ", prefix = "扩展权限：")
 }
 
 @Composable

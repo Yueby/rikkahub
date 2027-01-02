@@ -21,6 +21,8 @@ import me.rerere.rikkahub.enhancement.extensions.ExtensionStorage
 import me.rerere.rikkahub.enhancement.extensions.ExtensionToolSpec
 import me.rerere.rikkahub.enhancement.extensions.InstalledExtension
 import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.ui.floating.floatingExtensionToolPermissions
+import me.rerere.rikkahub.ui.floating.floatingExtensionUpsertPermissions
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -38,6 +40,47 @@ class ExtensionAgentToolsTest {
     private val filesTool by lazy { createExtensionFilesTool(repo, policy) }
     private val manifest = ExtensionManifest("edit-kit", "Edit kit")
     private val id = manifest.id
+
+    @Test
+    fun floatingUpsertSummarizesDeclaredPermissionsAboveTheSourcePreview() {
+        fun summary(arguments: String) =
+            floatingExtensionUpsertPermissions(parseExtensionUpsert(Json.decodeFromString<JsonObject>(arguments)))
+
+        assertEquals(
+            "扩展权限：KV 存储 · 网络域名：api.example.org · 卡片图片域名：images.example.org · 允许回复后 HTTP",
+            summary("""
+                {"source":"// script","manifest":{"id":"edit-kit","permissions":{
+                "kv":true,"allowedDomains":["api.example.org"],"allowedImageDomains":["images.example.org"],"allowBackgroundHttp":true}}}
+            """.trimIndent()),
+        )
+        assertEquals(
+            "扩展权限：关闭 KV 存储 · 清空网络域名 · 清空卡片图片域名 · 关闭回复后 HTTP",
+            summary("""{"id":"edit-kit","permissions":{"kv":false,"allowedDomains":[],"allowedImageDomains":[],"allowBackgroundHttp":false}}"""),
+        )
+        assertNull(summary("""{"id":"edit-kit","source":"// script"}"""))
+    }
+
+    @Test
+    fun floatingExtensionToolSummarizesInstalledPermissions() {
+        val extension = InstalledExtension(
+            manifest.copy(
+                permissions = ExtensionPermissions(
+                    kv = true,
+                    allowedDomains = listOf("api.example.org"),
+                    allowedImageDomains = listOf("images.example.org"),
+                    allowBackgroundHttp = true,
+                ),
+            ),
+            enabled = true,
+            scriptSource = "// script",
+            installedAt = 0L,
+        )
+
+        assertEquals(
+            "扩展权限：Classic · KV 存储 · 网络：api.example.org · 卡片图片域名：images.example.org · 允许回复后 HTTP",
+            floatingExtensionToolPermissions(extension),
+        )
+    }
 
     @Test
     fun findsLiteralMatchesAndPreservesPaginationAndMetadata() = runBlocking {
@@ -452,7 +495,12 @@ class ExtensionAgentToolsTest {
         val original = repo.createExtension(manifest, "const ready = true;")
         val candidate = manifest.copy(
             capabilities = setOf(ExtensionCapability.PROMPT, ExtensionCapability.TOOLS),
-            permissions = ExtensionPermissions(kv = true, allowedDomains = listOf("example.com")),
+            permissions = ExtensionPermissions(
+                kv = true,
+                allowedDomains = listOf("example.com"),
+                allowedImageDomains = listOf("*.images.example.com"),
+                allowBackgroundHttp = true,
+            ),
         )
         assertTrue(runCatching { repo.upsertExtension(candidate, original.scriptSource) }.isFailure)
         val upsert = createExtensionUpsertTool(repo, policy)
@@ -469,6 +517,8 @@ class ExtensionAgentToolsTest {
             manifest.copy(capabilities = candidate.capabilities),
             manifest.copy(permissions = ExtensionPermissions(kv = true)),
             manifest.copy(permissions = ExtensionPermissions(allowedDomains = listOf("example.com"))),
+            manifest.copy(permissions = ExtensionPermissions(allowedImageDomains = listOf("*.images.example.com"))),
+            manifest.copy(permissions = ExtensionPermissions(allowBackgroundHttp = true)),
         )) {
             val unversioned = JsonObject((replace - "revision") + mapOf(
                 "capabilities" to JsonInstant.encodeToJsonElement(grant.capabilities),
@@ -489,6 +539,24 @@ class ExtensionAgentToolsTest {
         val result = upsert.call(request)
         assertFalse(result.toString(), "error" in result)
         assertEquals(original.copy(manifest = candidate), repo.project(id))
+    }
+
+    @Test
+    fun extensionGetAndApprovalPreserveNewPermissionFields() = runBlocking {
+        val permissions = ExtensionPermissions(allowedImageDomains = listOf("*.images.example.org"), allowBackgroundHttp = true)
+        val installed = repo.createExtension(manifest.copy(permissions = permissions), "const avatar = true;")
+        val shown = read().getValue("manifest").jsonObject.getValue("permissions").jsonObject
+        assertEquals(listOf("*.images.example.org"), shown.previewExtensionDomains("allowedImageDomains"))
+        assertEquals(JsonPrimitive(true), shown["allowBackgroundHttp"])
+        val args = batch(installed, operation("create_file", "relativePath" to "assets/avatar.txt", "content" to "ready"))
+        assertTrue(filesTool.call(args).getValue("error").jsonPrimitive.content.contains("Sensitive writes"))
+        policy.setAllowSensitiveWrites(true)
+        for (key in listOf("allowedImageDomains", "allowBackgroundHttp")) {
+            val withoutGrant = JsonObject(shown - key)
+            assertTrue("error" in filesTool.call(JsonObject(args + ("permissions" to withoutGrant))))
+        }
+        val result = filesTool.call(args)
+        assertEquals(JsonInstant.encodeToJsonElement(permissions), result["permissions"])
     }
 
     @Test

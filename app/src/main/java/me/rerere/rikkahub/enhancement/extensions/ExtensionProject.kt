@@ -17,7 +17,10 @@ internal fun projectDigest(
 ): String {
     val normalized = manifest.copy(
         capabilities = manifest.capabilities.sortedBy { it.name }.toSet(),
-        permissions = manifest.permissions.copy(allowedDomains = manifest.permissions.allowedDomains.sorted()),
+        permissions = manifest.permissions.copy(
+            allowedDomains = manifest.permissions.allowedDomains.sorted(),
+            allowedImageDomains = manifest.permissions.allowedImageDomains.sorted(),
+        ),
     )
     val digest = MessageDigest.getInstance("SHA-256")
     fun field(value: String) {
@@ -56,7 +59,10 @@ private fun <T> Set<T>.frozen() = Collections.unmodifiableSet(toSet())
 
 private fun ExtensionManifest.frozen() = copy(
     capabilities = capabilities.frozen(),
-    permissions = permissions.copy(allowedDomains = Collections.unmodifiableList(permissions.allowedDomains.toList())),
+    permissions = permissions.copy(
+        allowedDomains = Collections.unmodifiableList(permissions.allowedDomains.toList()),
+        allowedImageDomains = Collections.unmodifiableList(permissions.allowedImageDomains.toList()),
+    ),
     tools = Collections.unmodifiableList(tools.map {
         it.copy(
             parameters = it.parameters.canonical(sort = false) as JsonObject,

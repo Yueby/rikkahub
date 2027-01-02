@@ -176,6 +176,11 @@ class CardStaticResourceFetcherTest {
         assertFalse(areCardResourceAddressesAllowed(fakeAddresses + publicAddresses, allowFakeIp = true))
         assertFalse(areCardResourceAddressesAllowed(fakeAddresses + privateAddress, allowFakeIp = true))
         assertFalse(areCardResourceAddressesAllowed(publicAddresses + privateAddress, allowFakeIp = true))
+        for (target in listOf("127.0.0.1", "169.254.1.2", "::1", "fe80::1")) {
+            assertFalse(
+                areCardResourceAddressesAllowed(fakeAddresses + InetAddress.getByName(target), allowFakeIp = true)
+            )
+        }
         assertFalse(areCardResourceAddressesAllowed(emptyList(), allowFakeIp = true))
     }
 

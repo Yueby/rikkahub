@@ -210,6 +210,36 @@ class ExtensionProjectTest {
         assertEquals("offline", restored.renderText())
     }
 
+    @Test fun restoredPackagesLoseImageAndBackgroundHttpGrants() = runBlocking {
+        val staging = folder.newFolder()
+        val root = staging.resolve("extensions")
+        val repository = ExtensionRepository(root, ExtensionStorage(folder.newFolder()))
+        val manifest = ExtensionManifest(
+            "restored-kit",
+            "Restored kit",
+            capabilities = setOf(ExtensionCapability.RENDER, ExtensionCapability.AFTER_RESPONSE),
+            permissions = ExtensionPermissions(
+                kv = true,
+                allowedDomains = listOf("api.example.org"),
+                allowedImageDomains = listOf("images.example.org"),
+                allowBackgroundHttp = true,
+            ),
+        )
+        val source = "function renderMessage(input) { return input.text; }"
+        repository.createExtension(manifest, source)
+        disableRestoredExtensions(staging, folder.newFolder())
+
+        val restored = ExtensionRepository(root, ExtensionStorage(folder.newFolder()))
+        assertFalse(restored.project(manifest.id).enabled)
+        restored.setEnabled(manifest.id, true)
+        val enabled = restored.project(manifest.id)
+        assertEquals(
+            manifest.permissions.copy(allowedImageDomains = emptyList(), allowBackgroundHttp = false),
+            enabled.manifest.permissions,
+        )
+        assertEquals(source, enabled.scriptSource)
+    }
+
     @Test fun rejectsEscapesAndPrivateImportsAndKeepsClassicConstHooks() = runBlocking {
         val repo = repository()
         val lib = repo.createProject(library, "export const value = 1") { createFile("private.js", "export default 1") }

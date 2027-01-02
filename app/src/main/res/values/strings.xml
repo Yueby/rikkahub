@@ -2763,7 +2763,7 @@
   <string name="ex_agent_path_selective_logic">Keyword matching logic</string>
   <string name="tool_status_argument_progress">Generating arguments</string>
   <string name="ex_card_fake_ip">Fake-IP proxy compatibility</string>
-  <string name="ex_card_fake_ip_description">For HTTPS images only. Enable only if you trust your proxy to resolve the destination.</string>
+  <string name="ex_card_fake_ip_description">For HTTPS card images and script extension HTTPS requests. Enable only if you trust your proxy to resolve the destination.</string>
   <string name="setting_provider_page_category_all">All</string>
   <string name="setting_provider_page_category_official">Official</string>
   <string name="setting_provider_page_category_aggregator">Aggregator</string>

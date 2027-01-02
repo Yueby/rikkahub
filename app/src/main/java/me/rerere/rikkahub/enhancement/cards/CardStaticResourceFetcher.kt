@@ -24,7 +24,7 @@ internal fun fetchCardStaticResource(
     repeat(MAX_CARD_RESOURCE_REDIRECTS + 1) { redirects ->
         val target = url.toString().substringBefore('#')
         if (!CardDocumentBuilder.isAllowedExternalResourceUrl(target)) return null
-        if (allowFakeIp && !isAllowedFakeIpImageTarget(url)) return null
+        if (allowFakeIp && !isAllowedFakeIpTarget(url)) return null
         if (!visited.add(target)) return null
 
         val request = Request.Builder()
@@ -59,14 +59,14 @@ internal fun areCardResourceAddressesAllowed(addresses: List<InetAddress>, allow
     }
 }
 
-private fun isAllowedFakeIpImageTarget(url: HttpUrl): Boolean {
+internal fun isAllowedFakeIpTarget(url: HttpUrl): Boolean {
     val host = url.host.trimEnd('.')
     return url.port == 443 && ':' !in host && !host.all { it == '.' || it.isDigit() } &&
         host.substringAfterLast('.') !in nonPublicCardImageSuffixes &&
         host != "home.arpa" && !host.endsWith(".home.arpa")
 }
 
-private fun HttpUrl.resolveCardResourceRedirect(location: String): HttpUrl? {
+internal fun HttpUrl.resolveCardResourceRedirect(location: String): HttpUrl? {
     val reference = try {
         URI(location)
     } catch (_: URISyntaxException) {

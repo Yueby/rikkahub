@@ -2759,7 +2759,7 @@
   <string name="workspace_sandbox_public_access_desc">Позволяет ИИ давать вам ссылки на веб-страницы, работающие в песочнице. Любой, у кого есть ссылка, может её открыть. Ссылка перестаёт работать, когда песочница приостановлена</string>
   <string name="workspace_sandbox_locked">Сбросьте песочницу на странице сведений, чтобы изменить сервис, шаблон, поведение при приостановке или публичный доступ</string>
   <string name="ex_card_fake_ip">Совместимость с Fake-IP прокси</string>
-  <string name="ex_card_fake_ip_description">Только для изображений по HTTPS. Включайте, только если доверяете прокси определять адрес назначения.</string>
+  <string name="ex_card_fake_ip_description">Только для изображений карточек по HTTPS и HTTPS-запросов скриптовых расширений. Включайте, только если доверяете прокси определять адрес назначения.</string>
   <string name="setting_provider_page_category_all">Все</string>
   <string name="setting_provider_page_category_official">Официальные</string>
   <string name="setting_provider_page_category_aggregator">Агрегаторы</string>

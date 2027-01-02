@@ -2759,7 +2759,7 @@
   <string name="workspace_sandbox_public_access_desc">ช่วยให้ AI ส่งลิงก์ไปยังหน้าเว็บที่ทำงานอยู่ในแซนด์บ็อกซ์ให้คุณได้ ใครก็ตามที่มีลิงก์สามารถเปิดได้ ลิงก์จะใช้งานไม่ได้เมื่อแซนด์บ็อกซ์ถูกหยุดชั่วคราว</string>
   <string name="workspace_sandbox_locked">รีเซ็ตแซนด์บ็อกซ์ในหน้ารายละเอียดเพื่อเปลี่ยนบริการ เทมเพลต พฤติกรรมการหยุดชั่วคราว หรือการเข้าถึงสาธารณะ</string>
   <string name="ex_card_fake_ip">รองรับ Fake-IP ของพร็อกซี</string>
-  <string name="ex_card_fake_ip_description">เฉพาะรูปภาพ HTTPS เท่านั้น เปิดใช้เมื่อคุณเชื่อถือให้พร็อกซีระบุที่อยู่ปลายทางเท่านั้น</string>
+  <string name="ex_card_fake_ip_description">เฉพาะรูปภาพการ์ด HTTPS และคำขอ HTTPS ของส่วนขยายสคริปต์เท่านั้น เปิดใช้เมื่อคุณเชื่อถือให้พร็อกซีระบุที่อยู่ปลายทางเท่านั้น</string>
   <string name="setting_provider_page_category_all">ทั้งหมด</string>
   <string name="setting_provider_page_category_official">อย่างเป็นทางการ</string>
   <string name="setting_provider_page_category_aggregator">ผู้รวบรวม</string>

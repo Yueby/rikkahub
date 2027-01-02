@@ -11,13 +11,14 @@ import me.rerere.rikkahub.enhancement.cards.publicCardImageUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 
 data class ExtensionRenderResult(val text: String, val transformed: Boolean)
 
 object ExtensionMessageRenderer {
     private const val MAX_ENTRIES = 200
-    private val cache = LinkedHashMap<CacheKey, ExtensionRenderResult>(16, 0.75f, true)
+    private val cache = LinkedHashMap<CacheKey, Pair<ExtensionRenderResult, Set<String>>>(16, 0.75f, true)
     private val revision = MutableStateFlow(0L)
     val revisionFlow: StateFlow<Long> = revision.asStateFlow()
 
@@ -51,13 +52,30 @@ object ExtensionMessageRenderer {
         assistantId: String? = null,
         streaming: Boolean = false,
         previousImageUrls: Set<String> = emptySet(),
-    ): ExtensionRenderResult = withContext(Dispatchers.Default) {
+        extensionImageUrls: Map<String, Set<String>> = emptyMap(),
+    ): ExtensionRenderResult = renderWithImageGrants(
+        repository, extensionIds, text, depth, role, conversationId, assistantId, streaming,
+        previousImageUrls, extensionImageUrls,
+    ).first
+
+    internal suspend fun renderWithImageGrants(
+        repository: ExtensionRepository,
+        extensionIds: Set<String>,
+        text: String,
+        depth: Int,
+        role: String,
+        conversationId: String? = null,
+        assistantId: String? = null,
+        streaming: Boolean = false,
+        previousImageUrls: Set<String> = emptySet(),
+        extensionImageUrls: Map<String, Set<String>> = emptyMap(),
+    ): Pair<ExtensionRenderResult, Set<String>> = withContext(Dispatchers.Default) {
         val initialRevision = revision.value
         val extensions = repository.selected(extensionIds, ExtensionCapability.RENDER)
-        if (extensions.isEmpty()) return@withContext ExtensionRenderResult(text, transformed = false)
+        if (extensions.isEmpty()) return@withContext ExtensionRenderResult(text, transformed = false) to emptySet()
         val runtime = repository.runtime
         if (streaming) {
-            return@withContext applyExtensions(
+            return@withContext applyExtensionsWithImageGrants(
                 runtime,
                 extensions,
                 text,
@@ -67,6 +85,7 @@ object ExtensionMessageRenderer {
                 assistantId,
                 streaming = true,
                 previousImageUrls = previousImageUrls,
+                extensionImageUrls = extensionImageUrls,
             )
         }
         val key = CacheKey(
@@ -77,12 +96,13 @@ object ExtensionMessageRenderer {
             conversationId,
             assistantId,
             MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toList(),
-            previousImageUrls,
+            imageUrlFingerprint(previousImageUrls),
+            extensionImageUrlFingerprint(extensionImageUrls),
         )
         synchronized(cache) {
             if (initialRevision == revision.value) cache[key]?.let { return@withContext it }
         }
-        val rendered = applyExtensions(
+        val rendered = applyExtensionsWithImageGrants(
             runtime,
             extensions,
             text,
@@ -91,6 +111,7 @@ object ExtensionMessageRenderer {
             conversationId,
             assistantId,
             previousImageUrls = previousImageUrls,
+            extensionImageUrls = extensionImageUrls,
         )
         synchronized(cache) {
             if (initialRevision == revision.value) {
@@ -111,13 +132,32 @@ object ExtensionMessageRenderer {
         assistantId: String? = null,
         streaming: Boolean = false,
         previousImageUrls: Set<String> = emptySet(),
-    ): ExtensionRenderResult {
+        extensionImageUrls: Map<String, Set<String>> = emptyMap(),
+    ): ExtensionRenderResult = applyExtensionsWithImageGrants(
+        runtime, extensions, text, depth, role, conversationId, assistantId, streaming,
+        previousImageUrls, extensionImageUrls,
+    ).first
+
+    private suspend fun applyExtensionsWithImageGrants(
+        runtime: ExtensionJsRuntime,
+        extensions: List<InstalledExtension>,
+        text: String,
+        depth: Int,
+        role: String,
+        conversationId: String?,
+        assistantId: String?,
+        streaming: Boolean = false,
+        previousImageUrls: Set<String>,
+        extensionImageUrls: Map<String, Set<String>>,
+    ): Pair<ExtensionRenderResult, Set<String>> {
         var transformed = false
         var output = text
+        var granted = emptySet<String>()
         for (extension in extensions) {
+            val stepInput = output
             val next = runtime.runRender(
                 extension,
-                output,
+                stepInput,
                 depth,
                 role,
                 conversationId = conversationId,
@@ -125,11 +165,23 @@ object ExtensionMessageRenderer {
                 streaming = streaming,
                 suppressLogs = streaming,
             )
-            transformed = transformed || next != output
-            output = next
+            if (next == stepInput) continue
+            transformed = true
+            val extensionGrants = extensionImageUrls[extension.manifest.id].orEmpty()
+            val eligibleGrants = granted + extensionGrants
+            // Keep the source as the baseline. Renderer-added text must never become a URL grant.
+            output = stripNewRemoteImages(text, next, previousImageUrls + eligibleGrants)
+            if (eligibleGrants.isNotEmpty()) {
+                val afterImages = scannedHtmlImageUrls(output)
+                val introduced = if (extensionGrants.isEmpty()) {
+                    emptySet()
+                } else {
+                    (afterImages - scannedHtmlImageUrls(stepInput)).intersect(extensionGrants)
+                }
+                granted = granted.intersect(afterImages) + introduced
+            }
         }
-        if (transformed) output = stripNewRemoteImages(text, output, previousImageUrls)
-        return ExtensionRenderResult(output, transformed)
+        return ExtensionRenderResult(output, transformed) to granted
     }
 
     fun invalidate() = synchronized(cache) {
@@ -138,6 +190,8 @@ object ExtensionMessageRenderer {
     }
 
     private val htmlImage = Regex("""<img(?=[\s/>])(?:[^'">]++|"[^"]*"|'[^']*')*+>""", RegexOption.IGNORE_CASE)
+    private val rawMarkup = """<(?<raw>script|style)(?=[\s/>])(?:[^'">]++|"[^"]*"|'[^']*')*+>[\s\S]*?</\k<raw>\s*>"""
+    private val htmlImageOrRawMarkup = Regex("""$rawMarkup|(?<image>${htmlImage.pattern})""", RegexOption.IGNORE_CASE)
     private val remoteUrl = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
     private val markdownImage = Regex(
         """!\[(?:[^\[\]\\\r\n]*\]\(\s*(?:<([^<>\\\r\n]*)>|([^\s()<>\\]*))(?:[ \t]+(?:"[^"\\\r\n]*"|'[^'\\\r\n]*'))?\s*\))?"""
@@ -146,10 +200,9 @@ object ExtensionMessageRenderer {
         """(?<image>${htmlImage.pattern})|(?<markdown>${markdownImage.pattern})|${remoteUrl.pattern}""",
         RegexOption.IGNORE_CASE,
     )
-    private val imageOrMarkup = Regex(
+    private val markdownImageOrMarkup = Regex(
         """(?<fence>^ {0,3}(?<marker>`{3,}|~{3,})(?<info>[^\r\n]*))|""" +
-            """<(?<raw>script|style)(?=[\s/>])(?:[^'">]++|"[^"]*"|'[^']*')*+>[\s\S]*?</\k<raw>\s*>|""" +
-            """(?<image>${htmlImage.pattern})|(?<markdown>${markdownImage.pattern})""",
+            """$rawMarkup|${htmlImage.pattern}|(?<markdown>${markdownImage.pattern})""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE),
     )
 
@@ -192,7 +245,7 @@ object ExtensionMessageRenderer {
         }
 
         var fence: String? = null
-        return imageOrMarkup.replace(output) { match ->
+        val sanitizedMarkdown = markdownImageOrMarkup.replace(output) { match ->
             val openFence = fence
             val marker = match.groups["marker"]?.value
             when {
@@ -204,7 +257,6 @@ object ExtensionMessageRenderer {
                     }
                     match.value
                 }
-                match.groups["image"] != null && htmlImageUrls(match.value).any { isNewRemote(it, html = true) } -> " "
                 openFence == null && match.groups["markdown"] != null -> {
                     val url = markdownImageUrl(markdownImage.matchEntire(match.value)!!)
                     // Reference images have destinations defined elsewhere.
@@ -215,6 +267,14 @@ object ExtensionMessageRenderer {
                     }
                 }
                 else -> match.value
+            }
+        }
+        // Sanitize HTML independently of Markdown fences and image syntax.
+        return htmlImageOrRawMarkup.replace(sanitizedMarkdown) { match ->
+            if (match.groups["image"] != null && htmlImageUrls(match.value).any { isNewRemote(it, html = true) }) {
+                " "
+            } else {
+                match.value
             }
         }
     }
@@ -229,6 +289,45 @@ object ExtensionMessageRenderer {
         return sequenceOf(image.attr("src")) + image.attr("srcset").splitToSequence(',')
             .map { it.trim().takeWhile { char -> !char.isWhitespace() } }
     }
+
+    private fun scannedHtmlImageUrls(text: String): Set<String> = htmlImageOrRawMarkup.findAll(text)
+        .filter { it.groups["image"] != null }
+        .flatMap { htmlImageUrls(it.value) }
+        .mapNotNullTo(mutableSetOf(), ::publicCardImageUrl)
+
+    private fun imageUrlFingerprint(urls: Set<String>): List<Byte> = fingerprint { addUrls(urls) }
+
+    private fun extensionImageUrlFingerprint(grants: Map<String, Set<String>>): List<Byte> = fingerprint {
+        addSize(grants.size)
+        for ((extensionId, urls) in grants.toSortedMap()) {
+            addString(extensionId)
+            addUrls(urls)
+        }
+    }
+
+    private inline fun fingerprint(write: ImageGrantDigest.() -> Unit): List<Byte> =
+        ImageGrantDigest().apply(write).finish()
+
+    private class ImageGrantDigest {
+        private val digest = MessageDigest.getInstance("SHA-256")
+        private val sizeBytes = ByteBuffer.allocate(Int.SIZE_BYTES)
+
+        fun addSize(size: Int) = digest.update(sizeBytes.putInt(0, size).array())
+
+        fun addString(value: String) {
+            val bytes = value.encodeToByteArray()
+            addSize(bytes.size)
+            digest.update(bytes)
+        }
+
+        fun addUrls(urls: Set<String>) {
+            addSize(urls.size)
+            urls.sorted().forEach(::addString)
+        }
+
+        fun finish(): List<Byte> = digest.digest().toList()
+    }
+
     private data class CacheKey(
         val repository: ExtensionRepository,
         val extensions: List<Pair<String, String>>,
@@ -237,6 +336,7 @@ object ExtensionMessageRenderer {
         val conversationId: String?,
         val assistantId: String?,
         val textHash: List<Byte>,
-        val previousImageUrls: Set<String>,
+        val previousImageUrlsHash: List<Byte>,
+        val extensionImageUrlsHash: List<Byte>,
     )
 }

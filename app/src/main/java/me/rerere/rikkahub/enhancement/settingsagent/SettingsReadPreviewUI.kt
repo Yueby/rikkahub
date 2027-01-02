@@ -1471,6 +1471,8 @@ internal fun ExtensionGetReadBody(context: ToolUIContext) {
     val allowedDomains = (permissions?.get("allowedDomains") as? JsonArray)
         .orEmpty()
         .mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull?.let(::redactFreeTextSecrets)?.takeIf(String::isNotBlank) }
+    val imageDomains = permissions?.previewExtensionDomains("allowedImageDomains")?.takeIf { it.isNotEmpty() }
+    val backgroundHttp = permissions?.readBool("allowBackgroundHttp")?.takeIf { it }
     val kvKeysCount = (obj["kvKeys"] as? JsonArray)?.size
     val sourceMeta = listOfNotNull(
         when {
@@ -1570,7 +1572,9 @@ internal fun ExtensionGetReadBody(context: ToolUIContext) {
             }
         }
 
-        if (description != null || capabilities.isNotEmpty() || kvEnabled || allowedDomains.isNotEmpty() || (kvKeysCount != null && kvKeysCount > 0)) {
+        if (description != null || capabilities.isNotEmpty() || kvEnabled || allowedDomains.isNotEmpty() ||
+            imageDomains != null || backgroundHttp != null || (kvKeysCount != null && kvKeysCount > 0)
+        ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -1644,6 +1648,7 @@ internal fun ExtensionGetReadBody(context: ToolUIContext) {
                             }
                         }
                     }
+                    ExtensionImageAndBackgroundGrants(imageDomains, backgroundHttp)
                 }
             }
         }

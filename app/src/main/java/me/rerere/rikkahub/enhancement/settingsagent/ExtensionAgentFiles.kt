@@ -16,6 +16,7 @@ import me.rerere.rikkahub.enhancement.extensions.extensionIdPattern
 import me.rerere.rikkahub.enhancement.extensions.validateManifest
 import me.rerere.rikkahub.enhancement.extensions.validateProject
 import me.rerere.rikkahub.enhancement.extensions.validateProjectPath
+import me.rerere.rikkahub.utils.JsonInstant
 
 private const val MAX_OPERATIONS = 16
 private const val MAX_OPERATION_RESULT_BYTES = 20_000
@@ -345,7 +346,7 @@ private fun extensionOperationResult(
         put("entry", extensionPreviewText(manifest.entry))
         put("moduleMode", Json.encodeToJsonElement(manifest.moduleMode))
         put("capabilities", Json.encodeToJsonElement(manifest.capabilities))
-        put("permissions", Json.encodeToJsonElement(manifest.permissions))
+        put("permissions", JsonInstant.encodeToJsonElement(manifest.permissions))
         put("operationCount", reports.size)
         if (baseRevision != null) put("baseRevision", baseRevision)
     }

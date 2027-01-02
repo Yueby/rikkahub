@@ -75,6 +75,8 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -137,6 +139,7 @@ import me.rerere.ui.charts.ChartSpec
 import me.rerere.ui.webview.WebViewContentCache
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.uuid.Uuid
 
 internal data class StreamingExtensionSnapshot(
     val input: String,
@@ -213,6 +216,60 @@ internal fun previousAssistantImageUrls(nodes: List<MessageNode>): Set<String> =
     }
 }
 
+internal fun conversationAssistantImageUrls(
+    nodes: List<MessageNode>,
+    lastNodeStreaming: Boolean = false,
+    streamingMessageId: Uuid? = null,
+): Set<String> = buildSet {
+    for ((index, node) in nodes.withIndex()) {
+        val message = node.messages.getOrNull(node.selectIndex) ?: continue
+        if (message.role != MessageRole.ASSISTANT) continue
+        val streaming = (lastNodeStreaming && index == nodes.lastIndex) || message.id == streamingMessageId
+        for (part in message.parts) {
+            if (part is UIMessagePart.Text) {
+                addAll(ExtensionMessageRenderer.originalCardImageUrls(part.text, streaming = streaming))
+            }
+        }
+    }
+}
+
+internal class AssistantImageUrlCache(
+    private val scan: (String, Boolean) -> Set<String> = ExtensionMessageRenderer::originalCardImageUrls,
+) {
+    private data class Entry(val textParts: List<String>, val urls: Set<String>)
+
+    private val completed = mutableMapOf<Uuid, Entry>()
+    private val mutex = Mutex()
+
+    suspend fun urls(
+        nodes: List<MessageNode>,
+        lastNodeStreaming: Boolean,
+        streamingMessageId: Uuid?,
+    ): Set<String> = mutex.withLock {
+        val selectedIds = mutableSetOf<Uuid>()
+        val urls = buildSet {
+            for ((index, node) in nodes.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val message = node.messages.getOrNull(node.selectIndex) ?: continue
+                if (message.role != MessageRole.ASSISTANT) continue
+                val streaming = (lastNodeStreaming && index == nodes.lastIndex) || message.id == streamingMessageId
+                val textParts = message.parts.mapNotNull { (it as? UIMessagePart.Text)?.text }
+                if (streaming) {
+                    textParts.forEach { addAll(scan(it, true)) }
+                } else {
+                    selectedIds.add(message.id)
+                    val entry = completed[message.id]?.takeIf { it.textParts == textParts }
+                        ?: Entry(textParts, textParts.flatMapTo(mutableSetOf()) { scan(it, false) })
+                    completed[message.id] = entry
+                    addAll(entry.urls)
+                }
+            }
+        }
+        completed.keys.retainAll(selectedIds)
+        urls
+    }
+}
+
 internal fun resolveStreamingCardRenderConfig(
     role: MessageRole,
     loading: Boolean,
@@ -259,6 +316,7 @@ fun ChatMessage(
     messageDepth: Int = 0,
     onQuoteText: ((String) -> Unit)? = null,
     previousMessageNodes: List<MessageNode> = emptyList(),
+    conversationImageUrls: Set<String>? = null,
 ) {
     LocalChatRecompositionObserver.current?.invoke("ChatMessage:${node.id}")
     val message = node.messages[node.selectIndex]
@@ -351,6 +409,7 @@ fun ChatMessage(
                 messageDepth = messageDepth,
                 workspaceFileMessageKey = message.id.toString(),
                 previousMessageNodes = previousMessageNodes,
+                conversationImageUrls = conversationImageUrls,
                 onSaveWorkspaceFile = saveWorkspaceFile,
             )
 
@@ -486,6 +545,7 @@ private fun MessagePartsBlock(
     messageDepth: Int,
     workspaceFileMessageKey: String,
     previousMessageNodes: List<MessageNode>,
+    conversationImageUrls: Set<String>?,
     onSaveWorkspaceFile: ((WorkspacePresentedFile, () -> Unit) -> Unit)?,
 ) {
     val context = LocalContext.current
@@ -506,9 +566,11 @@ private fun MessagePartsBlock(
     val cardConfig = settings.displaySetting.resolveHtmlCards(assistant?.htmlCardMode ?: AssistantHtmlCardMode.FOLLOW_GLOBAL)
         .takeIf { cardMessageKey.isNotEmpty() }
     val allowCardImages = cardConfig?.enabled == true && cardConfig.allowExternalResources
-    // Share one background scan across text parts and streaming updates. Never trust extension storage as a source.
-    val imageHistory = remember(cardMessageKey, allowCardImages, previousMessageNodes) {
-        lazy { if (allowCardImages) previousAssistantImageUrls(previousMessageNodes) else emptySet() }
+    val imageHistory = remember(cardMessageKey, allowCardImages, previousMessageNodes, conversationImageUrls) {
+        lazy {
+            if (allowCardImages) conversationImageUrls ?: previousAssistantImageUrls(previousMessageNodes)
+            else emptySet()
+        }
     }
     val enableTextHighlight = settings.displaySetting.textHighlightConfig.isActiveInChat(
         inConversation = cardMessageKey.isNotEmpty(),
@@ -752,27 +814,37 @@ private fun MessagePartsBlock(
                                     val renderConversationId = cardMessageKey.substringBefore(':').takeIf { it.isNotEmpty() }
                                     val renderAssistantId = assistant?.id?.toString()
                                     var snapshot by remember(
-                                        cardKey, repository, extensionIds, renderConversationId, renderAssistantId, imageHistory,
+                                        cardKey, repository, extensionIds, renderConversationId, renderAssistantId,
                                     ) { mutableStateOf<StreamingExtensionSnapshot?>(null) }
                                     val latestInput by rememberUpdatedState(regexedText to part.text)
                                     // A cancelled streaming script may still be unwinding when the final render starts.
                                     val renderMutex = remember(cardKey) { Mutex() }
                                     LaunchedEffect(
                                         cardKey, repository, installed, extensionIds, revision, messageDepth,
-                                        renderConversationId, renderAssistantId, loading, imageHistory,
+                                        renderConversationId, renderAssistantId, loading, allowCardImages, imageHistory,
                                     ) {
+                                        val (historyUrls, extensionImageUrls) = withContext(Dispatchers.Default) {
+                                            if (allowCardImages) {
+                                                imageHistory.value to repository.authorizedCardImageUrlsByExtension(
+                                                    extensionIds, renderConversationId,
+                                                )
+                                            } else {
+                                                emptySet<String>() to emptyMap()
+                                            }
+                                        }
                                         collectStreamingExtensionInputs({ latestInput }, renderMutex) { (input, source) ->
                                             snapshot = withContext(Dispatchers.Default) {
-                                                val history = imageHistory.value
-                                                val result = ExtensionMessageRenderer.render(
+                                                val (result, grantedUrls) = ExtensionMessageRenderer.renderWithImageGrants(
                                                     repository, extensionIds, input, messageDepth, "assistant",
                                                     conversationId = renderConversationId,
                                                     assistantId = renderAssistantId,
                                                     streaming = loading,
-                                                    previousImageUrls = history,
+                                                    previousImageUrls = historyUrls,
+                                                    extensionImageUrls = extensionImageUrls,
                                                 )
                                                 val urls = if (allowCardImages) {
-                                                    ExtensionMessageRenderer.cardImageUrls(source, result.text, history, loading)
+                                                    ExtensionMessageRenderer.cardImageUrls(source, result.text, historyUrls, loading) +
+                                                        grantedUrls
                                                 } else {
                                                     emptySet()
                                                 }

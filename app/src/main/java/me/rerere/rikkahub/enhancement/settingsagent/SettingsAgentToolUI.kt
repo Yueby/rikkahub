@@ -2681,6 +2681,14 @@ private object ExtensionBindToolUI : ToolUIRenderer {
             return
         }
         compactExtensionTarget(context)?.let { ToolTargetLine(target = ToolTargetLabel(primary = it)) }
+        val args = context.arguments.jsonObjectOrNull
+        if (args?.boolField("bound") == true) {
+            val permissions = args["permissions"]?.jsonObjectOrNull
+            ExtensionImageAndBackgroundGrants(
+                permissions?.previewExtensionDomains("allowedImageDomains")?.takeIf { it.isNotEmpty() },
+                permissions?.boolField("allowBackgroundHttp")?.takeIf { it },
+            )
+        }
     }
 
     @Composable
@@ -2787,6 +2795,8 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
         val isEsm = if (context.tool.isExecuted) result?.strField("moduleMode") == "esm" else effective?.moduleMode == ExtensionModuleMode.ESM
         val enabled = !isLibrary && (info.enabled ?: existing?.enabled ?: true)
         val domains = effective?.permissions?.allowedDomains ?: info.allowedDomains
+        val imageDomains = effective?.permissions?.allowedImageDomains ?: info.allowedImageDomains
+        val backgroundHttp = effective?.permissions?.allowBackgroundHttp ?: info.allowBackgroundHttp
         val effectiveKv = effective?.permissions?.kv == true
         val effectivePrompt = effective?.capabilities?.contains(ExtensionCapability.PROMPT) == true
         val permissionSeparator = stringResource(R.string.ex_agent_permission_separator)
@@ -2795,6 +2805,8 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
                 if (manifest.permissions.kv || hasStoredValues) add(stringResource(R.string.ex_agent_kv_storage))
                 if (ExtensionCapability.PROMPT in manifest.capabilities) add(stringResource(R.string.ex_agent_prompt))
                 if (manifest.permissions.allowedDomains.isNotEmpty()) add(stringResource(R.string.ex_agent_network_access))
+                if (manifest.permissions.allowedImageDomains.isNotEmpty()) add("卡片图片域名")
+                if (manifest.permissions.allowBackgroundHttp) add("回复后 HTTP")
             }
         }.orEmpty()
         val structureBlocked = !context.tool.isExecuted && loaded && effective != null &&
@@ -2918,6 +2930,10 @@ private object ExtensionUpsertToolUI : ToolUIRenderer {
             if (domains.isEmpty() && existing?.manifest?.permissions?.allowedDomains?.isNotEmpty() == true) {
                 Text("移除全部网络域名", style = MaterialTheme.typography.labelSmall)
             }
+            ExtensionImageAndBackgroundGrants(
+                imageDomains?.takeIf { it.isNotEmpty() || existing?.manifest?.permissions?.allowedImageDomains?.isNotEmpty() == true },
+                backgroundHttp?.takeIf { it || existing?.manifest?.permissions?.allowBackgroundHttp == true },
+            )
             if (domains.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -3914,6 +3930,8 @@ private data class ExtensionPreviewMeta(
     val version: String?,
     val enabled: Boolean?,
     val allowedDomains: List<String>,
+    val allowedImageDomains: List<String>?,
+    val allowBackgroundHttp: Boolean?,
 )
 
 private fun extractExtensionMeta(request: ExtensionUpsertArguments?, content: JsonObject?): ExtensionPreviewMeta {
@@ -3931,6 +3949,8 @@ private fun extractExtensionMeta(request: ExtensionUpsertArguments?, content: Js
         version = version?.takeIf(String::isNotBlank),
         enabled = enabled,
         allowedDomains = allowedDomains,
+        allowedImageDomains = permissionsObj?.previewExtensionDomains("allowedImageDomains"),
+        allowBackgroundHttp = permissionsObj?.boolField("allowBackgroundHttp"),
     )
 }
 

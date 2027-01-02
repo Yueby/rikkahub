@@ -81,6 +81,7 @@ import me.rerere.rikkahub.enhancement.context.ConversationContextAnchors
 import me.rerere.rikkahub.enhancement.context.MemoryPreRecall
 import me.rerere.rikkahub.enhancement.context.PrefixStabilizer
 import me.rerere.rikkahub.enhancement.context.TransientContextPruner
+import me.rerere.rikkahub.enhancement.extensions.BackgroundHttpBudget
 import me.rerere.rikkahub.enhancement.extensions.ExtensionPromptTransformer
 import me.rerere.rikkahub.enhancement.extensions.ExtensionResponseTransformer
 import me.rerere.rikkahub.enhancement.reliability.wrapWithEnhancements
@@ -247,7 +248,7 @@ class ChatRequestFactory(
      * [fallbackReply] 用来复用降级前的助手气泡，其占位内容不计入上下文额度。
      * [reviewApprovals] 审核需要审批的工具调用，含义同 [AgentHooks.reviewApprovals]。
      */
-    fun createAgent(
+    internal fun createAgent(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?>,
@@ -256,6 +257,7 @@ class ChatRequestFactory(
         fallbackReply: UIMessage? = null,
         reviewApprovals: suspend (UIMessage, List<UIMessagePart.Tool>) -> Map<String, ApprovalReview> =
             { _, _ -> emptyMap() },
+        backgroundHttpBudget: BackgroundHttpBudget = BackgroundHttpBudget(),
     ): Pair<AgentRequest, AgentHooks> {
         turn.eligibleHistoryMessageIds.set(eligibleHistoryMessageIds(messages, turn.assistant.contextMessageLimit))
         val agentMessages = fallbackReply?.let { messages + it } ?: messages
@@ -309,6 +311,7 @@ class ChatRequestFactory(
                             turn.settings,
                             conversationMessageCount,
                             conversationId = turn.conversationId,
+                            backgroundHttpBudget = backgroundHttpBudget,
                         )
                 }.bindImplicitWorkspaceCalls(turn.workspaces, newPartsFrom)
 

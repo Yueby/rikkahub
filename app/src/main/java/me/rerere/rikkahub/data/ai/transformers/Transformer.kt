@@ -9,6 +9,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.enhancement.context.ConversationAnchorStore
+import me.rerere.rikkahub.enhancement.extensions.BackgroundHttpBudget
 import kotlin.uuid.Uuid
 
 class TransformerContext(
@@ -24,7 +25,9 @@ class TransformerContext(
     internal val anchorStore: ConversationAnchorStore? = null,
     /** 这次请求带了读取附件的工具，长附件可以只附开头一段 */
     val canReadDocuments: Boolean = false,
-)
+) {
+    internal var backgroundHttpBudget: BackgroundHttpBudget? = null
+}
 
 interface MessageTransformer {
     /**
@@ -115,7 +118,7 @@ suspend fun List<UIMessage>.visualTransforms(
     }
 }
 
-suspend fun List<UIMessage>.onGenerationFinish(
+internal suspend fun List<UIMessage>.onGenerationFinish(
     transformers: List<MessageTransformer>,
     context: Context,
     model: Model,
@@ -123,6 +126,7 @@ suspend fun List<UIMessage>.onGenerationFinish(
     settings: Settings,
     conversationMessageCount: Int = size,
     conversationId: Uuid,
+    backgroundHttpBudget: BackgroundHttpBudget = BackgroundHttpBudget(),
 ): List<UIMessage> {
     val ctx = TransformerContext(
         context,
@@ -131,7 +135,7 @@ suspend fun List<UIMessage>.onGenerationFinish(
         settings,
         conversationMessageCount = conversationMessageCount,
         conversationId = conversationId,
-    )
+    ).also { it.backgroundHttpBudget = backgroundHttpBudget }
     return transformers.fold(this) { acc, transformer ->
         if (transformer is OutputMessageTransformer) {
             transformer.onGenerationFinish(ctx, acc)

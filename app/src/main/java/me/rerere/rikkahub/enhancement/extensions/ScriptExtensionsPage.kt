@@ -77,6 +77,8 @@ import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.FileImport
+import me.rerere.hugeicons.stroke.GlobalRefresh
+import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.Internet
 import me.rerere.hugeicons.stroke.Link01
 import me.rerere.hugeicons.stroke.Package
@@ -860,7 +862,12 @@ private fun InstalledExtensionCard(
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
     )
     val allowedDomains = manifest.permissions.allowedDomains
-    val hasPermissions = manifest.permissions.kv || allowedDomains.isNotEmpty()
+    val allowedImageDomains = manifest.permissions.allowedImageDomains
+    val allowBackgroundHttp = manifest.permissions.allowBackgroundHttp
+    val hasPermissions = manifest.permissions.kv ||
+        allowedDomains.isNotEmpty() ||
+        allowedImageDomains.isNotEmpty() ||
+        allowBackgroundHttp
     val hasProjectMeta = manifest.moduleMode == ExtensionModuleMode.ESM ||
         extension.files.isNotEmpty() || extension.lockedLibraries.isNotEmpty()
 
@@ -976,6 +983,25 @@ private fun InstalledExtensionCard(
                         ExtensionPermissionPill(
                             icon = HugeIcons.Internet,
                             text = stringResource(R.string.ex_ext_network_domain, domainSummary),
+                            isNetwork = true,
+                        )
+                    }
+                    if (allowedImageDomains.isNotEmpty()) {
+                        val imageSummary = if (allowedImageDomains.size == 1) {
+                            allowedImageDomains.first()
+                        } else {
+                            "${allowedImageDomains.first()} +${allowedImageDomains.size - 1}"
+                        }
+                        ExtensionPermissionPill(
+                            icon = HugeIcons.Image02,
+                            text = "图片：$imageSummary",
+                            isNetwork = false,
+                        )
+                    }
+                    if (allowBackgroundHttp) {
+                        ExtensionPermissionPill(
+                            icon = HugeIcons.GlobalRefresh,
+                            text = "后台联网",
                             isNetwork = true,
                         )
                     }

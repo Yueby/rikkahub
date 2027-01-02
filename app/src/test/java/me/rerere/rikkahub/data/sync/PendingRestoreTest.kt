@@ -2,6 +2,10 @@ package me.rerere.rikkahub.data.sync
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.enhancement.extensions.ExtensionManifest
+import me.rerere.rikkahub.enhancement.extensions.PackageRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -189,9 +193,73 @@ class PendingRestoreTest {
         assertEquals("font", File(temporary.root, "files/fonts/custom.ttf").readText())
     }
 
+    @Test fun restoreRevokesLocalImageSidecarsForRestoredPackagesAndKv() = runBlocking {
+        val live = File(temporary.root, "files")
+        val kv = live.resolve(FileFolders.EXTENSIONS_KV)
+        val session = kv.resolve("sessions/${"a".repeat(64)}")
+        val restored = listOf("restored-package", "restored-kv")
+        val oldGrants = restored.flatMap { id ->
+            listOf(kv, session).map { directory ->
+                write(directory.resolve(".authorized-images-$id.json"), """["https://images.example.org/avatar"]""")
+            }
+        }
+        val unrelated = write(session.resolve(".authorized-images-other-kit.json"), "[]")
+        val localSessionKv = write(session.resolve("restored-kv.json"), "{}")
+        for (sidecar in oldGrants) {
+            assertFalse(isExBackupAttachment(FileFolders.EXTENSIONS_KV, sidecar.relativeTo(kv).invariantSeparatorsPath))
+        }
+
+        fun stage() {
+            val restore = restore()
+            val staging = restore.createStagingDirectory()
+            val files = staging.resolve("payload/files")
+            val record = PackageRecord(ExtensionManifest("restored-package", "Restored"), "// script", 1L)
+            write(files.resolve("extensions/restored-package/package.json"), Json.encodeToString(record))
+            write(files.resolve("extensions_kv/restored-kv.json"), "{}")
+            write(staging.resolve("settings.json"), "new settings")
+            disableRestoredExtensions(files, live)
+            restore.publish(staging)
+        }
+
+        stage()
+        assertTrue(oldGrants.all(File::isFile))
+        try {
+            restore().apply { throw IOException("Disk full") }
+            error("Expected failed restore")
+        } catch (_: RestoreFailedException) {
+            assertTrue(oldGrants.all(File::isFile))
+        }
+
+        stage()
+        try {
+            restore().apply(beforeCommit = { throw SimulatedProcessDeath() }) { }
+            error("Expected interrupted restore")
+        } catch (_: SimulatedProcessDeath) {
+            assertTrue(oldGrants.none(File::exists))
+        }
+        assertTrue(restore().apply { })
+        assertTrue(oldGrants.none(File::exists))
+        assertTrue(unrelated.isFile)
+        assertTrue(localSessionKv.isFile)
+    }
+
     @Test fun cannotReplaceAlreadyPendingRestore() {
         stage(restore())
         assertThrows(IllegalStateException::class.java) { restore().createStagingDirectory() }
+    }
+
+    @Test fun olderJournalRevokesLocalImageSidecarsAfterTheStagedKvWasMoved() = runBlocking {
+        val relativeKv = "files/extensions_kv/restored-kv.json"
+        val liveKv = write(temporary.root.resolve(relativeKv), "{}")
+        val sidecar = write(liveKv.resolveSibling(".authorized-images-restored-kv.json"), "[]")
+        val restore = restore()
+        val staging = restore.createStagingDirectory()
+        write(staging.resolve("journal.json"), """[{"path":"$relativeKv","install":true,"hadOriginal":false}]""")
+        restore.publish(staging)
+
+        assertTrue(restore.apply { error("No restored settings") })
+        assertFalse(sidecar.exists())
+        assertEquals("{}", liveKv.readText())
     }
 
     @Test fun rejectsArchiveTraversalPaths() {

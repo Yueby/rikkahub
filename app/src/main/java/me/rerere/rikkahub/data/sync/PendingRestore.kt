@@ -44,7 +44,15 @@ internal class PendingRestore(
         val journal = File(pending, "journal.json")
         val entries = if (journal.exists()) {
             // An existing journal may describe an interrupted installation; keep it if reading fails.
-            Json.decodeFromString<List<RestoreEntry>>(journal.readText())
+            val saved = Json.decodeFromString<List<RestoreEntry>>(journal.readText())
+            val removals = imageSidecarRemovals(saved)
+            if (removals.isEmpty()) {
+                saved
+            } else {
+                (saved + removals).also {
+                    writeDurably(journal, Json.encodeToString(it))
+                }
+            }
         } else {
             try {
                 buildEntries().also { writeDurably(journal, Json.encodeToString(it)) }
@@ -108,7 +116,24 @@ internal class PendingRestore(
                 entries.add(0, RestoreEntry(path, install = false, hadOriginal = targetFile(path).exists()))
             }
         }
-        return entries
+        return entries + imageSidecarRemovals(entries)
+    }
+
+    private fun imageSidecarRemovals(entries: List<RestoreEntry>): List<RestoreEntry> {
+        // Use journal paths because an interrupted install may have moved the staged files already.
+        val stagedFiles = entries.filter { it.install && it.path.startsWith("files/") }
+            .map { it.path.removePrefix("files/") }
+        val journaledPaths = entries.mapTo(mutableSetOf(), RestoreEntry::path)
+        // Journal local grant removals so interruption and rollback handle them like replaced files.
+        return restoredExtensionImageSidecars(stagedFiles, filesDir).mapNotNull { relative ->
+            val path = "files/$relative"
+            if (path in
+                journaledPaths) {
+                null
+            } else {
+                RestoreEntry(path, install = false, hadOriginal = targetFile(path).exists())
+            }
+        }
     }
 
     private fun rollback(entries: List<RestoreEntry>) {

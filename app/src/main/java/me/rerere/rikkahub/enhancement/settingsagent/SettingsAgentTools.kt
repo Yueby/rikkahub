@@ -25,6 +25,7 @@ import me.rerere.rikkahub.data.skills.SkillValidator
 import me.rerere.rikkahub.enhancement.extensions.ExtensionKind
 import me.rerere.rikkahub.enhancement.extensions.ExtensionManifest
 import me.rerere.rikkahub.enhancement.extensions.ExtensionModuleMode
+import me.rerere.rikkahub.enhancement.extensions.ExtensionPermissions
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRepository
 import me.rerere.rikkahub.enhancement.extensions.ExtensionRevisionMismatch
 import me.rerere.rikkahub.enhancement.extensions.InstalledExtension
@@ -961,7 +962,7 @@ private fun InstalledExtension.differsFromAgentUpsert(
 ): Boolean = replacingSource || candidate != manifest || (enabled != null && enabled != this.enabled)
 
 internal fun ExtensionManifest.missingGrants(provided: JsonObject): Boolean =
-    (capabilities.isNotEmpty() || permissions.kv || permissions.allowedDomains.isNotEmpty()) &&
+    (capabilities.isNotEmpty() || permissions != ExtensionPermissions()) &&
         ("capabilities" !in provided || "permissions" !in provided)
 
 internal fun effectiveExtensionManifest(
@@ -974,6 +975,8 @@ internal fun effectiveExtensionManifest(
     val defaults = existing?.let { JsonInstant.encodeToJsonElement(it.manifest).jsonObject }.orEmpty()
     val fields = (defaults + provided + ("id" to JsonPrimitive(id))).toMutableMap()
     val permissions = provided["permissions"] as? JsonObject
+    permissions?.flag("allowBackgroundHttp")
+    permissions?.stringList("allowedImageDomains")
     if (permissions != null && !replacingSource) {
         fields["permissions"] = JsonObject((defaults["permissions"] as? JsonObject).orEmpty() + permissions)
     }
@@ -1090,7 +1093,11 @@ internal fun checkSkillDirectoryCollision(directory: File, name: String) {
 }
 
 internal fun checkExtensionPermissions(manifest: ExtensionManifest, allowSensitiveWrites: Boolean) {
-    if (!allowSensitiveWrites && manifest.permissions.allowedDomains.isNotEmpty()) throw sensitiveWriteError()
+    val permissions = manifest.permissions
+    if (!allowSensitiveWrites && (permissions.allowedDomains.isNotEmpty() ||
+            permissions.allowedImageDomains.isNotEmpty() || permissions.allowBackgroundHttp)) {
+        throw sensitiveWriteError()
+    }
 }
 
 internal fun requireUserSkill(skill: SkillMetadata) {
@@ -1400,12 +1407,19 @@ internal val extensionGrantProperties = mapOf(
         ),
     ),
     "permissions" to extensionObject(
-        "Key-value storage and network grants.",
+        "Key-value storage, network and external card image grants.",
         mapOf(
             "kv" to type("boolean", "Allow this extension to use its key-value storage."),
             "allowedDomains" to extensionArray(
                 "Complete network allowlist of exact lowercase hostnames. Pass [] to clear it.",
                 type("string", "Hostname such as example.com. Use no scheme, port, path or wildcard."),
+            ),
+            "allowedImageDomains" to extensionArray(
+                "Domains whose HTTPS URLs stored in extension KV may be loaded as card images. Pass [] to clear it.",
+                type("string", "Public lowercase hostname such as cdn.example.com or a leading wildcard like *.example.com."),
+            ),
+            "allowBackgroundHttp" to type(
+                "boolean", "Allow onAfterResponse to make up to two HTTP requests to allowedDomains per turn, including redirects.",
             ),
         ),
     ),
